@@ -96,6 +96,12 @@ func (a *App) recordHistory(feed backend.Feed) {
 	a.saveLocalState()
 }
 
+func (a *App) clearLocalHistory() {
+	a.local.History = nil
+	a.history.Set(nil)
+	a.saveLocalState()
+}
+
 // keepSearches shows and stores h as the recent searches.
 func (a *App) keepSearches(h []string) {
 	a.searchHistory.Set(h)

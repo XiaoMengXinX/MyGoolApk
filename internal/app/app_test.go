@@ -35,6 +35,10 @@ func (b *fakeBackend) Event(context.Context, string) (backend.EventDetail, error
 	return backend.EventDetail{}, nil
 }
 
+func (b *fakeBackend) BrowseHistory(context.Context, int) (backend.BrowseHistoryPage, error) {
+	return backend.BrowseHistoryPage{}, nil
+}
+
 func (b *fakeBackend) FeedDetail(_ context.Context, id string) (backend.Feed, error) {
 	b.mu.Lock()
 	b.details[id]++

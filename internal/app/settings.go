@@ -8,8 +8,6 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/updater"
-
-	"app/internal/backend"
 )
 
 const routeCompose = "compose"
@@ -17,51 +15,6 @@ const routeDevice = "device"
 const routeList = "list"
 
 func (a *App) openDevice() { a.push(routeDevice, "") }
-
-// historyPage lists the posts opened on this device.
-func (a *App) historyPage(cx *core.Scope) core.Node {
-	clear := core.Dynamic(func(cx *core.Scope) core.Node {
-		if len(a.history.Get()) == 0 {
-			return core.Group{}
-		}
-		return textButton("清空", func() {
-			a.local.History = nil
-			a.history.Set(nil)
-			a.saveLocalState()
-		})
-	})
-	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		if len(a.history.Get()) == 0 {
-			return statusBlock("暂无浏览记录", "看过的帖子会保存在这台设备上。", "", nil)
-		}
-		return core.List{
-			Style: fill, Count: func() int { return len(a.history.Get()) }, EstimatedSize: 72,
-			Key: func(i int) any {
-				if h := a.history.Get(); i < len(h) {
-					return h[i].FeedID
-				}
-				return i
-			},
-			Footer: bottomSpace(24, true),
-			Row: func(cx *core.Scope, r core.ListRow) core.Node {
-				entry := func() historyEntry {
-					if h := a.history.Get(); r.Index() < len(h) {
-						return h[r.Index()]
-					}
-					return historyEntry{}
-				}
-				return tap("历史", func() { a.openFeed(backend.Feed{ID: entry().FeedID}) },
-					core.Style{Direction: core.Row, Height: core.Pt(72), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",
-					a.avatar(cx, func() backend.Author { e := entry(); return backend.Author{Name: e.Author, AvatarURL: e.AvatarURL} }, 40),
-					column(fill.Merge(core.Style{Gap: 2}), "",
-						core.Text{ContentFunc: func() string { return entry().Title }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 400)},
-						core.Text{ContentFunc: func() string { e := entry(); return e.Author + "  " + formatTimeNow(e.ViewedAt) }, MaxLines: 1,
-							Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}))
-			},
-		}
-	})
-	return a.screen(titled("浏览历史"), clear, body)
-}
 
 func settingsLabel(text string) core.Node {
 	return core.Text{Content: text, Class: "text-primary", Style: func() core.Style {
@@ -105,14 +58,14 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			settingsLabel("外观"), modes,
 			settingsLabel("隐私与存储"),
 			listGroup(
-				toggleRow("保存浏览历史", history.Get, func(on bool) {
+				toggleRow("保存本机浏览历史", history.Get, func(on bool) {
 					history.Set(on)
 					a.local.HistoryEnabled = on
-					if !on {
-						a.local.History = nil
-						a.history.Set(nil)
+					if on {
+						a.saveLocalState()
+					} else {
+						a.clearLocalHistory()
 					}
-					a.saveLocalState()
 				}),
 				listItem(&symbols.Delete, "清除图片缓存", nil, func() {
 					_ = os.RemoveAll(a.images.dir)

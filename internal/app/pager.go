@@ -299,33 +299,31 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		return rs[i], true
 	}
 	count := func() int {
-		switch {
-		case !p.loaded.Get() && p.err.Get() != "":
-			return 1
-		case !p.loaded.Get() && spec.skeleton != nil:
-			return 3 // placeholders about as tall as the rows to come
-		case !p.loaded.Get():
-			return 1
-		case len(shown.Get()) == 0:
-			return 1
+		if n := len(shown.Get()); n > 0 {
+			return n + 1
 		}
-		return len(shown.Get()) + 1
+		if !p.loaded.Get() && p.err.Get() == "" && spec.skeleton != nil {
+			return 3 // placeholders about as tall as the rows to come
+		}
+		return 1
 	}
 	kind := func(i int) rowKind {
+		if n := len(shown.Get()); n > 0 {
+			if i < n {
+				return rowItem
+			}
+			return rowFooter
+		}
 		switch {
 		case !p.loaded.Get() && p.err.Get() != "":
 			return rowFailed
 		case !p.loaded.Get():
 			return rowLoading
-		case len(shown.Get()) == 0:
-			return rowEmpty
-		case i < len(shown.Get()):
-			return rowItem
 		}
-		return rowFooter
+		return rowEmpty
 	}
 	banner := core.Dynamic(func(cx *core.Scope) core.Node {
-		if !p.loaded.Get() || p.err.Get() == "" {
+		if p.err.Get() == "" || (!p.loaded.Get() && len(shown.Get()) == 0) {
 			return core.Group{}
 		}
 		return errorBanner(p.err.Get(), p.reload, func() { p.err.Set("") })

@@ -52,6 +52,8 @@ type Backend interface {
 	// SessionUID returns the signed-in uid, or "" for a guest. It reads
 	// local state only.
 	SessionUID() string
+	// BrowseHistory returns one page of the signed-in account's browsing history.
+	BrowseHistory(ctx context.Context, page int) (BrowseHistoryPage, error)
 	// UserAgent is the app identity the web login page sees.
 	UserAgent() string
 	// ImportSession validates the credentials the web login set, requests
