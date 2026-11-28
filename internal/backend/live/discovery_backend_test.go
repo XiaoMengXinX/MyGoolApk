@@ -11,6 +11,72 @@ import (
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
 
+func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/search", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("type") != "ershou" || q.Get("feedType") != "all" || q.Get("searchValue") != "相机" ||
+			q.Get("city_code") != "440300" || q.Get("sort") != "none" || q.Get("isStrict") != "1" ||
+			q.Get("showAnonymous") != "-1" {
+			t.Errorf("wrong search query: %s", q.Encode())
+		}
+		switch q.Get("page") {
+		case "1":
+			if q.Has("firstItem") || q.Has("lastItem") {
+				t.Errorf("first search page has cursors: %s", q.Encode())
+			}
+			fmt.Fprint(w, `{"data":[{"entityType":"feed","id":31},{"entityType":"feed","id":30}]}`)
+		case "2":
+			if q.Get("firstItem") != "31" || q.Get("lastItem") != "30" {
+				t.Errorf("wrong search cursor: %s", q.Encode())
+			}
+			fmt.Fprint(w, `{"data":[]}`)
+		default:
+			t.Errorf("unexpected search page: %s", q.Encode())
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	query := backend.SearchQuery{Kind: backend.SearchTrades, Keyword: " 相机 ", City: "440300", Sort: "none"}
+	for _, page := range []int{1, 2} {
+		query.Page = page
+		r, err := b.Search(t.Context(), query)
+		if err != nil || r.HasMore != (page == 1) {
+			t.Fatalf("search page %d = %+v, %v", page, r, err)
+		}
+	}
+}
+
+func TestChannelArticlesUseTailCursor(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/dyhArticle/list", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Encode() {
+		case "dyhId=12&page=1":
+			fmt.Fprint(w, `{"data":[{"entityType":"feed","id":31},{"entityType":"feed","id":30}]}`)
+		case "dyhId=12&lastItem=30&page=2":
+			fmt.Fprint(w, `{"data":[]}`)
+		default:
+			t.Errorf("wrong channel query: %s", r.URL.RawQuery)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	for _, page := range []int{1, 2} {
+		r, err := b.PageEntries(t.Context(), backend.PageQuery{URL: backend.ChannelURLPrefix + "12", Page: page})
+		if err != nil || r.HasMore != (page == 1) {
+			t.Fatalf("channel page %d = %+v, %v", page, r, err)
+		}
+	}
+}
+
 func TestAccountListRequests(t *testing.T) {
 	cases := []struct {
 		query  backend.PageQuery

@@ -7,7 +7,7 @@ import (
 )
 
 func (b *coolapkBackend) Event(ctx context.Context, id string) (backend.EventDetail, error) {
-	response, err := b.client.GetRawWithCtx(ctx, "/event/detail", map[string]interface{}{"id": id})
+	response, err := b.client.GetEventDetailWithCtx(ctx, id)
 	if err != nil {
 		return backend.EventDetail{}, err
 	}

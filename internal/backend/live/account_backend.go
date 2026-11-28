@@ -3,7 +3,6 @@ package live
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -134,17 +133,17 @@ func (b *coolapkBackend) Notifications(ctx context.Context, kind backend.NoticeK
 }
 
 func (b *coolapkBackend) MarkNotificationsRead(ctx context.Context) error {
-	_, err := b.client.GetRawWithCtx(ctx, "/notification/clearCount", map[string]interface{}{"type": "all"})
+	_, err := b.client.MarkNotificationsReadWithCtx(ctx)
 	return err
 }
 
 func (b *coolapkBackend) ClearNotifications(ctx context.Context) error {
-	_, err := b.client.PostFormWithCtx(ctx, "/notificationV18/deleteAll", url.Values{"type": {"notification"}}, nil)
+	_, err := b.client.ClearNotificationsWithCtx(ctx)
 	return err
 }
 
 func (b *coolapkBackend) NoticeSenders(ctx context.Context) ([]backend.NoticeSender, error) {
-	objects, err := listObjects(b.client.GetRawWithCtx(ctx, "/notificationV18/subGroupList", nil))
+	objects, err := listObjects(b.client.GetServiceNotificationGroupsWithCtx(ctx))
 	if err != nil {
 		return nil, err
 	}

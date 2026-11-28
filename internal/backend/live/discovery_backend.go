@@ -55,23 +55,10 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	if negotiable {
 		sort = "default"
 	}
-	params := map[string]any{
-		"type": searchType, "feedType": feedType, "sort": sort, "searchValue": q.Keyword,
-		"page": q.Page, "showAnonymous": -1, "isStrict": 0,
-	}
-	if sort == "none" {
-		params["isStrict"] = 1
-	}
-	if q.City != "" {
-		params["city_code"] = q.City
-	}
-	if cursor.first != "" {
-		params["firstItem"] = cursor.first
-	}
-	if cursor.last != "" {
-		params["lastItem"] = cursor.last
-	}
-	objects, err := listObjects(b.client.GetRawWithCtx(ctx, "/search", params))
+	objects, err := listObjects(b.client.SearchWithCtx(ctx, coolapk.SearchRequest{
+		Type: searchType, FeedType: feedType, Sort: sort, SearchValue: q.Keyword,
+		Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last, CityCode: q.City, Strict: sort == "none",
+	}))
 	if err != nil {
 		return backend.SearchPage{}, err
 	}
@@ -295,11 +282,9 @@ func (b *coolapkBackend) PageEntries(ctx context.Context, q backend.PageQuery) (
 	if id, ok := strings.CutPrefix(q.URL, backend.ChannelURLPrefix); ok {
 		key := "channel:" + id
 		cursor := b.cursor(key, q.Page)
-		params := map[string]any{"dyhId": id, "page": q.Page}
-		if cursor.last != "" {
-			params["lastItem"] = cursor.last
-		}
-		objects, err := listObjects(b.client.GetRawWithCtx(ctx, "/dyhArticle/list", params))
+		objects, err := listObjects(b.client.GetChannelArticlesWithCtx(ctx, id, coolapk.ListRequest{
+			Page: q.Page, LastItem: cursor.last,
+		}))
 		if err != nil {
 			return backend.PageEntriesResult{}, err
 		}

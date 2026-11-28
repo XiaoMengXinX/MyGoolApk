@@ -5,10 +5,11 @@ import (
 	"strconv"
 
 	"app/internal/backend"
+	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
 
 func (b *coolapkBackend) TopicRatingTrends(ctx context.Context, id string) (backend.RatingTrends, error) {
-	r, err := b.client.GetRawWithCtx(ctx, "/topic/ratingChart", map[string]any{"id": id})
+	r, err := b.client.GetTopicRatingChartWithCtx(ctx, id)
 	if err != nil {
 		return backend.RatingTrends{}, err
 	}
@@ -47,29 +48,26 @@ func ratingTrend(chart map[string]any) backend.RatingTrend {
 }
 
 func (b *coolapkBackend) TopicNodeRatings(ctx context.Context, q backend.NodeRatingQuery) (backend.NodeRatingPage, error) {
-	params := map[string]any{"url": "/feed/nodeRatingList", "targetType": 3, "targetId": q.TopicID, "isOwner": 0, "page": q.Page}
-	if q.Cursor.FirstItem != "" {
-		params["firstItem"], params["lastItem"] = q.Cursor.FirstItem, q.Cursor.LastItem
+	request := coolapk.TopicRatingsRequest{
+		ListRequest: coolapk.ListRequest{Page: q.Page, FirstItem: q.Cursor.FirstItem, LastItem: q.Cursor.LastItem},
+		TopicID:     q.TopicID,
+		Star:        q.Filter.Star,
 	}
-	if q.Filter.Star != 0 {
-		params["star"] = q.Filter.Star
-	}
-	// An untouched filter is omitted. The server gives explicit zero its own meaning.
 	switch q.Filter.Detail {
 	case backend.RatingDetailOnly:
-		params["v4RatingItem"] = 1
+		request.Detailed = new(true)
 	case backend.RatingDetailOff:
-		params["v4RatingItem"] = 0
+		request.Detailed = new(false)
 	}
 	switch q.Filter.Comment {
 	case backend.RatingCommentAll:
-		params["ratingType"] = -1
+		request.Comment = new(coolapk.RatingCommentAll)
 	case backend.RatingWithComment:
-		params["ratingType"] = 1
+		request.Comment = new(coolapk.RatingWithComment)
 	case backend.RatingWithoutComment:
-		params["ratingType"] = 0
+		request.Comment = new(coolapk.RatingWithoutComment)
 	}
-	objects, err := listObjects(b.client.GetRawWithCtx(ctx, "/page/dataList", params))
+	objects, err := listObjects(b.client.GetTopicRatingsWithCtx(ctx, request))
 	if err != nil {
 		return backend.NodeRatingPage{}, err
 	}
