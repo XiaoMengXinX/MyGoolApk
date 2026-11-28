@@ -10,7 +10,7 @@ icon:
     foreground: assets/IconForeground.png
     background: "#16b36c"
 
-url_schemes: [coolmarket]
+url_schemes: [coolmarket, coolapk, mygoolapk]
 
 apple:
   info:

@@ -117,10 +117,11 @@ func mentionSpan(u backend.Author) backend.RichSpan {
 	return backend.RichSpan{Kind: backend.SpanUser, Text: displayName(u.Name), URL: "/u/" + u.ID}
 }
 
-// openLink opens a Coolapk link that came from outside the app: a feed, a
-// user or a topic. Others, which have no page here, are ignored.
+// openLink opens a system link in its native page or the Coolapk WebView.
 func (a *App) openLink(raw string) {
-	a.openInApp(backend.ResolveLink(raw))
+	if !a.openInApp(backend.ResolveLink(raw)) && showsInApp(raw) {
+		a.openWebPage("", raw)
+	}
 }
 
 // openRichSpan follows a topic, mention or link.

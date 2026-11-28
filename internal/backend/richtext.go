@@ -79,12 +79,14 @@ func ResolveLink(raw string) LinkTarget {
 		}
 		return LinkTarget{}
 	}
-	switch {
-	case strings.HasPrefix(lower, "coolmarket://"):
-		s = "/" + strings.TrimPrefix(s[len("coolmarket://"):], "/")
-	case strings.HasPrefix(lower, "coolapk://"):
-		s = "/" + strings.TrimPrefix(s[len("coolapk://"):], "/")
-	case strings.HasPrefix(s, "//"):
+	if scheme, rest, ok := strings.Cut(s, "://"); ok && IsAppLinkScheme(scheme) {
+		// The website also builds schemes by substituting the scheme of an HTTPS URL.
+		if u, err := url.Parse(s); err == nil && IsCoolapkHost(u.Hostname()) {
+			s = "https://" + rest
+		} else {
+			s = "/" + strings.TrimPrefix(rest, "/")
+		}
+	} else if strings.HasPrefix(s, "//") {
 		s = "https:" + s
 	}
 	// web is the address as the link gave it, which the browser opens when the
@@ -199,6 +201,15 @@ func showsCoolapkWebsite(raw string) bool {
 func IsCoolapkHost(host string) bool {
 	host = strings.ToLower(host)
 	return host == "coolapk.com" || strings.HasSuffix(host, ".coolapk.com")
+}
+
+// IsAppLinkScheme reports whether scheme is an app link registered by MyGoolApk.
+func IsAppLinkScheme(scheme string) bool {
+	switch strings.ToLower(scheme) {
+	case "coolmarket", "coolapk", "mygoolapk":
+		return true
+	}
+	return false
 }
 
 // isShareMirror reports whether host is coolapk1s.com, whose paths are the

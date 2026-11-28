@@ -111,6 +111,10 @@ func TestResolveRichLink(t *testing.T) {
 	}{
 		{"/feed/123", LinkFeed, "123", ""},
 		{"coolmarket://feed/123?rid=5", LinkFeed, "123", ""},
+		{"coolmarket://www.coolapk.com/feed/123?openApp=1", LinkFeed, "123", ""},
+		{"coolapk://m.coolapk.com/product/123", LinkProduct, "123", ""},
+		{"coolapk://www.coolapk.com/dyh/9", LinkPage, ChannelURLPrefix + "9", ""},
+		{"mygoolapk://u/9", LinkUser, "9", ""},
 		{"https://www.coolapk.com/feed/123", LinkFeed, "123", ""},
 		{"http://m.coolapk.com/u/9", LinkUser, "9", ""},
 		{"#/feed/42", LinkFeed, "42", ""},

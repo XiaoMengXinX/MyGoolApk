@@ -150,13 +150,18 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 	}
 	return column(fill.Merge(core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}), "",
 		core.WebView{Ref: &web, Source: core.WebSource{Src: src}, UserAgent: a.backend.UserAgent(), InjectedJavaScript: script, Style: fill,
+			TestID: "site-web", InjectedJavaScriptBeforeContent: webAppLinks,
 			// Coolapk may send the document to another of its hosts.
 			MessageOrigins: []string{"*"},
 			OnMessageFrom: func(m core.WebMessage) {
 				if !showsInApp(m.Origin) {
 					return
 				}
-				if headerScroll != nil {
+				if raw, ok := strings.CutPrefix(m.Data, "app-link:"); ok {
+					if visible() && !a.openInApp(backend.ResolveLink(raw)) {
+						a.notice("此链接暂无对应页面")
+					}
+				} else if headerScroll != nil {
 					headerScroll(m.Data)
 				}
 			},
@@ -169,6 +174,19 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 			OnOpenWindow: func(req core.WebWindowRequest) { a.openURL(req.URL) },
 			OnError: func(err error) {
 				loading.Set(false)
+				// A script can assign location directly, bypassing the click handler.
+				if e, ok := err.(*core.WebError); ok {
+					scheme, _, _ := strings.Cut(e.URL, "://")
+					if backend.IsAppLinkScheme(scheme) {
+						target := backend.ResolveLink(e.URL)
+						if target.Kind != backend.LinkExternal {
+							if visible() {
+								a.openInApp(target)
+							}
+							return
+						}
+					}
+				}
 				failed.Set(err.Error())
 			}},
 		core.Dynamic(func(cx *core.Scope) core.Node {
@@ -191,6 +209,24 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 				PointerEvents: core.PointerEventsNone, Children: []core.Node{spinner()}}
 		})), back
 }
+
+// The site's open-in-app buttons may use an iframe or a cross-host redirect.
+const webAppLinks = `
+(() => {
+  if (!/(^|\.)coolapk\.com$/i.test(location.hostname)) return;
+  document.addEventListener("click", event => {
+    const link = event.target.closest("a, button, [onclick]");
+    if (!link || !window.nsgo?.postMessage) return;
+    const href = link.href || "";
+    const handler = link.getAttribute("onclick") || "";
+    const url = /^(coolmarket|coolapk|mygoolapk):\/\//i.test(href) ? href
+      : link.matches(".app-open") || /^\s*(return\s+)?toApp\(\)\s*;?\s*$/.test(handler) ? location.href : "";
+    if (!url) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.nsgo.postMessage("app-link:" + url);
+  }, true);
+})();`
 
 // secureImages loads over https the pictures a page names by http, which a
 // web view leaves out of an https page.
