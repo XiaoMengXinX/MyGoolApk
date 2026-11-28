@@ -10,6 +10,25 @@ import (
 	"app/internal/backend"
 )
 
+func TestTechCalendarShowsTimeOrYear(t *testing.T) {
+	card := &backend.Card{Kind: backend.CardTimeline, Title: "🗓 科技日历", Items: []backend.CardItem{
+		{Title: "PICOSpacePro新品发布会", Rating: backend.ItemRating{ReleaseDate: "2026年12月02日14:30"}},
+		{Title: "鸿蒙星光盛典", Rating: backend.ItemRating{ReleaseDate: "2026年12月05日"}},
+		{Title: "待发布", Rating: backend.ItemRating{ReleaseDate: "2027年上半年"}},
+	}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{images: newImageStore(t.TempDir(), "")}
+		return a.timelineCard(cx, card)
+	}, nsgotest.Size(360, 240))
+	for _, pair := range [][2]string{{"12.02", "14:30"}, {"12.05", "2026"}, {"上半年", "2027"}} {
+		date := app.Find("text:" + pair[0])
+		detail := app.Find("text:" + pair[1])
+		if date.Bounds().Origin.Y >= detail.Bounds().Origin.Y {
+			t.Errorf("%q does not appear above %q", pair[0], pair[1])
+		}
+	}
+}
+
 func TestDigitalRankingAlignsHeat(t *testing.T) {
 	card := &backend.Card{Kind: backend.CardRanking, Items: []backend.CardItem{
 		{Title: "耳机", Hot: "3150"},

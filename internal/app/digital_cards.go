@@ -122,7 +122,12 @@ func (a *App) ratedListCard(cx *core.Scope, c *backend.Card) core.Node {
 }
 
 func releaseDateParts(release string) (string, string) {
-	if date, err := time.Parse("2006年01月02日", release); err == nil {
+	const dateLayout = "2006年01月02日"
+	const timeLayout = "15:04"
+	if date, err := time.Parse(dateLayout+timeLayout, release); err == nil {
+		return date.Format("01.02"), date.Format(timeLayout)
+	}
+	if date, err := time.Parse(dateLayout, release); err == nil {
 		return date.Format("01.02"), date.Format("2006")
 	}
 	if year, period, ok := strings.Cut(release, "年"); ok && period != "" {
@@ -133,13 +138,13 @@ func releaseDateParts(release string) (string, string) {
 
 func (a *App) timelineRow(cx *core.Scope, get func() backend.CardItem, first, last func() bool) core.Node {
 	date := func() string { date, _ := releaseDateParts(get().Rating.ReleaseDate); return date }
-	year := func() string { _, year := releaseDateParts(get().Rating.ReleaseDate); return year }
+	detail := func() string { _, detail := releaseDateParts(get().Rating.ReleaseDate); return detail }
 	view := tap("", func() { a.openCardItem(get()) }, core.Style{
 		Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 12),
 	}, "bg-background",
 		column(core.Style{Width: core.Pt(48), AlignItems: core.AlignCenter, FlexShrink: 0}, "",
 			core.Text{ContentFunc: date, MaxLines: 2, Style: textStyle(textSecondary, 500), Class: "text-on-surface"},
-			core.Text{ContentFunc: year, Style: textStyle(textCaption, 400), Class: "text-on-surface-variant"}),
+			core.Text{ContentFunc: detail, Style: textStyle(textCaption, 400), Class: "text-on-surface-variant"}),
 		core.View{Style: core.Style{Width: core.Pt(8), AlignSelf: core.AlignStretch, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 			Children: []core.Node{
 				core.View{Class: "bg-outline-variant", Style: core.Style{Position: core.Absolute, Left: core.Pt(3), Width: core.Pt(2)},
