@@ -9,15 +9,21 @@ import (
 	"app/internal/backend"
 )
 
-func (a *App) openCompose() {
+func (a *App) openCompose() { a.openTopicWriter("") }
+
+func (a *App) openTopicWriter(topic string) {
 	if a.requireLogin() {
-		a.push(routeCompose, "")
+		a.push(routeCompose, topic)
 	}
 }
 
 // composePage writes a text post.
-func (a *App) composePage(cx *core.Scope) core.Node {
-	text := core.NewSignal(cx, "")
+func (a *App) composePage(cx *core.Scope, topic string) core.Node {
+	initial := ""
+	if topic != "" {
+		initial = "#" + topic + "# "
+	}
+	text := core.NewSignal(cx, initial)
 	private := core.NewSignal(cx, false)
 	publishing := core.NewSignal(cx, false)
 	errText := core.NewSignal(cx, "")

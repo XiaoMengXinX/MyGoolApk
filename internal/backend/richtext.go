@@ -49,6 +49,8 @@ const (
 	LinkEvent
 	// LinkDrawing opens the official drawing page at URL.
 	LinkDrawing
+	// LinkTopicWriter opens a composer for the topic in Param.
+	LinkTopicWriter
 )
 
 // LinkTarget is the destination of a topic, mention or link span.
@@ -163,11 +165,12 @@ func ResolveLink(raw string) LinkTarget {
 		return LinkTarget{Kind: LinkPage, Param: ProductCategoriesURL}
 	}
 	if path == "/feed/writer" {
-		// The official client writes a post here; the app shows what the
-		// post would be about.
 		if u, err := url.Parse(s); err == nil {
 			q := u.Query()
 			if tag := q.Get("tag"); tag != "" {
+				if q.Get("type") == "feed" && q.Get("targetType") == "topic" {
+					return LinkTarget{Kind: LinkTopicWriter, Param: tag}
+				}
 				return LinkTarget{Kind: LinkTopic, Param: tag}
 			}
 			if id := q.Get("targetId"); id != "" && q.Get("targetType") == "product" {

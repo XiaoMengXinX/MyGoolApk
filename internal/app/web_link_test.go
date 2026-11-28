@@ -38,6 +38,29 @@ func TestSiteAppLinkKeepsTheWebPage(t *testing.T) {
 	}
 }
 
+func TestDrawingWriterKeepsTheTopicAndWebPage(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "9"
+	app := start(t, b)
+	app.OpenLinks("https://m.coolapk.com/mp/feedLotto/detail/?id=55&noMenu=1")
+	settle(app)
+	web := app.Find("id:site-web")
+	app.Report(nsgotest.Event{
+		Kind: nsgotest.EventMessage, ID: web.ID, MainFrame: true,
+		Origin: "https://m.coolapk.com",
+		Text:   "app-link:https://www.coolapk.com/feed/writer?type=feed&targetType=topic&tag=%E6%AF%8F%E6%97%A5%E4%B8%80%E5%82%AC%E5%B0%8F%E7%B1%B318%E5%8F%91%E5%B8%83&message=%23%E6%AF%8F%E6%97%A5%E4%B8%80%E5%82%AC%E5%B0%8F%E7%B1%B318%E5%8F%91%E5%B8%83%23",
+	})
+	settle(app)
+	if got := app.Find("label:正文").Text; got != "#每日一催小米18发布# " {
+		t.Fatalf("composer text = %q", got)
+	}
+	app.Back()
+	settle(app)
+	if got := app.Find("id:site-web"); got.ID != web.ID {
+		t.Fatal("back did not return to the drawing")
+	}
+}
+
 func TestSystemCoolapkWebLinkOpensInApp(t *testing.T) {
 	app := start(t, newFakeBackend())
 	app.OpenLinks("https://www.coolapk.com/feed/123")

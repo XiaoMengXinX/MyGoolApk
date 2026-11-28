@@ -214,13 +214,24 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 const webAppLinks = `
 (() => {
   if (!/(^|\.)coolapk\.com$/i.test(location.hostname)) return;
+  const drawing = location.hostname === "m.coolapk.com" && /^\/mp\/feedLotto\/detail\/?$/i.test(location.pathname);
+  const drawingWriter = () => {
+    // The drawing page assigns an HTTPS App Link from a script-bound button.
+    const handler = /\$\(['"]#publishFeedBtn['"]\)\.on\(['"]click['"],\s*function\s*\(\)\s*\{\s*window\.location\.href\s*=\s*['"](https:\/\/www\.coolapk\.com\/feed\/writer\?[^'"]+)['"]/;
+    for (const script of document.scripts) {
+      const match = script.textContent.match(handler);
+      if (match) return match[1];
+    }
+    return "";
+  };
   document.addEventListener("click", event => {
     const link = event.target.closest("a, button, [onclick]");
     if (!link || !window.nsgo?.postMessage) return;
     const href = link.href || "";
     const handler = link.getAttribute("onclick") || "";
     const url = /^(coolmarket|coolapk|mygoolapk):\/\//i.test(href) ? href
-      : link.matches(".app-open") || /^\s*(return\s+)?toApp\(\)\s*;?\s*$/.test(handler) ? location.href : "";
+      : link.matches(".app-open") || /^\s*(return\s+)?toApp\(\)\s*;?\s*$/.test(handler) ? location.href
+      : drawing && link.id === "publishFeedBtn" ? drawingWriter() : "";
     if (!url) return;
     event.preventDefault();
     event.stopImmediatePropagation();

@@ -152,7 +152,7 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	case routeList:
 		return a.listPage(cx, r.id)
 	case routeCompose:
-		return a.composePage(cx)
+		return a.composePage(cx, r.id)
 	case routeHistory:
 		return a.historyPage(cx)
 	case routeSettings:
