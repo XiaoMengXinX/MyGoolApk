@@ -97,6 +97,36 @@ func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 	}
 }
 
+func TestProfileSearchKeepsEachUsersCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/v6/search" || q.Get("type") != "feed" || q.Get("pageType") != "user" || q.Get("searchValue") != "相机" {
+			t.Errorf("unexpected profile search: %s", r.URL)
+		}
+		if q.Get("page") == "1" {
+			fmt.Fprintf(w, `{"data":[{"entityType":"feed","id":%s}]}`, q.Get("pageParam"))
+			return
+		}
+		if q.Get("pageParam") != "31" || q.Get("firstItem") != "31" || q.Get("lastItem") != "31" {
+			t.Errorf("wrong user or cursor: %s", r.URL)
+		}
+		fmt.Fprint(w, `{"data":[]}`)
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	for _, q := range []backend.SearchQuery{
+		{Kind: backend.SearchFeeds, Keyword: "相机", UserID: "31", Page: 1},
+		{Kind: backend.SearchFeeds, Keyword: "相机", UserID: "32", Page: 1},
+		{Kind: backend.SearchFeeds, Keyword: "相机", UserID: "31", Page: 2},
+	} {
+		if _, err := b.Search(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCombinedSearchKeepsShortcutsAndResultGroups(t *testing.T) {
 	const selector = "https://m.coolapk.com/mp/productSelector/configSearch?&callFunction=indexSearch"
 	mux := http.NewServeMux()
@@ -179,6 +209,9 @@ func TestAccountListRequests(t *testing.T) {
 		{backend.PageQuery{URL: backend.MyRepliesURL, Page: 1}, "/user/replyList",
 			url.Values{"uid": {"10"}, "page": {"1"}},
 			`[{"entityType":"feed_reply","id":103,"fid":201,"message":"我的回复"}]`, "reply:103", backend.ListCursor{FirstItem: "103", LastItem: "103"}},
+		{backend.PageQuery{URL: backend.MyRecentVisitsURL, Page: 1}, "/user/recentHistoryList",
+			url.Values{"page": {"1"}},
+			`[{"entityType":"recentHistory","id":107,"title":"相机","target_type":"topic","target_type_title":"话题","url":"/t/相机"}]`, "107", backend.ListCursor{FirstItem: "107", LastItem: "107"}},
 		{backend.PageQuery{URL: backend.RepliesToMeURL, Page: 2, Cursor: backend.ListCursor{FirstItem: "104", LastItem: "105"}}, "/user/replyToMeList",
 			url.Values{"uid": {"10"}, "page": {"2"}, "firstItem": {"104"}, "lastItem": {"105"}},
 			`[{"entityType":"feed_reply","id":106,"fid":202,"message":"收到的回复"}]`, "reply:106", backend.ListCursor{FirstItem: "104", LastItem: "106"}},

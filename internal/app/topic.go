@@ -284,6 +284,9 @@ func ratingCard(r *backend.Rating, data, open func()) core.Node {
 func (a *App) listPage(cx *core.Scope, param string) core.Node {
 	raw, _ := base64.RawURLEncoding.DecodeString(param)
 	title, url, _ := strings.Cut(string(raw), "\x00")
+	if url == accountRatings {
+		return a.myRatingsPage(cx)
+	}
 	if tabs := accountTabs(url); tabs != nil {
 		g := a.newTabGroup(cx, tabs, 0)
 		g.pushed = true

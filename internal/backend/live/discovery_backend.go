@@ -24,17 +24,21 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 		return searchDiscovery(objects), nil
 	}
 	searchType := searchTypes[q.Kind]
-	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + q.Keyword
+	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + q.UserID + ":" + q.Keyword
 	cursor := b.cursor(key, q.Page)
 	sort := q.Sort
 	negotiable := q.Kind == backend.SearchTrades && sort == backend.SearchTradeNegotiable
 	if negotiable {
 		sort = "default"
 	}
-	objects, err := listObjects(b.client.SearchWithCtx(ctx, coolapk.SearchRequest{
+	request := coolapk.SearchRequest{
 		Type: searchType, FeedType: q.FeedType, Sort: sort, SearchValue: q.Keyword,
 		Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last, CityCode: q.City, Strict: sort == "none",
-	}))
+	}
+	if q.UserID != "" {
+		request.PageType, request.PageParam = "user", q.UserID
+	}
+	objects, err := listObjects(b.client.SearchWithCtx(ctx, request))
 	if err != nil {
 		return backend.SearchPage{}, err
 	}
@@ -216,26 +220,68 @@ func (b *coolapkBackend) User(ctx context.Context, uid string) (backend.UserProf
 		Gender:      gender,
 		Region:      joinNonEmpty(" ", firstAPIString(object, "province"), firstAPIString(object, "city")),
 		LastActive:  apiTime(object, "logintime"),
+		Home:        entriesFromObjects(apiObjects(object, "homeTabCardRows")),
+		HomeFirst:   firstAPIString(object, "selectedTab") == "home",
 	}, nil
 }
 
-func (b *coolapkBackend) UserFeeds(ctx context.Context, uid string, kind backend.UserFeedKind, page int) (backend.FeedPage, error) {
-	key := fmt.Sprintf("user-feed:%s:%d", uid, kind)
-	cursor := b.cursor(key, page)
-	request := coolapk.ListRequest{Page: page, LastItem: cursor.last}
-	list := b.client.GetUserFeedWithCtx
+func (b *coolapkBackend) UserEntries(ctx context.Context, uid string, kind backend.UserFeedKind, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	request := coolapk.ListRequest{Page: q.Page, FirstItem: q.Cursor.FirstItem, LastItem: q.Cursor.LastItem}
+	var response *coolapk.RawResponse
+	var err error
 	switch kind {
+	case backend.UserFeedAll:
+		response, err = b.client.GetUserFeedWithCtx(ctx, uid, request)
 	case backend.UserFeedArticles:
-		list = b.client.GetUserArticleFeedWithCtx
+		response, err = b.client.GetUserArticleFeedWithCtx(ctx, uid, request)
 	case backend.UserFeedQA:
-		list = b.client.GetUserQuestionFeedWithCtx
+		response, err = b.client.GetUserQuestionFeedWithCtx(ctx, uid, request)
+	case backend.UserFeedReplies:
+		response, err = b.client.GetUserReplyListWithCtx(ctx, uid, request)
+	case backend.UserFeedPictures:
+		q.URL = coolapk.UserPicturesPageURL(uid)
+		return b.PageEntries(ctx, q)
+	case backend.UserFeedRatings:
+		q.URL = coolapk.UserReviewsPageURL(uid)
+		return b.PageEntries(ctx, q)
+	case backend.UserFeedTrades:
+		q.URL = coolapk.UserSecondhandPageURL(uid)
+		return b.PageEntries(ctx, q)
+	default:
+		return backend.PageEntriesResult{}, fmt.Errorf("未知的用户列表：%d", kind)
 	}
-	objects, err := listObjects(list(ctx, uid, request))
+	objects, err := listObjects(response, err)
 	if err != nil {
-		return backend.FeedPage{}, err
+		return backend.PageEntriesResult{}, err
 	}
-	b.storeCursor(key, page, feedCursor(objects))
-	return backend.FeedPage{Feeds: feedsFromObjects(objects), HasMore: len(objects) > 0}, nil
+	return backend.PageEntriesResult{
+		Entries: entriesFromObjects(objects), HasMore: len(objects) > 0, Cursor: pageCursor(objects, q.Cursor, q.Page),
+	}, nil
+}
+
+func (b *coolapkBackend) UserRatingTabs(ctx context.Context, uid string) ([]backend.TopicTab, error) {
+	r, err := b.client.GetUserRatingDataWithCtx(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	var data struct {
+		TabList []backend.TopicTab `json:"tabList"`
+	}
+	if err := r.Decode(&data); err != nil {
+		return nil, err
+	}
+	var tabs []backend.TopicTab
+	for _, tab := range data.TabList {
+		u, err := url.Parse(tab.URL)
+		if err != nil {
+			continue
+		}
+		switch u.Query().Get("targetType") {
+		case "3", "7":
+			tabs = append(tabs, tab)
+		}
+	}
+	return tabs, nil
 }
 
 func (b *coolapkBackend) UserConnections(ctx context.Context, uid string, kind backend.UserConnectionKind, page int) (backend.UserConnectionPage, error) {
@@ -326,7 +372,7 @@ func (b *coolapkBackend) PageEntries(ctx context.Context, q backend.PageQuery) (
 		return backend.PageEntriesResult{
 			Entries: entriesFromObjects(objects), HasMore: len(objects) > 0, Cursor: pageCursor(objects, q.Cursor, q.Page),
 		}, nil
-	case backend.MyLikesURL, backend.MyRepliesURL, backend.RepliesToMeURL, backend.MyBlocksURL, backend.MyCollectionsURL:
+	case backend.MyLikesURL, backend.MyRepliesURL, backend.RepliesToMeURL, backend.MyBlocksURL, backend.MyCollectionsURL, backend.MyRecentVisitsURL:
 		return b.myList(ctx, q)
 	case backend.FollowedCollectionsURL:
 		q.Title = "我关注的收藏单"
@@ -608,6 +654,15 @@ func entriesFromObjects(objects []map[string]any) []backend.PageEntry {
 				})
 			}
 			return
+		case "recentHistory":
+			if link := firstAPIString(o, "url"); link != "" {
+				entries = append(entries, backend.PageEntry{
+					Kind: backend.EntryLink, ID: apiID(o), Title: firstAPIString(o, "title"), URL: link,
+					Subtitle: firstAPIString(o, "target_type_title"), LogoURL: normalizeCoolapkImage(firstAPIString(o, "logo")),
+					Round: firstAPIString(o, "target_type") == "user",
+				})
+			}
+			return
 		case "pear_goods":
 			if link := firstAPIString(o, "goods_url", "goods_buy_url"); link != "" {
 				event := &backend.OfflineEvent{Date: firstAPIString(o, "goods_promo_title")}
@@ -723,6 +778,8 @@ func (b *coolapkBackend) myList(ctx context.Context, q backend.PageQuery) (backe
 		response, err = b.client.GetUserReplyListWithCtx(ctx, uid, r)
 	case backend.RepliesToMeURL:
 		response, err = b.client.GetUserReplyToMeListWithCtx(ctx, uid, r)
+	case backend.MyRecentVisitsURL:
+		response, err = b.client.GetRecentHistoryWithCtx(ctx, r)
 	default:
 		response, err = b.client.GetCollectionItemListWithCtx(ctx, strings.TrimPrefix(q.URL, backend.CollectionURLPrefix), r)
 	}

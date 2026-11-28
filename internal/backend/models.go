@@ -486,6 +486,7 @@ type SearchQuery struct {
 	Sort     string
 	FeedType string
 	City     string
+	UserID   string
 }
 
 const SearchTradeNegotiable = "negotiable"
@@ -521,6 +522,8 @@ type UserProfile struct {
 	// Region is the province and city of the profile.
 	Region     string
 	LastActive time.Time
+	Home       []PageEntry
+	HomeFirst  bool
 }
 
 // UserFeedKind selects which of an account's posts a list shows.
@@ -532,6 +535,10 @@ const (
 	UserFeedArticles
 	// UserFeedQA are questions and answers.
 	UserFeedQA
+	UserFeedReplies
+	UserFeedRatings
+	UserFeedPictures
+	UserFeedTrades
 )
 
 // UserConnectionKind selects followers or followed accounts.

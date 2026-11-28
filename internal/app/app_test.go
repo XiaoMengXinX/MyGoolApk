@@ -88,8 +88,8 @@ func (b *fakeBackend) User(_ context.Context, uid string) (backend.UserProfile, 
 }
 func (b *fakeBackend) CastVote(context.Context, string, []string) error { return nil }
 func (b *fakeBackend) DeleteReply(context.Context, string) error        { return nil }
-func (b *fakeBackend) UserFeeds(context.Context, string, backend.UserFeedKind, int) (backend.FeedPage, error) {
-	return backend.FeedPage{Feeds: []backend.Feed{b.feed}}, nil
+func (b *fakeBackend) UserEntries(context.Context, string, backend.UserFeedKind, backend.PageQuery) (backend.PageEntriesResult, error) {
+	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: b.feed.ID, Feed: &b.feed}}}, nil
 }
 func (b *fakeBackend) UserConnections(context.Context, string, backend.UserConnectionKind, int) (backend.UserConnectionPage, error) {
 	return backend.UserConnectionPage{}, nil
@@ -176,6 +176,9 @@ func (b *fakeBackend) Collections(context.Context, string, int) (backend.Collect
 	return backend.CollectionPage{}, nil
 }
 func (b *fakeBackend) SetCollection(context.Context, string, string, bool) error { return nil }
+func (b *fakeBackend) UserRatingTabs(context.Context, string) ([]backend.TopicTab, error) {
+	return nil, nil
+}
 func (b *fakeBackend) CreateReply(context.Context, backend.ReplyDraft) (backend.Reply, error) {
 	return backend.Reply{}, nil
 }

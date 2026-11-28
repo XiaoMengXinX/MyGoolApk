@@ -31,6 +31,7 @@ type searchSubmission struct {
 type searchPageState struct {
 	a         *App
 	cx        *core.Scope
+	userID    string
 	field     core.Ref
 	input     *core.Signal[string]
 	submitted *core.Signal[searchSubmission]
@@ -53,9 +54,9 @@ func (a *App) searchPlaceholder() string {
 	return "搜索酷安"
 }
 
-func (a *App) searchPage(cx *core.Scope, keyword string) core.Node {
+func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 	s := &searchPageState{
-		a: a, cx: cx,
+		a: a, cx: cx, userID: userID,
 		input:       core.NewSignal(cx, ""),
 		submitted:   core.NewSignalFunc(cx, searchSubmission{}, nil),
 		editing:     core.NewSignal(cx, false),
@@ -68,12 +69,17 @@ func (a *App) searchPage(cx *core.Scope, keyword string) core.Node {
 	if keyword != "" {
 		s.submit(keyword)
 	}
-	s.loadHot()
+	placeholder := a.searchPlaceholder
+	if userID == "" {
+		s.loadHot()
+	} else {
+		placeholder = titled("搜索此用户的动态")
+	}
 
 	input := core.Input{
 		Ref:    &s.field,
 		TestID: "search-field",
-		Value:  s.input.Get, PlaceholderFunc: a.searchPlaceholder, Label: "搜索", AutoFocus: keyword == "",
+		Value:  s.input.Get, PlaceholderFunc: placeholder, Label: "搜索", AutoFocus: keyword == "",
 		ReturnKeyType: core.ReturnKeySearch,
 		OnChange:      s.typed, OnSubmit: s.submit,
 		OnFocus: func() {
@@ -100,11 +106,21 @@ func (a *App) searchPage(cx *core.Scope, keyword string) core.Node {
 				}),
 				iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) }))))
 	showSuggestions := core.NewMemo(cx, func() bool {
+		if userID != "" {
+			return false
+		}
 		query := strings.TrimSpace(s.input.Get())
 		return s.editing.Get() && query != "" && (isNumericFeedID(query) || len(s.suggestions.Get()) > 0)
 	})
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
 		search := s.submitted.Get()
+		if userID != "" {
+			if search.keyword == "" {
+				return core.Group{}
+			}
+			tab := s.resultTab(cx, search.keyword, backend.SearchFeeds)
+			return a.searchResultView(cx, tab, listSpec{pushed: true})
+		}
 		if search.keyword != "" {
 			return s.searchResults(cx, search, showSuggestions.Get)
 		}
@@ -113,21 +129,25 @@ func (a *App) searchPage(cx *core.Scope, keyword string) core.Node {
 	return column(fill, "bg-background", bar, body)
 }
 
+func (s *searchPageState) resultTab(cx *core.Scope, keyword string, kind backend.SearchKind) searchResultTab {
+	query := core.NewSignal(cx, backend.SearchQuery{Keyword: keyword, Kind: kind, UserID: s.userID})
+	l := &pageList{
+		p: newQueryPager(cx, query.GetUntracked, func(ctx context.Context, q backend.SearchQuery, page int) ([]backend.PageEntry, bool, error) {
+			q.Page = page
+			r, err := s.a.backend.Search(ctx, q)
+			return r.Entries, r.HasMore, err
+		}, entryKey),
+	}
+	s.a.trackPageList(cx, l)
+	return searchResultTab{query: query, list: l}
+}
+
 func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission, suggesting func() bool) core.Node {
 	a := s.a
 	selected := int(search.kind)
 	var tabs [len(searchTabs)]searchResultTab
 	for i := range tabs {
-		query := core.NewSignal(cx, backend.SearchQuery{Keyword: search.keyword, Kind: backend.SearchKind(i)})
-		l := &pageList{
-			p: newQueryPager(cx, query.GetUntracked, func(ctx context.Context, q backend.SearchQuery, page int) ([]backend.PageEntry, bool, error) {
-				q.Page = page
-				r, err := a.backend.Search(ctx, q)
-				return r.Entries, r.HasMore, err
-			}, entryKey),
-		}
-		tabs[i] = searchResultTab{query: query, list: l}
-		a.trackPageList(cx, l)
+		tabs[i] = s.resultTab(cx, search.keyword, backend.SearchKind(i))
 	}
 	return core.Show{When: suggesting, Then: s.suggestionList, Else: func(cx *core.Scope) core.Node {
 		g := a.newTabGroup(cx, searchTabs[:], selected)
@@ -181,6 +201,9 @@ func (s *searchPageState) typed(text string) {
 }
 
 func (s *searchPageState) suggest(text string) {
+	if s.userID != "" {
+		return
+	}
 	query := strings.TrimSpace(text)
 	if query == s.suggestFor {
 		return
@@ -229,6 +252,10 @@ func (s *searchPageState) clearSuggestions() {
 }
 
 func (s *searchPageState) submit(raw string) {
+	if s.userID != "" {
+		s.search(raw, backend.SearchFeeds)
+		return
+	}
 	if strings.TrimSpace(raw) == "" {
 		raw = s.a.searchKeyword.GetUntracked()
 	}
@@ -243,7 +270,7 @@ func (s *searchPageState) search(raw string, kind backend.SearchKind) {
 	s.stopEditing()
 	s.cx.DismissKeyboard()
 	// A pasted link of the site opens the page it names.
-	if strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://") {
+	if s.userID == "" && (strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://")) {
 		if t := backend.ResolveLink(q); t.Kind != backend.LinkSearch && s.a.openInApp(t) {
 			return
 		}

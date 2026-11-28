@@ -173,6 +173,8 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 					func() { a.push(routeMessages, "") }),
 				listItem(&symbols.Tag, "我的关注", nil, func() { a.openList("我的关注", accountFollows) }),
 				listItem(&symbols.Folder, "我的收藏", nil, func() { a.openList("我的收藏", accountCollections) }),
+				listItem(&symbols.Star, "我的点评", nil, func() { a.openList("我的点评", accountRatings) }),
+				listItem(&symbols.History, "我的常去", nil, func() { a.openList("我的常去", backend.MyRecentVisitsURL) }),
 				listItem(&symbols.Block, "黑名单", nil, func() { a.openList("黑名单", backend.MyBlocksURL) }))
 		} else {
 			items = append(items, listItem(&symbols.History, "浏览历史", nil, a.openHistory))
@@ -203,8 +205,10 @@ func (a *App) myShortcuts() core.Node {
 	)
 }
 
-func accountTabs(url string) []pageTab {
-	switch url {
+const accountRatings = "account:ratings"
+
+func accountTabs(source string) []pageTab {
+	switch source {
 	case accountFollows:
 		return []pageTab{
 			{Title: "话题", Kind: tabPage, URL: backend.MyTopicsURL},
@@ -222,6 +226,44 @@ func accountTabs(url string) []pageTab {
 		}
 	}
 	return nil
+}
+
+func (a *App) myRatingsPage(cx *core.Scope) core.Node {
+	tabs := core.NewSignalFunc(cx, []backend.TopicTab(nil), nil)
+	errText := core.NewSignal(cx, "")
+	uid := a.backend.SessionUID()
+	load := func() {
+		errText.Set("")
+		background(a, func(ctx context.Context) ([]backend.TopicTab, error) {
+			return a.backend.UserRatingTabs(ctx, uid)
+		}, func(result []backend.TopicTab, err error) {
+			if err != nil {
+				errText.Set(err.Error())
+				return
+			}
+			tabs.Set(append([]backend.TopicTab{}, result...))
+		})
+	}
+	load()
+	return a.screen(titled("我的点评"), nil, core.Dynamic(func(cx *core.Scope) core.Node {
+		if err := errText.Get(); err != "" {
+			return statusBlock("加载失败", err, "重试", load)
+		}
+		items := tabs.Get()
+		if items == nil {
+			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+		}
+		if len(items) == 0 {
+			return statusBlock("暂无点评", "", "", nil)
+		}
+		pages := make([]pageTab, len(items))
+		for i, item := range items {
+			pages[i] = pageTab{Title: item.Title, Kind: tabPage, URL: item.URL}
+		}
+		g := a.newTabGroup(cx, pages, 0)
+		g.pushed = true
+		return g.view(cx, nil)
+	}))
 }
 
 func (a *App) guestCard() core.Node {

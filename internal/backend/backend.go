@@ -36,8 +36,9 @@ type Backend interface {
 	User(ctx context.Context, uid string) (UserProfile, error)
 	// CastVote votes for options of the vote of a post.
 	CastVote(ctx context.Context, feedID string, optionIDs []string) error
-	// UserFeeds returns posts of kind from one public user.
-	UserFeeds(ctx context.Context, uid string, kind UserFeedKind, page int) (FeedPage, error)
+	// UserEntries returns one tab of a user's profile.
+	UserEntries(ctx context.Context, uid string, kind UserFeedKind, q PageQuery) (PageEntriesResult, error)
+	UserRatingTabs(ctx context.Context, uid string) ([]TopicTab, error)
 	// UserConnections returns followed accounts or followers.
 	UserConnections(ctx context.Context, uid string, kind UserConnectionKind, page int) (UserConnectionPage, error)
 
@@ -201,11 +202,12 @@ const (
 
 // Account lists. The my: routes use dedicated endpoints.
 const (
-	MyLikesURL       = "my:likes"
-	MyRepliesURL     = "my:replies"
-	RepliesToMeURL   = "my:replies-to-me"
-	MyBlocksURL      = "my:blocks"
-	MyCollectionsURL = "my:collections"
+	MyLikesURL        = "my:likes"
+	MyRepliesURL      = "my:replies"
+	RepliesToMeURL    = "my:replies-to-me"
+	MyBlocksURL       = "my:blocks"
+	MyCollectionsURL  = "my:collections"
+	MyRecentVisitsURL = "my:recent-visits"
 	// MyTopicsURL and MyProductsURL are server lists of what the account follows.
 	MyTopicsURL            = "#/topic/userFollowTagList"
 	MyProductsURL          = "#/product/followProductList"

@@ -160,7 +160,9 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	case routeDevice:
 		return a.devicePage(cx)
 	case routeSearch:
-		return a.searchPage(cx, r.id)
+		return a.searchPage(cx, r.id, "")
+	case routeUserSearch:
+		return a.searchPage(cx, "", r.id)
 	case routeChat:
 		return a.chatPage(cx, r.id)
 	case routeMessages:

@@ -2,14 +2,14 @@ package app
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
 )
 
-// userPageState is one user page: the profile over the account's posts,
-// long posts, and questions and answers, each paged on its own.
+// userPageState keeps the profile shared by all of its tabs.
 type userPageState struct {
 	a          *App
 	uid        string
@@ -17,15 +17,22 @@ type userPageState struct {
 	loaded     *core.Signal[bool]
 	err        *core.Signal[string]
 	loading    bool
-	gen        int
 	followBusy bool
-
-	tab   *core.Signal[int]
-	feeds [3]*pager[backend.Feed]
+	home       *pager[backend.PageEntry]
 }
 
-// userTabs are the lists of a user page, in the order of UserFeedKind.
-var userTabs = []string{"动态", "图文", "问答"}
+var userTabs = []struct {
+	title string
+	kind  backend.UserFeedKind
+}{
+	{"动态", backend.UserFeedAll},
+	{"回复", backend.UserFeedReplies},
+	{"点评", backend.UserFeedRatings},
+	{"图文", backend.UserFeedArticles},
+	{"问答", backend.UserFeedQA},
+	{"酷图", backend.UserFeedPictures},
+	{"二手", backend.UserFeedTrades},
+}
 
 func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 	u := &userPageState{
@@ -33,46 +40,82 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 		profile: core.NewSignalFunc(cx, backend.UserProfile{Author: backend.Author{ID: uid}}, nil),
 		loaded:  core.NewSignal(cx, false),
 		err:     core.NewSignal(cx, ""),
-		tab:     core.NewSignal(cx, 0),
-	}
-	for i := range u.feeds {
-		kind := backend.UserFeedKind(i)
-		u.feeds[i] = newPager(cx, func(ctx context.Context, page int) ([]backend.Feed, bool, error) {
-			r, err := a.backend.UserFeeds(ctx, uid, kind, page)
-			return r.Feeds, r.HasMore, err
-		}, func(f backend.Feed) string { return f.ID })
 	}
 	u.load()
 
-	// The profile is over the tabs' lists and scrolls away with the shown one.
-	over := newHeaded(cx, u.tab, len(userTabs), func(i int) *core.Ref { return &u.feeds[i].list })
-	slide := newPageSlide(cx, core.NewSignal(cx, core.Points(0)), len(userTabs))
-	pages := tabPages(cx, u.tab, slide, func(cx *core.Scope, i int) core.Node {
-		p := u.feeds[i]
-		spec := over.under(cx, i, listSpec{pushed: true, empty: "暂无内容", bottom: 24, skeleton: skeletonCard,
-			onRefresh: func() {
-				u.load()
-				p.reload()
-			}}, func() { p.items.Get(); p.loaded.Get() })
-		return pagerList(cx, p, spec,
-			func(cx *core.Scope, get func() backend.Feed, r core.ListRow) core.Node { return a.feedCard(cx, get) })
-	})
-	// The page is built again only as loading fails or recovers: a profile
-	// that arrives after the lists leaves them where they are.
-	failed := core.NewMemo(cx, func() bool { return !u.loaded.Get() && u.err.Get() != "" })
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		if failed.Get() {
-			return statusBlock("加载失败", u.err.Get(), "重试", func() { u.err.Set(""); u.load() })
+		if u.loaded.Get() {
+			return u.pages(cx)
 		}
-		return over.view(u.header(cx), simpleTabs(cx, u.tab, slide, userTabs...), pages)
+		if err := u.err.Get(); err != "" {
+			return statusBlock("加载失败", err, "重试", func() { u.err.Set(""); u.load() })
+		}
+		return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 	})
-	return a.screen(func() string { return u.profile.Get().Author.Name }, nil,
+	return a.screen(func() string { return u.profile.Get().Author.Name },
+		iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, uid) }),
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if u.loaded.Get() && u.err.Get() != "" {
 				return errorBanner(u.err.Get(), u.load, func() { u.err.Set("") })
 			}
 			return core.Group{}
 		}), body)
+}
+
+func (u *userPageState) pages(cx *core.Scope) core.Node {
+	profile := u.profile.GetUntracked()
+	selected := 0
+	var titles []string
+	var lists []*pager[backend.PageEntry]
+	if len(profile.Home) > 0 {
+		u.home = newQueryPager(cx, func() []backend.PageEntry { return u.profile.GetUntracked().Home },
+			func(_ context.Context, entries []backend.PageEntry, _ int) ([]backend.PageEntry, bool, error) {
+				return entries, false, nil
+			}, func(e backend.PageEntry) string { return e.ID })
+		titles = append(titles, "主页")
+		lists = append(lists, u.home)
+		if !profile.HomeFirst {
+			selected = 1
+		}
+	}
+	for _, tab := range userTabs {
+		if tab.kind == backend.UserFeedReplies && u.a.backend.SessionUID() == "" {
+			continue
+		}
+		titles = append(titles, tab.title)
+		var cursor backend.ListCursor
+		var contentURL string
+		lists = append(lists, newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
+			q := backend.PageQuery{Title: tab.title, Page: page, Cursor: cursor, ContentURL: contentURL}
+			return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
+				r, err := u.a.backend.UserEntries(ctx, u.uid, tab.kind, q)
+				if err != nil {
+					return pageBatch[backend.PageEntry]{}, err
+				}
+				return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore,
+					apply: func() { cursor, contentURL = r.Cursor, r.ContentURL }}, nil
+			}
+		}, func(e backend.PageEntry) string { return e.ID }))
+	}
+	tab := core.NewSignal(cx, selected)
+	// The profile is over the tabs' lists and scrolls away with the shown one.
+	over := newHeaded(cx, tab, len(lists), func(i int) *core.Ref { return &lists[i].list })
+	slide := newPageSlide(cx, core.NewSignal(cx, core.Points(0)), len(lists))
+	pages := tabPages(cx, tab, slide, func(cx *core.Scope, i int) core.Node {
+		p := lists[i]
+		spec := over.under(cx, i, listSpec{pushed: true, empty: "暂无内容", bottom: 24, skeleton: skeletonCard,
+			onRefresh: func() {
+				u.load()
+				if p != u.home {
+					p.reload()
+				}
+			}}, func() { p.items.Get(); p.loaded.Get() })
+		return pagerList(cx, p, spec,
+			func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+				return u.a.entryView(cx, get, nil, nil)
+			})
+	})
+	return over.view(u.header(cx), simpleTabs(cx, tab, slide, titles...), pages)
 }
 
 // peoplePage lists the accounts a user follows, or their followers.
@@ -95,14 +138,12 @@ func (u *userPageState) load() {
 		return
 	}
 	u.loading = true
-	u.gen++
-	gen := u.gen
 	background(u.a, func(ctx context.Context) (backend.UserProfile, error) { return u.a.backend.User(ctx, u.uid) },
 		func(profile backend.UserProfile, err error) {
-			if gen != u.gen {
-				return
-			}
 			u.loading = false
+			if u.home != nil {
+				u.home.refreshing.Set(false)
+			}
 			if err != nil {
 				u.err.Set(err.Error())
 				return
@@ -110,6 +151,9 @@ func (u *userPageState) load() {
 			u.profile.Set(profile)
 			u.loaded.Set(true)
 			u.err.Set("")
+			if u.home != nil && u.home.started {
+				u.home.restart()
+			}
 		})
 }
 
@@ -178,6 +222,14 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 				column(core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
 					JustifyContent: core.JustifyCenter, FlexShrink: 0, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72)),
 				spacer,
+				core.Show{
+					When: func() bool { return u.uid == a.account.uid.Get() },
+					Then: func(*core.Scope) core.Node {
+						return tonalButton("我的装备", func() {
+							a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(u.uid))
+						})
+					},
+				},
 				u.followButton(cx),
 			),
 			column(core.Style{Gap: 6}, "",
