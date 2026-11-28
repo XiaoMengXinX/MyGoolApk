@@ -51,7 +51,7 @@ func (b *fakeBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.
 }
 func (b *fakeBackend) Search(_ context.Context, q backend.SearchQuery) (backend.SearchPage, error) {
 	if q.Keyword == "" {
-		return backend.SearchPage{HotSearches: []string{"新机资讯"}}, nil
+		return backend.SearchPage{HotSearches: []backend.CardItem{{Title: "新机资讯"}}}, nil
 	}
 	switch q.Kind {
 	case backend.SearchAll:
@@ -74,6 +74,9 @@ func (b *fakeBackend) Search(_ context.Context, q backend.SearchQuery) (backend.
 		return backend.SearchPage{Entries: entries}, nil
 	}
 	return backend.SearchPage{}, nil
+}
+func (b *fakeBackend) SearchKeywords(context.Context) ([]string, error) {
+	return []string{"户外兴趣小组"}, nil
 }
 func (b *fakeBackend) SearchSuggestions(context.Context, string) ([]string, error) { return nil, nil }
 func (b *fakeBackend) User(_ context.Context, uid string) (backend.UserProfile, error) {
@@ -278,6 +281,53 @@ func TestSearchShowsResults(t *testing.T) {
 	}
 	if !shows(app, "text:1.7万热度  2400讨论") || !shows(app, "text:8.6") {
 		t.Fatalf("product search metrics are missing:\n%s", app.Dump())
+	}
+}
+
+func TestEmptySearchSubmitsTheRecommendedKeyword(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.Press("role:button 搜索")
+	settle(app)
+	field := app.Find("id:search-field")
+	if field.Input.Placeholder != "户外兴趣小组" {
+		t.Fatalf("search placeholder = %q", field.Input.Placeholder)
+	}
+	app.Submit("id:search-field")
+	settle(app)
+	if app.Find("id:search-field").Text != "户外兴趣小组" || !shows(app, "text:预览产品") {
+		t.Fatalf("submitting an empty field did not search the recommended keyword:\n%s", app.Dump())
+	}
+}
+
+type searchSuggestionsBackend struct{ *fakeBackend }
+
+func (b searchSuggestionsBackend) SearchSuggestions(_ context.Context, keyword string) ([]string, error) {
+	return []string{keyword + "教程"}, nil
+}
+
+func TestSearchShowsSuggestionsWhenRefocusingUnchangedKeyword(t *testing.T) {
+	app := start(t, searchSuggestionsBackend{newFakeBackend()})
+	const field = "id:search-field"
+	const suggestion = "role:button 相机教程"
+	app.Press("role:button 搜索")
+	app.Type(field, "相机")
+	app.Submit(field)
+	settle(app)
+	if !shows(app, "text:预览产品") || shows(app, suggestion) {
+		t.Fatal("submitting should show results")
+	}
+
+	app.Focus(field)
+	app.FastForward(suggestDelay)
+	settle(app)
+	if app.Find(field).Text != "相机" || !shows(app, suggestion) {
+		t.Fatalf("refocusing the unchanged query did not show suggestions:\n%s", app.Dump())
+	}
+
+	app.Press(suggestion)
+	settle(app)
+	if app.Find(field).Text != "相机教程" || !shows(app, "text:预览产品") || shows(app, suggestion) {
+		t.Fatalf("picking a suggestion did not submit it:\n%s", app.Dump())
 	}
 }
 

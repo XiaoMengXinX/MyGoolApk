@@ -490,12 +490,17 @@ type SearchQuery struct {
 
 const SearchTradeNegotiable = "negotiable"
 
-// SearchPage contains heterogeneous global search results. HotSearches is
-// populated for an empty keyword.
+// SearchPage contains global results or, for an empty keyword, search discovery.
 type SearchPage struct {
 	Entries     []PageEntry
 	HasMore     bool
-	HotSearches []string
+	HotSearches []CardItem
+	HotRanks    []SearchRank
+}
+
+type SearchRank struct {
+	Title string
+	Items []CardItem
 }
 
 // UserProfile is the public header of a Coolapk user page.

@@ -21,42 +21,18 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 		if err != nil {
 			return backend.SearchPage{}, err
 		}
-		seen := make(map[string]bool)
-		var hot []string
-		var visit func(map[string]any)
-		visit = func(object map[string]any) {
-			if firstAPIString(object, "entityType") == "hotSearch" {
-				title := strings.TrimSpace(firstAPIString(object, "title"))
-				if title != "" && !seen[title] {
-					seen[title] = true
-					hot = append(hot, title)
-				}
-			}
-			for _, child := range apiObjects(object, "entities") {
-				visit(child)
-			}
-		}
-		for _, object := range objects {
-			visit(object)
-		}
-		return backend.SearchPage{HotSearches: hot}, nil
+		return searchDiscovery(objects), nil
 	}
 	searchType := searchTypes[q.Kind]
-	feedType, sort := q.FeedType, q.Sort
-	if feedType == "" {
-		feedType = "all"
-	}
-	if sort == "" {
-		sort = "default"
-	}
-	key := "search:" + searchType + ":" + feedType + ":" + sort + ":" + q.City + ":" + q.Keyword
+	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + q.Keyword
 	cursor := b.cursor(key, q.Page)
+	sort := q.Sort
 	negotiable := q.Kind == backend.SearchTrades && sort == backend.SearchTradeNegotiable
 	if negotiable {
 		sort = "default"
 	}
 	objects, err := listObjects(b.client.SearchWithCtx(ctx, coolapk.SearchRequest{
-		Type: searchType, FeedType: feedType, Sort: sort, SearchValue: q.Keyword,
+		Type: searchType, FeedType: q.FeedType, Sort: sort, SearchValue: q.Keyword,
 		Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last, CityCode: q.City, Strict: sort == "none",
 	}))
 	if err != nil {
@@ -79,6 +55,69 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0 || negotiable && more}, nil
 }
 
+func (b *coolapkBackend) SearchKeywords(ctx context.Context) ([]string, error) {
+	objects, err := listObjects(b.client.GetMainInitWithCtx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range objects {
+		if firstAPIString(object, "entityTemplate") != "textCard" ||
+			firstAPIString(object, "title") != "热门搜索/社区版" {
+			continue
+		}
+		var keywords []string
+		for _, item := range apiObjects(object, "entities") {
+			if title := strings.TrimSpace(firstAPIString(item, "title")); title != "" {
+				keywords = append(keywords, title)
+			}
+		}
+		return keywords, nil
+	}
+	return nil, nil
+}
+
+func searchDiscovery(objects []map[string]any) backend.SearchPage {
+	var page backend.SearchPage
+	for _, card := range objects {
+		switch firstAPIString(card, "entityTemplate") {
+		case "hotSearch":
+			seen := make(map[string]bool)
+			for _, item := range apiObjects(card, "entities") {
+				title := strings.TrimSpace(firstAPIString(item, "title"))
+				if title == "" || seen[title] {
+					continue
+				}
+				seen[title] = true
+				page.HotSearches = append(page.HotSearches, backend.CardItem{
+					Title: title, URL: firstAPIString(item, "url"), Pic: firstAPIString(item, "logo"),
+				})
+			}
+		case "searchHotListCard":
+			for _, group := range apiObjects(card, "entities") {
+				rank := backend.SearchRank{Title: firstAPIString(group, "title")}
+				for _, item := range apiObjects(group, "entities") {
+					hot := firstAPIString(item, "hot_num_txt")
+					if hot == "" {
+						n := apiInt(item, "hot_num")
+						if n >= 10000 {
+							hot = fmt.Sprintf("%.1f万", float64(n)/10000)
+						} else if n > 0 {
+							hot = strconv.Itoa(n)
+						}
+					}
+					if title := firstAPIString(item, "title"); title != "" {
+						rank.Items = append(rank.Items, backend.CardItem{Title: title, Hot: hot, URL: firstAPIString(item, "url", "brand_rank_url")})
+					}
+				}
+				if rank.Title != "" && len(rank.Items) > 0 {
+					page.HotRanks = append(page.HotRanks, rank)
+				}
+			}
+		}
+	}
+	return page
+}
+
 var searchTypes = [...]string{
 	backend.SearchAll:       "all",
 	backend.SearchProducts:  "product",
@@ -98,19 +137,35 @@ func searchObjects(objects []map[string]any) []map[string]any {
 		case "feed", "feed_reply", "product", "topic", "user", "contacts", "dyh":
 			results = append(results, object)
 		case "card":
-			switch firstAPIString(object, "entityTemplate") {
-			case "listCard":
+			var items []any
+			switch template := firstAPIString(object, "entityTemplate"); template {
+			case "imageScaleCard":
+				for _, item := range apiObjects(object, "entities") {
+					href := firstAPIString(item, "url")
+					link, err := url.Parse(href)
+					// Search also returns ad click redirects as imageScaleCard items.
+					if href != "" && err == nil && !strings.HasPrefix(link.Path, "/clickUrl/") &&
+						firstAPIString(item, "pic", "logo") != "" {
+						items = append(items, item)
+					}
+				}
+			case "listCard", "iconScrollCard", "titleCard":
 				switch firstAPIString(object, "url") {
 				case "tab://product", "tab://feedTopic", "tab://user", "tab://feed", "tab://ershou", "tab://dyh":
-					var items []any
+					if template == "titleCard" {
+						results = append(results, object)
+						continue
+					}
 					for _, child := range searchObjects(apiObjects(object, "entities")) {
 						items = append(items, child)
 					}
-					object["entities"] = items
-					results = append(results, object)
 				}
 			case "feedListCard":
 				results = append(results, searchObjects(apiObjects(object, "entities"))...)
+			}
+			if len(items) > 0 {
+				object["entities"] = items
+				results = append(results, object)
 			}
 		}
 	}

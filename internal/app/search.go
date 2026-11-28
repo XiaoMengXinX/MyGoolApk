@@ -34,8 +34,10 @@ type searchPageState struct {
 	field     core.Ref
 	input     *core.Signal[string]
 	submitted *core.Signal[searchSubmission]
+	editing   *core.Signal[bool]
 
-	hot         *core.Signal[[]string]
+	hot         *core.Signal[backend.SearchPage]
+	hotTab      *core.Signal[int]
 	hotLoading  *core.Signal[bool]
 	hotErr      *core.Signal[string]
 	suggestions *core.Signal[[]string]
@@ -44,13 +46,21 @@ type searchPageState struct {
 	stopTimer   func() bool
 }
 
-// searchPage searches; a keyword, as a hot search names, is searched at once.
+func (a *App) searchPlaceholder() string {
+	if keyword := a.searchKeyword.Get(); keyword != "" {
+		return keyword
+	}
+	return "搜索酷安"
+}
+
 func (a *App) searchPage(cx *core.Scope, keyword string) core.Node {
 	s := &searchPageState{
 		a: a, cx: cx,
 		input:       core.NewSignal(cx, ""),
 		submitted:   core.NewSignalFunc(cx, searchSubmission{}, nil),
-		hot:         core.NewSignalFunc(cx, []string(nil), nil),
+		editing:     core.NewSignal(cx, false),
+		hot:         core.NewSignalFunc(cx, backend.SearchPage{}, nil),
+		hotTab:      core.NewSignal(cx, 0),
 		hotLoading:  core.NewSignal(cx, false),
 		hotErr:      core.NewSignal(cx, ""),
 		suggestions: core.NewSignalFunc(cx, []string(nil), nil),
@@ -61,30 +71,37 @@ func (a *App) searchPage(cx *core.Scope, keyword string) core.Node {
 	s.loadHot()
 
 	input := core.Input{
-		Ref:   &s.field,
-		Value: s.input.Get, Placeholder: "搜索酷安", Label: "搜索", AutoFocus: keyword == "",
+		Ref:    &s.field,
+		TestID: "search-field",
+		Value:  s.input.Get, PlaceholderFunc: a.searchPlaceholder, Label: "搜索", AutoFocus: keyword == "",
 		ReturnKeyType: core.ReturnKeySearch,
 		OnChange:      s.typed, OnSubmit: s.submit,
-		Class: "text-on-surface",
-		Style: func() core.Style { st := textStyle(textBody, 400); st.FlexGrow, st.MinWidth = 1, core.Pt(0); return st }(),
+		OnFocus: func() {
+			s.editing.Set(true)
+			s.suggest(s.input.GetUntracked())
+		},
+		OnBlur: s.stopEditing,
+		Class:  "text-on-surface",
+		Style:  func() core.Style { st := textStyle(textBody, 400); st.FlexGrow, st.MinWidth = 1, core.Pt(0); return st }(),
 	}
-	bar := a.topBar(
-		backAction(func() {
-			s.cx.DismissKeyboard()
-			a.nav.Pop()
-		}),
-		row(fill.Merge(core.Style{Height: core.Pt(48), Padding: core.Edges{Right: 4, Left: 20}, Margin: core.Edges{Right: 12}, CornerRadius: 24, AlignItems: core.AlignCenter}), "bg-surface-container-high",
-			input,
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				if s.input.Get() == "" {
-					return core.Group{}
-				}
-				return iconAction(&symbols.Close, "清除", s.clear)
-			})),
-	)
+	bar := a.underStatusBar(
+		row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter}, "",
+			row(fill.Merge(core.Style{Height: core.Pt(48), CornerRadius: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
+				iconAction(&symbols.Back, "返回", func() {
+					s.cx.DismissKeyboard()
+					a.nav.Pop()
+				}),
+				input,
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					if s.input.Get() == "" {
+						return core.Group{}
+					}
+					return iconAction(&symbols.Close, "清除", s.clear)
+				}),
+				iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) }))))
 	showSuggestions := core.NewMemo(cx, func() bool {
 		query := strings.TrimSpace(s.input.Get())
-		return query != "" && query != s.submitted.Get().keyword && (isNumericFeedID(query) || len(s.suggestions.Get()) > 0)
+		return s.editing.Get() && query != "" && (isNumericFeedID(query) || len(s.suggestions.Get()) > 0)
 	})
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
 		search := s.submitted.Get()
@@ -137,6 +154,9 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 }
 
 func (s *searchPageState) loadHot() {
+	if s.hotLoading.GetUntracked() {
+		return
+	}
 	s.hotLoading.Set(true)
 	s.hotErr.Set("")
 	background(s.a, func(ctx context.Context) (backend.SearchPage, error) {
@@ -148,19 +168,25 @@ func (s *searchPageState) loadHot() {
 				s.hotErr.Set(err.Error())
 				return
 			}
-			s.hot.Set(r.HotSearches)
+			if s.hotTab.GetUntracked() >= len(r.HotRanks) {
+				s.hotTab.Set(0)
+			}
+			s.hot.Set(r)
 		})
 }
 
-// typed asks for suggestions once typing pauses.
 func (s *searchPageState) typed(text string) {
 	s.input.Set(text)
+	s.suggest(text)
+}
+
+func (s *searchPageState) suggest(text string) {
 	query := strings.TrimSpace(text)
 	if query == s.suggestFor {
 		return
 	}
 	s.clearSuggestions()
-	if query == "" || query == s.submitted.GetUntracked().keyword {
+	if query == "" {
 		return
 	}
 	s.suggestFor = query
@@ -187,6 +213,11 @@ func (s *searchPageState) clear() {
 	s.clearSuggestions()
 }
 
+func (s *searchPageState) stopEditing() {
+	s.editing.Set(false)
+	s.clearSuggestions()
+}
+
 func (s *searchPageState) clearSuggestions() {
 	s.suggestions.Set(nil)
 	s.suggestFor = ""
@@ -198,6 +229,9 @@ func (s *searchPageState) clearSuggestions() {
 }
 
 func (s *searchPageState) submit(raw string) {
+	if strings.TrimSpace(raw) == "" {
+		raw = s.a.searchKeyword.GetUntracked()
+	}
 	s.search(raw, backend.SearchAll)
 }
 
@@ -206,8 +240,8 @@ func (s *searchPageState) search(raw string, kind backend.SearchKind) {
 	if q == "" {
 		return
 	}
+	s.stopEditing()
 	s.cx.DismissKeyboard()
-	s.clearSuggestions()
 	// A pasted link of the site opens the page it names.
 	if strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://") {
 		if t := backend.ResolveLink(q); t.Kind != backend.LinkSearch && s.a.openInApp(t) {
@@ -258,12 +292,37 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 				if len(h) == 0 {
 					return core.Group{}
 				}
-				return chipSection("最近搜索", h, s.submit, func() { a.keepSearches(nil) })
+				chips := make([]core.Node, 0, len(h))
+				for _, keyword := range h {
+					chips = append(chips, searchChip(keyword, nil, func() { s.submit(keyword) }))
+				}
+				return searchChipSection("搜索历史", chips, iconAction(&symbols.Delete, "清空搜索历史", func() { a.keepSearches(nil) }))
 			}),
 			core.Dynamic(func(cx *core.Scope) core.Node {
+				hot := s.hot.Get()
 				switch {
-				case len(s.hot.Get()) > 0:
-					return chipSection("热门搜索", s.hot.Get(), s.submit, nil)
+				case len(hot.HotSearches) > 0 || len(hot.HotRanks) > 0:
+					chips := make([]core.Node, 0, len(hot.HotSearches))
+					for _, item := range hot.HotSearches {
+						var pic core.Node
+						if item.Pic != "" {
+							pic = a.digitalPicture(cx, func() string { return item.Pic }, 16, 16)
+						}
+						chips = append(chips, searchChip(item.Title, pic, func() {
+							switch target := backend.ResolveLink(item.URL); {
+							case item.URL == "":
+								s.submit(item.Title)
+							case target.Kind == backend.LinkSearch:
+								s.submit(target.Param)
+							default:
+								s.cx.DismissKeyboard()
+								a.openCardItem(item)
+							}
+						}))
+					}
+					return column(core.Style{Gap: 20}, "",
+						searchChipSection("热门搜索", chips, iconAction(&symbols.Refresh, "刷新热门搜索", s.loadHot)),
+						s.rankings(hot.HotRanks))
 				case s.hotLoading.Get():
 					return spinner()
 				case s.hotErr.Get() != "":
@@ -277,22 +336,58 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 	}}
 }
 
-func chipSection(title string, values []string, pick func(string), clear func()) core.Node {
-	head := []core.Node{core.Text{Content: title, Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 500))}}
-	if clear != nil {
-		head = append(head, tap("清空"+title, clear, core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, AlignItems: core.AlignCenter,
-			JustifyContent: core.JustifyCenter, Overflow: core.Hidden}, "", icon(&symbols.Delete, 22, "text-on-surface-variant")))
+func searchChip(title string, pic core.Node, pick func()) core.Node {
+	children := []core.Node{core.Text{Content: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textSecondary, 400)}}
+	if pic != nil {
+		children = append([]core.Node{pic}, children...)
 	}
-	var chips []core.Node
-	for _, v := range values {
-		v := v
-		chips = append(chips, tap(v, func() { pick(v) }, core.Style{Height: core.Pt(36), Padding: core.Symmetric(0, 16), CornerRadius: 18, AlignItems: core.AlignCenter,
-			JustifyContent: core.JustifyCenter, Overflow: core.Hidden}, "bg-surface-container-high",
-			core.Text{Content: v, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textSecondary, 400)}))
-	}
+	return tap(title, pick, core.Style{Direction: core.Row, Gap: 4, Height: core.Pt(34), Padding: core.Symmetric(0, 12), CornerRadius: 17,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-surface-container-high", children...)
+}
+
+func searchChipSection(title string, chips []core.Node, action core.Node) core.Node {
 	return column(core.Style{Gap: 8}, "",
-		row(core.Style{Height: core.Pt(40), AlignItems: core.AlignCenter}, "", head...),
+		row(core.Style{Height: core.Pt(40), AlignItems: core.AlignCenter}, "",
+			core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 600))}, action),
 		core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8}, Children: chips})
+}
+
+func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
+	if len(ranks) == 0 {
+		return core.Group{}
+	}
+	tabs := make([]core.Node, 0, len(ranks))
+	for i, rank := range ranks {
+		tabs = append(tabs, pressable(core.View{Role: core.RoleTab, Label: rank.Title,
+			Style:   core.Style{Padding: core.Symmetric(0, 6), Height: core.Pt(44), FlexShrink: 0, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			OnPress: func(core.PressEvent) { s.hotTab.Set(i) },
+			Children: []core.Node{core.Text{Content: rank.Title, MaxLines: 1, Style: textStyle(textSecondary, 600), ClassFunc: func() string {
+				if s.hotTab.Get() == i {
+					return "text-primary"
+				}
+				return "text-on-surface-variant"
+			}}, core.Show{
+				When: func() bool { return s.hotTab.Get() == i },
+				Then: func(*core.Scope) core.Node {
+					return core.View{Class: "bg-primary", PointerEvents: core.PointerEventsNone,
+						Style: core.Style{Position: core.Absolute, Left: core.Pt(6), Right: core.Pt(6), Bottom: core.Pt(3), Height: core.Pt(3), CornerRadius: 2}}
+				},
+			}}}))
+	}
+	return column(core.Style{}, "",
+		sideScroll{Style: core.Style{Height: core.Pt(44), FlexGrow: 0}, Children: []core.Node{row(core.Style{Gap: 4}, "", tabs...)}},
+		core.Dynamic(func(*core.Scope) core.Node {
+			rank := ranks[s.hotTab.Get()]
+			rows := make([]core.Node, 0, len(rank.Items))
+			for i, item := range rank.Items {
+				open := func() { s.cx.DismissKeyboard(); s.a.openCardItem(item) }
+				rows = append(rows, tap(item.Title, open, core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Height: core.Pt(42), Gap: 8}, "",
+					core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), FlexShrink: 0}, Children: []core.Node{rankBadge(i + 1)}},
+					core.Text{Content: item.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
+					heatLine(func() string { return item.Hot }, func() string { return item.Hot }, "text-error")))
+			}
+			return column(core.Style{}, "", rows...)
+		}))
 }
 
 // prependUnique moves s to the front of list, keeping at most n entries.

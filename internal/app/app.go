@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math/rand/v2"
 	"path/filepath"
 	"time"
 
@@ -37,6 +38,12 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.viewing = core.NewSignalFunc(cx, (*viewer)(nil), nil)
 		a.viewerShown = core.NewSignal(cx, false)
 		a.searchHistory = core.NewSignalFunc(cx, a.local.Searches, nil)
+		a.searchKeyword = core.NewSignal(cx, "")
+		background(a, b.SearchKeywords, func(keywords []string, err error) {
+			if err == nil && len(keywords) > 0 {
+				a.searchKeyword.Set(keywords[rand.IntN(len(keywords))])
+			}
+		})
 		a.history = core.NewSignalFunc(cx, a.local.History, nil)
 		a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
 		a.officialAISummary = core.NewSignal(cx, a.local.OfficialAISummary)
@@ -73,6 +80,7 @@ type App struct {
 	viewing           *core.Signal[*viewer] // the open viewer's pictures, nil when it is closed
 	viewerShown       *core.Signal[bool]
 	searchHistory     *core.Signal[[]string]
+	searchKeyword     *core.Signal[string]
 	history           *core.Signal[[]historyEntry]
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]

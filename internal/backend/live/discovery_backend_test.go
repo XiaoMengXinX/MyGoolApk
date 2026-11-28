@@ -11,6 +11,52 @@ import (
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
 
+func TestSearchDiscoveryAndRequestParameters(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/main/init", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"entityTemplate":"textCard","title":"热门搜索/社区版","entities":[{"title":"户外兴趣小组"}]}]}`)
+	})
+	mux.HandleFunc("GET /v6/search", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Encode() {
+		case "refresh=0&returnType=all&type=hotSearch":
+			fmt.Fprint(w, `{"data":[{"entityTemplate":"hotSearch","entities":[{"title":"新机资讯","url":"/page?url=NEWS","logo":"https://image.coolapk.com/icon.png"},{"title":"酷安优惠券","url":null}]},{"entityTemplate":"searchHotListCard","entities":[{"title":"品牌实时榜","entities":[{"title":"华为","hot_num":"3188413","brand_rank_url":"/t/华为"}]}]}]}`)
+		case "page=1&searchValue=scene&type=all":
+			fmt.Fprint(w, `{"data":[]}`)
+		default:
+			t.Errorf("unexpected search parameters: %s", r.URL.RawQuery)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	mux.HandleFunc("GET /v6/search/suggestSearchWordsNew", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Encode(); got != "searchValue=scene" {
+			t.Errorf("suggestion parameters = %s", got)
+		}
+		fmt.Fprint(w, `{"data":[{"title":"scene"}]}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	if keywords, err := b.SearchKeywords(t.Context()); err != nil || len(keywords) != 1 || keywords[0] != "户外兴趣小组" {
+		t.Fatalf("recommended keywords = %v, %v", keywords, err)
+	}
+	page, err := b.Search(t.Context(), backend.SearchQuery{})
+	if err != nil || len(page.HotSearches) != 2 || page.HotSearches[0].URL != "/page?url=NEWS" || page.HotSearches[0].Pic == "" ||
+		len(page.HotRanks) != 1 || len(page.HotRanks[0].Items) != 1 {
+		t.Fatalf("search discovery = %+v, %v", page, err)
+	}
+	if brand := page.HotRanks[0].Items[0]; brand.Hot != "318.8万" || brand.URL != "/t/华为" {
+		t.Fatalf("brand ranking = %+v", brand)
+	}
+	if _, err := b.Search(t.Context(), backend.SearchQuery{Keyword: "scene", Page: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SearchSuggestions(t.Context(), "scene"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v6/search", func(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +94,41 @@ func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 		if err != nil || r.HasMore != (page == 1) {
 			t.Fatalf("search page %d = %+v, %v", page, r, err)
 		}
+	}
+}
+
+func TestCombinedSearchKeepsShortcutsAndResultGroups(t *testing.T) {
+	const selector = "https://m.coolapk.com/mp/productSelector/configSearch?&callFunction=indexSearch"
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/search", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"data":[
+			{"entityType":"card","entityTemplate":"imageScaleCard","entityId":1,"entities":[
+				{"entityType":"imageScale","title":"选机中心","url":%q,"pic":"https://image.coolapk.com/banner@1080x240.jpg"},
+				{"entityType":"imageScale","title":"广告","url":"/clickUrl/csjNewInterAction?posId=1","pic":"https://image.coolapk.com/ad.png"}]},
+			{"entityType":"card","entityTemplate":"iconScrollCard","title":"用户","url":"tab://user","entities":[{"entityType":"user","uid":"7","username":"匹配用户"}]},
+			{"entityType":"card","entityTemplate":"titleCard","title":"动态","subTitle":"更多排序选项","url":"tab://feed"},
+			{"entityType":"feed","id":31},
+			{"entityType":"card","entityTemplate":"sponsorForSearch"}]}`, selector)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	page, err := b.Search(t.Context(), backend.SearchQuery{Keyword: "选机中心", Page: 1})
+	if err != nil || len(page.Entries) != 4 {
+		t.Fatalf("combined results = %+v, %v", page, err)
+	}
+	banner, people, feeds := page.Entries[0].Card, page.Entries[1].Card, page.Entries[2].Card
+	if banner == nil || banner.Kind != backend.CardBanner || len(banner.Items) != 1 || banner.Items[0].URL != selector {
+		t.Fatalf("search banner = %+v", banner)
+	}
+	if people == nil || people.Kind != backend.CardAvatars || people.URL != "tab://user" ||
+		len(people.Items) != 1 || people.Items[0].URL != "/u/7" {
+		t.Fatalf("user group = %+v", people)
+	}
+	if feeds == nil || feeds.Kind != backend.CardTitle || feeds.URL != "tab://feed" || feeds.More != "更多排序选项" {
+		t.Fatalf("feed group heading = %+v", feeds)
 	}
 }
 

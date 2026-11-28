@@ -28,6 +28,8 @@ type Backend interface {
 	Replies(ctx context.Context, q ReplyQuery) (ReplyPage, error)
 	// Search returns global feed or user results. An empty keyword loads hot searches.
 	Search(ctx context.Context, q SearchQuery) (SearchPage, error)
+	// SearchKeywords returns the search field's recommended keywords.
+	SearchKeywords(ctx context.Context) ([]string, error)
 	// SearchSuggestions returns matching search keywords.
 	SearchSuggestions(ctx context.Context, keyword string) ([]string, error)
 	// User returns a public user profile.

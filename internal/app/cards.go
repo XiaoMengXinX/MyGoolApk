@@ -208,6 +208,10 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 		if c == nil {
 			return core.Group{}
 		}
+		open := a.openCardItem
+		if l != nil && l.openCardTitle != nil {
+			open = l.openCardTitle
+		}
 		var body core.Node
 		switch c.Kind {
 		case backend.CardBanner:
@@ -220,10 +224,6 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 			body = a.chipsCard(c)
 		case backend.CardList:
 			if len(c.Results) > 0 {
-				open := a.openCardItem
-				if l != nil && l.openCardTitle != nil {
-					open = l.openCardTitle
-				}
 				return a.searchPreview(cx, c, open)
 			}
 			body = a.listCard(cx, c)
@@ -242,7 +242,7 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 		case backend.CardDeviceEnvironment:
 			return core.Group{}
 		case backend.CardAvatars:
-			return a.avatarsCard(cx, c)
+			return a.avatarsCard(cx, c, open)
 		case backend.CardTopicStrip:
 			body = a.topicStrip(cx, c)
 		case backend.CardPairs:
@@ -286,10 +286,6 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 		switch {
 		case c.Title != "" && c.URL != "":
 			// The title leads to all of what the card shows a few of.
-			open := a.openCardItem
-			if l != nil && l.openCardTitle != nil {
-				open = l.openCardTitle
-			}
 			heading := tap(c.Title, func() { open(backend.CardItem{Title: c.Title, URL: c.URL}) },
 				core.Style{Direction: core.Row, MinHeight: core.Pt(44), Padding: core.Symmetric(0, 16), Gap: 4, AlignItems: core.AlignCenter}, "bg-background",
 				core.Text{Content: c.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 600))},
@@ -431,7 +427,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 
 // avatarsCard is people in a row that scrolls: the first ten of them, as the
 // official client shows a part, then the way to them all.
-func (a *App) avatarsCard(cx *core.Scope, c *backend.Card) core.Node {
+func (a *App) avatarsCard(cx *core.Scope, c *backend.Card, openMore func(backend.CardItem)) core.Node {
 	const shown = 10
 	const size, width, radius = 48, 68, 24
 	cell := func(name string, open func(), pic core.Node) core.Node {
@@ -443,7 +439,7 @@ func (a *App) avatarsCard(cx *core.Scope, c *backend.Card) core.Node {
 		cells = append(cells, cell(it.Title, func() { a.openCardItem(it) }, a.clippedPic(cx, it.Pic, size, size, radius)))
 	}
 	if c.URL != "" {
-		cells = append(cells, cell("查看更多", func() { a.openCardItem(backend.CardItem{Title: c.Title, URL: c.URL}) },
+		cells = append(cells, cell("查看更多", func() { openMore(backend.CardItem{Title: c.Title, URL: c.URL}) },
 			core.View{Class: "bg-secondary-container", Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				Children: []core.Node{icon(&symbols.ChevronRight, 24, "text-on-secondary-container")}}))
 	}
