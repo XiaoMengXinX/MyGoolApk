@@ -182,6 +182,9 @@ func (g *tabGroup) list(cx *core.Scope, i int) *pageList {
 	switch tab.Kind {
 	case tabHeadline:
 		l = a.newPageList(cx, backend.HeadlineURL, tab.Title, nil, 0, "")
+		if g == a.home && i == g.first {
+			a.telemetry.watchHome(cx, l)
+		}
 	case tabFollow:
 		// The follow tab leads with the server's own cards: the followed
 		// accounts with news, over the groups that choose its posts.

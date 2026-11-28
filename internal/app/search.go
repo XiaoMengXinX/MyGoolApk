@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/telemetry"
 )
 
 const suggestDelay = 250 * time.Millisecond
@@ -26,6 +27,7 @@ var searchTabs = [...]pageTab{
 type searchSubmission struct {
 	keyword string
 	kind    backend.SearchKind
+	attempt *telemetry.Attempt
 }
 
 type searchPageState struct {
@@ -67,7 +69,7 @@ func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 		suggestions: core.NewSignalFunc(cx, []string(nil), nil),
 	}
 	if keyword != "" {
-		s.submit(keyword)
+		s.submitSearch(keyword, false)
 	}
 	placeholder := a.searchPlaceholder
 	if userID == "" {
@@ -119,6 +121,7 @@ func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 				return core.Group{}
 			}
 			tab := s.resultTab(cx, search.keyword, backend.SearchFeeds)
+			watchInitialResults(cx, tab.list, search.attempt)
 			return a.searchResultView(cx, tab, listSpec{pushed: true})
 		}
 		if search.keyword != "" {
@@ -149,6 +152,7 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 	for i := range tabs {
 		tabs[i] = s.resultTab(cx, search.keyword, backend.SearchKind(i))
 	}
+	watchInitialResults(cx, tabs[selected].list, search.attempt)
 	return core.Show{When: suggesting, Then: s.suggestionList, Else: func(cx *core.Scope) core.Node {
 		g := a.newTabGroup(cx, searchTabs[:], selected)
 		g.pushed = true
@@ -252,17 +256,21 @@ func (s *searchPageState) clearSuggestions() {
 }
 
 func (s *searchPageState) submit(raw string) {
+	s.submitSearch(raw, true)
+}
+
+func (s *searchPageState) submitSearch(raw string, measure bool) {
 	if s.userID != "" {
-		s.search(raw, backend.SearchFeeds)
+		s.search(raw, backend.SearchFeeds, measure)
 		return
 	}
 	if strings.TrimSpace(raw) == "" {
 		raw = s.a.searchKeyword.GetUntracked()
 	}
-	s.search(raw, backend.SearchAll)
+	s.search(raw, backend.SearchAll, measure)
 }
 
-func (s *searchPageState) search(raw string, kind backend.SearchKind) {
+func (s *searchPageState) search(raw string, kind backend.SearchKind, measure bool) {
 	q := strings.TrimSpace(raw)
 	if q == "" {
 		return
@@ -276,7 +284,13 @@ func (s *searchPageState) search(raw string, kind backend.SearchKind) {
 		}
 	}
 	s.input.Set(q)
-	s.submitted.Set(searchSubmission{keyword: q, kind: kind})
+	if prior := s.submitted.GetUntracked(); prior.keyword != q || prior.kind != kind {
+		next := searchSubmission{keyword: q, kind: kind}
+		if measure {
+			next.attempt = s.a.telemetry.begin(telemetry.Search)
+		}
+		s.submitted.Set(next)
+	}
 	s.a.keepSearches(prependUnique(s.a.searchHistory.GetUntracked(), q, 10))
 }
 
@@ -304,7 +318,7 @@ func (s *searchPageState) suggestionList(cx *core.Scope) core.Node {
 			if user {
 				kind = backend.SearchUsers
 			}
-			add(item, func() { s.search(keyword, kind) })
+			add(item, func() { s.search(keyword, kind, true) })
 		}
 		return column(core.Style{}, "", rows...)
 	})}}

@@ -59,6 +59,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.topics = a.newTopicHome(cx)
 		a.applyAppearance()
 		a.placeWindow(cx)
+		a.telemetry = startTelemetry(cx)
 		cx.OnOpenLinks(func(links []string) {
 			for _, l := range links {
 				a.openLink(l)
@@ -93,6 +94,7 @@ type App struct {
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]
 	officialAIRawMode *core.Signal[bool]
+	telemetry         *telemetryControl
 	topics            *topicHome
 	loginOpening      bool
 	usesRealModel     bool

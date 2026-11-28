@@ -9,6 +9,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
+
+	"app/internal/telemetry"
 )
 
 // Signing in works the way the Coolapk app does: its login page in a web
@@ -42,7 +44,11 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 	checking, failed := false, false
 	errText := core.NewSignal(cx, "")
 	closed := false
-	cx.Cleanup(func() { closed = true })
+	attempt := a.telemetry.begin(telemetry.Login)
+	cx.Cleanup(func() {
+		closed = true
+		attempt.Finish(telemetry.Canceled)
+	})
 
 	check := func() {
 		if checking || failed || closed {
@@ -65,6 +71,7 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 			go func() {
 				err := a.backend.ImportSession(context.Background(), uid, values["username"], token)
 				cx.Post(func() {
+					attempt.Finish(operationResult(err))
 					importing.Set(false)
 					if err != nil {
 						checking, failed = false, true
@@ -97,7 +104,11 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 		if errText.Get() == "" {
 			return core.Group{}
 		}
-		return errorBanner(errText.Get(), func() { errText.Set(""); failed = false }, func() { errText.Set("") })
+		return errorBanner(errText.Get(), func() {
+			attempt = a.telemetry.begin(telemetry.Login)
+			errText.Set("")
+			failed = false
+		}, func() { errText.Set("") })
 	})
 	progress := core.Dynamic(func(cx *core.Scope) core.Node {
 		if !importing.Get() {

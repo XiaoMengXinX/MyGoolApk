@@ -3,13 +3,17 @@
 package app
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 var systemVersion = sync.OnceValue(func() string {
-	release, err := exec.Command("/system/bin/getprop", "ro.build.version.release").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	release, err := exec.CommandContext(ctx, "/system/bin/getprop", "ro.build.version.release").Output()
 	if err != nil {
 		return ""
 	}
