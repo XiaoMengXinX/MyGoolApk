@@ -74,10 +74,15 @@ var discoveryTabs = []pageTab{
 
 func entryKey(e backend.PageEntry) string { return strconv.Itoa(int(e.Kind)) + ":" + e.ID }
 
+type webTabHooks struct {
+	message func(string)
+	loaded  func(*core.Ref)
+}
+
 // tabGroup is a row of tabs over pages that swipe, each tab with its own
 // list.
 type tabGroup struct {
-	webTab func(*core.Scope, int) core.Node
+	webTab func(*core.Scope, int, webTabHooks) core.Node
 	a      *App
 	tabs   []pageTab
 	lists  []*pageList
@@ -210,10 +215,11 @@ func (g *tabGroup) reload(kinds ...tabKind) {
 // view shows the tabs of g over its swiping pages.
 func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) core.Node {
 	var over *headed
+	android := cx.Env().OS() == core.OSAndroid
 	webScrolls := make(map[int]*core.Ref)
 	if g.head != nil {
 		for i, tab := range g.tabs {
-			if tab.Kind == tabWeb {
+			if tab.Kind == tabWeb && !android {
 				webScrolls[i] = new(core.Ref)
 			}
 		}
@@ -246,11 +252,15 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 						return topics(cx)
 					}
 					if g.tabs[i].Kind == tabWeb {
-						web := g.webTab(cx, i)
+						if android && over != nil {
+							hooks := over.androidWebHooks(cx, i, g.width.Get)
+							return over.androidWebPage(g.webTab(cx, i, hooks))
+						}
 						if ref := webScrolls[i]; ref != nil {
+							web := g.webTab(cx, i, webTabHooks{message: over.webScrolled(i, ref)})
 							return over.webPage(i, ref, web)
 						}
-						return web
+						return g.webTab(cx, i, webTabHooks{})
 					}
 					l, spec := g.list(cx, i), listSpec{pushed: g.pushed}
 					if g.newList != nil {

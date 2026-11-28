@@ -207,6 +207,23 @@ func (h *headed) webPage(i int, ref *core.Ref, web core.Node) core.Node {
 	}
 }
 
+func (h *headed) webScrolled(i int, ref *core.Ref) func(string) {
+	return func(message string) {
+		if i != h.shown.GetUntracked() {
+			return
+		}
+		var y core.Points
+		switch message {
+		case "header:away":
+			y = h.head.GetUntracked()
+		case "header:top":
+		default:
+			return
+		}
+		ref.ScrollTo(core.Point{Y: y}, true)
+	}
+}
+
 // rowsChanged refits the space under the rows after layout, preserving the
 // head's collapse if the list was already scrolled.
 func (h *headed) rowsChanged(i int) {

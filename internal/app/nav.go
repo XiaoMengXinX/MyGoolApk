@@ -62,7 +62,7 @@ func (a *App) openSettings() { a.push(routeSettings, "") }
 // app shows in a web view as the official client does.
 func showsInApp(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && backend.IsCoolapkHost(u.Hostname())
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && backend.IsCoolapkHost(u.Hostname())
 }
 
 // openWebPage shows a page of the site in the app, under title, or under the
@@ -80,7 +80,7 @@ func (a *App) webPage(cx *core.Scope, param string) core.Node {
 		if named == "" && value != "" {
 			title.Set(value)
 		}
-	}, nil, nil)
+	}, nil, nil, nil)
 	return a.screenBack(func() {
 		if !back() {
 			a.nav.Pop()
@@ -90,16 +90,19 @@ func (a *App) webPage(cx *core.Scope, param string) core.Node {
 
 // siteContent is shared by standalone site pages and web tabs inside a topic.
 func (a *App) siteContent(cx *core.Scope, src string, title func(string), active func() bool,
-	loaded func(*core.Ref)) (core.Node, func() bool) {
+	loaded func(string, *core.Ref), headerScroll func(string)) (core.Node, func() bool) {
 	loading := core.NewSignal(cx, true)
 	failed := core.NewSignal(cx, "")
 	var web core.Ref
 	deep := false // the view has pages to go back to
 	depth := a.nav.Depth()
+	visible := func() bool {
+		return a.nav.Depth() == depth && (active == nil || active())
+	}
 	// Back leaves the pages the view went on to before it leaves the view,
 	// unless a page it opened covers it: that page takes back.
 	back := func() bool {
-		if !deep || a.nav.Depth() != depth || active != nil && !active() {
+		if !deep || !visible() {
 			return false
 		}
 		web.GoBack()
@@ -117,7 +120,7 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 		failed.Set("")
 		t, ok := native(n)
 		loading.Set(!ok)
-		if ok {
+		if ok && visible() {
 			web.StopLoading()
 			if t.Kind == backend.LinkDrawing {
 				// Android may clear the inline document as the drawing starts to load.
@@ -137,12 +140,30 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 			title(n.Title)
 		}
 	}
+	script := secureImages
+	if headerScroll != nil {
+		if cx.Env().OS() == core.OSAndroid {
+			script += androidWebHeader
+		} else {
+			script += webHeaderScroll
+		}
+	}
 	return column(fill.Merge(core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}), "",
-		core.WebView{Ref: &web, Source: core.WebSource{Src: src}, UserAgent: a.backend.UserAgent(), InjectedJavaScript: secureImages, Style: fill,
+		core.WebView{Ref: &web, Source: core.WebSource{Src: src}, UserAgent: a.backend.UserAgent(), InjectedJavaScript: script, Style: fill,
+			// Coolapk may send the document to another of its hosts.
+			MessageOrigins: []string{"*"},
+			OnMessageFrom: func(m core.WebMessage) {
+				if !showsInApp(m.Origin) {
+					return
+				}
+				if headerScroll != nil {
+					headerScroll(m.Data)
+				}
+			},
 			OnLoadStart: leave, OnLoad: func(n core.WebNavigation) {
 				settle(n)
-				if loaded != nil && n.URL == src {
-					loaded(&web)
+				if _, opensNative := native(n); loaded != nil && !opensNative && showsInApp(n.URL) {
+					loaded(n.URL, &web)
 				}
 			}, OnNavigationStateChange: settle,
 			OnOpenWindow: func(req core.WebWindowRequest) { a.openURL(req.URL) },
@@ -180,6 +201,21 @@ all(document);
 new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(all);if(m.type==='attributes'){fix(m.target)}})})
 .observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
 })();`
+
+// The document scrolls independently of the native scroll that holds the header.
+// Tell the host only when the document leaves or reaches the top.
+const webHeaderScroll = `
+(() => {
+  let away;
+  const report = () => {
+    const next = window.scrollY > 0;
+    if (away === next) return;
+    away = next;
+    window.nsgo.postMessage(away ? "header:away" : "header:top");
+  };
+  window.addEventListener("scroll", report, {passive: true});
+})();
+`
 
 // openWeb opens a web page: the site's own in the app, others in the
 // browser.

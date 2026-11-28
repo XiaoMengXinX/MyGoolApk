@@ -138,12 +138,16 @@ func (a *App) topicTabs(cx *core.Scope, d backend.TopicDetail, get func() backen
 			break
 		}
 	}
-	g.webTab = func(cx *core.Scope, i int) core.Node {
-		var ready func(*core.Ref)
-		if d.LottoLogo != "" && i == lottoTab {
-			ready = lotto.Set
+	g.webTab = func(cx *core.Scope, i int, hooks webTabHooks) core.Node {
+		ready := func(loadedURL string, ref *core.Ref) {
+			if hooks.loaded != nil {
+				hooks.loaded(ref)
+			}
+			if d.LottoLogo != "" && i == lottoTab && loadedURL == tabs[i].URL {
+				lotto.Set(ref)
+			}
 		}
-		web, _ := a.siteContent(cx, tabs[i].URL, nil, func() bool { return g.selected.GetUntracked() == i }, ready)
+		web, _ := a.siteContent(cx, tabs[i].URL, nil, func() bool { return g.selected.GetUntracked() == i }, ready, hooks.message)
 		return web
 	}
 	g.head = column(core.Style{}, "bg-background", head, core.Show{
