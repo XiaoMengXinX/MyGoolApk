@@ -1,6 +1,7 @@
 package app
 
 import (
+	"log"
 	"math/rand/v2"
 	"path/filepath"
 	"time"
@@ -25,9 +26,16 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		if err != nil {
 			panic(err)
 		}
+		images := newImageStore(filepath.Join(cx.CacheDir(), "img"), b.UserAgent())
+		images.cacheLimitMB.Store(local.ImageCacheLimitMB)
+		go func() {
+			if err := images.trimCache(); err != nil {
+				log.Printf("image cache: %v", err)
+			}
+		}()
 		a := &App{
 			cx: cx, dir: cx.DataDir(), backend: b,
-			images:        newImageStore(filepath.Join(cx.CacheDir(), "img"), b.UserAgent()),
+			images:        images,
 			seeds:         make(map[string]backend.Feed),
 			local:         local,
 			toasts:        ui.NewToaster(cx),

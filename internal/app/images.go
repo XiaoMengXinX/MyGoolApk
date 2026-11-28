@@ -3,30 +3,41 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+)
+
+const (
+	imageCacheMB             = 1 << 20
+	defaultImageCacheLimitMB = 500
+	maxImageCacheLimitMB     = 1000
 )
 
 // imageStore keeps pictures on disk. Coolapk's CDN answers only requests
 // that carry the app's user agent, which the system's image loader does not
 // send, so the store downloads them and the views show the files.
 type imageStore struct {
-	dir       string
-	userAgent string
-	client    *http.Client
-	slots     chan struct{}
+	dir          string
+	userAgent    string
+	client       *http.Client
+	slots        chan struct{}
+	cacheLimitMB atomic.Int64
 
-	mu       sync.Mutex
-	inflight map[string]*download
+	mu         sync.Mutex
+	inflight   map[string]*download
+	cacheBytes int64 // -1 until the existing files have been counted
 }
 
 type download struct {
@@ -36,13 +47,16 @@ type download struct {
 }
 
 func newImageStore(dir, userAgent string) *imageStore {
-	return &imageStore{
-		dir:       dir,
-		userAgent: userAgent,
-		client:    &http.Client{Timeout: 30 * time.Second},
-		slots:     make(chan struct{}, 6),
-		inflight:  make(map[string]*download),
+	s := &imageStore{
+		dir:        dir,
+		userAgent:  userAgent,
+		client:     &http.Client{Timeout: 30 * time.Second},
+		slots:      make(chan struct{}, 6),
+		inflight:   make(map[string]*download),
+		cacheBytes: -1,
 	}
+	s.cacheLimitMB.Store(defaultImageCacheLimitMB)
+	return s
 }
 
 func (s *imageStore) pathOf(url string) string {
@@ -62,10 +76,11 @@ func (s *imageStore) cached(url string) (string, bool) {
 // fetch returns the file of url, downloading it unless it is on disk. Calls
 // for one url share a download.
 func (s *imageStore) fetch(url string) (string, error) {
+	s.mu.Lock()
 	if p, ok := s.cached(url); ok {
+		s.mu.Unlock()
 		return p, nil
 	}
-	s.mu.Lock()
 	d := s.inflight[url]
 	if d == nil {
 		d = &download{done: make(chan struct{})}
@@ -122,7 +137,118 @@ func (s *imageStore) download(url string) (string, error) {
 		log.Printf("image %s: orientation: %v", url, err)
 	}
 	p := s.pathOf(url)
-	return p, os.Rename(tmp.Name(), p)
+	return p, s.storeDownload(tmp.Name(), p)
+}
+
+func (s *imageStore) storeDownload(temp, path string) error {
+	info, err := os.Stat(temp)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	limitMB := s.cacheLimitMB.Load()
+	if info.Size() > limitMB*imageCacheMB {
+		return fmt.Errorf("image exceeds the %d MB cache limit", limitMB)
+	}
+	if err := os.Rename(temp, path); err != nil {
+		return err
+	}
+	if s.cacheBytes >= 0 {
+		s.cacheBytes += info.Size()
+	}
+	if err := s.trimCacheLocked(limitMB*imageCacheMB, path); err != nil {
+		log.Printf("image cache: %v", err)
+	}
+	return nil
+}
+
+func (s *imageStore) trimCache() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.trimCacheLocked(s.cacheLimitMB.Load()*imageCacheMB, "")
+}
+
+func (s *imageStore) trimCacheLocked(limit int64, keep string) error {
+	if s.cacheBytes >= 0 && s.cacheBytes <= limit {
+		return nil
+	}
+	var files []os.FileInfo
+	var bytes int64
+	if err := s.visitCache(func(entry os.DirEntry) error {
+		info, err := entry.Info()
+		if err == nil {
+			files = append(files, info)
+			bytes += info.Size()
+		}
+		return err
+	}); err != nil {
+		s.cacheBytes = -1
+		return err
+	}
+	var result error
+	if bytes > limit {
+		slices.SortFunc(files, func(a, b os.FileInfo) int { return a.ModTime().Compare(b.ModTime()) })
+		for _, info := range files {
+			if bytes <= limit {
+				break
+			}
+			path := filepath.Join(s.dir, info.Name())
+			// The newly downloaded file must still be readable by its caller.
+			if path == keep {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				result = errors.Join(result, err)
+				continue
+			}
+			bytes -= info.Size()
+		}
+	}
+	s.cacheBytes = bytes
+	return result
+}
+
+// cacheSize and clearCache work on completed image files. In-flight
+// downloads keep their temporary files and may refill the cache.
+func (s *imageStore) cacheSize() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var size int64
+	err := s.visitCache(func(entry os.DirEntry) error {
+		info, err := entry.Info()
+		if err == nil {
+			size += info.Size()
+		}
+		return err
+	})
+	return size, err
+}
+
+func (s *imageStore) clearCache() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cacheBytes = -1
+	return s.visitCache(func(entry os.DirEntry) error {
+		return os.Remove(filepath.Join(s.dir, entry.Name()))
+	})
+}
+
+func (s *imageStore) visitCache(visit func(os.DirEntry) error) error {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && (!strings.HasPrefix(entry.Name(), "dl-") || len(s.inflight) == 0) {
+			result = errors.Join(result, visit(entry))
+		}
+	}
+	return result
 }
 
 // pic shows the picture at url, which may change as a list row moves to
