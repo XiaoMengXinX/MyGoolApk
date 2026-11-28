@@ -221,7 +221,7 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 		case backend.CardIcons:
 			body = a.iconsCard(cx, c)
 		case backend.CardChips:
-			body = a.chipsCard(c)
+			body = a.chipsCard(cx, c)
 		case backend.CardList:
 			if len(c.Results) > 0 {
 				return a.searchPreview(cx, c, open)
@@ -603,12 +603,16 @@ func (a *App) iconsCard(cx *core.Scope, c *backend.Card) core.Node {
 }
 
 // chipsCard is a row of assist chips that scrolls.
-func (a *App) chipsCard(c *backend.Card) core.Node {
+func (a *App) chipsCard(cx *core.Scope, c *backend.Card) core.Node {
 	chips := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
+		var logo core.Node
+		if it.Pic != "" {
+			logo = a.clippedPic(cx, it.Pic, 18, 18, 5)
+		}
 		chips[i] = tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12), CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-			"bg-surface-container-high",
+			core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 6, CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			"bg-surface-container-high", logo,
 			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 500)})
 	}
 	return sideScroll{Children: []core.Node{

@@ -17,7 +17,7 @@ func TestTopicChipsScrollHorizontallyWithWheel(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{}
-		return core.View{TestID: "topics", OnWheel: func(core.WheelEvent) { parentWheels++ }, Children: []core.Node{a.chipsCard(&backend.Card{Items: []backend.CardItem{
+		return core.View{TestID: "topics", OnWheel: func(core.WheelEvent) { parentWheels++ }, Children: []core.Node{a.chipsCard(cx, &backend.Card{Items: []backend.CardItem{
 			{Title: "iPhone 15"}, {Title: "壁纸"}, {Title: "KernelSU模块"}, {Title: "数码日常"}, {Title: "AI兴趣小组"},
 		}})}}
 	}, nsgotest.Size(240, 400))
