@@ -219,7 +219,7 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 			if !has {
 				return core.Group{}
 			}
-			return core.Text{ContentFunc: func() string { return get().Intro }, MaxLines: 3, Class: "text-on-surface-variant",
+			return core.Text{ContentFunc: func() string { return get().Intro }, Class: "text-on-surface-variant",
 				Style: textStyle(textSecondary, 400).Merge(core.Style{LineHeight: 24})}
 		}),
 		core.Group(more))
