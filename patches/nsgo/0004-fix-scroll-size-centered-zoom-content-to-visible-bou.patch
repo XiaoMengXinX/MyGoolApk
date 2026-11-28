@@ -1,7 +1,7 @@
-From 149d2df6d8367b828fb1e8bc6d4014b19fe48ba3 Mon Sep 17 00:00:00 2001
+From a0f25efb5043136ffb725043589e7e9d3e2b1467 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 27 Nov 2026 19:51:17 +0800
-Subject: [PATCH] fix(scroll): size zoom content to visible bounds
+Date: Sat, 28 Nov 2026 19:45:51 +0800
+Subject: [PATCH 4/7] fix(scroll): size centered zoom content to visible bounds
 
 ---
  changelog.d/zoom-content-bounds.md            |  3 ++
@@ -19,22 +19,22 @@ Subject: [PATCH] fix(scroll): size zoom content to visible bounds
 
 diff --git a/changelog.d/zoom-content-bounds.md b/changelog.d/zoom-content-bounds.md
 new file mode 100644
-index 00000000..779aa9bb
+index 000000000..1382ca7b3
 --- /dev/null
 +++ b/changelog.d/zoom-content-bounds.md
 @@ -0,0 +1,3 @@
 +### Fixed
 +
-+- Size zoomable content to its visible bounds and stop cancelled Android zoom drags without momentum.
++- Size centered zoomable scroll content to its visible bounds, re-center it after iOS viewport resizes, and stop cancelled Android zoom drags without momentum.
 diff --git a/core/layout.go b/core/layout.go
-index 600d26b5..f5456154 100644
+index 40baabb6b..8933a32aa 100644
 --- a/core/layout.go
 +++ b/core/layout.go
-@@ -708,6 +708,14 @@ func (t *Tree) syncContent(n *node) bool {
+@@ -715,6 +715,14 @@ func (t *Tree) syncContent(n *node) bool {
  		}
  	case n.scroll != nil:
  		c := Size{Width: Points(l.Size.Width + l.ScrollWidth()), Height: Points(l.Size.Height + l.ScrollHeight())}
-+		if n.scroll.config.Zooms() && !n.hidden {
++		if n.scroll.config.Zooms() && n.scroll.config.CenterContent && !n.hidden {
 +			c = Size{}
 +			for _, child := range n.flatChildren() {
 +				bounds := child.lstate.Rounded.ScrollableBounds(child.Style())
@@ -46,7 +46,7 @@ index 600d26b5..f5456154 100644
  			n.scroll.content, n.scroll.contentEnd = c, end
  			t.mark(n)
 diff --git a/core/scroll.go b/core/scroll.go
-index b80d3702..f2073df7 100644
+index b80d37023..f2073df78 100644
 --- a/core/scroll.go
 +++ b/core/scroll.go
 @@ -56,7 +56,7 @@ type scrollSpec struct {
@@ -59,22 +59,22 @@ index b80d3702..f2073df7 100644
  // them, or the view would scroll with nothing to show.
  func (n *node) fittedContent(c *driver.ScrollConfig) Size {
 diff --git a/docs/architecture/scrolling.md b/docs/architecture/scrolling.md
-index 06275442..08c5d033 100644
+index deafb1300..5a5c76c2f 100644
 --- a/docs/architecture/scrolling.md
 +++ b/docs/architecture/scrolling.md
 @@ -29,6 +29,7 @@ A scroll view follows NSH's `scrolling-and-lists.md`: `ScrollBehavior` holds pag
  - Android applies `KeyboardShouldPersistTaps` after a tap is dispatched, including a tap consumed by a child, on vertical, horizontal and zoomable scroll views. `KeyboardTapsHandled` keeps a handled row's keyboard, while `KeyboardTapsNever` dismisses it; taps on an input keep its keyboard.
  - iOS and Android keep a focused field in a scroll view clear of the software keyboard: the keyboard's height joins the bottom inset while it shows, and the field scrolls into view with the keyboard's motion.
  - Zooming (`MaxZoomScale` above `MinZoomScale`, `Ref.ZoomTo`) is iOS's zoom view, Android's `ZoomScroll`, a scaled content element on the web, the container's bounds on macOS, and scaled child transforms with Ctrl+wheel zooming and 2D panning on Windows and Linux (`scrollbar.ZoomEase`). Mouse drags never scroll content.
-+- A zooming scroll's content follows its children's layout bounds, including content smaller than the viewport. `CenterContent` places that content in the middle without adding its surrounding space to the zoomable bounds. Android releases a cancelled drag without starting momentum.
++- When `CenterContent` is set on a zooming scroll, its content follows its children's layout bounds, including content smaller than the viewport, so surrounding space stays outside the zoomable area. Android releases a cancelled drag without starting momentum.
  - On the web, a zoom's last step schedules canvas replay after 120 ms without another step, at the cumulative scroll zoom and style transforms clamped to 1–4 times the screen's pixel ratio, drawing only the visible slice when a full bitmap would exceed 4096 × 4096 pixels ([canvas](canvas.md)). A new command, a pinch or Ctrl+wheel cancels the previous zoom animation; changing the limits cancels it too, so an old target cannot override the new one. Deleting a scroll cancels both the animation and pending replay.
  
  ### Edge effects
 diff --git a/internal/layout/tree.go b/internal/layout/tree.go
-index 079b8516..544fc64f 100644
+index 2c8fd3d82..880ace946 100644
 --- a/internal/layout/tree.go
 +++ b/internal/layout/tree.go
-@@ -138,6 +138,11 @@ type Layout struct {
+@@ -186,6 +186,11 @@ type Layout struct {
  	Margin        Rect[float32]
  }
  
@@ -87,7 +87,7 @@ index 079b8516..544fc64f 100644
  func (l *Layout) ContentBoxSize() Size[float32] {
  	return Size[float32]{
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java b/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
-index 1fd2e47f..a09e038b 100644
+index 1fd2e47f4..a09e038bd 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
 @@ -1267,7 +1267,9 @@ final class Scrolling {
@@ -102,7 +102,7 @@ index 1fd2e47f..a09e038b 100644
                              momentum = true;
                              event(Protocol.EVENT_MOMENTUM_START);
 diff --git a/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/ZoomScrollCheck.java b/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/ZoomScrollCheck.java
-index 2804a1a1..92e7db66 100644
+index 2804a1a16..92e7db66b 100644
 --- a/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/ZoomScrollCheck.java
 +++ b/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/ZoomScrollCheck.java
 @@ -88,6 +88,7 @@ public final class ZoomScrollCheck {
@@ -146,10 +146,10 @@ index 2804a1a1..92e7db66 100644
 +    }
  }
 diff --git a/internal/platform/ios/behavior.go b/internal/platform/ios/behavior.go
-index 1be9ba78..de5b82b1 100644
+index 735a94e91..cfc939875 100644
 --- a/internal/platform/ios/behavior.go
 +++ b/internal/platform/ios/behavior.go
-@@ -327,6 +327,9 @@ func (s *surface) pullBackResizedScrolls() {
+@@ -333,6 +333,9 @@ func (s *surface) pullBackResizedScrolls() {
  			(objc.Send[bool](n, sel("respondsToSelector:"), sel("isZoomAnimating")) && objc.Send[bool](n, sel("isZoomAnimating"))) {
  			continue
  		}
@@ -161,7 +161,7 @@ index 1be9ba78..de5b82b1 100644
  		if to := (apple.CGPoint{X: min(at.X, end.X), Y: min(at.Y, end.Y)}); to != at {
 diff --git a/nsgotest/zoom_content_test.go b/nsgotest/zoom_content_test.go
 new file mode 100644
-index 00000000..428a839a
+index 000000000..8548acf1f
 --- /dev/null
 +++ b/nsgotest/zoom_content_test.go
 @@ -0,0 +1,46 @@
@@ -195,7 +195,7 @@ index 00000000..428a839a
 +func TestZoomContentIncludesVisibleOverflow(t *testing.T) {
 +	for _, overflow := range []core.Overflow{core.Visible, core.Hidden} {
 +		app := Start(t, func(*core.Scope) core.Node {
-+			return core.Scroll{TestID: "zoom", MinZoomScale: 1, MaxZoomScale: 4,
++			return core.Scroll{TestID: "zoom", MinZoomScale: 1, MaxZoomScale: 4, CenterContent: true,
 +				Style: core.Style{Width: core.Pt(300), Height: core.Pt(600)},
 +				Children: []core.Node{core.View{
 +					Style:    core.Style{Width: core.Pt(180), Height: core.Pt(100), FlexShrink: 0, Overflow: overflow},

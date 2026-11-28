@@ -1,7 +1,7 @@
-From e759fe8ee0d3f11a2ed6e592659699b68949f756 Mon Sep 17 00:00:00 2001
+From f99d0477630c10925d11502945f39fe88bdc6972 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 19:51:34 +0800
-Subject: [PATCH] feat(mobile): save images to the photo library
+Subject: [PATCH 5/7] feat(mobile): save images to the photo library
 
 ---
  changelog.d/save-photo.md                     |  3 +
@@ -27,7 +27,7 @@ Subject: [PATCH] feat(mobile): save images to the photo library
 
 diff --git a/changelog.d/save-photo.md b/changelog.d/save-photo.md
 new file mode 100644
-index 00000000..42536aa8
+index 000000000..42536aa8e
 --- /dev/null
 +++ b/changelog.d/save-photo.md
 @@ -0,0 +1,3 @@
@@ -36,7 +36,7 @@ index 00000000..42536aa8
 +- Add `mobile.SavePhoto` to save images to Photos on iOS with add-only authorization and to MediaStore on Android.
 diff --git a/core/photo_save_test.go b/core/photo_save_test.go
 new file mode 100644
-index 00000000..7654ba74
+index 000000000..7654ba74b
 --- /dev/null
 +++ b/core/photo_save_test.go
 @@ -0,0 +1,38 @@
@@ -79,10 +79,10 @@ index 00000000..7654ba74
 +	}
 +}
 diff --git a/core/services.go b/core/services.go
-index ddf2a3c5..5ead4557 100644
+index aa1dc402c..65e1d0213 100644
 --- a/core/services.go
 +++ b/core/services.go
-@@ -639,6 +639,25 @@ type SaveOptions struct {
+@@ -723,6 +723,25 @@ type SaveOptions struct {
  // picker where the browser has one, else a download, which counts as
  // saved. An iOS or HarmonyOS save requiring preflight reports an error.
  func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err error)) {
@@ -108,7 +108,7 @@ index ddf2a3c5..5ead4557 100644
  	answer := func(saved bool, path string, err error) {
  		if done != nil {
  			done(saved, path, err)
-@@ -648,7 +667,11 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err
+@@ -732,7 +751,11 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err
  	if t == nil || cx.denied(servicePicker, "") {
  		return
  	}
@@ -121,7 +121,7 @@ index ddf2a3c5..5ead4557 100644
  	if filepath.IsAbs(o.Start) {
  		r.Start = o.Start
  	}
-@@ -670,6 +693,10 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err
+@@ -754,6 +777,10 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err
  	if r.MIME == "" {
  		r.MIME = driver.MIMEForFile(r.Name)
  	}
@@ -133,7 +133,7 @@ index ddf2a3c5..5ead4557 100644
  	var deniedPath string
  	id := t.request(cx, driver.MountItem{Kind: driver.ItemSaveFile, Save: &r}, func(ev driver.Event) {
 diff --git a/docs/architecture/services.md b/docs/architecture/services.md
-index e3daf0fd..dab437f0 100644
+index a78e9e7a5..8c5a7580e 100644
 --- a/docs/architecture/services.md
 +++ b/docs/architecture/services.md
 @@ -130,6 +130,8 @@ Apple reads from bundle resources and Windows and Linux read beside the executab
@@ -146,12 +146,12 @@ index e3daf0fd..dab437f0 100644
  
  Both pickers take hints a platform without the setting ignores, each empty for the system's own: `Title` says what the picker is for, `Button` labels the button that picks and `Start` is the folder it opens in, ignored where no such folder exists, as the table says per target. `PickFilesOptions.TypesName` names `Types` in the type menu of Windows and Linux, which otherwise read the English "Files", and Windows "All files" where every file is offered. Android's `EXTRA_INITIAL_URI` and the web's `startIn` take a document URI or a handle rather than a path, so neither has a `Start`. `nsgotest` records the hints with each pick (`App.FilePicks`, `App.DirectoryPicks`). The desktops' folder pickers let the user make a new folder: macOS's through `setCanCreateDirectories:`, Windows' and GTK's on their own.
 diff --git a/docs/public/en/services.md b/docs/public/en/services.md
-index 3ba76fd1..796dc9b3 100644
+index e2cee6a55..db22ea9a0 100644
 --- a/docs/public/en/services.md
 +++ b/docs/public/en/services.md
-@@ -126,6 +126,12 @@ Set `core.SaveOptions.Accept` to validate the chosen destination before writing.
+@@ -132,6 +132,12 @@ Set `core.SaveOptions.Accept` to validate the chosen destination before writing.
  
- In headless tests, `App.PickFiles`, `App.PickDirectories` and `App.SaveFile` receive `nsgotest.FilePick`, `nsgotest.DirectoryPick` and `nsgotest.FileSave` records. The same records are in `app.FilePicks`, `app.DirectoryPicks` and `app.Saves`.
+ In headless tests, `App.PickFiles`, `App.PickDirectories` and `App.SaveFile` receive `nsgotest.FilePick`, `nsgotest.DirectoryPick` and `nsgotest.FileSave` records. The same records are in `app.FilePicks`, `app.DirectoryPicks` and `app.Saves`. Persisted picks are stored in `app.PersistedDirectories`, answered by `app.OpenDirectory` and cleared by `app.ReleaseDirectory` (recording tokens in `app.ReleasedDirectories`).
  
 +### Saving photos
 +
@@ -163,10 +163,10 @@ index 3ba76fd1..796dc9b3 100644
  
  Put files under the app's `resources/` directory and use `cx.ReadAsset("asset:maps/level.bin", done)` to read them from Go. The callback receives `([]byte, error)` on the engine's goroutine after the read and is dropped if its owner goes away or runs again. Use `errors.Is(err, core.ErrAssetNotFound)` to identify missing files. The read loads the entire file into memory.
 diff --git a/internal/driver/files.go b/internal/driver/files.go
-index 4fe65d57..a9f17516 100644
+index 211134a6c..2a40925b0 100644
 --- a/internal/driver/files.go
 +++ b/internal/driver/files.go
-@@ -127,6 +127,7 @@ const NoDirectoryPicker = "this platform has no folder picker"
+@@ -188,6 +188,7 @@ const NoDirectoryPersistence = "this platform does not persist directory access"
  // SaveRequest is a save as the platform carries it out: the file the
  // dialog suggests and what goes in it, the file at Path or else Data.
  type SaveRequest struct {
@@ -175,35 +175,35 @@ index 4fe65d57..a9f17516 100644
  	Name string
  	MIME string
 diff --git a/internal/driver/kindnames_gen.go b/internal/driver/kindnames_gen.go
-index 823d6e5a..ce6554a1 100644
+index 13f91d0fc..793a7bbc1 100644
 --- a/internal/driver/kindnames_gen.go
 +++ b/internal/driver/kindnames_gen.go
-@@ -137,6 +137,7 @@ var itemKindNames = map[ItemKind]string{
- 	ItemSetClipboardItems:       "ItemSetClipboardItems",
- 	ItemNowPlaying:              "ItemNowPlaying",
- 	ItemCapture:                 "ItemCapture",
+@@ -140,6 +140,7 @@ var itemKindNames = map[ItemKind]string{
+ 	ItemOpenDirectory:           "ItemOpenDirectory",
+ 	ItemReleaseDirectory:        "ItemReleaseDirectory",
+ 	ItemRenderDrawing:           "ItemRenderDrawing",
 +	ItemSavePhoto:               "ItemSavePhoto",
  }
  
  // String returns the kind's name, as a log or an event prints it.
 diff --git a/internal/driver/mount.go b/internal/driver/mount.go
-index 41eb2fab..0a66bd79 100644
+index 9a8dff659..450fc3523 100644
 --- a/internal/driver/mount.go
 +++ b/internal/driver/mount.go
-@@ -421,6 +421,8 @@ const (
- 	ItemNowPlaying
- 	// ItemCapture requests a PNG of ID, or of the surface for zero. EventFiles answers Count with the bytes.
- 	ItemCapture
+@@ -431,6 +431,8 @@ const (
+ 	ItemReleaseDirectory
+ 	// ItemRenderDrawing plays RenderDrawing into an offscreen bitmap. EventFiles answers Count with *image.RGBA in Data.
+ 	ItemRenderDrawing
 +	// ItemSavePhoto is ItemSaveFile targeting the photo library on Android's pipe.
 +	ItemSavePhoto
  )
  
  // EditAction is an editing action of an input's touch edit menu (ItemEditMenu, EventEditAction).
 diff --git a/internal/platform/android/android.go b/internal/platform/android/android.go
-index aabad943..d1eaf5e9 100644
+index c49763b81..ce0b7e7a9 100644
 --- a/internal/platform/android/android.go
 +++ b/internal/platform/android/android.go
-@@ -1657,6 +1657,9 @@ func encode(w *writer, b *driver.MountBatch, first bool, requests []uint32, nati
+@@ -1745,6 +1745,9 @@ func encode(w *writer, b *driver.MountBatch, first bool, requests []uint32, nati
  		if kind == driver.ItemSaveFile && it.Save.Preflight {
  			kind = driver.ItemSaveFilePreflight
  		}
@@ -214,10 +214,10 @@ index aabad943..d1eaf5e9 100644
  			// Existing runtimes safely consume and ignore this native command.
  			kind = driver.ItemNativeCommand
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index 17a9a3c6..b48f1914 100644
+index 4814782a9..2fd7d810c 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-@@ -4230,6 +4230,31 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -4286,6 +4286,31 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                  }
                  break;
              }
@@ -250,19 +250,19 @@ index 17a9a3c6..b48f1914 100644
                  long count = in.readInt() & 0xffffffffL;
                  boolean approved = (in.readUnsignedByte() & 1) != 0;
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Protocol.java b/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
-index 13d24bd6..5b3a07b7 100644
+index 763fe973f..5b5566818 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
-@@ -547,6 +547,7 @@ final class Protocol {
+@@ -564,6 +564,7 @@ final class Protocol {
      static final int ITEM_HAPTIC_PATTERN = 124;
      static final int ITEM_EDIT_MENU = 126;
      static final int ITEM_CAPTURE = 132;
-+    static final int ITEM_SAVE_PHOTO = 133;
++    static final int ITEM_SAVE_PHOTO = 136;
  
      // Bitmask carried in ITEM_EDIT_MENU and EVENT_EDIT_ACTION, as driver.EditAction.
      static final int EDIT_CUT = 1;
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Services.java b/internal/platform/android/java/dev/oneo/nsgo/Services.java
-index f7ccc058..d9b4dbc5 100644
+index f2e57960a..ba7b3156d 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Services.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Services.java
 @@ -7,6 +7,7 @@ import android.content.ClipDescription;
@@ -281,7 +281,7 @@ index f7ccc058..d9b4dbc5 100644
  import android.os.ext.SdkExtensions;
  import android.provider.DocumentsContract;
  import android.provider.MediaStore;
-@@ -761,6 +763,43 @@ final class Services {
+@@ -884,6 +886,43 @@ final class Services {
          }
      }
  
@@ -326,10 +326,10 @@ index f7ccc058..d9b4dbc5 100644
      static Uri createSave(Context context, Documents d, Uri tree) throws IOException {
          ContentResolver resolver = context.getContentResolver();
 diff --git a/internal/platform/ios/ios.go b/internal/platform/ios/ios.go
-index eb516209..fae47d2d 100644
+index 396e601b0..cf692afe4 100644
 --- a/internal/platform/ios/ios.go
 +++ b/internal/platform/ios/ios.go
-@@ -1386,7 +1386,11 @@ func (s *surface) apply(b *driver.MountBatch) {
+@@ -1407,7 +1407,11 @@ func (s *surface) apply(b *driver.MountBatch) {
  			s.share(*it.Share, it.Count)
  			continue
  		case driver.ItemSaveFile:
@@ -344,7 +344,7 @@ index eb516209..fae47d2d 100644
  			s.rtl, s.directed = it.RTL, true
 diff --git a/internal/platform/ios/photos.go b/internal/platform/ios/photos.go
 new file mode 100644
-index 00000000..7157f574
+index 000000000..7157f5747
 --- /dev/null
 +++ b/internal/platform/ios/photos.go
 @@ -0,0 +1,85 @@
@@ -434,7 +434,7 @@ index 00000000..7157f574
 +	permission.Release()
 +}
 diff --git a/mobile/mobile.go b/mobile/mobile.go
-index 9d64d888..1cde8d37 100644
+index 9d64d8887..1cde8d37d 100644
 --- a/mobile/mobile.go
 +++ b/mobile/mobile.go
 @@ -6,6 +6,17 @@ package mobile
@@ -456,10 +456,10 @@ index 9d64d888..1cde8d37 100644
  	// TabBar is the system's tab bar for an app's top-level sections:
  	// UITabBar on iOS (Liquid Glass from iOS 26), a Material 3 navigation
 diff --git a/skills/nsgo/SKILL.md b/skills/nsgo/SKILL.md
-index b307522c..32324a33 100644
+index 6d0ef4f5a..a0f162b5d 100644
 --- a/skills/nsgo/SKILL.md
 +++ b/skills/nsgo/SKILL.md
-@@ -77,6 +77,7 @@ func main() { nsgo.Run(Root) }
+@@ -85,6 +85,7 @@ func main() { nsgo.Run(Root) }
  - `desktop.OpenWindow`, `desktop.OpenPanel`, `desktop.NewTray`, `mobile.OpenOverlay`, `audio.NewPlayer`, `audio.LoadSound` and `core.NewHolder` belong directly to the `*core.Scope` passed to them rather than the running handler's owner, so passing `app` from a button's `OnPress` keeps them alive after the button's scope goes; reactive primitives (`Effect`, `Cleanup`, `AfterFunc`, `OnKey`) belong to the running owner, which `Scope.Run` switches.
  - Signals belong to the engine's goroutine. Do I/O on a goroutine and set signals through `cx.Post`, or use `core.NewResource`, whose fetcher runs off the engine with a `context` cancelled when its source changes, under `core.Suspense` for the loading state. Never block a component or a handler on the network or disk; desktop window resizes wait at most 16 ms for the engine's layout ([desktop services](https://nsgo.dev/docs/services.md#speech-and-the-lifecycle)).
  - Use scoped `cx.WatchSteps`, `WatchActivity`, `WatchPressure`, `WatchGeofences`, `RequestPreciseLocation` and `WatchBackgroundMotion` for sensor services. Ask for `PermissionActivityRecognition` for fitness (also Apple pressure); keep background motion explicit with a positive duration, separate capability and Android `background_motion` opt-in. Handle unavailable providers and OS expiry ([sensors](https://nsgo.dev/docs/services.md#fitness-regions-and-bounded-motion)).

@@ -1,27 +1,40 @@
-From 4ee87c21f9f372a26fbfc14cad0d09bcca031d67 Mon Sep 17 00:00:00 2001
+From d72627702c30598f06303193d40f087a95964dab Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 27 Nov 2026 06:27:09 +0800
-Subject: [PATCH] feat(android): preview back through an app's own layers and
- leave unhandled back to the system
+Date: Sat, 28 Nov 2026 16:00:09 +0800
+Subject: [PATCH 1/7] feat(android): preview back through an app's own layers
+ and leave unhandled back to the system
 
 ---
+ changelog.d/android-predictive-back-layers.md |   3 +
  core/gate_test.go                             |   2 +-
  core/hoist.go                                 |  44 +++--
  core/keys.go                                  |  37 +++-
  core/nav.go                                   |  34 +++-
- core/nav_test.go                              |  47 +++++
+ core/nav_test.go                              |  82 +++++++++
  core/tree.go                                  |  21 ++-
+ docs/architecture/core.md                     |   2 +-
+ docs/public/en/navigation.md                  |   2 +-
  internal/driver/mount.go                      |  14 +-
  internal/platform/android/android.go          |   5 +
  .../java/dev/oneo/nsgo/BackGesture.java       |   2 +-
  .../android/java/dev/oneo/nsgo/NsgoView.java  | 168 +++++++++++++++++-
- 10 files changed, 343 insertions(+), 31 deletions(-)
+ 13 files changed, 383 insertions(+), 33 deletions(-)
+ create mode 100644 changelog.d/android-predictive-back-layers.md
 
+diff --git a/changelog.d/android-predictive-back-layers.md b/changelog.d/android-predictive-back-layers.md
+new file mode 100644
+index 000000000..7104e5e28
+--- /dev/null
++++ b/changelog.d/android-predictive-back-layers.md
+@@ -0,0 +1,3 @@
++### Added
++
++- Preview back on Android through an app's own page layers with `Scope.OnBackPressWith` and `BackOptions`, and leave back to the system, with its preview of leaving the app, when no handler takes it (#2608).
 diff --git a/core/gate_test.go b/core/gate_test.go
-index 63c7ef6f..794bc71f 100644
+index 8223bd29d..70909770e 100644
 --- a/core/gate_test.go
 +++ b/core/gate_test.go
-@@ -110,7 +110,7 @@ var exempt = map[string][]string{
+@@ -112,7 +112,7 @@ var exempt = map[string][]string{
  	"Access itself, Confine, and what ProvideHost, ProvideStorage and ProvideSecrets scope to the owner": {"ProvideAccess", "CheckAccess",
  		"ProvideHost", "HasHost", "HostParams", "OnHostEvent", "ProvideStorage", "Storage", "ProvideSecrets", "Confine"},
  	"the view the code shows and the user's input to it, which no capability holds": {"StartAnimation", "AnimateLayout",
@@ -31,10 +44,10 @@ index 63c7ef6f..794bc71f 100644
  		"SetTheme", "SetSubtreeAppearance", "SetAppearance", "SetLocale", "SelectInputSource", "RestoreInputSource",
  		"ServeScheme", "ServeSchemeRequest", "SetImageCacheLimit"},
 diff --git a/core/hoist.go b/core/hoist.go
-index 5b08a986..00568f6a 100644
+index c3cef5e44..25e0a3132 100644
 --- a/core/hoist.go
 +++ b/core/hoist.go
-@@ -877,39 +877,59 @@ func (t *Tree) back() {
+@@ -890,39 +890,59 @@ func (t *Tree) back() {
  	t.changed = true
  }
  
@@ -107,7 +120,7 @@ index 5b08a986..00568f6a 100644
  
  // peek lays screen below out under stack's top one for a back gesture, or
 diff --git a/core/keys.go b/core/keys.go
-index eced4f95..6711e977 100644
+index eced4f95d..6711e9770 100644
 --- a/core/keys.go
 +++ b/core/keys.go
 @@ -353,6 +353,9 @@ func (t *Tree) removeKeyBinding(b *keyBinding) {
@@ -167,10 +180,10 @@ index eced4f95..6711e977 100644
  	b.owner.addCleanup(func() { t.backs = slices.DeleteFunc(t.backs, func(o *backHandler) bool { return o == b }) })
  }
 diff --git a/core/nav.go b/core/nav.go
-index 70aca7ee..4ce5a952 100644
+index c1204adf2..0edb8a561 100644
 --- a/core/nav.go
 +++ b/core/nav.go
-@@ -571,16 +571,44 @@ func (t *Tree) historyDepth() int {
+@@ -578,16 +578,44 @@ func (t *Tree) historyDepth() int {
  	return depth
  }
  
@@ -219,10 +232,10 @@ index 70aca7ee..4ce5a952 100644
  		item.Address = a.pending
  		if item.Address == nil {
 diff --git a/core/nav_test.go b/core/nav_test.go
-index dae4043c..9b55f85b 100644
+index 380b98823..40e5e5689 100644
 --- a/core/nav_test.go
 +++ b/core/nav_test.go
-@@ -389,6 +389,53 @@ func TestBackPreviewNamesTheScreenBackPops(t *testing.T) {
+@@ -389,6 +389,88 @@ func TestBackPreviewNamesTheScreenBackPops(t *testing.T) {
  	}
  }
  
@@ -273,11 +286,46 @@ index dae4043c..9b55f85b 100644
 +	}
 +}
 +
++func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
++	var takes *Signal[bool]
++	h := newPhone(t, phone, func(cx *Scope) Node {
++		takes = NewSignal(cx, false)
++		cx.OnBackPressWith(func() bool { return takes.GetUntracked() }, BackOptions{
++			Takes: takes.Get,
++		})
++		return Text{ContentFunc: func() string {
++			if takes.Get() {
++				return "taken"
++			}
++			return "root"
++		}}
++	})
++	historyItem := func(b *driver.MountBatch) (driver.MountItem, bool) {
++		for _, it := range b.Items {
++			if it.Kind == driver.ItemHistory {
++				return it, true
++			}
++		}
++		return driver.MountItem{}, false
++	}
++	if it, ok := historyItem(h.commit()); ok {
++		t.Fatalf("initial commit with Takes=false sent ItemHistory %+v, want none", it)
++	}
++	takes.Set(true)
++	if it, ok := historyItem(h.commit()); !ok || !it.BackTaken {
++		t.Fatalf("after Takes=true: ok=%v BackTaken=%v, want true", ok, it.BackTaken)
++	}
++	takes.Set(false)
++	if it, ok := historyItem(h.commit()); !ok || it.BackTaken {
++		t.Fatalf("after Takes=false: ok=%v BackTaken=%v, want false", ok, it.BackTaken)
++	}
++}
++
  func TestScreenHeaderSystemItem(t *testing.T) {
  	h := newPhone(t, phone, func(cx *Scope) Node {
  		return Stack{Style: Style{FlexGrow: 1}, Children: []Node{
 diff --git a/core/tree.go b/core/tree.go
-index bb5cc81f..acd77f94 100644
+index c31ed2ecc..8fdc3ee64 100644
 --- a/core/tree.go
 +++ b/core/tree.go
 @@ -125,9 +125,14 @@ type Tree struct {
@@ -296,7 +344,7 @@ index bb5cc81f..acd77f94 100644
  	historyAgain bool
  	alertID      uint32
  	menuActions  map[uint32]menuAction
-@@ -2432,6 +2437,16 @@ func (t *Tree) Dispatch(ev driver.Event) {
+@@ -2638,6 +2643,16 @@ func (t *Tree) Dispatch(ev driver.Event) {
  		t.inputModality(ev.Count)
  		return
  	case driver.EventBack:
@@ -313,7 +361,7 @@ index bb5cc81f..acd77f94 100644
  		n := t.node(ev.ID)
  		// Escape on a view of an overlay is that overlay's, a confined owner's only while the focus is within it.
  		var overlay *node
-@@ -2455,10 +2470,12 @@ func (t *Tree) Dispatch(ev driver.Event) {
+@@ -2661,10 +2676,12 @@ func (t *Tree) Dispatch(ev driver.Event) {
  		t.changed = true
  		return
  	case driver.EventBackCancelled:
@@ -327,8 +375,34 @@ index bb5cc81f..acd77f94 100644
  		t.changed = true
  		return
  	case driver.EventScreenHeader:
+diff --git a/docs/architecture/core.md b/docs/architecture/core.md
+index 480d85b42..02c9a7d24 100644
+--- a/docs/architecture/core.md
++++ b/docs/architecture/core.md
+@@ -59,7 +59,7 @@ A component is any type whose `Render(cx) Node` returns its nodes, like `http.Ha
+ - A modal provides the insets its content keeps clear of; a screen does too, without the top when it has a header. `Insets` reads them.
+ - `Overlay.Topmost` keeps an overlay above the overlays and modals its host shows, later ones too: hoisting and a holder's rehosting insert others below the host's Topmost overlays (`addHosted`), which keep the order they came in. DevTools' overlay and the layout audit's ruler are such overlays.
+ - `EventBack` (Escape, the back button) goes to the root view's last Topmost overlay that listens for cancel, else the topmost overlay that listens for cancel in the topmost modal or the root view, then in the frames shown there, else the topmost modal's `OnRequestClose`, else the `Scope.OnBackPress` handlers newest first, those whose owner shows nothing the user can see left out as `OnKey`'s are ([keys](services.md#keys-and-the-status-bar)), else the innermost stack that can pop. A confined owner's overlays, handlers and stacks listen only while the focus is within it (`Scope.Confine`); a modal it showed hears back wherever the focus is, as the user expects of what covers the window, and back deletes its view after `OnRequestClose` whether or not its owner removes it, so it cannot keep the window covered.
+-- A back gesture that begins (Android's predictive back, iOS's swipe) sends `EventBackStarted`; the core answers `ItemBackPreview` with the screen a back would pop and shows the one below. `EventBackCancelled` hides it again.
++- A back gesture that begins (Android's predictive back, iOS's swipe) sends `EventBackStarted`; the core answers `ItemBackPreview` with the screen a back would pop and shows the one below. `EventBackCancelled` hides it again. When a back handler goes first with `BackOptions.Preview`, `ItemBackPreview` names the views it gives instead (`Uncovered`, `Scrim`), which Android moves as its own pages do: the page shrinks to 90%, rounds its corners and leans away from the gesture's edge over the layer it uncovers, whose scrim fades out; a finished gesture runs `Previewed` in place of the handler. `ItemHistory.BackTaken` says whether anything takes back besides the stacks' screens and modals, a handler's `Takes` deciding for it; while nothing does, Android unregisters its back callback and the system previews leaving the app.
+ - `ItemHistory` counts the backs the app can take: screens above each stack's first and modals shown. The web keeps that many browser history entries when the app is the whole page, so the browser's back goes back in the app.
+ - `Scope.AppURL`, `SetAppURL` and `OnAppURLChange` keep one tracked address per application. A web surface initializes it before mounting; `ItemHistory.Address` accompanies the committed navigation depth, while browser traversals use `EventOpenLinks` with a `PageAddressChange`. The web mirrors entry indices separately from depths, coalesces explicit pushes with navigation, waits for its own asynchronous pops, restores refused backs, and leaves entries preceding this player. Native links update the same value; confined scopes cannot reach it. This follows NSH's `app_url` and `set_app_url` with scoped Go notifications instead of its queued async iterator. [Application addresses](../public/en/addresses.md) describes the app contract.
+ - `OnBackPress` stays in `core`, where NSH's apps take it from `nsh/mobile`, because it also hears Escape and the browser's back.
+diff --git a/docs/public/en/navigation.md b/docs/public/en/navigation.md
+index ef4ac5003..57538ba64 100644
+--- a/docs/public/en/navigation.md
++++ b/docs/public/en/navigation.md
+@@ -37,7 +37,7 @@ A custom `HeaderTitle` replaces only the compact title on Android; `Title` remai
+ 
+ Give a page its own `Header` to replace `ui.NavHeader`. On iOS and Android it becomes the system header's title view, in place of `HeaderTitle`, beside the page's `HeaderLeft`, `HeaderRight` and the back button; it fills the room between those ends when its views grow or take a percentage width, such as a search field, and takes its content's size otherwise. Elsewhere it is drawn above the content. `ui.NavHeader.Scroll` still connects an iOS or Android page's scrolling to its header's blur.
+ 
+-`NoPopOnBack` keeps a page when back is pressed, `OnBackPress` hears the press and `NoPopOnSwipe` turns off iOS's swipe back. `cx.OnBackPress(func() bool)` gives the app a handler before the stack, for unsaved changes. `OnDismiss` reports that the user popped the page, and the stack removes it.
++`NoPopOnBack` keeps a page when back is pressed, `OnBackPress` hears the press and `NoPopOnSwipe` turns off iOS's swipe back. `cx.OnBackPress(func() bool)` gives the app a handler before the stack, for unsaved changes. An app that moves its own pages instead of a stack's screens passes `core.BackOptions` to `cx.OnBackPressWith`: `Preview` names the page Android's predictive back gesture moves, the one it uncovers and an optional scrim, `Previewed` drops the page once the gesture finished moving it off, and `Takes` says when the handler leaves back alone, so that Android shows its own preview of leaving the app. `OnDismiss` reports that the user popped the page, and the stack removes it.
+ 
+ ## Immersive full screen
+ 
 diff --git a/internal/driver/mount.go b/internal/driver/mount.go
-index ebda6250..d6490c2e 100644
+index 8c6a95b7f..9f66ffbc0 100644
 --- a/internal/driver/mount.go
 +++ b/internal/driver/mount.go
 @@ -205,7 +205,8 @@ const (
@@ -341,7 +415,7 @@ index ebda6250..d6490c2e 100644
  	ItemBackPreview
  	// ItemHistory is how many entries back can go through (Count): the
  	// screens above each stack's first and the modals shown. The web
-@@ -580,6 +581,17 @@ type MountItem struct {
+@@ -591,6 +592,17 @@ type MountItem struct {
  	// Transition, when set, moves an ItemFrame's view from where it shows
  	// to Frame, as a batch's LayoutAnimation Update does, which wins.
  	Transition *LayoutTransition
@@ -360,10 +434,10 @@ index ebda6250..d6490c2e 100644
  	Point    Point
  	Animated bool
 diff --git a/internal/platform/android/android.go b/internal/platform/android/android.go
-index ccd1c46d..aabad943 100644
+index 556467e5a..c49763b81 100644
 --- a/internal/platform/android/android.go
 +++ b/internal/platform/android/android.go
-@@ -1674,6 +1674,11 @@ func encode(w *writer, b *driver.MountBatch, first bool, requests []uint32, nati
+@@ -1762,6 +1762,11 @@ func encode(w *writer, b *driver.MountBatch, first bool, requests []uint32, nati
  			writeLayoutTransition(w, it.Transition)
  		case driver.ItemMatch:
  			w.u32(uint32(it.Before))
@@ -376,7 +450,7 @@ index ccd1c46d..aabad943 100644
  			writeViewStyle(w, it.ViewStyle)
  		case driver.ItemText:
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/BackGesture.java b/internal/platform/android/java/dev/oneo/nsgo/BackGesture.java
-index c799f8e5..2b478154 100644
+index c799f8e56..2b4781547 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/BackGesture.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/BackGesture.java
 @@ -16,7 +16,7 @@ final class BackGesture implements OnBackAnimationCallback {
@@ -389,7 +463,7 @@ index c799f8e5..2b478154 100644
  
      @Override
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index cc9804de..c62d7aa8 100644
+index fbad02c17..6c7200a87 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 @@ -302,13 +302,28 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
@@ -419,11 +493,11 @@ index cc9804de..c62d7aa8 100644
 +     * Whether the app takes back now (ITEM_HISTORY): while it does not, the
 +     * view leaves back to the system, which previews leaving the app.
 +     */
-+    private boolean backTaken = true;
++    private boolean backTaken;
      /** The OnBackInvokedDispatcher and OnBackInvokedCallback of back on API 33 and later. */
      private Object backDispatcher, backCallback;
      /** The keymap's bindings, oldest first: each key with its flags (1 fires in text, 2 repeats). */
-@@ -2830,8 +2845,21 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -2857,8 +2872,21 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          return true;
      }
  
@@ -445,7 +519,7 @@ index cc9804de..c62d7aa8 100644
          OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
          if (dispatcher == null) return;
          OnBackInvokedCallback callback = Build.VERSION.SDK_INT >= 34 ? new BackGesture(this) : this::back;
-@@ -2844,9 +2872,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -2871,9 +2899,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
       * A predictive back gesture began: the engine answers which screen it
       * pops (ITEM_BACK_PREVIEW), which then follows the gesture.
       */
@@ -457,7 +531,7 @@ index cc9804de..c62d7aa8 100644
          backProgress = progress;
          event(Protocol.EVENT_BACK_STARTED, 0, 0, 0, 0, "");
      }
-@@ -2875,9 +2904,34 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -2902,9 +2931,34 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          }
      }
  
@@ -495,7 +569,7 @@ index cc9804de..c62d7aa8 100644
      }
  
      /** Answers backStarted with screen n, or null when back goes elsewhere first. */
-@@ -2909,14 +2963,102 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -2936,6 +2990,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      /** Moves the screen a fraction t of the way off, and the one below from a quarter of the way in. */
      private void placeBack(float t) {
          backAt = t;
@@ -506,7 +580,8 @@ index cc9804de..c62d7aa8 100644
          float w = backScreen.view.getWidth();
          if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) w = -w;
          backScreen.view.setTranslationX(backBase + t * w);
-         if (backBelow != null) backBelow.view.setTranslationX(backBelowBase - (1 - t) * w * 0.25f);
+@@ -2946,8 +3004,92 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+         }
      }
  
 +    /**
@@ -598,7 +673,7 @@ index cc9804de..c62d7aa8 100644
          Node screen = backScreen, below = backBelow;
          float base = backBase, belowBase = backBelowBase;
          int belowVisibility = backBelowVisibility;
-@@ -4297,12 +4439,20 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -4358,12 +4500,20 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                  break;
              }
              case Protocol.ITEM_MENU:

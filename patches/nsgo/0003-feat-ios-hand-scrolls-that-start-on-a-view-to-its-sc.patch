@@ -1,7 +1,7 @@
-From bd0d20e47b876a07fb247fd152bdef0c102881be Mon Sep 17 00:00:00 2001
+From 6712ad82bc2e6477123452a9e3c654761fac4f7f Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 12:32:29 +0800
-Subject: [PATCH 5/5] feat(ios): hand scrolls that start on a view to its
+Subject: [PATCH 3/7] feat(ios): hand scrolls that start on a view to its
  scroll target
 
 ---
@@ -14,7 +14,7 @@ Subject: [PATCH 5/5] feat(ios): hand scrolls that start on a view to its
  create mode 100644 internal/platform/ios/scrolltarget.go
 
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index c6d95e8f..887c3147 100644
+index 9385724f0..381421d56 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
 @@ -30,7 +30,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
@@ -27,7 +27,7 @@ index c6d95e8f..887c3147 100644
  | Store uploads | `tooling.md` (Releases), #1052, #1054, [#1202](https://github.com/nsgo-dev/nsgo/issues/1202) | `nsgo publish` uploads the AAB `build -channel store` makes to Play's tracks (#1230); uploads to TestFlight (#1229) and itch.io (#1561) and text-based store listings for App Store Connect and Google Play (#1564) are implemented |
  | Google Play upload verification | [#1230](https://github.com/nsgo-dev/nsgo/issues/1230), [Google Play publishing](architecture/tool.md#google-play-publishing) | A signed App Bundle uploads to a real app's internal track and the committed release appears in Play Console |
 diff --git a/internal/platform/ios/gesture.go b/internal/platform/ios/gesture.go
-index 4047af86..1aeb92ce 100644
+index 4047af86d..1aeb92ce2 100644
 --- a/internal/platform/ios/gesture.go
 +++ b/internal/platform/ios/gesture.go
 @@ -181,6 +181,9 @@ func gestureMethods() []objc.MethodDef {
@@ -41,10 +41,10 @@ index 4047af86..1aeb92ce 100644
  		return true
  	}
 diff --git a/internal/platform/ios/ios.go b/internal/platform/ios/ios.go
-index 82133776..eb516209 100644
+index 71fd3fa69..396e601b0 100644
 --- a/internal/platform/ios/ios.go
 +++ b/internal/platform/ios/ios.go
-@@ -105,6 +105,7 @@ type view struct {
+@@ -107,6 +107,7 @@ type view struct {
  	// scrolls and notches are its scroll-only pans while it takes the
  	// wheel: a trackpad's two fingers and a mouse wheel's turns.
  	scrolls, notches objc.ID
@@ -52,7 +52,7 @@ index 82133776..eb516209 100644
  
  	// A text's content, spans and selection, whether a view is an area,
  	// and the long press that selects in it.
-@@ -390,6 +391,7 @@ func loadUIKit() {
+@@ -393,6 +394,7 @@ func loadUIKit() {
  	common = append(common, accessMethods()...)
  	common = append(common, focusMethods()...)
  	common = append(common, gestureMethods()...)
@@ -60,7 +60,7 @@ index 82133776..eb516209 100644
  	common = append(common, navMethods()...)
  	registerGestures()
  	registerTouches()
-@@ -1652,6 +1654,7 @@ func (s *surface) apply(b *driver.MountBatch) {
+@@ -1681,6 +1683,7 @@ func (s *surface) apply(b *driver.MountBatch) {
  			}
  		case driver.ItemViewProps:
  			v.setProps(it.ViewProps)
@@ -68,8 +68,8 @@ index 82133776..eb516209 100644
  			p := it.ViewProps
  			if isTopmostCaptureProps(v.props) {
  				if !slices.Contains(s.topmostCaptures, v) {
-@@ -1922,6 +1925,9 @@ func (s *surface) delete(v *view, kept bool) {
- 	apple.ForgetDecor(v.native.Send(selLayer))
+@@ -1953,6 +1956,9 @@ func (s *surface) delete(v *view, kept bool) {
+ 	apple.ForgetDecor(layer)
  	v.forgetContent()
  	forgetGate(v.pan)
 +	if v.hand != nil {
@@ -79,10 +79,10 @@ index 82133776..eb516209 100644
  	if v.image != nil {
  		v.image.Close()
 diff --git a/internal/platform/ios/scroll.go b/internal/platform/ios/scroll.go
-index 8ee9871f..e344a11d 100644
+index 4dce45c71..e3b05e736 100644
 --- a/internal/platform/ios/scroll.go
 +++ b/internal/platform/ios/scroll.go
-@@ -50,6 +50,10 @@ func scrollPanShouldBegin(self objc.ID, cmd objc.SEL, r objc.ID) bool {
+@@ -52,6 +52,10 @@ func scrollPanShouldBegin(self objc.ID, cmd objc.SEL, r objc.ID) bool {
  			if objc.Send[bool](p, selIsKindOf, scrollClass) && canScroll(p, d) {
  				return false
  			}
@@ -95,7 +95,7 @@ index 8ee9871f..e344a11d 100644
  	return apple.SendSuper[bool](self, cmd, r)
 diff --git a/internal/platform/ios/scrolltarget.go b/internal/platform/ios/scrolltarget.go
 new file mode 100644
-index 00000000..ff983638
+index 000000000..ff9836383
 --- /dev/null
 +++ b/internal/platform/ios/scrolltarget.go
 @@ -0,0 +1,238 @@

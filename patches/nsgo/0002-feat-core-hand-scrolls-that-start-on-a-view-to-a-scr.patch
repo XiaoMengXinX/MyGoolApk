@@ -1,7 +1,7 @@
-From 1eb3cd047077d1af83fc559e4af7f8ee0bc8649f Mon Sep 17 00:00:00 2001
+From 95f5f9b70cf2c4f893d6111eb99d2486c32bc1a4 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 07:17:37 +0800
-Subject: [PATCH] feat(core): hand scrolls that start on a view to a scroll
+Subject: [PATCH 2/7] feat(core): hand scrolls that start on a view to a scroll
  target
 
 ---
@@ -17,20 +17,20 @@ Subject: [PATCH] feat(core): hand scrolls that start on a view to a scroll
  9 files changed, 161 insertions(+), 3 deletions(-)
 
 diff --git a/core/commit.go b/core/commit.go
-index c74ccb0f..50f97998 100644
+index 6dde1ca02..3c13b4e93 100644
 --- a/core/commit.go
 +++ b/core/commit.go
-@@ -305,6 +305,7 @@ func (t *Tree) commitRound() {
- 	t.emitHeaderViews()
+@@ -318,6 +318,7 @@ func (t *Tree) commitRound() {
+ 	}
  	t.checkPointerLock()
  	t.makeCommanded()
 +	t.resolveScrollTargets()
  	t.emit(t.view)
  	t.syncPaced()
  	for _, n := range t.transits {
-@@ -1416,3 +1417,21 @@ func increasingRun(seq []int) []bool {
- 	}
- 	return stay
+@@ -1529,3 +1530,21 @@ func fadeSpan(span *driver.TextSpan, o float32) {
+ 	st.DecorationColor = st.DecorationColor.Faded(o)
+ 	span.Background.Color = span.Background.Color.Faded(o)
  }
 +
 +// resolveScrollTargets reads each View.ScrollTarget, which may name another
@@ -45,16 +45,16 @@ index c74ccb0f..50f97998 100644
 +			id = ref.n.id
 +		}
 +		if id != n.props.ScrollTarget {
-+			n.props.ScrollTarget = id
++			n.ownProps().ScrollTarget = id
 +			t.touch(n)
 +		}
 +	}
 +}
 diff --git a/core/element.go b/core/element.go
-index a8a43df3..5203b2a1 100644
+index 8a093c989..b4d87a2f8 100644
 --- a/core/element.go
 +++ b/core/element.go
-@@ -113,6 +113,16 @@ type View struct {
+@@ -117,6 +117,16 @@ type View struct {
  	HitSlop Edges
  	// HitSlopFunc is HitSlop following what it reads.
  	HitSlopFunc func() Edges
@@ -72,10 +72,10 @@ index a8a43df3..5203b2a1 100644
  	// is 500 ms.
  	DelayLongPress time.Duration
 diff --git a/core/nav_test.go b/core/nav_test.go
-index 9b55f85b..7783b5b0 100644
+index 40e5e5689..46d94bb9f 100644
 --- a/core/nav_test.go
 +++ b/core/nav_test.go
-@@ -922,3 +922,30 @@ func TestCoveredScreenKeepsItsLayout(t *testing.T) {
+@@ -957,3 +957,30 @@ func TestCoveredScreenKeepsItsLayout(t *testing.T) {
  			home.frame, frame, h.find("text").text.box, box, len(h.find("list").children), rows)
  	}
  }
@@ -107,7 +107,7 @@ index 9b55f85b..7783b5b0 100644
 +	}
 +}
 diff --git a/core/tree.go b/core/tree.go
-index acd77f94..4fd0b173 100644
+index 8fdc3ee64..fdb7c395b 100644
 --- a/core/tree.go
 +++ b/core/tree.go
 @@ -123,6 +123,8 @@ type Tree struct {
@@ -119,8 +119,8 @@ index acd77f94..4fd0b173 100644
  	// peeking is the screen a back gesture may uncover (Tree.peek).
  	peeking *node
  	// previewing is the back handler whose BackOptions.Preview a back
-@@ -279,8 +281,11 @@ type node struct {
- 	contentBox *Signal[Bounds]
+@@ -297,8 +299,11 @@ type nodeExtra struct {
+ 	pointerLocked *Signal[bool]
  
  	responder *Responder // a view's part in the touch responder
 -	follow    *following // what its frame follows (View.Follow)
@@ -133,7 +133,7 @@ index acd77f94..4fd0b173 100644
  	// tip is the tooltip's: what shows it as the pointer comes onto the
  	// view or the keyboard's focus into it, and hides it.
  	tip *tooltipHooks
-@@ -1199,6 +1204,7 @@ func (t *Tree) discard(n *node) {
+@@ -1320,6 +1325,7 @@ func (t *Tree) discard(n *node) {
  	if n.kind == 0 {
  		delete(t.regions, n)
  	}
@@ -141,22 +141,22 @@ index acd77f94..4fd0b173 100644
  	if n.kind == driver.KindModal {
  		// What it covered comes back to the keymap (keyActive).
  		t.keysChanged = true
-@@ -1882,6 +1888,13 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
- 	t.bindBool(cx, n, v.Pressed, &n.props.Pressed)
- 	t.bindBool(cx, n, v.Busy, &n.props.Busy)
- 	t.bindBool(cx, n, v.Invalid, &n.props.Invalid)
+@@ -2066,6 +2072,13 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
+ 	if v.Invalid != nil {
+ 		t.bindBool(cx, n, v.Invalid, &n.ownProps().Invalid)
+ 	}
 +	if v.ScrollTarget != nil {
-+		n.scrollTarget = v.ScrollTarget
++		n.ownExtra().scrollTarget = v.ScrollTarget
 +		if t.scrollTargets == nil {
 +			t.scrollTargets = map[*node]struct{}{}
 +		}
 +		t.scrollTargets[n] = struct{}{}
 +	}
  	if v.HitSlopFunc != nil {
+ 		p := n.ownProps()
  		cx.renderEffect(func() {
- 			if e := v.HitSlopFunc(); e != n.props.HitSlop {
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index 277a8574..c6d95e8f 100644
+index ca8e6dac6..9385724f0 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
 @@ -30,6 +30,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
@@ -168,10 +168,10 @@ index 277a8574..c6d95e8f 100644
  | Store uploads | `tooling.md` (Releases), #1052, #1054, [#1202](https://github.com/nsgo-dev/nsgo/issues/1202) | `nsgo publish` uploads the AAB `build -channel store` makes to Play's tracks (#1230); uploads to TestFlight (#1229) and itch.io (#1561) and text-based store listings for App Store Connect and Google Play (#1564) are implemented |
  | Google Play upload verification | [#1230](https://github.com/nsgo-dev/nsgo/issues/1230), [Google Play publishing](architecture/tool.md#google-play-publishing) | A signed App Bundle uploads to a real app's internal track and the committed release appears in Play Console |
 diff --git a/internal/driver/mount.go b/internal/driver/mount.go
-index d6490c2e..41eb2fab 100644
+index 9f66ffbc0..9a8dff659 100644
 --- a/internal/driver/mount.go
 +++ b/internal/driver/mount.go
-@@ -1149,6 +1149,9 @@ type ViewProps struct {
+@@ -1194,6 +1194,9 @@ type ViewProps struct {
  	PointerEvents  PointerEvents
  	HitSlop        Edges
  	DelayLongPress time.Duration
@@ -182,10 +182,10 @@ index d6490c2e..41eb2fab 100644
  	// never changed, as Actions is.
  	Ripple *Ripple
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index c62d7aa8..17a9a3c6 100644
+index 6c7200a87..4814782a9 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-@@ -6870,6 +6870,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -6966,6 +6966,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          n.labelledBy = new int[in.readInt()];
          for (int i = 0; i < n.labelledBy.length; i++) n.labelledBy[i] = in.readInt();
          n.level = in.readInt();
@@ -193,7 +193,7 @@ index c62d7aa8..17a9a3c6 100644
          if (n.view instanceof TextNode) ((TextNode) n.view).selectable(selectable, Text.argb(selectionColor));
          View view = n.accessible();
          // A text field's ItemInput enables it.
-@@ -7101,6 +7102,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7200,6 +7201,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          }
          /** The child a touch outside every child went to by its hit slop or area, until it lifts. */
          private View routed;
@@ -210,7 +210,7 @@ index c62d7aa8..17a9a3c6 100644
          /** Whether the touch reached the group outside its bounds and slop: only children may take it. */
          boolean childrenOnly;
  
-@@ -7139,6 +7150,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7238,6 +7249,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          public boolean dispatchTouchEvent(MotionEvent e) {
              int action = e.getActionMasked();
              if (node != null && node.pointerEvents == Protocol.POINTER_EVENTS_NONE) return false;
@@ -218,7 +218,7 @@ index c62d7aa8..17a9a3c6 100644
              if (action == MotionEvent.ACTION_DOWN) routed = route(e);
              if (routed != null) {
                  if (action != MotionEvent.ACTION_DOWN) deliver(routed, e);
-@@ -7219,8 +7231,66 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7318,8 +7330,66 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              return taken;
          }
  
@@ -285,20 +285,20 @@ index c62d7aa8..17a9a3c6 100644
              // A descendant, such as a scroll view, took the touch first.
              if (disallow && !gestures.claiming) touchesTaken();
              if (disallow && node != null && !gestures.claiming) gestures.lost(node, false);
-@@ -7887,6 +7957,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -8001,6 +8071,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          boolean invalid, labelPress;
          int labelFor;
          int[] labelledBy = new int[0];
 +        /** The scroll view a drag starting on the view goes to (core.View.ScrollTarget), 0 for none. */
 +        int scrollTarget;
          String label = "", text = "", testID = "";
+         String described;
          /** Accessibility beyond the role, label and states, as core.ViewProps has it. */
-         String hint = "", valueText = "";
 diff --git a/internal/platform/android/protocol.go b/internal/platform/android/protocol.go
-index a138a9f0..fbfca9c0 100644
+index 0e05c7bcd..8646c709c 100644
 --- a/internal/platform/android/protocol.go
 +++ b/internal/platform/android/protocol.go
-@@ -413,6 +413,7 @@ func writeViewProps(w *writer, p *driver.ViewProps) {
+@@ -445,6 +445,7 @@ func writeViewProps(w *writer, p *driver.ViewProps) {
  		w.u32(uint32(id))
  	}
  	w.u32(uint32(max(p.Level, 0)))
@@ -307,7 +307,7 @@ index a138a9f0..fbfca9c0 100644
  
  // forcedLanguage returns the BCP 47 tag to apply as Android 13's per-app
 diff --git a/internal/platform/macos/wheel.go b/internal/platform/macos/wheel.go
-index 1b3856e7..00425eca 100644
+index 1b3856e73..00425ecad 100644
 --- a/internal/platform/macos/wheel.go
 +++ b/internal/platform/macos/wheel.go
 @@ -577,10 +577,22 @@ func (s *surface) scrollsAt(event objc.ID) []*view {

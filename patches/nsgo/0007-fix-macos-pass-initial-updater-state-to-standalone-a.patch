@@ -1,0 +1,95 @@
+From 4b667dc72b0acb46c05ffd17eff4171f48d4626c Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Sat, 28 Nov 2026 19:41:58 +0800
+Subject: [PATCH 7/7] fix(macos): pass initial updater state to standalone apps
+
+---
+ changelog.d/macos-initial-updater-state.md    |  3 ++
+ internal/platform/macos/app.go                |  2 +-
+ internal/platform/macos/updater_state_test.go | 40 +++++++++++++++++++
+ 3 files changed, 44 insertions(+), 1 deletion(-)
+ create mode 100644 changelog.d/macos-initial-updater-state.md
+
+diff --git a/changelog.d/macos-initial-updater-state.md b/changelog.d/macos-initial-updater-state.md
+new file mode 100644
+index 000000000..869cd55ce
+--- /dev/null
++++ b/changelog.d/macos-initial-updater-state.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Report the initial updater state on standalone macOS apps at launch instead of waiting for the first update event.
+diff --git a/internal/platform/macos/app.go b/internal/platform/macos/app.go
+index 663dbd312..6a2da7ec9 100644
+--- a/internal/platform/macos/app.go
++++ b/internal/platform/macos/app.go
+@@ -40,7 +40,7 @@ func startOwn(app engine.App, opts Options) *surface {
+ 	if opts.Perf {
+ 		ownPerf = engine.NewPerfMonitor()
+ 	}
+-	eopts := engine.Options{ReadAsset: imageload.ReadAsset, Environment: s.env, NetworkWatcher: apple.NetworkWatcher{}, Perf: ownPerf, Thread: apple.RaiseThread,
++	eopts := engine.Options{Updater: sparkleStatus(), ReadAsset: imageload.ReadAsset, Environment: s.env, NetworkWatcher: apple.NetworkWatcher{}, Perf: ownPerf, Thread: apple.RaiseThread,
+ 		Appearance: opts.Appearance, Host: opts.Host, Secrets: apple.Keychain{},
+ 		Windows: &engine.WindowOptions{Title: opts.Title, Width: opts.Width, Height: opts.Height, Frame: opts.Frame,
+ 			Material: opts.Material, Constraints: opts.Constraints, Transparent: opts.Transparent, NoShadow: opts.NoShadow,
+diff --git a/internal/platform/macos/updater_state_test.go b/internal/platform/macos/updater_state_test.go
+index afcfb4be5..e45b62ab7 100644
+--- a/internal/platform/macos/updater_state_test.go
++++ b/internal/platform/macos/updater_state_test.go
+@@ -4,9 +4,11 @@ package macos
+ 
+ import (
+ 	"testing"
++	"time"
+ 
+ 	"github.com/ebitengine/purego/objc"
+ 
++	"github.com/nsgo-dev/nsgo/core"
+ 	"github.com/nsgo-dev/nsgo/internal/driver"
+ 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
+ 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
+@@ -48,3 +50,41 @@ func TestSparkleStateAndPreferencesUseNativeProperties(t *testing.T) {
+ 		}
+ 	})
+ }
++
++func TestStandaloneAppStartsWithInitialUpdaterState(t *testing.T) {
++	onMain(func() {
++		loadAppKit()
++		old, config, failure, prevOwn := sparkle, sparkleConfig, sparkleFailure, own
++		defer func() {
++			sparkle, sparkleConfig, sparkleFailure, own = old, config, failure, prevOwn
++		}()
++		class := register("NsgoStandaloneUpdaterFixture", apple.Class("NSObject"), nil, []objc.MethodDef{
++			{Cmd: sel("updater"), Fn: func(self objc.ID, _ objc.SEL) objc.ID { return self }},
++			{Cmd: sel("automaticallyChecksForUpdates"), Fn: func(_ objc.ID, _ objc.SEL) bool { return true }},
++			{Cmd: sel("automaticallyDownloadsUpdates"), Fn: func(_ objc.ID, _ objc.SEL) bool { return false }},
++			{Cmd: sel("lastUpdateCheckDate"), Fn: func(_ objc.ID, _ objc.SEL) objc.ID { return 0 }},
++		})
++		fixture := objc.ID(class).Send(selAlloc).Send(sel("init"))
++		defer fixture.Send(selRelease)
++		sparkle = fixture
++		sparkleConfig = updates.Config{Channel: "direct", Feed: "https://example.invalid/feed"}
++		sparkleFailure = ""
++		gotCh := make(chan core.UpdaterState, 1)
++		s := startOwn(func(cx *core.Scope) core.Node {
++			gotCh <- core.UpdaterStatus(cx)
++			return core.View{}
++		}, Options{ID: "dev.nsgo.test.updater", Width: 200, Height: 100, Hidden: true})
++		defer func() {
++			s.close()
++			own = nil
++		}()
++		select {
++		case got := <-gotCh:
++			if got.Managed != core.UpdaterSelf || !got.NativePreferences || !got.AutomaticChecks || got.AutomaticDownloads {
++				t.Errorf("standalone initial updater state = %+v, want Managed=self NativePreferences=true AutomaticChecks=true", got)
++			}
++		case <-time.After(5 * time.Second):
++			t.Fatal("standalone app did not render initial frame")
++		}
++	})
++}
+-- 
+2.54.0 (Apple Git-157)
+
