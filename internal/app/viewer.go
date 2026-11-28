@@ -96,6 +96,10 @@ const dismissDistance core.Points = 120
 // glideTime is how long a zoomed picture glides on after a fling.
 const glideTime = 600 * time.Millisecond
 
+// Android's recording canvas can reject bitmaps above 100 MiB. Budget
+// eight bytes per pixel for a wide-color decode.
+const maxLongImagePixels = 100 * (1 << 20) / 8
+
 // easeOutCubic is 1-(1-t)³.
 var easeOutCubic = core.Curve{X1: 0.33, Y1: 1, X2: 0.68, Y2: 1}
 
@@ -246,6 +250,21 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					}
 					return ""
 				}
+				originalFile := a.imageFile(cx, original)
+				fitted := func() core.Size {
+					return viewerImageSize(im, core.Size{Width: width.Get(), Height: height.Get()})
+				}
+				preview := cachedPicture(originalFile, core.Contain, "", fillAbs)
+				var originalView core.Node = preview
+				if long && im.Width <= maxLongImagePixels/im.Height {
+					originalView = core.Show{
+						When: func() bool { return current.Get() == i },
+						Then: func(cx *core.Scope) core.Node {
+							return fullSizeViewerPicture(cx, originalFile, im, fitted)
+						},
+						Else: func(*core.Scope) core.Node { return preview },
+					}
+				}
 				return core.Scroll{
 					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: 4, CenterContent: true, HideIndicator: true,
 					OnScroll: func(e core.ScrollEvent) {
@@ -262,8 +281,8 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					StyleFunc: func() core.Style { return core.Style{Width: core.Pt(width.Get()), Height: core.Pt(height.Get())} },
 					Children: []core.Node{core.View{
 						StyleFunc: func() core.Style {
-							size := viewerImageSize(im, core.Size{Width: width.Get(), Height: height.Get()})
-							return core.Style{Width: core.Pt(size.Width), Height: core.Pt(size.Height), FlexShrink: 0}
+							size := fitted()
+							return core.Style{Width: core.Pt(size.Width), Height: core.Pt(size.Height), FlexShrink: 0, Overflow: core.Hidden}
 						},
 						OnPress:     press,
 						OnLongPress: holdToSave(i),
@@ -285,7 +304,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 								return thumbURL(im, thumbSmall)
 							}, core.Contain, "", fillAbs),
 							a.pic(cx, medium, core.Contain, "", fillAbs),
-							a.pic(cx, original, core.Contain, "", fillAbs),
+							originalView,
 						},
 					}},
 				}
@@ -586,6 +605,25 @@ func viewerImageSize(im backend.Image, viewport core.Size) core.Size {
 	ratio := core.Points(mediaRatio(im, float32(viewport.Width/viewport.Height), 0, 1e6))
 	width := min(viewport.Width, viewport.Height*ratio)
 	return core.Size{Width: width, Height: width / ratio}
+}
+
+func fullSizeViewerPicture(cx *core.Scope, file func() string, im backend.Image, fitted func() core.Size) core.Image {
+	// NSGo sizes the decode from the layout box. Lay out at the source's
+	// pixel size and fit with a transform so zoom keeps smooth, full-size pixels.
+	picture := cachedPicture(file, core.Contain, "", core.Style{
+		Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0),
+		TransformOrigin: core.ObjectPosition{X: core.PositionStart, Y: core.PositionStart},
+	})
+	picture.StyleFunc = func() core.Style {
+		density := core.Points(max(cx.Env().PixelRatio(), 1))
+		height := core.Points(im.Height) / density
+		return core.Style{
+			Width:     core.Pt(core.Points(im.Width) / density),
+			Height:    core.Pt(height),
+			Transform: core.Transform{Scale: float32(fitted().Height / height)},
+		}
+	}
+	return picture
 }
 
 // zoomPage is a picture of the viewer: its zoom scroll view and where it is.
