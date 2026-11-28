@@ -101,27 +101,25 @@ func toggleRow(title string, on func() bool, set func(bool)) core.Node {
 // toggleOptionRow is a switch row with supporting text and an optional enabled
 // predicate that dims and disables the control when false.
 func toggleOptionRow(title, subtitle string, on, enabled func() bool, set func(bool)) core.Node {
-	isEnabled := func() bool { return enabled == nil || enabled() }
-	sw := m3Switch(on, func(v bool) {
-		if isEnabled() {
-			set(v)
-		}
-	}, title)
-	return core.View{
-		Style: core.Style{Direction: core.Row, MinHeight: core.Pt(64), Padding: core.Symmetric(10, 16), Gap: 16, AlignItems: core.AlignCenter},
-		StyleFunc: func() core.Style {
-			if isEnabled() {
+	sw := m3Switch(on, set, title)
+	if enabled != nil {
+		sw.Disabled = func() bool { return !enabled() }
+		sw.StyleFunc = func() core.Style {
+			if enabled() {
 				return core.Style{}
 			}
 			return core.Style{Opacity: core.Alpha(0.38)}
-		},
-		Children: []core.Node{
-			column(fill.Merge(core.Style{Gap: 2}), "",
-				core.Text{Content: title, Class: "text-on-surface", Style: textStyle(textBody, 400)},
-				core.Text{Content: subtitle, Class: "text-on-surface-variant", MaxLines: 3, Style: textStyle(textSecondary, 400)}),
-			sw,
-		},
+		}
 	}
+	style := core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(10, 16), Gap: 16, AlignItems: core.AlignCenter}
+	var text core.Node = core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))}
+	if subtitle != "" {
+		style.MinHeight = core.Pt(64)
+		text = column(fill.Merge(core.Style{Gap: 2}), "",
+			label(title, textBody, 400, "text-on-surface"),
+			core.Text{Content: subtitle, Class: "text-on-surface-variant", MaxLines: 3, Style: textStyle(textSecondary, 400)})
+	}
+	return row(style, "", text, sw)
 }
 
 // simpleTabs are Material 3 primary tabs: equal-width labels, the selected
@@ -236,7 +234,7 @@ func filledButton(text string, enabled func() bool, fn func()) core.Node {
 // m3Switch is a Material 3 switch: a 52x32 track whose thumb grows from 16 to
 // 24dp and slides across as it turns on, the track filling with the primary
 // color; off, it is outlined.
-func m3Switch(on func() bool, set func(bool), name string) core.Node {
+func m3Switch(on func() bool, set func(bool), name string) core.View {
 	move := core.Transition{Duration: 200 * time.Millisecond, Easing: emphasized,
 		Properties: core.TransitionTransform | core.TransitionBackground | core.TransitionOpacity}
 	track := core.View{

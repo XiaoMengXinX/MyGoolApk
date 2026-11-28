@@ -312,6 +312,26 @@ func TestLoggedInSummaryRoutingAndManualTrigger(t *testing.T) {
 		b := newSummaryTestBackend("42", false, true)
 		app := start(t, b)
 		openCard(app)
+		if shows(app, "role:button 获取 AI 总结") || len(b.reqs) != 0 {
+			t.Fatal("short-post summary should be off by default")
+		}
+		app.Back()
+		settle(app)
+		app.Press("role:tab 我的")
+		settle(app)
+		app.Press("role:button 设置")
+		settle(app)
+		app.Press("role:button AI 总结")
+		app.WaitFor("role:switch 显示短文总结", time.Second)
+		app.Press("role:switch 显示短文总结")
+		settle(app)
+		app.Back()
+		settle(app)
+		app.Back()
+		settle(app)
+		app.Press("role:tab 首页")
+		settle(app)
+		openCard(app)
 		app.WaitFor("text:点击获取AI总结", time.Second)
 		if len(b.reqs) != 0 {
 			t.Fatalf("short post should not auto-request summary, got %+v", b.reqs)
@@ -324,6 +344,38 @@ func TestLoggedInSummaryRoutingAndManualTrigger(t *testing.T) {
 			t.Fatalf("unexpected summary requests: %+v", b.reqs)
 		}
 	})
+
+	t.Run("disabling confirmation automatically requests an official concise summary", func(t *testing.T) {
+		b := newSummaryTestBackend("42", false, true)
+		b.pieces <- "自动生成的精简摘要"
+		close(b.pieces)
+		app := start(t, b)
+		app.Press("role:tab 我的")
+		settle(app)
+		app.Press("role:button 设置")
+		settle(app)
+		app.Press("role:button AI 总结")
+		confirm := "role:switch 短文总结二次确认"
+		if props := app.WaitFor(confirm, time.Second).Props; !props.Checked || !props.Disabled {
+			t.Fatal("confirmation should start on and depend on showing short summaries")
+		}
+		app.Press("role:switch 显示短文总结")
+		settle(app)
+		app.Press(confirm)
+		settle(app)
+		app.Back()
+		settle(app)
+		app.Back()
+		settle(app)
+		app.Press("role:tab 首页")
+		settle(app)
+		openCard(app)
+		app.WaitFor("text:自动生成的精简摘要", time.Second)
+		if len(b.reqs) != 1 || b.reqs[0].Mode != backend.SummaryOfficialConcise {
+			t.Fatalf("unexpected automatic summary requests: %+v", b.reqs)
+		}
+	})
+
 }
 
 func TestAISummarySettingsMasterRawModeAndBigCoverOrder(t *testing.T) {
@@ -335,23 +387,25 @@ func TestAISummarySettingsMasterRawModeAndBigCoverOrder(t *testing.T) {
 		settle(app)
 		app.Press("role:button 设置")
 		settle(app)
+		app.Press("role:button AI 总结")
 		app.WaitFor("role:switch 启用 AI 总结", time.Second)
 
-		// Turning off master switch disables both dependent switches.
+		// Turning off the master switch disables the official assistant settings.
 		app.Press("role:switch 启用 AI 总结")
 		settle(app)
-		app.Press("role:switch 使用酷安 AI 助手生成总结")
-		settle(app)
-		if !app.Find("role:switch 使用酷安 AI 助手生成总结").Props.Checked {
+		if props := app.Find("role:switch 优先使用酷安 AI").Props; !props.Disabled || !props.Checked {
 			t.Fatal("official AI switch should stay locked while master switch is off")
 		}
-		app.Press("role:switch 弹窗查看酷安 AI 完整总结")
-		settle(app)
-		if app.Find("role:switch 弹窗查看酷安 AI 完整总结").Props.Checked {
+		if props := app.Find("role:switch 弹窗显示完整总结").Props; !props.Disabled || props.Checked {
 			t.Fatal("raw mode switch should stay off while master switch is off")
+		}
+		if props := app.Find("role:switch 显示短文总结").Props; !props.Disabled || props.Checked {
+			t.Fatal("short-post summaries should stay off while the master switch is off")
 		}
 
 		// Opening a long post with master switch off neither requests nor shows summary.
+		app.Back()
+		settle(app)
 		app.Back()
 		settle(app)
 		app.Press("role:tab 首页")
@@ -373,27 +427,29 @@ func TestAISummarySettingsMasterRawModeAndBigCoverOrder(t *testing.T) {
 		settle(app)
 		app.Press("role:button 设置")
 		settle(app)
+		app.Press("role:button AI 总结")
 		app.WaitFor("role:switch 启用 AI 总结", time.Second)
 
 		// Turning off official AI disables the dependent raw-mode switch.
-		app.Press("role:switch 使用酷安 AI 助手生成总结")
+		app.Press("role:switch 优先使用酷安 AI")
 		settle(app)
-		app.Press("role:switch 弹窗查看酷安 AI 完整总结")
-		settle(app)
-		if app.Find("role:switch 弹窗查看酷安 AI 完整总结").Props.Checked {
+		if props := app.Find("role:switch 弹窗显示完整总结").Props; !props.Disabled || props.Checked {
 			t.Fatal("raw mode switch should stay disabled when official AI is off")
 		}
 
 		// Re-enable official AI and enable raw mode.
-		app.Press("role:switch 使用酷安 AI 助手生成总结")
+		app.Press("role:switch 优先使用酷安 AI")
 		settle(app)
-		app.Press("role:switch 弹窗查看酷安 AI 完整总结")
+		app.Press("role:switch 弹窗显示完整总结")
+		app.Press("role:switch 显示短文总结")
 		settle(app)
-		if !app.Find("role:switch 弹窗查看酷安 AI 完整总结").Props.Checked {
+		if !app.Find("role:switch 弹窗显示完整总结").Props.Checked {
 			t.Fatal("raw mode switch did not turn on")
 		}
 
 		// Go back to headline and open the short post: raw mode shows tap card and opens Markdown sheet.
+		app.Back()
+		settle(app)
 		app.Back()
 		settle(app)
 		app.Press("role:tab 首页")

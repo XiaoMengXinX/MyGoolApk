@@ -136,32 +136,25 @@ func (a *App) summaryActionFor(feed backend.Feed) summaryAction {
 	}
 	loggedIn := a.backend.SessionUID() != ""
 	useOfficial := loggedIn && a.officialAISummary.GetUntracked()
-	rawMode := useOfficial && a.officialAIRawMode.GetUntracked()
 	hasAssistant := feed.ShowAIAssistant && feed.AIAccessKey != ""
 	longEnough := summaryTextLength(feed) >= 800
 
-	if rawMode {
+	if !longEnough && !(useOfficial && hasAssistant && a.local.OfficialAIShortPosts) {
+		return summaryNone
+	}
+	if useOfficial && a.officialAIRawMode.GetUntracked() {
 		if hasAssistant {
 			return summaryTapOfficialRaw
 		}
 		return summaryNone
 	}
-	if useOfficial {
-		switch {
-		case hasAssistant && longEnough:
+	if useOfficial && hasAssistant {
+		if longEnough || a.local.OfficialAIShortAuto {
 			return summaryAutoOfficialConcise
-		case !hasAssistant && longEnough:
-			return summaryAutoCoolapk1s
-		case hasAssistant && !longEnough:
-			return summaryTapOfficialConcise
-		default:
-			return summaryNone
 		}
+		return summaryTapOfficialConcise
 	}
-	if longEnough {
-		return summaryAutoCoolapk1s
-	}
-	return summaryNone
+	return summaryAutoCoolapk1s
 }
 
 // askSummary configures the summary card once the post's detail arrives, and

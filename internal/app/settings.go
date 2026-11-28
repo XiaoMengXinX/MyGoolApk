@@ -2,19 +2,15 @@ package app
 
 import (
 	"fmt"
-	"os"
-	"runtime/debug"
-	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/updater"
 )
 
 const routeCompose = "compose"
 const routeDevice = "device"
 const routeList = "list"
-
-func (a *App) openDevice() { a.push(routeDevice, "") }
+const routeAISettings = "ai-settings"
+const routePrivacySettings = "privacy-settings"
 
 func settingsLabel(text string) core.Node {
 	return core.Text{Content: text, Class: "text-primary", Style: func() core.Style {
@@ -28,35 +24,68 @@ func listGroup(items ...core.Node) core.Node {
 	return column(core.Style{CornerRadius: 28, Overflow: core.Hidden}, "bg-surface-container-low", items...)
 }
 
-// settingsPage holds the appearance, the history and cache switches, and
-// the way to the device identity.
 func (a *App) settingsPage(cx *core.Scope) core.Node {
-	mode := core.NewSignal(cx, a.local.ThemeMode)
-	history := core.NewSignal(cx, a.local.HistoryEnabled)
-	devices := []core.Node{listItem(&symbols.Settings, "设备信息", nil, a.openDevice)}
-	if cx.Env().OS() == core.OSIOS {
-		random := core.NewSignal(cx, a.local.RandomDeviceModel)
-		devices = append(devices, toggleRow("随机机型", random.Get, func(on bool) {
-			random.Set(on)
-			a.local.RandomDeviceModel = on
-			a.saveLocalState()
-			a.notice("请求机型将在重启后更新")
-		}))
+	entry := func(glyph *symbol, title, route string) core.Node {
+		return listItem(glyph, title, icon(&symbols.ChevronRight, 24, "text-on-surface-variant"), func() {
+			a.push(route, "")
+		})
 	}
-	setMode := func(m int) {
-		mode.Set(m)
-		a.local.ThemeMode = m
-		a.applyAppearance()
-		a.saveLocalState()
-	}
-	modes := row(core.Style{Gap: 8, Padding: core.Symmetric(0, 16)}, "",
-		filterChip("跟随系统", func() bool { return mode.Get() == 0 }, func() { setMode(0) }),
-		filterChip("浅色", func() bool { return mode.Get() == 1 }, func() { setMode(1) }),
-		filterChip("深色", func() bool { return mode.Get() == 2 }, func() { setMode(2) }))
 	return a.screen(titled("设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
-			settingsLabel("外观"), modes,
-			settingsLabel("隐私与存储"),
+			listGroup(
+				a.appearanceSetting(cx),
+				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
+				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
+				entry(&symbols.Devices, "设备信息", routeDevice),
+			),
+			listGroup(entry(&symbols.Article, "关于", routeAbout)),
+			core.Show{
+				When: func() bool { return a.account.uid.Get() != "" },
+				Then: func(*core.Scope) core.Node {
+					return listGroup(listItem(&symbols.Logout, "退出登录", nil, a.logout))
+				},
+			},
+			bottomSpace(24, true),
+		)}})
+}
+
+func radioSetting(title string, selected func() bool, selectItem func()) core.Node {
+	item := tap(title, selectItem, core.Style{Direction: core.Row, Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "",
+		core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
+		core.Show{When: selected, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 24, "text-primary") }})
+	item.Role, item.Checked = core.RoleRadio, selected
+	return item
+}
+
+func (a *App) appearanceSetting(cx *core.Scope) core.Node {
+	mode := core.NewSignal(cx, a.local.ThemeMode)
+	choice := func(name string, i int) core.Node {
+		chip := compactChip(name, func() bool { return mode.Get() == i }, func() {
+			mode.Set(i)
+			a.local.ThemeMode = i
+			a.applyAppearance()
+			a.saveLocalState()
+		})
+		chip.Role, chip.Checked = core.RoleRadio, chip.Selected
+		chip.Style.Padding = core.Symmetric(0, 8)
+		return chip
+	}
+	return core.View{Role: core.RoleRadioGroup, Label: "外观",
+		Style: core.Style{Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 4,
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+		Children: []core.Node{
+			row(core.Style{Gap: 16, AlignItems: core.AlignCenter}, "",
+				icon(&symbols.Settings, 24, "text-on-surface-variant"), label("外观", textBody, 400, "text-on-surface")),
+			row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
+				choice("系统", 0), choice("浅色", 1), choice("深色", 2)),
+		},
+	}
+}
+
+func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
+	history := core.NewSignal(cx, a.local.HistoryEnabled)
+	return a.screen(titled("隐私与存储"), nil,
+		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
 				toggleRow("保存本机浏览历史", history.Get, func(on bool) {
 					history.Set(on)
@@ -67,47 +96,130 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 						a.clearLocalHistory()
 					}
 				}),
-				listItem(&symbols.Delete, "清除图片缓存", nil, func() {
-					_ = os.RemoveAll(a.images.dir)
-					a.notice("图片缓存已清除")
-				}),
 			),
-			settingsLabel("设备"),
-			listGroup(devices...),
-			settingsLabel("AI 总结"),
+			a.cacheSettings(cx),
+			a.telemetryOptions(cx),
+			bottomSpace(24, true),
+		)}})
+}
+
+func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
+	short := core.NewSignal(cx, a.local.OfficialAIShortPosts)
+	confirm := core.NewSignal(cx, !a.local.OfficialAIShortAuto)
+	officialEnabled := func() bool { return a.aiSummaryEnabled.Get() && a.officialAISummary.Get() }
+	return a.screen(titled("AI 总结"), nil,
+		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+			listGroup(toggleRow("启用 AI 总结", a.aiSummaryEnabled.Get, func(on bool) {
+				a.aiSummaryEnabled.Set(on)
+				a.local.AISummaryEnabled = on
+				a.saveLocalState()
+			})),
+			settingsLabel("酷安 AI 助手"),
 			listGroup(
-				toggleOptionRow("启用 AI 总结", "在帖子详情页显示 AI 摘要",
-					a.aiSummaryEnabled.Get, nil, func(on bool) {
-						a.aiSummaryEnabled.Set(on)
-						a.local.AISummaryEnabled = on
-						a.saveLocalState()
-					}),
-				toggleOptionRow("使用酷安 AI 助手生成总结", "登录时优先调用酷安官方 AI 助手；关闭或未登录时使用 coolapk1s 摘要",
+				toggleOptionRow("优先使用酷安 AI", "登录后可用",
 					a.officialAISummary.Get, a.aiSummaryEnabled.Get, func(on bool) {
 						a.officialAISummary.Set(on)
 						a.local.OfficialAISummary = on
 						a.saveLocalState()
 					}),
-				toggleOptionRow("弹窗查看酷安 AI 完整总结", "跳过二次精简与字数限制，点击后以弹窗流式展示原始 Markdown 总结",
-					a.officialAIRawMode.Get, func() bool { return a.aiSummaryEnabled.Get() && a.officialAISummary.Get() }, func(on bool) {
+				toggleOptionRow("显示短文总结", "少于 800 字的帖子",
+					short.Get, officialEnabled, func(on bool) {
+						short.Set(on)
+						a.local.OfficialAIShortPosts = on
+						a.saveLocalState()
+					}),
+				toggleOptionRow("短文总结二次确认", "关闭后自动生成短文精简总结",
+					confirm.Get, func() bool { return officialEnabled() && short.Get() && !a.officialAIRawMode.Get() }, func(on bool) {
+						confirm.Set(on)
+						a.local.OfficialAIShortAuto = !on
+						a.saveLocalState()
+					}),
+				toggleOptionRow("弹窗显示完整总结", "点击查看酷安 AI 的原始回答",
+					a.officialAIRawMode.Get, officialEnabled, func(on bool) {
 						a.officialAIRawMode.Set(on)
 						a.local.OfficialAIRawMode = on
 						a.saveLocalState()
 					}),
 			),
-			settingsLabel("关于"),
-			listGroup(column(core.Style{Padding: core.Symmetric(12, 16), Gap: 2}, "",
-				label("MyGoolApk", textBody, 400, "text-on-surface"),
-				label(buildLabel(), textSecondary, 400, "text-on-surface-variant")),
-				a.updateItem(cx)),
-			core.Show{
-				When: func() bool { return a.account.uid.Get() != "" },
-				Then: func(*core.Scope) core.Node {
-					return listGroup(listItem(&symbols.Logout, "退出登录", nil, a.logout))
-				},
-			},
 			bottomSpace(24, true),
 		)}})
+}
+
+func (a *App) cacheSettings(cx *core.Scope) core.Node {
+	size := core.NewSignal(cx, "正在计算")
+	limit := core.NewSignal(cx, a.local.ImageCacheLimitMB)
+	chooser := core.NewSignal(cx, false)
+	busy := true
+	measure := func(change func() error, failure, success string) {
+		busy = true
+		go func() {
+			var changeErr error
+			if change != nil {
+				changeErr = change()
+			}
+			bytes, err := a.images.cacheSize()
+			cx.Post(func() {
+				busy = false
+				if err != nil {
+					size.Set("读取失败")
+				} else {
+					size.Set(cacheSizeLabel(bytes))
+				}
+				if changeErr != nil {
+					a.notice(failure)
+				} else if success != "" {
+					a.notice(success)
+				}
+			})
+		}()
+	}
+	measure(nil, "", "")
+	clear := listItem(&symbols.Delete, "清理图片缓存",
+		labelFunc(size.Get, textSecondary, 400, "text-on-surface-variant"), func() {
+			if !busy {
+				size.Set("正在清理")
+				measure(a.images.clearCache, "未能清理全部图片缓存", "图片缓存已清理")
+			}
+		})
+	labelMB := func(mb int64) string { return fmt.Sprintf("%d MB", mb) }
+	closeChooser := func() { chooser.Set(false) }
+	choices := []core.Node{label("图片缓存上限", textTitle, 500, "text-on-surface")}
+	for _, mb := range []int64{100, 250, defaultImageCacheLimitMB, maxImageCacheLimitMB} {
+		choices = append(choices, radioSetting(labelMB(mb), func() bool { return limit.Get() == mb }, func() {
+			closeChooser()
+			if mb == limit.Get() {
+				return
+			}
+			limit.Set(mb)
+			a.local.ImageCacheLimitMB = mb
+			a.saveLocalState()
+			a.images.cacheLimitMB.Store(mb)
+			measure(a.images.trimCache, "未能清理超出上限的图片缓存", "")
+		}))
+	}
+	return core.Group{
+		listGroup(listItem(&symbols.Folder, "图片缓存上限",
+			labelFunc(func() string { return labelMB(limit.Get()) }, textSecondary, 400, "text-on-surface-variant"), func() {
+				if !busy {
+					chooser.Set(true)
+				}
+			}), clear),
+		a.bottomSheet(chooser.Get, closeChooser, choices...),
+	}
+}
+
+func cacheSizeLabel(bytes int64) string {
+	value := float64(bytes)
+	for _, unit := range []string{"B", "KB", "MB", "GB"} {
+		if value < 1024 {
+			if unit == "B" {
+				return fmt.Sprintf("%d B", bytes)
+			}
+			return fmt.Sprintf("%.1f %s", value, unit)
+		}
+		value /= 1024
+	}
+	return fmt.Sprintf("%.1f TB", value)
 }
 
 // applyAppearance follows the system's light or dark, or forces one.
@@ -120,64 +232,4 @@ func (a *App) applyAppearance() {
 	default:
 		a.cx.SetAppearance(core.AppearanceSystem)
 	}
-}
-
-// buildLabel tells the app's version and the commit and time it was built
-// from, so that an installed build can be told from another.
-func buildLabel() string {
-	label := "版本 " + core.App().Version
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return label
-	}
-	var revision, built, dirty string
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			revision = s.Value[:min(len(s.Value), 7)]
-		case "vcs.time":
-			if t, err := time.Parse(time.RFC3339, s.Value); err == nil {
-				built = t.Local().Format("01-02 15:04")
-			}
-		case "vcs.modified":
-			if s.Value == "true" {
-				dirty = "+"
-			}
-		}
-	}
-	if revision == "" {
-		return label
-	}
-	return label + "（" + revision + dirty + "，" + built + "）"
-}
-
-// updateItem checks for a newer release on Android and macOS, whose builds
-// update themselves from the release's appcast: the framework's updater
-// asks before it downloads, verifies and installs it. While a download runs
-// the item tells how far it has got. Elsewhere it is empty.
-func (a *App) updateItem(cx *core.Scope) core.Node {
-	if os := cx.Env().OS(); os != core.OSAndroid && os != core.OSMacOS {
-		return core.Group{}
-	}
-	progress := core.Dynamic(func(cx *core.Scope) core.Node {
-		s := updater.Status(cx)
-		switch s.Phase {
-		case updater.PhaseDownloading:
-			return label(fmt.Sprintf("下载中 %d%%", int(s.Fraction()*100)), textSecondary, 400, "text-on-surface-variant")
-		case updater.PhaseInstalling:
-			return label("正在安装", textSecondary, 400, "text-on-surface-variant")
-		}
-		return core.Group{}
-	})
-	automatic := core.Dynamic(func(cx *core.Scope) core.Node {
-		capability := updater.CapabilityOf(cx)
-		if capability.Managed != updater.ManagedSelf && capability.Managed != updater.ManagedPage {
-			return core.Group{}
-		}
-		return toggleRow("自动检查更新", func() bool { return updater.Status(cx).AutomaticChecks }, func(on bool) {
-			updater.SetAutomaticChecks(cx, on)
-		})
-	})
-	return column(core.Style{}, "", automatic,
-		listItem(&symbols.Download, "检查更新", progress, func() { updater.Check(cx) }))
 }

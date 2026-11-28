@@ -167,6 +167,12 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.historyPage(cx)
 	case routeSettings:
 		return a.settingsPage(cx)
+	case routeAbout:
+		return a.aboutPage(cx)
+	case routePrivacySettings:
+		return a.privacySettingsPage(cx)
+	case routeAISettings:
+		return a.aiSettingsPage(cx)
 	case routeDevice:
 		return a.devicePage(cx)
 	case routeSearch:
