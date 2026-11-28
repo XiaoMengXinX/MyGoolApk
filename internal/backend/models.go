@@ -526,7 +526,7 @@ type UserProfile struct {
 	HomeFirst  bool
 }
 
-// UserFeedKind selects which of an account's posts a list shows.
+// UserFeedKind selects a content list on an account's profile.
 type UserFeedKind int
 
 const (
@@ -539,6 +539,7 @@ const (
 	UserFeedRatings
 	UserFeedPictures
 	UserFeedTrades
+	UserFeedCollections
 )
 
 // UserConnectionKind selects followers or followed accounts.

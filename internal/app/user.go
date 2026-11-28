@@ -32,6 +32,7 @@ var userTabs = []struct {
 	{"问答", backend.UserFeedQA},
 	{"酷图", backend.UserFeedPictures},
 	{"二手", backend.UserFeedTrades},
+	{"收藏单", backend.UserFeedCollections},
 }
 
 func (a *App) userPage(cx *core.Scope, uid string) core.Node {
@@ -78,8 +79,9 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 			selected = 1
 		}
 	}
+	sessionUID := u.a.backend.SessionUID()
 	for _, tab := range userTabs {
-		if tab.kind == backend.UserFeedReplies && u.a.backend.SessionUID() == "" {
+		if tab.kind == backend.UserFeedReplies && (sessionUID == "" || sessionUID != u.uid) {
 			continue
 		}
 		titles = append(titles, tab.title)

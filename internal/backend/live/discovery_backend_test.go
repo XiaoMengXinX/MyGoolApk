@@ -188,6 +188,38 @@ func TestChannelArticlesUseTailCursor(t *testing.T) {
 	}
 }
 
+func TestProfileCollectionListUsesOwnerAndCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v6/collection/list" {
+			t.Errorf("unexpected collection request: %s %s", r.Method, r.URL)
+		}
+		switch r.URL.Query().Encode() {
+		case "page=1&showDefault=0&uid=31":
+			fmt.Fprint(w, `{"data":[{"entityType":"collection","id":101,"title":"公开收藏单"},{"entityType":"collection","id":102,"title":"另一张收藏单"}]}`)
+		case "firstItem=101&lastItem=102&page=2&showDefault=0&uid=31":
+			fmt.Fprint(w, `{"data":[]}`)
+		default:
+			t.Errorf("unexpected collection parameters: %s", r.URL.RawQuery)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c}
+	q := backend.PageQuery{Page: 1}
+	first, err := b.UserEntries(t.Context(), "31", backend.UserFeedCollections, q)
+	if err != nil || !first.HasMore || len(first.Entries) != 2 ||
+		first.Entries[0].Kind != backend.EntryCategory || first.Entries[0].URL != "collection:101" {
+		t.Fatalf("first collection page = %+v, %v", first, err)
+	}
+	q.Page, q.Cursor = 2, first.Cursor
+	last, err := b.UserEntries(t.Context(), "31", backend.UserFeedCollections, q)
+	if err != nil || last.HasMore || len(last.Entries) != 0 {
+		t.Fatalf("last collection page = %+v, %v", last, err)
+	}
+}
+
 func TestAccountListRequests(t *testing.T) {
 	cases := []struct {
 		query  backend.PageQuery

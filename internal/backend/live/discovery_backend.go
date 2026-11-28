@@ -238,6 +238,10 @@ func (b *coolapkBackend) UserEntries(ctx context.Context, uid string, kind backe
 		response, err = b.client.GetUserQuestionFeedWithCtx(ctx, uid, request)
 	case backend.UserFeedReplies:
 		response, err = b.client.GetUserReplyListWithCtx(ctx, uid, request)
+	case backend.UserFeedCollections:
+		response, err = b.client.GetCollectionsWithCtx(ctx, coolapk.CollectionListRequest{
+			UID: uid, Page: request.Page, FirstItem: request.FirstItem, LastItem: request.LastItem,
+		})
 	case backend.UserFeedPictures:
 		q.URL = coolapk.UserPicturesPageURL(uid)
 		return b.PageEntries(ctx, q)

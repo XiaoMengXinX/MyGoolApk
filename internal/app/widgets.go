@@ -122,15 +122,15 @@ func toggleOptionRow(title, subtitle string, on, enabled func() bool, set func(b
 	return row(style, "", text, sw)
 }
 
-// simpleTabs are Material 3 primary tabs: equal-width labels, the selected
-// one in primary, over a rule. The indicator moves with the pages slide
-// shows, on the platform's main thread.
+// simpleTabs shares the available width when the tabs fit and scrolls on
+// narrow screens. The indicator follows the page slide on the main thread.
 func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, titles ...string) core.Node {
 	tabs := make([]core.Node, len(titles))
+	refs := make([]core.Ref, len(titles))
 	for i, title := range titles {
 		i := i
 		tabs[i] = pressable(core.View{
-			Role: core.RoleTab, Label: title,
+			Ref: &refs[i], Role: core.RoleTab, Label: title,
 			Style:   fill.Merge(core.Style{Height: core.Pct(100), JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden}),
 			OnPress: func(core.PressEvent) { selected.Set(i) },
 			Children: []core.Node{core.Text{Content: title, Style: textStyle(textSecondary, 500), Class: "text-on-surface-variant", ClassFunc: func() string {
@@ -141,10 +141,11 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 			}}},
 		})
 	}
+	cx.Effect(func() { refs[selected.Get()].Reveal(core.RevealOptions{}) })
 	n := len(titles)
-	strip := core.NewSignal(cx, core.Points(0))
+	stripWidth := func() core.Points { return max(slide.width.Get()-16, core.Points(56*n)) }
 	move := core.NewMemoFunc(cx, func() core.AnimatedNode {
-		w, tab := float64(slide.width.Get()), float64(strip.Get())/float64(n)
+		w, tab := float64(slide.width.Get()), float64(stripWidth())/float64(n)
 		if n < 2 || w <= 0 || tab <= 0 {
 			return nil
 		}
@@ -164,9 +165,11 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 			Style: core.Style{Width: core.Pt(32), Height: core.Pt(3), CornerRadii: core.Corners{TopLeft: 3, TopRight: 3}}}},
 	}
 	return column(core.Style{FlexShrink: 0}, "bg-background",
-		core.View{Style: core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 8)}, Children: []core.Node{
-			core.View{Style: fill.Merge(core.Style{Direction: core.Row}), OnLayout: func(b core.Bounds) { strip.Set(b.Size.Width) },
-				Children: append(tabs, indicator)}}},
+		sideScroll{Style: core.Style{Height: core.Pt(48)}, Children: []core.Node{
+			row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 8)}, "",
+				core.View{Style: core.Style{Height: core.Pct(100), Direction: core.Row, FlexShrink: 0},
+					StyleFunc: func() core.Style { return core.Style{Width: core.Pt(stripWidth())} },
+					Children:  append(tabs, indicator)})}},
 		core.View{Style: core.Style{Height: core.Pt(1)}, Class: "bg-outline-variant"})
 }
 

@@ -8,7 +8,7 @@ import (
 	"app/internal/backend"
 )
 
-type profileTabsBackend struct{ *fakeBackend }
+type profileTabsBackend struct{ collectionPageBackend }
 
 func (b profileTabsBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {
 	p, err := b.fakeBackend.User(ctx, uid)
@@ -23,14 +23,17 @@ func (b profileTabsBackend) UserEntries(ctx context.Context, uid string, kind ba
 		f := backend.Feed{ID: "4", Kind: backend.PostComment, Content: "主页里的回复"}
 		return backend.PageEntriesResult{Entries: []backend.PageEntry{{ID: "reply:2", Kind: backend.EntryFeed, Feed: &f}}}, nil
 	}
+	if kind == backend.UserFeedCollections {
+		return b.PageEntries(ctx, backend.PageQuery{URL: backend.MyCollectionsURL})
+	}
 	return b.fakeBackend.UserEntries(ctx, uid, kind, q)
 }
 
 func TestProfileShowsServerHomeAndReplies(t *testing.T) {
 	b := newFakeBackend()
 	b.uid = "10"
-	app := start(t, profileTabsBackend{b})
-	app.OpenLinks("coolmarket://u/9")
+	app := start(t, profileTabsBackend{collectionPageBackend{b}})
+	app.OpenLinks("coolmarket://u/10")
 	settle(app)
 	if !shows(app, "text:热门动态") {
 		t.Fatal("the server-selected profile home did not open")
@@ -40,5 +43,25 @@ func TestProfileShowsServerHomeAndReplies(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:主页里的回复") {
 		t.Fatal("the replies tab did not show the account's replies")
+	}
+}
+
+func TestOtherProfileShowsCollectionsAndHidesReplies(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	app := start(t, profileTabsBackend{collectionPageBackend{b}})
+	app.OpenLinks("coolmarket://u/9")
+	settle(app)
+	if len(app.QueryMounted("role:tab 回复")) != 0 {
+		t.Fatal("another account's profile exposed its replies")
+	}
+	app.ScrollIntoView("role:tab 收藏单")
+	app.Press("role:tab 收藏单")
+	app.FastForward(time.Second)
+	settle(app)
+	app.Press("text:好文收藏")
+	settle(app)
+	if !shows(app, "text:长文清单") {
+		t.Fatal("the profile collection did not open its detail")
 	}
 }
