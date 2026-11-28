@@ -19,6 +19,8 @@ Android和macOS支持在应用内检查更新。Android请选择对应架构的A
 | iOS | `mygoolapk-<version>-ios.ipa` | 未签名IPA，请使用设备支持的侧载工具安装，例如TrollStore、AltStore、SideStore或Sideloadly。 |
 | macOS | `mygoolapk-<version>-macos-universal.dmg` | 支持Apple Silicon和Intel。使用ad-hoc签名，首次打开可能需要在系统设置中允许运行。 |
 
+Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`www.coolapk.com`和`m.coolapk.com`的HTTPS链接。如果域名已关联到官方酷安，先关闭官方酷安的「打开支持的链接」。
+
 ## 本地构建与测试
 
 ### 环境要求
@@ -59,10 +61,12 @@ cd app-nsgo
 go tool nsgo test ./...
 
 # 按需选择目标平台，安装包输出到dist/releases/
-go tool nsgo build -target android_arm64,android_x64 .
+sh scripts/build-android.sh
 go tool nsgo build -target ios .
 go tool nsgo build -target macos_universal .
 ```
+
+Android构建脚本接收NSGo的build选项；覆盖输出目录或签名文件时，请传绝对路径。
 
 ## 免责声明与许可协议
 
