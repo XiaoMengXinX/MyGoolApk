@@ -16,4 +16,4 @@ ln -s "$app_dir/.nsgo" "$stage/.nsgo"
 cat nsgo.yaml > "$stage/nsgo.yaml"
 printf '\napp_links: [coolapk.com, www.coolapk.com, m.coolapk.com]\n' >> "$stage/nsgo.yaml"
 
-go tool nsgo build -target android_arm64,android_x64 -output "$app_dir/dist" "$@" "$stage"
+sh scripts/build.sh -target android_arm64,android_x64 -output "$app_dir/dist" "$@" "$stage"

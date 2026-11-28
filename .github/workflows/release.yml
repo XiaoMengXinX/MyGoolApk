@@ -115,6 +115,7 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
           NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -130,7 +131,7 @@ jobs:
               args+=(-key-alias "$ANDROID_KEY_ALIAS")
             fi
           fi
-          sh scripts/build-android.sh "${args[@]}"
+          sh scripts/build-release.sh android "${args[@]}"
 
       - name: Upload Android release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -167,11 +168,12 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           IOS_ONLY: ${{ needs.prepare.outputs.ios_only }}
+          POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
         run: |
           if [[ "$IOS_ONLY" == true ]]; then
             VERSION="${VERSION%-ios.*}"
           fi
-          go tool nsgo build -target ios -version "$VERSION" .
+          sh scripts/build-release.sh ios -version "$VERSION"
 
       - name: Build macOS Universal DMG (ad-hoc signed)
         if: needs.prepare.outputs.ios_only != 'true'
@@ -179,12 +181,13 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           MACOS_ONLY: ${{ needs.prepare.outputs.macos_only }}
+          POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
           NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
         run: |
           if [[ "$MACOS_ONLY" == true ]]; then
             VERSION="${VERSION%-macos.*}"
           fi
-          go tool nsgo build -target macos_universal -version "$VERSION" .
+          sh scripts/build-release.sh macos_universal -version "$VERSION"
 
       - name: Upload Apple release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -225,7 +228,13 @@ jobs:
       - name: Create GitHub Release
         run: |
           set -euo pipefail
-          args=(--verify-tag --title "MyGoolApk $TAG" --generate-notes)
+          args=(--verify-tag --title "MyGoolApk $TAG")
+          tag_type=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.type)
+          if [ "$tag_type" = "tag" ]; then
+            args+=(--notes-from-tag)
+          else
+            args+=(--generate-notes)
+          fi
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
