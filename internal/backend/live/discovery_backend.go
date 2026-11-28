@@ -378,7 +378,16 @@ func (b *coolapkBackend) PageEntries(ctx context.Context, q backend.PageQuery) (
 		q.Title = "我关注的收藏单"
 	}
 	if strings.HasPrefix(q.URL, backend.CollectionURLPrefix) {
-		return b.myList(ctx, q)
+		id := strings.TrimPrefix(q.URL, backend.CollectionURLPrefix)
+		objects, err := listObjects(b.client.GetCollectionItemListWithCtx(ctx, id, coolapk.ListRequest{
+			Page: q.Page, FirstItem: q.Cursor.FirstItem, LastItem: q.Cursor.LastItem,
+		}))
+		if err != nil {
+			return backend.PageEntriesResult{}, err
+		}
+		return backend.PageEntriesResult{
+			Entries: entriesFromObjects(objects), HasMore: len(objects) > 0, Cursor: pageCursor(objects, q.Cursor, q.Page),
+		}, nil
 	}
 	if id, ok := strings.CutPrefix(q.URL, backend.ChannelURLPrefix); ok {
 		key := "channel:" + id
@@ -780,8 +789,6 @@ func (b *coolapkBackend) myList(ctx context.Context, q backend.PageQuery) (backe
 		response, err = b.client.GetUserReplyToMeListWithCtx(ctx, uid, r)
 	case backend.MyRecentVisitsURL:
 		response, err = b.client.GetRecentHistoryWithCtx(ctx, r)
-	default:
-		response, err = b.client.GetCollectionItemListWithCtx(ctx, strings.TrimPrefix(q.URL, backend.CollectionURLPrefix), r)
 	}
 	objects, err := listObjects(response, err)
 	if err != nil {

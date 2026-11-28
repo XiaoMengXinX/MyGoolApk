@@ -772,6 +772,18 @@ type Collection struct {
 	Contains bool
 }
 
+type CollectionDraft struct {
+	Title, Description, CoverURL string
+	Public                       bool
+}
+
+type CollectionDetail struct {
+	CollectionDraft
+	Author            Author
+	Items, Followers  int
+	Default, Followed bool
+}
+
 // CollectionPage lists favorite folders.
 type CollectionPage struct {
 	Items   []Collection

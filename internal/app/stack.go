@@ -134,6 +134,25 @@ func (s *pageStack) Pop() bool {
 	return true
 }
 
+// popCurrent captures which page may close when an asynchronous action finishes.
+func (s *pageStack) popCurrent() func() {
+	if s.native() {
+		routes := s.nav.Routes()
+		return func() {
+			if slices.Equal(s.nav.Routes(), routes) {
+				s.Pop()
+			}
+		}
+	}
+	leaving := func(l *pageLayer) bool { return l.leaving.GetUntracked() }
+	_, page := s.top(s.layers.GetUntracked(), leaving)
+	return func() {
+		if _, top := s.top(s.layers.GetUntracked(), leaving); page != nil && top == page {
+			s.leave(page)
+		}
+	}
+}
+
 // preview names what a predictive back gesture moves on the app's own stack:
 // the top page, and the page or the shell it uncovers with the scrim over it.
 // An expanded window leaves the empty pane under its first page, with nothing

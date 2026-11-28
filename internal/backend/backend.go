@@ -106,6 +106,11 @@ type Backend interface {
 	Collections(ctx context.Context, feedID string, page int) (CollectionPage, error)
 	// SetCollection adds a feed to a favorite folder or removes it.
 	SetCollection(ctx context.Context, collectionID, feedID string, add bool) error
+	CollectionDetail(ctx context.Context, id string) (CollectionDetail, error)
+	SetCollectionFollow(ctx context.Context, id string, follow bool) error
+	CheckCollectionCount(ctx context.Context) error
+	SaveCollection(ctx context.Context, id string, draft CollectionDraft) (CollectionDetail, error)
+	DeleteCollection(ctx context.Context, id string) error
 	// DeleteReply removes a comment or a nested reply of the account's.
 	DeleteReply(ctx context.Context, id string) error
 	// CreateReply publishes a comment or a nested reply.

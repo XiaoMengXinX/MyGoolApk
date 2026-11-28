@@ -176,6 +176,15 @@ func (b *fakeBackend) Collections(context.Context, string, int) (backend.Collect
 	return backend.CollectionPage{}, nil
 }
 func (b *fakeBackend) SetCollection(context.Context, string, string, bool) error { return nil }
+func (b *fakeBackend) CollectionDetail(context.Context, string) (backend.CollectionDetail, error) {
+	return backend.CollectionDetail{}, nil
+}
+func (b *fakeBackend) SetCollectionFollow(context.Context, string, bool) error { return nil }
+func (b *fakeBackend) CheckCollectionCount(context.Context) error              { return nil }
+func (b *fakeBackend) SaveCollection(_ context.Context, _ string, draft backend.CollectionDraft) (backend.CollectionDetail, error) {
+	return backend.CollectionDetail{CollectionDraft: draft}, nil
+}
+func (b *fakeBackend) DeleteCollection(context.Context, string) error { return nil }
 func (b *fakeBackend) UserRatingTabs(context.Context, string) ([]backend.TopicTab, error) {
 	return nil, nil
 }

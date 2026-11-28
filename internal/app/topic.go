@@ -284,12 +284,18 @@ func ratingCard(r *backend.Rating, data, open func()) core.Node {
 func (a *App) listPage(cx *core.Scope, param string) core.Node {
 	raw, _ := base64.RawURLEncoding.DecodeString(param)
 	title, url, _ := strings.Cut(string(raw), "\x00")
+	if id, ok := strings.CutPrefix(url, backend.CollectionURLPrefix); ok {
+		return a.collectionPage(cx, title, id)
+	}
 	if url == accountRatings {
 		return a.myRatingsPage(cx)
 	}
 	if tabs := accountTabs(url); tabs != nil {
 		g := a.newTabGroup(cx, tabs, 0)
 		g.pushed = true
+		if url == accountCollections {
+			return a.collectionsPage(cx, title, g)
+		}
 		return a.screen(titled(title), nil, g.view(cx, nil))
 	}
 	switch url {

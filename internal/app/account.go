@@ -17,23 +17,25 @@ const (
 // accountState is the signed-in profile and the message-center badges. The
 // session itself lives in the backend; uid mirrors it for the views.
 type accountState struct {
-	uid       *core.Signal[string]
-	profile   *core.Signal[backend.UserProfile]
-	loaded    *core.Signal[bool]
-	err       *core.Signal[string]
-	unread    *core.Signal[backend.UnreadCounts]
-	loading   bool
-	gen       int
-	unreadGen int
+	uid         *core.Signal[string]
+	profile     *core.Signal[backend.UserProfile]
+	loaded      *core.Signal[bool]
+	err         *core.Signal[string]
+	unread      *core.Signal[backend.UnreadCounts]
+	loading     bool
+	gen         int
+	unreadGen   int
+	collections *core.Signal[int]
 }
 
 func (a *App) newAccountState(cx *core.Scope) {
 	a.account = accountState{
-		uid:     core.NewSignal(cx, a.backend.SessionUID()),
-		profile: core.NewSignalFunc(cx, backend.UserProfile{}, nil),
-		loaded:  core.NewSignal(cx, false),
-		err:     core.NewSignal(cx, ""),
-		unread:  core.NewSignal(cx, backend.UnreadCounts{}),
+		uid:         core.NewSignal(cx, a.backend.SessionUID()),
+		profile:     core.NewSignalFunc(cx, backend.UserProfile{}, nil),
+		loaded:      core.NewSignal(cx, false),
+		err:         core.NewSignal(cx, ""),
+		unread:      core.NewSignal(cx, backend.UnreadCounts{}),
+		collections: core.NewSignal(cx, 0),
 	}
 }
 

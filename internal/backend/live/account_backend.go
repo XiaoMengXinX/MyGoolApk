@@ -365,6 +365,58 @@ func (b *coolapkBackend) SetCollection(ctx context.Context, collectionID, feedID
 	return err
 }
 
+func (b *coolapkBackend) CollectionDetail(ctx context.Context, id string) (backend.CollectionDetail, error) {
+	return collectionDetail(b.client.GetCollectionDetailWithCtx(ctx, id))
+}
+
+func collectionDetail(response *coolapk.RawResponse, err error) (backend.CollectionDetail, error) {
+	if err != nil {
+		return backend.CollectionDetail{}, err
+	}
+	o, err := decodeAPIObject(response.Data)
+	if err != nil {
+		return backend.CollectionDetail{}, err
+	}
+	return backend.CollectionDetail{
+		CollectionDraft: backend.CollectionDraft{
+			Title: firstAPIString(o, "title"), Description: firstAPIString(o, "description"),
+			CoverURL: normalizeCoolapkImage(firstAPIString(o, "cover_pic")), Public: apiInt(o, "is_open") == 1,
+		},
+		Author: authorFromObject(o),
+		Items:  apiInt(o, "item_num"), Followers: apiInt(o, "follow_num"),
+		Default: apiInt(o, "type") == 1, Followed: apiInt(apiObject(o, "userAction"), "follow") == 1,
+	}, nil
+}
+
+func (b *coolapkBackend) CheckCollectionCount(ctx context.Context) error {
+	_, err := b.client.CheckCollectionCountWithCtx(ctx)
+	return err
+}
+
+func (b *coolapkBackend) SaveCollection(ctx context.Context, id string, draft backend.CollectionDraft) (backend.CollectionDetail, error) {
+	request := coolapk.CollectionDraft{
+		Title: draft.Title, Description: draft.Description, Pic: draft.CoverURL, Public: draft.Public,
+	}
+	if id == "" {
+		return collectionDetail(b.client.CreateCollectionWithCtx(ctx, request))
+	}
+	return collectionDetail(b.client.UpdateCollectionWithCtx(ctx, id, request))
+}
+
+func (b *coolapkBackend) DeleteCollection(ctx context.Context, id string) error {
+	_, err := b.client.DeleteCollectionWithCtx(ctx, id)
+	return err
+}
+
+func (b *coolapkBackend) SetCollectionFollow(ctx context.Context, id string, follow bool) error {
+	if follow {
+		_, err := b.client.FollowCollectionWithCtx(ctx, id)
+		return err
+	}
+	_, err := b.client.UnfollowCollectionWithCtx(ctx, id)
+	return err
+}
+
 func (b *coolapkBackend) CreateReply(ctx context.Context, draft backend.ReplyDraft) (backend.Reply, error) {
 	request := coolapk.ReplyRequest{Message: draft.Message}
 	var response *coolapk.RawResponse
