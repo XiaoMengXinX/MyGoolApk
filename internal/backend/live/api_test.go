@@ -299,6 +299,17 @@ func TestTabPagesAndLinkRows(t *testing.T) {
 	}
 }
 
+func TestVoteBodyUsesMessage(t *testing.T) {
+	object := map[string]any{"feedType": "vote", "message": "", "message_raw_output": "[]"}
+	if f := feedFromObject(object); f.Content != "" || len(f.Rich) != 0 {
+		t.Fatalf("empty vote body produced %q, %+v", f.Content, f.Rich)
+	}
+	object["message"] = "[]"
+	if f := feedFromObject(object); f.Content != "[]" {
+		t.Fatalf("literal brackets in the vote body became %q", f.Content)
+	}
+}
+
 func TestVoteCounts(t *testing.T) {
 	parse := func(src string) *backend.Vote {
 		var o map[string]any
@@ -315,8 +326,8 @@ func TestVoteCounts(t *testing.T) {
 	if listed := parse(`{"id":2,"type":1,"options":[{"id":1,"title":"A"},{"id":2,"title":"B"}]}`); listed.Counted || listed.Versus {
 		t.Errorf("listed vote = %+v", listed)
 	}
-	done := parse(`{"id":3,"type":1,"max_select_num":2,"user_selected_option":1,"options":[{"id":1,"title":"A","total_select_num":3},{"id":2,"title":"B","total_select_num":0}]}`)
-	if !done.Counted || done.Options[0].Votes != 3 || done.MaxSelect != 2 || !done.Options[0].Chosen || done.Options[1].Chosen {
+	done := parse(`{"id":3,"type":1,"max_select_num":2,"user_selected_option":1,"user_vote_comment_status":1,"options":[{"id":1,"title":"A","total_select_num":3},{"id":2,"title":"B","total_select_num":0}]}`)
+	if !done.Counted || done.Options[0].Votes != 3 || done.MaxSelect != 2 || !done.Options[0].Chosen || done.Options[1].Chosen || !done.OpinionPosted {
 		t.Errorf("counted vote = %+v", done)
 	}
 }

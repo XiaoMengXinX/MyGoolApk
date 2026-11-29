@@ -5,11 +5,47 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 
 	"app/internal/backend"
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
+
+func TestVoteOpinionPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/v6/vote/commentList" || q.Get("fid") != "75285075" || q.Get("extra_key") != "" {
+			t.Errorf("unexpected opinion request: %s", r.URL)
+		}
+		if q.Get("page") == "1" {
+			fmt.Fprint(w, `{"data":[{"id":75285088,"entityType":"feed","feedType":"voteComment","message":"我的观点","extra_key":"6347,6348,6349","extra_title":"甲@()@乙@()@丙","likenum":3,"vote":{"id":75285075,"type":1,"options":[{"id":6347,"title":"甲"},{"id":6348,"title":"乙"},{"id":6349,"title":"丙"}]}}]}`)
+			return
+		}
+		if q.Get("page") != "2" || q.Get("firstItem") != "75285088" || q.Get("lastItem") != "75285088" {
+			t.Errorf("unexpected opinion cursor: %s", q.Encode())
+		}
+		fmt.Fprint(w, `{"data":[]}`)
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	query := backend.ReplyQuery{FeedID: "75285075", Of: backend.RepliesOfVote, Page: 1}
+	first, err := b.Replies(t.Context(), query)
+	if err != nil || !first.HasMore || len(first.Replies) != 1 || first.Replies[0].Opinion == nil {
+		t.Fatalf("first opinion page = %+v, %v", first, err)
+	}
+	if o := first.Replies[0].Opinion; o.ID != "75285088" || o.Content != "我的观点" || o.Stats.Likes != 3 || o.Vote != nil ||
+		!slices.Equal(o.VoteChoiceIDs, []string{"6347", "6348", "6349"}) {
+		t.Fatalf("opinion = %+v", o)
+	}
+	query.Page = 2
+	next, err := b.Replies(t.Context(), query)
+	if err != nil || next.HasMore || len(next.Replies) != 0 {
+		t.Fatalf("last opinion page = %+v, %v", next, err)
+	}
+}
 
 func TestSearchDiscoveryAndRequestParameters(t *testing.T) {
 	mux := http.NewServeMux()

@@ -469,6 +469,11 @@ func (b *coolapkBackend) CastVote(ctx context.Context, feedID string, optionIDs 
 	return err
 }
 
+func (b *coolapkBackend) PublishVoteOpinion(ctx context.Context, feedID, message string) error {
+	_, err := b.client.CreateVoteOpinionWithCtx(ctx, feedID, message)
+	return err
+}
+
 func (b *coolapkBackend) Topic(ctx context.Context, name, productID string) (backend.TopicDetail, error) {
 	var response *coolapk.RawResponse
 	var err error

@@ -39,12 +39,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 					}
 					return tonalPill(func() string { return "置顶" })
 				}),
-				dynamicShape(cx, func() bool { return get().Stance != "" }, func(cx *core.Scope, opinion bool) core.Node {
-					if !opinion {
-						return core.Group{}
-					}
-					return tonalPill(func() string { return get().Stance })
-				})),
+			),
 			dynamicShape(cx, func() bool { return replyText(get()) != "" }, func(cx *core.Scope, has bool) core.Node {
 				if !has {
 					return core.Group{} // a comment of pictures alone
@@ -83,7 +78,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 				core.Text{ContentFunc: func() string { return formatTimeNow(get().CreatedAt) }, Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textCaption, 400))},
 				dynamicShape(cx, func() bool { return get().Post }, func(cx *core.Scope, post bool) core.Node {
 					if post {
-						// An opinion or an answer is liked and answered on its own page.
+						// An answer is liked and replied to on its own page.
 						return compactAction(&symbols.Comment, "text-on-surface-variant", func() string {
 							if n := get().ChildrenTotal; n > 0 {
 								return formatCount(n)
@@ -454,6 +449,9 @@ func (d *detail) openComposer(parentID, replyTo string) {
 
 func (c *composer) sheet(d *detail) core.Node {
 	title := func() string {
+		if d.feed.Get().Vote != nil {
+			return "发表观点"
+		}
 		if to := c.replyTo.Get(); to != "" {
 			return "回复 " + to
 		}
@@ -474,7 +472,7 @@ func (c *composer) sheet(d *detail) core.Node {
 	},
 		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)},
 		core.Input{
-			Ref: &field, Multiline: true, AutoFocus: true, Placeholder: "说点什么…", Label: "评论",
+			Ref: &field, Multiline: true, AutoFocus: true, Placeholder: "说点什么…", Label: "内容",
 			Value: c.text.Get, OnChange: func(s string) { c.text.Set(s); c.err.Set("") },
 			Disabled: c.submitting.Get, Class: "bg-surface-container-highest text-on-surface",
 			Style: func() core.Style {
@@ -485,8 +483,16 @@ func (c *composer) sheet(d *detail) core.Node {
 		},
 		row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 			core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: fill.Merge(textStyle(textCaption, 400))},
-			filledButton("发送", func() bool { return !c.submitting.Get() && strings.TrimSpace(c.text.Get()) != "" }, d.submitReply)),
+			filledButton("发送", func() bool { return !c.submitting.Get() && strings.TrimSpace(c.text.Get()) != "" }, d.submitComment)),
 	)
+}
+
+func (d *detail) submitComment() {
+	if d.feed.GetUntracked().Vote != nil {
+		d.submitOpinion()
+		return
+	}
+	d.submitReply()
 }
 
 func (d *detail) submitReply() {

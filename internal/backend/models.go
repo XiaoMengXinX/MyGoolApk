@@ -61,11 +61,23 @@ type Vote struct {
 	Voters int
 	// MaxSelect is how many options one account may choose.
 	MaxSelect int
+	MinSelect int
 	// Versus is set for a vote between two sides, each with its color.
 	Versus bool
 	// Counted is whether the options' votes are known: the server tells them
 	// to an account that has voted.
 	Counted bool
+	// OpinionPosted is whether the account already published an opinion.
+	OpinionPosted bool
+}
+
+func (v *Vote) Voted() bool {
+	for _, option := range v.Options {
+		if option.Chosen {
+			return true
+		}
+	}
+	return false
 }
 
 // VoteOption is one choice of a Vote.
@@ -426,6 +438,7 @@ type Feed struct {
 	Video              *Video
 	Link               *Link
 	Vote               *Vote
+	VoteChoiceIDs      []string
 	Forward            *Forward
 	Rating             *FeedRating
 	Stats              Stats
@@ -457,11 +470,10 @@ type Reply struct {
 	ChildrenHasMore bool
 	// Pinned says the post's author keeps the comment at the top.
 	Pinned bool
-	// Post is set for an opinion on a vote and an answer to a question, which
-	// are posts of their own that ID names.
+	// Post is set for an answer to a question, which is a post of its own.
 	Post bool
-	// Stance is the option an opinion on a vote stands for.
-	Stance string
+	// Opinion is the post returned for a vote's opinion list.
+	Opinion *Feed
 }
 
 // SearchKind selects a global search result tab.

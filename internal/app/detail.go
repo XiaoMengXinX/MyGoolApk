@@ -19,7 +19,7 @@ type detail struct {
 	feed           *core.Signal[backend.Feed]
 	has            *core.Signal[bool] // seeded from a card or loaded
 	err            *core.Signal[string]
-	loading        bool
+	loading        *core.Signal[bool]
 	refreshReplies bool
 	documents      *core.Signal[*postDocuments]
 	markdown       *core.Signal[bool]
@@ -51,7 +51,7 @@ type detail struct {
 
 	likeBusy      bool
 	followBusy    bool
-	voteBusy      bool
+	voteBusy      *core.Signal[bool]
 	replyLikeBusy map[string]bool
 	// menu is the comment whose menu is open.
 	menu      *core.Signal[*backend.Reply]
@@ -63,11 +63,13 @@ func (a *App) newDetail(cx *core.Scope, id string, seed backend.Feed) *detail {
 	d := &detail{
 		a: a, cx: cx, id: id, depth: a.nav.Depth(),
 		feed:             core.NewSignalFunc(cx, seed, nil),
-		has:              core.NewSignal(cx, seed.Author.ID != "" && seed.Kind != backend.PostArticle),
+		has:              core.NewSignal(cx, seed.Author.ID != "" && seed.Kind != backend.PostArticle && seed.Vote == nil),
 		err:              core.NewSignal(cx, ""),
+		loading:          core.NewSignal(cx, false),
 		sort:             core.NewSignal(cx, 0),
 		thread:           core.NewSignalFunc[*backend.Reply](cx, nil, nil),
 		replyLikeBusy:    make(map[string]bool),
+		voteBusy:         core.NewSignal(cx, false),
 		menu:             core.NewSignalFunc[*backend.Reply](cx, nil, nil),
 		summary:          core.NewSignal(cx, ""),
 		summaryModel:     core.NewSignal(cx, ""),
@@ -84,7 +86,7 @@ func (a *App) newDetail(cx *core.Scope, id string, seed backend.Feed) *detail {
 		feed := d.feed.GetUntracked()
 		sort := backend.ReplySort(d.sort.GetUntracked())
 		query := detailReplyQuery{ReplyQuery: backend.ReplyQuery{FeedID: d.id, Sort: sort, Of: repliesOf(feed)}}
-		if sort == backend.RepliesRecent {
+		if sort == backend.RepliesRecent && query.Of != backend.RepliesOfVote {
 			query.pinned = feed.Pinned
 		}
 		return query
@@ -265,10 +267,10 @@ func (d *detail) setSort(i int) {
 }
 
 func (d *detail) load() {
-	if d.loading {
+	if d.loading.GetUntracked() || d.voteBusy.GetUntracked() {
 		return
 	}
-	d.loading = true
+	d.loading.Set(true)
 	var ctx context.Context
 	d.cx.Run(func() { ctx = d.cx.Context() })
 	go func() {
@@ -278,7 +280,7 @@ func (d *detail) load() {
 			docs = preparePostDocuments(feed)
 		}
 		d.cx.Post(func() {
-			d.loading = false
+			d.loading.Set(false)
 			refreshReplies := d.refreshReplies
 			d.refreshReplies = false
 			of := repliesOf(d.feed.GetUntracked())
@@ -316,20 +318,30 @@ func repliesOf(f backend.Feed) backend.ReplyOf {
 	return backend.RepliesOfPost
 }
 
-// castVote votes for options of the post's vote, and loads the post again,
-// which then tells the counts.
 func (d *detail) castVote(ids []string) {
-	if d.voteBusy || !d.a.requireLogin() {
+	if d.loading.GetUntracked() || d.voteBusy.GetUntracked() || !d.a.requireLogin() {
 		return
 	}
-	d.voteBusy = true
+	d.voteBusy.Set(true)
 	backgroundErr(d.a, func(ctx context.Context) error { return d.a.backend.CastVote(ctx, d.id, ids) },
 		func(err error) {
-			d.voteBusy = false
+			d.voteBusy.Set(false)
 			if err != nil {
 				d.a.notice("投票失败：" + err.Error())
+				if d.refreshReplies {
+					d.load()
+				}
 				return
 			}
+			// The vote was accepted even if fetching the counts fails.
+			f := d.feed.GetUntracked()
+			v := *f.Vote
+			v.Options = slices.Clone(v.Options)
+			for i := range v.Options {
+				v.Options[i].Chosen = slices.Contains(ids, v.Options[i].ID)
+			}
+			f.Vote = &v
+			d.feed.Set(f)
 			d.load()
 		})
 }
@@ -342,6 +354,7 @@ func (d *detail) refresh() {
 func (a *App) detailPage(cx *core.Scope, id string) core.Node {
 	d := a.newDetail(cx, id, a.seeds[id])
 	delete(a.seeds, id)
+	isVote := core.NewMemo(cx, func() bool { return d.feed.Get().Vote != nil })
 	content := core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
 		case !d.has.Get() && d.err.Get() != "":
@@ -349,18 +362,18 @@ func (a *App) detailPage(cx *core.Scope, id string) core.Node {
 		case !d.has.Get():
 			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 		}
-		return column(fill, "",
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				if !d.has.Get() || d.err.Get() == "" {
-					return core.Group{}
-				}
-				return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
-			}),
+		banner := core.Show{When: func() bool { return d.err.Get() != "" }, Then: func(*core.Scope) core.Node {
+			return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
+		}}
+		if isVote.Get() {
+			return column(fill, "", banner, d.votePage(cx))
+		}
+		return column(fill, "", banner,
 			pagerList(cx, d.replies, listSpec{pushed: true,
 				empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
 				header:    column(core.Style{}, "", d.postBody(cx), d.commentsHeader()),
 				onRefresh: d.refresh, manualStart: true,
-			}, func(cx *core.Scope, get func() backend.Reply, r core.ListRow) core.Node { return d.replyRow(cx, get) }),
+			}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) }),
 			d.actionBar(cx),
 		)
 	})
@@ -374,7 +387,18 @@ func (a *App) detailPage(cx *core.Scope, id string) core.Node {
 			return button
 		},
 	}
-	return a.screen(titled("帖子"), markdown, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu())
+	trailing := core.Dynamic(func(*core.Scope) core.Node {
+		if isVote.Get() {
+			return iconAction(&symbols.Share, "分享投票", func() { a.shareFeed(d.feed.GetUntracked()) })
+		}
+		return markdown
+	})
+	return a.screen(func() string {
+		if isVote.Get() {
+			return "投票"
+		}
+		return "帖子"
+	}, trailing, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu())
 }
 
 func (d *detail) postBody(cx *core.Scope) core.Node {
@@ -445,23 +469,18 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		}
 		return core.Group{}
 	})
-	type mediaShape struct {
-		feedShape
-		voted bool
-	}
-	media := dynamicShape(cx, func() mediaShape {
+	media := dynamicShape(cx, func() feedShape {
 		f := get()
 		s := shapeOfFeed(f, 0)
 		if s.kind == backend.PostArticle {
 			s.images = 0 // Article body images are rendered by articleBlocks.
 		}
-		return mediaShape{feedShape{kind: s.kind, images: s.images, video: s.video, link: s.link, vote: s.vote, fw: s.fw, bigCover: s.bigCover}, f.Vote != nil && f.Vote.Counted}
-	}, func(cx *core.Scope, ms mediaShape) core.Node {
-		s := ms.feedShape
-		if !s.video && s.images == 0 && !s.link && !s.vote && !s.fw {
+		return feedShape{kind: s.kind, images: s.images, video: s.video, link: s.link, fw: s.fw, bigCover: s.bigCover}
+	}, func(cx *core.Scope, s feedShape) core.Node {
+		if !s.video && s.images == 0 && !s.link && !s.fw {
 			return core.Group{}
 		}
-		return a.feedMedia(cx, get, s, true, d.castVote)
+		return a.feedMedia(cx, get, s, true)
 	})
 	target := core.Show{
 		When: func() bool { f := get(); return f.Target != nil && f.Rating == nil },
@@ -684,8 +703,6 @@ func (d *detail) commentsHeader() core.Node {
 		row(core.Style{Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "",
 			core.Text{ContentFunc: func() string {
 				switch repliesOf(d.feed.Get()) {
-				case backend.RepliesOfVote:
-					return "观点"
 				case backend.RepliesOfQuestion:
 					return "回答"
 				}
@@ -706,9 +723,6 @@ func (d *detail) commentsHeader() core.Node {
 			}),
 			spacer,
 			dynamicShape(d.cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
-				if of == backend.RepliesOfVote {
-					return core.Group{}
-				}
 				// The values are backend.ReplySort's; only a post's replies can be its author's.
 				sorts := []option{{"默认", "0"}, {"最新", "1"}, {"热门", "2"}}
 				if of == backend.RepliesOfPost {

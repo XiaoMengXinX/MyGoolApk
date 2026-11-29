@@ -86,8 +86,9 @@ func (b *fakeBackend) SearchSuggestions(context.Context, string) ([]string, erro
 func (b *fakeBackend) User(_ context.Context, uid string) (backend.UserProfile, error) {
 	return backend.UserProfile{Author: backend.Author{ID: uid, Name: "用户 " + uid}, FeedCount: 5}, nil
 }
-func (b *fakeBackend) CastVote(context.Context, string, []string) error { return nil }
-func (b *fakeBackend) DeleteReply(context.Context, string) error        { return nil }
+func (b *fakeBackend) CastVote(context.Context, string, []string) error         { return nil }
+func (b *fakeBackend) PublishVoteOpinion(context.Context, string, string) error { return nil }
+func (b *fakeBackend) DeleteReply(context.Context, string) error                { return nil }
 func (b *fakeBackend) UserEntries(context.Context, string, backend.UserFeedKind, backend.PageQuery) (backend.PageEntriesResult, error) {
 	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: b.feed.ID, Feed: &b.feed}}}, nil
 }

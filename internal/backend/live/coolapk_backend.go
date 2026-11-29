@@ -274,7 +274,12 @@ func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (bac
 	objects = slices.DeleteFunc(objects, func(o map[string]any) bool { return firstAPIString(o, "entityType") != entity })
 	replies := make([]backend.Reply, 0, len(objects))
 	for _, object := range objects {
-		replies = append(replies, replyFromObject(object))
+		if q.Of == backend.RepliesOfVote {
+			opinion := feedFromObject(object)
+			replies = append(replies, backend.Reply{ID: opinion.ID, Opinion: &opinion})
+		} else {
+			replies = append(replies, replyFromObject(object))
+		}
 	}
 	b.storeCursor(key, q.Page, feedCursor(objects))
 	return backend.ReplyPage{Replies: replies, HasMore: len(objects) > 0}, nil
@@ -355,7 +360,7 @@ func feedsFromObjects(objects []map[string]any) []backend.Feed {
 
 func feedFromObject(object map[string]any) backend.Feed {
 	action := apiObject(object, "userAction")
-	content, rich := backend.RichTextFromAPI(firstAPIString(object, "message", "message_raw_output"))
+	content, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
 	feed := backend.Feed{
 		ID:          apiID(object),
 		BigCover:    apiInt(object, "is_html_article") == 2,
@@ -444,7 +449,12 @@ func feedFromObject(object map[string]any) backend.Feed {
 	if feed.Kind == backend.PostVideo || apiInt(object, "media_type") == 2 {
 		feed.Video = videoFromObject(object)
 	}
-	if vote := apiObject(object, "vote"); vote != nil {
+	if firstAPIString(object, "feedType") == "voteComment" {
+		// A vote opinion carries its parent poll, but its own detail lists replies.
+		if ids := firstAPIString(object, "extra_key"); ids != "" {
+			feed.VoteChoiceIDs = strings.Split(ids, ",")
+		}
+	} else if vote := apiObject(object, "vote"); vote != nil {
 		feed.Vote = voteFromObject(vote)
 	}
 	if forward := apiObject(object, "forwardSourceFeed"); forward != nil {
@@ -598,9 +608,6 @@ func replyFromObject(object map[string]any) backend.Reply {
 		ChildrenTotal: apiInt(object, "replynum"),
 	}
 	reply.Post = firstAPIString(object, "entityType") == "feed"
-	if firstAPIString(object, "feedType") == "voteComment" {
-		reply.Stance = firstAPIString(object, "extra_title")
-	}
 	for _, child := range apiObjects(object, "replyRows") {
 		reply.Children = append(reply.Children, replyFromObject(child))
 	}
@@ -788,7 +795,9 @@ func voteFromObject(vote map[string]any) *backend.Vote {
 	v := &backend.Vote{
 		Title:  firstAPIString(vote, "message_title"),
 		EndsAt: apiTime(vote, "end_time"), Voters: apiInt(vote, "total_vote_num"),
-		MaxSelect: max(apiInt(vote, "max_select_num"), 1),
+		MaxSelect:     max(apiInt(vote, "max_select_num"), 1),
+		MinSelect:     max(apiInt(vote, "min_select_num"), 1),
+		OpinionPosted: apiInt(vote, "user_vote_comment_status") == 1,
 	}
 	v.Expired = !v.EndsAt.IsZero() && v.EndsAt.Before(time.Now())
 	// The counts are told once the account has voted or the vote is over:

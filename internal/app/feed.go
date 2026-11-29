@@ -240,7 +240,7 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 			}
 			return column(core.Style{Padding: core.Symmetric(10, 12), CornerRadius: 8, PointerEvents: core.PointerEventsNone}, "bg-surface-container-high",
 				core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textSecondary, 600)})
-		}), a.feedContent(cx, get, s, 5), a.feedMedia(cx, get, s, false, nil)))
+		}), a.feedContent(cx, get, s, 5), a.feedMedia(cx, get, s, false)))
 	case backend.PostRating:
 		target := dynamicShape(cx, func() *backend.Target { return get().Target }, func(cx *core.Scope, t *backend.Target) core.Node {
 			if t == nil {
@@ -248,9 +248,9 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 			}
 			return a.ratingTarget(cx, t, false)
 		})
-		return through(column(core.Style{Gap: 12}, "", a.ratingSummary(cx, get), a.feedMedia(cx, get, s, false, nil), target))
+		return through(column(core.Style{Gap: 12}, "", a.ratingSummary(cx, get), a.feedMedia(cx, get, s, false), target))
 	case backend.PostVideo, backend.PostVote:
-		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), a.feedMedia(cx, get, s, false, nil)))
+		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), a.feedMedia(cx, get, s, false)))
 	}
 	price := dynamicShape(cx, func() bool { return get().Price != "" }, func(cx *core.Scope, has bool) core.Node {
 		if !has {
@@ -259,7 +259,7 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 		return core.Text{ContentFunc: func() string { return get().Price }, Class: "text-error",
 			Style: textStyle(textBody, 600), PointerEvents: core.PointerEventsNone}
 	})
-	media := a.feedMedia(cx, get, s, false, nil)
+	media := a.feedMedia(cx, get, s, false)
 	if s.cover {
 		media = a.coverImage(cx, get, s)
 	}
@@ -307,9 +307,8 @@ func (a *App) coverImage(cx *core.Scope, get func() backend.Feed, s feedShape) c
 	}
 }
 
-// feedMedia shows a post's video, images, link, vote and repost. cast, on
-// the post's page, votes for the options chosen.
-func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, detail bool, cast func(ids []string)) core.Node {
+// feedMedia shows a post's video, images, link, vote preview and repost.
+func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, detail bool) core.Node {
 	var kids []core.Node
 	// A card opens its post from the media that has no page of its own.
 	var open func()
@@ -334,7 +333,7 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, de
 		kids = append(kids, a.linkCard(cx, func() *backend.Link { return get().Link }, detail, open))
 	}
 	if s.vote {
-		kids = append(kids, voteCard(cx, func() *backend.Vote { return get().Vote }, open, cast))
+		kids = append(kids, voteCard(cx, func() *backend.Vote { return get().Vote }, open, nil))
 	}
 	if s.fw {
 		kids = append(kids, a.forwardCard(cx, func() *backend.Forward { return get().Forward }, open))
@@ -541,173 +540,6 @@ func (a *App) linkCard(cx *core.Scope, get func() *backend.Link, detail bool, ca
 		a.openURL(link().URL)
 	}
 	return tap("链接", onPress, style, "bg-surface-container-high", lead, words, icon(&symbols.ChevronRight, 20, "text-on-surface-variant"))
-}
-
-// voteCard shows a post's vote: two sides against each other, or a list of
-// options, then how many voted and how long it runs. The counts show once the
-// server tells them, which it does to an account that has voted. On a card
-// the vote opens the post; on the post's page cast votes for the options
-// chosen.
-func voteCard(cx *core.Scope, get func() *backend.Vote, card func(), cast func(ids []string)) core.Node {
-	// A card's row is reused for another post: the vote is made again when it
-	// is another one.
-	return dynamicShape(cx, func() string {
-		v := get()
-		if v == nil {
-			return ""
-		}
-		return fmt.Sprint(*v)
-	}, func(cx *core.Scope, _ string) core.Node {
-		v := core.Untracked(cx, get)
-		if v == nil {
-			return core.Group{}
-		}
-		votes := 0
-		for _, o := range v.Options {
-			votes += o.Votes
-		}
-		pct := func(o backend.VoteOption) int {
-			if votes == 0 {
-				return 0
-			}
-			return (o.Votes*100 + votes/2) / votes
-		}
-		open := v.Counted || v.Expired || cast == nil // nothing to choose
-		picked := core.NewSignalFunc(cx, map[string]bool{}, nil)
-		pick := func(id string) {
-			if card != nil {
-				card()
-				return
-			}
-			if open {
-				return
-			}
-			if v.MaxSelect <= 1 {
-				cast([]string{id})
-				return
-			}
-			next := map[string]bool{}
-			for k := range picked.GetUntracked() {
-				next[k] = true
-			}
-			if next[id] {
-				delete(next, id)
-			} else if len(next) < v.MaxSelect {
-				next[id] = true
-			}
-			picked.Set(next)
-		}
-		var kids []core.Node
-		if v.Versus {
-			kids = append(kids, versusOptions(v, pct, pick))
-		} else {
-			for _, o := range v.Options {
-				kids = append(kids, voteOption(o, v.Counted, pct(o), func() bool { return picked.Get()[o.ID] }, func() { pick(o.ID) }))
-			}
-		}
-		foot := []core.Node{core.Text{Content: joinNonEmpty([]string{countLabel(v.Voters, "人参与"), voteEnds(v)}, "  "),
-			Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textCaption, 400))}}
-		if !open && v.MaxSelect > 1 {
-			foot = append(foot, core.Dynamic(func(cx *core.Scope) core.Node {
-				if len(picked.Get()) == 0 {
-					return label(fmt.Sprintf("最多选 %d 项", v.MaxSelect), textCaption, 400, "text-on-surface-variant")
-				}
-				return tap("投票", func() {
-					var ids []string
-					for _, o := range v.Options {
-						if picked.GetUntracked()[o.ID] {
-							ids = append(ids, o.ID)
-						}
-					}
-					cast(ids)
-				}, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 24), CornerRadius: 20, JustifyContent: core.JustifyCenter}, "bg-primary",
-					label("投票", textSecondary, 500, "text-on-primary"))
-			}))
-		}
-		kids = append(kids, row(core.Style{Gap: 8, AlignItems: core.AlignCenter, MinHeight: core.Pt(20)}, "", foot...))
-		return column(core.Style{Gap: 8}, "", kids...)
-	})
-}
-
-// voteEnds says how long a vote still runs.
-func voteEnds(v *backend.Vote) string {
-	switch left := time.Until(v.EndsAt); {
-	case v.Expired:
-		return "已结束"
-	case v.EndsAt.IsZero():
-		return ""
-	case left >= 24*time.Hour:
-		return fmt.Sprintf("剩余 %d 天", int(left/(24*time.Hour)))
-	case left >= time.Hour:
-		return fmt.Sprintf("剩余 %d 小时", int(left/time.Hour))
-	default:
-		return "即将结束"
-	}
-}
-
-// versusOptions are the two sides of a vote in their colors, and their shares
-// once known.
-func versusOptions(v *backend.Vote, pct func(backend.VoteOption) int, pick func(id string)) core.Node {
-	side := func(i int, fallback uint32) core.Node {
-		o := v.Options[i]
-		c := o.Color
-		if c == 0 {
-			c = fallback
-		}
-		text := o.Text
-		if v.Counted {
-			text = fmt.Sprintf("%s %d%%", o.Text, pct(o))
-		}
-		if o.Chosen {
-			text = "✓ " + text
-		}
-		radii := core.Corners{TopLeft: 24, BottomLeft: 24, TopRight: 4, BottomRight: 4}
-		if i == 1 {
-			radii = core.Corners{TopLeft: 4, BottomLeft: 4, TopRight: 24, BottomRight: 24}
-		}
-		s := fill.Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 16), CornerRadii: radii,
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Background: core.RGB(c)})
-		// The sides share the row by their votes, each keeping room for its name.
-		if v.Counted {
-			s.FlexGrow = float32(max(pct(o), 25))
-		}
-		return tap(o.Text, func() { pick(o.ID) }, s, "",
-			core.Text{Content: text, MaxLines: 1, Style: textStyle(textSecondary, 500).Merge(core.Style{Color: core.RGB(0xFFFFFF)})})
-	}
-	return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
-		// The red and blue keep white labels at a 4.5:1 contrast.
-		side(0, 0xD32F2F),
-		label("VS", textSecondary, 600, "text-on-surface-variant"),
-		side(1, 0x1976D2))
-}
-
-// voteOption is one option of a vote: an outlined row, filled to its share
-// once the counts are known, and marked when chosen.
-func voteOption(o backend.VoteOption, counted bool, pct int, picked func() bool, pick func()) core.Node {
-	kids := []core.Node{}
-	if counted {
-		kids = append(kids, core.View{Class: "bg-secondary-container",
-			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Width: core.Pct(float32(pct))}})
-	}
-	line := []core.Node{core.Text{Content: o.Text, MaxLines: 2, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))}}
-	if o.Chosen {
-		line = append(line, icon(&symbols.Check, 18, "text-primary"))
-	}
-	if counted {
-		line = append(line, label(fmt.Sprintf("%d%%", pct), textSecondary, 500, "text-on-surface-variant"))
-	}
-	kids = append(kids, row(core.Style{Gap: 8, AlignItems: core.AlignCenter, MinHeight: core.Pt(44), Padding: core.Symmetric(8, 16)}, "", line...))
-	return pressable(core.View{
-		Role: core.RoleButton, Label: o.Text, OnPress: func(core.PressEvent) { pick() },
-		Style: core.Style{CornerRadius: 12, Overflow: core.Hidden, BorderWidth: 1},
-		ClassFunc: func() string {
-			if picked() || o.Chosen {
-				return "border-primary"
-			}
-			return "border-outline-variant"
-		},
-		Children: kids,
-	})
 }
 
 func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward, open func()) core.Node {

@@ -58,7 +58,7 @@ func TestBigCoverDetailsFitTheirPictures(t *testing.T) {
 		a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
 		return core.View{TestID: "gallery", Style: core.Style{Padding: core.Symmetric(0, 16)}, Children: []core.Node{
 			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) },
-				func(cx *core.Scope, s feedShape) core.Node { return a.feedMedia(cx, get, s, true, nil) })}}
+				func(cx *core.Scope, s feedShape) core.Node { return a.feedMedia(cx, get, s, true) })}}
 	}, nsgotest.Size(360, 800))
 	for _, tc := range []struct {
 		pictures []backend.Image
