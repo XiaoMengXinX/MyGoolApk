@@ -447,6 +447,8 @@ type Feed struct {
 	Rating             *FeedRating
 	PurchasePrice      *PurchasePrice
 	Stats              Stats
+	// HistoryLabel names posts whose history type differs from their card kind.
+	HistoryLabel string
 	// Pinned are the comments the author keeps at the top, which the post's
 	// own page tells.
 	Pinned          []Reply

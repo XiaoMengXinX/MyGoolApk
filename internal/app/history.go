@@ -42,22 +42,31 @@ func (a *App) historyPage(cx *core.Scope) core.Node {
 			return mergeHistory(a.history.Get(), cloud)
 		}, historyKey, listSpec{empty: "暂无浏览记录", pushed: true},
 			func(cx *core.Scope, entry func() backend.BrowseHistoryItem, _ core.ListRow) core.Node {
-				return tap("打开浏览记录", func() { a.openInApp(entry().Target) },
-					core.Style{Direction: core.Row, Height: core.Pt(72), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",
-					a.avatar(cx, func() backend.Author {
-						e := entry()
-						return backend.Author{Name: e.Title, AvatarURL: e.LogoURL}
-					}, 40),
-					column(fill.Merge(core.Style{Gap: 2}), "",
-						core.Text{ContentFunc: func() string { return entry().Title }, MaxLines: 1,
-							Class: "text-on-surface", Style: textStyle(textBody, 400)},
-						core.Text{ContentFunc: func() string {
-							e := entry()
-							return joinNonEmpty([]string{e.Subtitle, formatTimeNow(e.ViewedAt)}, "  ")
-						}, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}))
+				return a.historyRow(cx, entry)
 			})
 	})
 	return a.screen(titled("浏览历史"), clear, body)
+}
+
+func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem) core.Node {
+	kind := func() string { return entry().KindLabel }
+	return tap("打开浏览记录", func() { a.openInApp(entry().Target) },
+		core.Style{Direction: core.Row, Height: core.Pt(72), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",
+		a.avatar(cx, func() backend.Author { return backend.Author{AvatarURL: entry().LogoURL} }, 40),
+		column(fill.Merge(core.Style{Gap: 2}), "",
+			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+				row(fill.Merge(core.Style{Gap: 6, AlignItems: core.AlignCenter}), "",
+					core.Text{ContentFunc: func() string { return entry().Title }, MaxLines: 1,
+						Class: "text-on-surface", Style: textStyle(textBody, 400).Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})},
+					core.Show{When: func() bool { return kind() != "" }, Then: func(*core.Scope) core.Node {
+						return pill(kind, "bg-surface-container-high text-on-surface-variant")
+					}}),
+				core.Text{ContentFunc: func() string { return formatTimeNow(entry().ViewedAt) }, MaxLines: 1,
+					Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: 0})}),
+			core.Show{When: func() bool { return entry().Subtitle != "" }, Then: func(*core.Scope) core.Node {
+				return core.Text{ContentFunc: func() string { return entry().Subtitle }, MaxLines: 1,
+					Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
+			}}))
 }
 
 func historyKey(item backend.BrowseHistoryItem) string {
@@ -67,25 +76,31 @@ func historyKey(item backend.BrowseHistoryItem) string {
 func mergeHistory(local []historyEntry, cloud []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
 	index := make(map[string]int, len(local)+len(cloud))
 	items := make([]backend.BrowseHistoryItem, 0, len(local)+len(cloud))
-	add := func(item backend.BrowseHistoryItem) {
+	add := func(item backend.BrowseHistoryItem, legacy bool) {
 		key := historyKey(item)
 		if i, ok := index[key]; ok {
 			if item.ViewedAt.After(items[i].ViewedAt) {
-				items[i] = item
+				if legacy {
+					// Older local records lack a post type; keep the cloud description.
+					items[i].ViewedAt = item.ViewedAt
+				} else {
+					items[i] = item
+				}
 			}
 			return
 		}
 		index[key] = len(items)
 		items = append(items, item)
 	}
+	for _, item := range cloud {
+		add(item, false)
+	}
 	for _, item := range local {
 		add(backend.BrowseHistoryItem{
 			Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: item.FeedID},
-			Title:  item.Title, Subtitle: item.Author, LogoURL: item.AvatarURL, ViewedAt: item.ViewedAt,
-		})
-	}
-	for _, item := range cloud {
-		add(item)
+			Title:  item.postTitle(), Subtitle: item.Title,
+			LogoURL: item.AvatarURL, ViewedAt: item.ViewedAt,
+		}, item.PostType == "")
 	}
 	slices.SortStableFunc(items, func(a, b backend.BrowseHistoryItem) int {
 		return b.ViewedAt.Compare(a.ViewedAt)

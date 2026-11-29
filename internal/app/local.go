@@ -16,7 +16,16 @@ type historyEntry struct {
 	Title     string    `json:"title"`
 	Author    string    `json:"author"`
 	AvatarURL string    `json:"avatarURL,omitempty"`
+	PostType  string    `json:"postType,omitempty"`
 	ViewedAt  time.Time `json:"viewedAt"`
+}
+
+func (e historyEntry) postTitle() string {
+	kind := e.PostType
+	if kind == "" {
+		kind = "动态"
+	}
+	return displayName(e.Author) + "的" + kind
 }
 
 // localState is what the app keeps on the device: the browsing history, the
@@ -83,11 +92,18 @@ func (a *App) recordHistory(feed backend.Feed) {
 	if !a.local.HistoryEnabled || feed.ID == "" {
 		return
 	}
-	title := feed.Title
-	if title == "" {
-		title = truncateRunes(feed.Content, 80)
+	postType := feed.HistoryLabel
+	if postType == "" {
+		postType = feed.Kind.Label()
 	}
-	entry := historyEntry{FeedID: feed.ID, Title: title, Author: displayName(feed.Author.Name), AvatarURL: feed.Author.AvatarURL, ViewedAt: time.Now()}
+	if postType == "" {
+		postType = "动态"
+	}
+	entry := historyEntry{FeedID: feed.ID, Title: feed.Title, Author: feed.Author.Name,
+		AvatarURL: feed.Author.AvatarURL, PostType: postType, ViewedAt: time.Now()}
+	if entry.Title == "" || entry.Title == entry.postTitle() {
+		entry.Title = truncateRunes(feed.Content, 80)
+	}
 	history := make([]historyEntry, 0, len(a.local.History)+1)
 	history = append(history, entry)
 	for _, item := range a.local.History {

@@ -19,20 +19,21 @@ func (b *coolapkBackend) BrowseHistory(ctx context.Context, page int) (backend.B
 	result := backend.BrowseHistoryPage{HasMore: len(objects) > 0}
 	for _, object := range objects {
 		target := backend.ResolveLink(firstAPIString(object, "url"))
-		subtitle := firstAPIString(object, "typeName")
-		title := cleanAPIText(firstAPIString(object, "title"))
+		var kind string
 		switch target.Kind {
 		case backend.LinkFeed:
-			if description := cleanAPIText(firstAPIString(object, "description")); description != "" {
-				title, subtitle = description, title
-			}
 		case backend.LinkTopic, backend.LinkProduct, backend.LinkUser:
+			kind = firstAPIString(object, "typeName")
 		default:
 			continue
 		}
 		result.Items = append(result.Items, backend.BrowseHistoryItem{
-			Target: target, Title: title, Subtitle: subtitle,
-			LogoURL: normalizeCoolapkImage(firstAPIString(object, "logo")), ViewedAt: apiTime(object, "dateline"),
+			Target:    target,
+			Title:     cleanAPIText(firstAPIString(object, "title")),
+			Subtitle:  cleanAPIText(firstAPIString(object, "description")),
+			KindLabel: kind,
+			LogoURL:   normalizeCoolapkImage(firstAPIString(object, "logo")),
+			ViewedAt:  apiTime(object, "dateline"),
 		})
 	}
 	return result, nil

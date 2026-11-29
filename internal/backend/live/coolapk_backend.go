@@ -463,9 +463,16 @@ func feedFromObject(object map[string]any) backend.Feed {
 		}
 	case "voteComment":
 		// A vote opinion carries its parent poll, but its own detail lists replies.
+		feed.HistoryLabel = "观点"
 		if ids := firstAPIString(object, "extra_key"); ids != "" {
 			feed.VoteChoiceIDs = strings.Split(ids, ",")
 		}
+	case "goods":
+		feed.HistoryLabel = "好物"
+	case "goodsList":
+		feed.HistoryLabel = "好物榜"
+	case "url":
+		feed.HistoryLabel = "分享"
 	}
 	if forward := apiObject(object, "forwardSourceFeed"); forward != nil {
 		forwardContent, forwardRich := backend.RichTextFromAPI(firstAPIString(forward, "message"))
