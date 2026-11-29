@@ -233,6 +233,8 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 			body = a.ratedListCard(cx, c)
 		case backend.CardProductHighlights:
 			body = a.productHighlights(cx, c)
+		case backend.CardLowestPrice:
+			return lowestPriceCard(c)
 		case backend.CardEntries:
 			body = a.cardEntries(cx, c)
 		case backend.CardMiniLinks:

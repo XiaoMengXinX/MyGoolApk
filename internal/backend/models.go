@@ -223,6 +223,7 @@ const (
 	CardFollowedProducts
 	CardDeviceEnvironment
 	CardTopicStrip
+	CardLowestPrice
 )
 
 // Card is a card of a server page.
@@ -230,6 +231,7 @@ type Card struct {
 	Kind     CardKind
 	Title    string
 	Subtitle string
+	Price    string
 	// URL, when set, is where the card's title leads, as ResolveLink reads
 	// it, and More what the title says of it.
 	URL        string
@@ -441,6 +443,7 @@ type Feed struct {
 	VoteChoiceIDs      []string
 	Forward            *Forward
 	Rating             *FeedRating
+	PurchasePrice      *PurchasePrice
 	Stats              Stats
 	// Pinned are the comments the author keeps at the top, which the post's
 	// own page tells.
@@ -450,6 +453,11 @@ type Feed struct {
 	AuthorFollowed  bool
 	ShowAIAssistant bool
 	AIAccessKey     string
+}
+
+type PurchasePrice struct {
+	Amount        string
+	Configuration string
 }
 
 // Reply is one comment. Children holds the first level of nested replies.

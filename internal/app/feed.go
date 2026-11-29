@@ -43,6 +43,12 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed) core.Node {
 	card := core.View{Class: "bg-background", Children: []core.Node{
 		through(column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "",
 			a.feedHeader(cx, get, 40),
+			dynamicShape(cx, func() *backend.PurchasePrice { return get().PurchasePrice }, func(_ *core.Scope, price *backend.PurchasePrice) core.Node {
+				if price == nil {
+					return core.Group{}
+				}
+				return purchasePriceLine(price)
+			}),
 			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) },
 				func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s) }),
 		)),

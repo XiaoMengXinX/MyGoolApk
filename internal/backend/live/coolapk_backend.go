@@ -432,6 +432,12 @@ func feedFromObject(object map[string]any) backend.Feed {
 		// which the official client leaves out.
 		feed.Title, feed.Rating = "", ratingFromObject(object)
 	}
+	if apiInt(object, "tsubid") == 6 {
+		data, _ := decodeAPIObject([]byte(firstAPIString(object, "tsubdata")))
+		if amount := finalPrice(data); amount != "" {
+			feed.PurchasePrice = &backend.PurchasePrice{Amount: amount, Configuration: firstAPIString(data, "config_name")}
+		}
+	}
 	if trade := apiObject(object, "ershou_info"); trade != nil {
 		value := firstAPIString(trade, "product_price")
 		if amount, err := strconv.ParseFloat(value, 64); err == nil && amount > 0 {

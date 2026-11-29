@@ -45,6 +45,7 @@ var cardKinds = map[string]backend.CardKind{
 	"refreshCard":             backend.CardTitle,
 	"listCard":                backend.CardList,
 	"productConfigList":       backend.CardConfigs,
+	"subTabFeedCard6":         backend.CardLowestPrice,
 }
 
 // cardFromObject reads a server card, or nil when the app does not show it
@@ -61,6 +62,15 @@ func cardFromObject(o map[string]any) *backend.Card {
 	}
 	c := &backend.Card{Kind: kind, Title: firstAPIString(o, "title")}
 	extra := cardExtra(o)
+	if kind == backend.CardLowestPrice {
+		amount := finalPrice(extra)
+		if amount == "" {
+			return nil
+		}
+		c.Title, c.Price = "到手价", amount
+		c.Subtitle = firstAPIString(extra, "update_time")
+		return c
+	}
 	page := firstAPIString(extra, "cardPageName")
 	c.Ranked = apiInt(extra, "withRanking") == 1
 	c.Continues = firstAPIString(extra, "viewBackgroundStyle") == "roundTop"
@@ -178,6 +188,13 @@ var dimensionRatio = regexp.MustCompile(`"dimensionRatio":"(\d+):(\d+)"`)
 func price(o map[string]any, key string) string {
 	if n := apiInt(o, key); n > 0 {
 		return "¥" + strconv.Itoa(n)
+	}
+	return ""
+}
+
+func finalPrice(o map[string]any) string {
+	if amount, err := strconv.ParseFloat(firstAPIString(o, "final_price"), 64); err == nil && amount > 0 {
+		return "¥" + strconv.FormatFloat(amount, 'f', -1, 64)
 	}
 	return ""
 }
