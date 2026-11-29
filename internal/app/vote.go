@@ -189,8 +189,10 @@ func (d *detail) submitOpinion() {
 			f := d.feed.GetUntracked()
 			v := *f.Vote
 			v.OpinionPosted = true
+			v.Opinions++
 			f.Vote = &v
 			d.feed.Set(f)
+			d.a.feedChanged(f)
 			d.refresh()
 		})
 }
@@ -279,7 +281,7 @@ func voteCard(cx *core.Scope, get func() *backend.Vote, card func(), d *detail) 
 		var kids []core.Node
 		if v.Versus {
 			if d != nil && v.Counted {
-				kids = append(kids, versusResults(v, pct))
+				kids = append(kids, versusResults(v, pct(v.Options[0]), votes > 0))
 			} else {
 				kids = append(kids, versusOptions(v, pct, pick))
 			}
@@ -293,7 +295,11 @@ func voteCard(cx *core.Scope, get func() *backend.Vote, card func(), d *detail) 
 				kids = append(kids, voteOption(o, v.Counted, pct(o), canVote, func() bool { return picked.Get()[o.ID] }, func() { pick(o.ID) }))
 			}
 		}
-		kids = append(kids, core.Text{Content: fmt.Sprintf("共%d人参与 %s", v.Voters, voteEnds(v)),
+		counts := fmt.Sprintf("%d人投票", v.Voters)
+		if d == nil {
+			counts += fmt.Sprintf("  %d个观点", v.Opinions)
+		}
+		kids = append(kids, core.Text{Content: joinNonEmpty([]string{counts, voteEnds(v)}, "  "),
 			Class: "text-on-surface-variant", Style: textStyle(textCaption, 400), PointerEvents: core.PointerEventsNone})
 		if d != nil {
 			switch {
@@ -344,7 +350,7 @@ func versusOptions(v *backend.Vote, pct func(backend.VoteOption) int, pick func(
 		o := v.Options[i]
 		text := o.Text
 		if v.Counted {
-			text = fmt.Sprintf("%s %d%%", o.Text, pct(o))
+			text = fmt.Sprintf("%d%% %s", pct(o), o.Text)
 		}
 		if o.Chosen {
 			text = "✓ " + text
@@ -368,24 +374,46 @@ func versusOptions(v *backend.Vote, pct func(backend.VoteOption) int, pick func(
 		side(1))
 }
 
-func versusResults(v *backend.Vote, pct func(backend.VoteOption) int) core.Node {
-	names, parts := make([]core.Node, 2), make([]core.Node, 2)
-	for i, o := range v.Options {
-		color := voteSideColor(o, i)
-		text := fmt.Sprintf("%s %d%%", o.Text, pct(o))
-		if o.Chosen {
-			text = "✓ " + text
-		}
-		align := core.AlignStart
-		if i == 1 {
-			align = core.AlignEnd
-		}
-		names[i] = column(fill.Merge(core.Style{AlignItems: align}), "",
-			core.Text{Content: text, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textSecondary, 600)})
-		parts[i] = core.View{Style: core.Style{Width: core.Pct(float32(pct(o))), Height: core.Pt(8), Background: core.RGB(color)}}
+func versusResults(v *backend.Vote, leftPercent int, hasVotes bool) core.Node {
+	percents := [2]int{leftPercent, 0}
+	if hasVotes {
+		percents[1] = 100 - leftPercent
 	}
-	return column(core.Style{Gap: 8}, "", row(core.Style{Gap: 8}, "", names...),
-		row(core.Style{CornerRadius: 4, Overflow: core.Hidden, Height: core.Pt(8)}, "bg-surface-container-high", parts...))
+	names, counts := make([]core.Node, 2), make([]core.Node, 2)
+	countClass := "text-on-surface"
+	if hasVotes {
+		countClass = "text-white"
+	}
+	for i, o := range v.Options {
+		align := core.JustifyStart
+		if i == 1 {
+			align = core.JustifyEnd
+		}
+		names[i] = row(fill.Merge(core.Style{Gap: 6, AlignItems: core.AlignBaseline, JustifyContent: align}), "",
+			core.Text{Content: fmt.Sprintf("%d%%", percents[i]), MaxLines: 1,
+				Style: textStyle(textTitle, 700).Merge(core.Style{Color: core.RGB(voteSideColor(o, i)), FlexShrink: 0})},
+			core.Text{Content: o.Text, MaxLines: 2, Class: "text-on-surface",
+				Style: textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})})
+		count := []core.Node{label(fmt.Sprintf("%d票", o.Votes), textSecondary, 600, countClass)}
+		if o.Chosen {
+			count = append(count, icon(&symbols.Check, 16, countClass))
+		}
+		counts[i] = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", count...)
+	}
+	var colorBar core.Node
+	if hasVotes {
+		// Keep the split proportional even when one side has too few votes to fit a label.
+		colorBar = core.Group{
+			core.View{Style: fillAbs.Merge(core.Style{Background: core.RGB(voteSideColor(v.Options[1], 1))})},
+			core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0), Bottom: core.Pt(0),
+				Width: core.Pct(float32(leftPercent)), Background: core.RGB(voteSideColor(v.Options[0], 0))}},
+			core.View{Style: fillAbs.Merge(core.Style{Background: core.RGBA(0x000000, .2)})},
+		}
+	}
+	return column(core.Style{Gap: 6}, "", row(core.Style{Gap: 12, AlignItems: core.AlignStart}, "", names...),
+		row(core.Style{Height: core.Pt(28), Padding: core.Symmetric(0, 12), AlignItems: core.AlignCenter,
+			JustifyContent: core.JustifySpaceBetween, CornerRadius: 14, Overflow: core.Hidden},
+			"bg-surface-container-high", colorBar, counts[0], counts[1]))
 }
 
 // voteOption is one option of a vote: an outlined row, filled to its share
@@ -396,12 +424,16 @@ func voteOption(o backend.VoteOption, counted bool, pct int, choosing bool, pick
 		kids = append(kids, core.View{Class: "bg-secondary-container",
 			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Width: core.Pct(float32(pct))}})
 	}
-	line := []core.Node{core.Text{Content: o.Text, MaxLines: 2, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))}}
+	var line []core.Node
+	if counted {
+		line = append(line, label(fmt.Sprintf("%d%%", pct), textSecondary, 600, "text-primary"))
+	}
+	line = append(line, core.Text{Content: o.Text, MaxLines: 2, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))})
 	if o.Chosen {
 		line = append(line, icon(&symbols.Check, 18, "text-primary"))
 	}
 	if counted {
-		line = append(line, label(fmt.Sprintf("%d票  %d%%", o.Votes, pct), textSecondary, 500, "text-on-surface-variant"))
+		line = append(line, label(fmt.Sprintf("%d票", o.Votes), textSecondary, 500, "text-on-surface-variant"))
 	} else if choosing {
 		line = append(line, core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), CornerRadius: 9, BorderWidth: 1},
 			ClassFunc: func() string {

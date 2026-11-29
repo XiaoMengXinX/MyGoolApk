@@ -318,9 +318,9 @@ func TestVoteCounts(t *testing.T) {
 		}
 		return voteFromObject(o)
 	}
-	open := parse(`{"id":1,"type":0,"total_vote_num":6,"max_select_num":1,"options":[
+	open := parse(`{"id":1,"type":0,"total_vote_num":6,"total_comment_num":2,"max_select_num":1,"options":[
 		{"id":6337,"title":"A","total_select_num":-999,"color":"#F44336"},{"id":6338,"title":"B","total_select_num":-999,"color":"#2196F3"}]}`)
-	if open.Counted || !open.Versus || open.Options[0].Votes != 0 || open.Options[0].Color != 0xF44336 || open.Voters != 6 {
+	if open.Counted || !open.Versus || open.Options[0].Votes != 0 || open.Options[0].Color != 0xF44336 || open.Voters != 6 || open.Opinions != 2 {
 		t.Errorf("open versus vote = %+v", open)
 	}
 	if listed := parse(`{"id":2,"type":1,"options":[{"id":1,"title":"A"},{"id":2,"title":"B"}]}`); listed.Counted || listed.Versus {

@@ -102,6 +102,42 @@ func TestVersusOpinionHasItsOwnPost(t *testing.T) {
 	}
 }
 
+func TestPollShowsVotesAndOpinionsWithDeadline(t *testing.T) {
+	b := voteFixture(true, 1)
+	b.poll.Voters, b.poll.Opinions = 176, 2
+	b.poll.Expired, b.poll.EndsAt = true, time.Now().Add(-time.Hour)
+	b.poll.Counted = true
+	b.poll.Options[0].Votes, b.poll.Options[1].Votes = 58, 118
+	b.feed.Kind, b.feed.Vote = backend.PostVote, b.poll
+	b.feed.Stats = backend.Stats{Likes: 81, Comments: 82, Favorites: 83, Forwards: 84}
+	app := start(t, b)
+	if !shows(app, "text:/176人投票  2个观点.*已截止/") {
+		t.Fatal("the poll card did not show its counts and deadline")
+	}
+	for _, count := range []string{"81", "82", "83", "84"} {
+		if shows(app, "text:/^"+count+"$/") {
+			t.Errorf("the poll card showed a generic post count: %s", count)
+		}
+	}
+	app.OpenLinks("coolmarket://feed/1")
+	settle(app)
+	list := detailList(t, app.Find("text:投票已结束"))
+	scope := fmt.Sprintf("view:%d >> ", list.ID)
+	app.Find(scope + "text:/176人投票.*已截止/")
+	if shows(app, scope+"text:2个观点") {
+		t.Fatal("the poll detail showed the opinion count")
+	}
+	for _, side := range [][3]string{{"33%", "选项甲", "58票"}, {"67%", "选项乙", "118票"}} {
+		percent := app.Find(scope + "text:/^" + side[0] + "$/").Bounds()
+		name := app.Find(scope + "text:/^" + side[1] + "$/").Bounds()
+		count := app.Find(scope + "text:/^" + side[2] + "$/").Bounds()
+		if percent.Origin.X >= name.Origin.X || count.Origin.Y <= name.Origin.Y {
+			t.Errorf("expected percentage before %q and count below it", side[1])
+		}
+	}
+	app.Find("role:button 分享投票")
+}
+
 type failingVoteBackend struct {
 	votePageBackend
 	result chan error
@@ -157,6 +193,9 @@ func (b *voteOpinionBackend) FeedDetail(ctx context.Context, id string) (backend
 		vote.Options[0].Chosen, vote.Options[0].Votes = true, 1
 		vote.Counted, vote.Voters = true, 1
 		vote.OpinionPosted = b.published.Load()
+		if vote.OpinionPosted {
+			vote.Opinions++
+		}
 		f.Vote = &vote
 	}
 	return f, err
@@ -179,16 +218,19 @@ func (b *voteOpinionBackend) Replies(ctx context.Context, q backend.ReplyQuery) 
 
 func TestVoterCanPublishAnOpinion(t *testing.T) {
 	b := &voteOpinionBackend{votePageBackend: voteFixture(false, 1), sent: make(chan [2]string, 1)}
+	b.feed.Kind, b.feed.Vote = backend.PostVote, b.poll
 	app := start(t, b)
 	app.OpenLinks("coolmarket://feed/1")
 	settle(app)
 	if shows(app, "role:button 说说你的观点") {
 		t.Fatal("an unvoted poll offered the opinion composer")
 	}
-	app.Press("role:button 选项甲")
-	app.Press("role:button 投票")
+	list := detailList(t, app.Find("text:投票选项"))
+	scope := fmt.Sprintf("view:%d >> ", list.ID)
+	app.Press(scope + "role:button 选项甲")
+	app.Press(scope + "role:button 投票")
 	settle(app)
-	app.Find("text:1票  100%")
+	app.Find("text:1票")
 	app.Press("role:button 说说你的观点")
 	settle(app)
 	app.Find("text:发表观点")
@@ -205,4 +247,10 @@ func TestVoterCanPublishAnOpinion(t *testing.T) {
 	}
 	app.Find("text:感谢您的参与")
 	app.Find("text:这是我的观点")
+	app.Press("role:button 返回")
+	app.FastForward(time.Second)
+	settle(app)
+	if !shows(app, "text:/^1人投票  1个观点$/") {
+		t.Fatal("the feed card did not show the updated vote and opinion counts")
+	}
 }

@@ -141,8 +141,7 @@ func belowHead(entries, head []backend.PageEntry) []backend.PageEntry {
 	return entries
 }
 
-// feedChanged shows what a post's page changed of it, as its likes, on the
-// cards of the lists that show it.
+// feedChanged updates the state and counts on loaded cards for a post.
 func (a *App) feedChanged(f backend.Feed) {
 	for _, l := range a.lists {
 		l.p.update(entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID}), func(e backend.PageEntry) backend.PageEntry {
@@ -150,6 +149,11 @@ func (a *App) feedChanged(f backend.Feed) {
 				g := *e.Feed
 				g.Liked, g.Stats.Likes = f.Liked, f.Stats.Likes
 				g.AuthorFollowed = f.AuthorFollowed
+				if g.Vote != nil && f.Vote != nil {
+					vote := *g.Vote
+					vote.Voters, vote.Opinions = f.Vote.Voters, f.Vote.Opinions
+					g.Vote = &vote
+				}
 				e.Feed = &g
 			}
 			return e

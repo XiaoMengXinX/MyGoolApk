@@ -803,8 +803,10 @@ func tagsFromAPI(raw string) []string {
 // voteFromObject reads the vote of a post.
 func voteFromObject(vote map[string]any) *backend.Vote {
 	v := &backend.Vote{
-		Title:  firstAPIString(vote, "message_title"),
-		EndsAt: apiTime(vote, "end_time"), Voters: apiInt(vote, "total_vote_num"),
+		Title:         firstAPIString(vote, "message_title"),
+		EndsAt:        apiTime(vote, "end_time"),
+		Voters:        apiInt(vote, "total_vote_num"),
+		Opinions:      apiInt(vote, "total_comment_num"),
 		MaxSelect:     max(apiInt(vote, "max_select_num"), 1),
 		MinSelect:     max(apiInt(vote, "min_select_num"), 1),
 		OpinionPosted: apiInt(vote, "user_vote_comment_status") == 1,

@@ -288,6 +288,9 @@ func (d *detail) load() {
 				d.err.Set(err.Error())
 			} else {
 				d.feed.Set(feed)
+				if feed.Vote != nil {
+					d.a.feedChanged(feed)
+				}
 				d.documents.Set(&docs)
 				d.has.Set(true)
 				d.err.Set("")
@@ -336,12 +339,14 @@ func (d *detail) castVote(ids []string) {
 			// The vote was accepted even if fetching the counts fails.
 			f := d.feed.GetUntracked()
 			v := *f.Vote
+			v.Voters++
 			v.Options = slices.Clone(v.Options)
 			for i := range v.Options {
 				v.Options[i].Chosen = slices.Contains(ids, v.Options[i].ID)
 			}
 			f.Vote = &v
 			d.feed.Set(f)
+			d.a.feedChanged(f)
 			d.load()
 		})
 }

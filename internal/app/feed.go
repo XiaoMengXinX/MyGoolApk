@@ -99,8 +99,13 @@ func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed, open func()) c
 			topics = through(row(core.Style{Gap: 6, MaxWidth: core.Pct(100), MinWidth: core.Pt(0)}, "", chips...))
 		}
 		// The counts open the post as the card does, under the card's hover.
-		stats := link("查看帖子", open, core.Style{Height: core.Pt(32), AutoMargin: core.SideLeft,
-			JustifyContent: core.JustifyCenter, FlexShrink: 0}, feedStats(get))
+		stats := core.Show{
+			When: func() bool { return get().Vote == nil },
+			Then: func(*core.Scope) core.Node {
+				return link("查看帖子", open, core.Style{Height: core.Pt(32), AutoMargin: core.SideLeft,
+					JustifyContent: core.JustifyCenter, FlexShrink: 0}, feedStats(get))
+			},
+		}
 		return through(row(core.Style{
 			Padding: core.Edges{Right: 16, Bottom: 8, Left: 16},
 			Wrap:    core.Wrap, RowGap: 4, ColumnGap: 12, AlignItems: core.AlignCenter,

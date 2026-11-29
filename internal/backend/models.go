@@ -59,6 +59,8 @@ type Vote struct {
 	EndsAt  time.Time
 	// Voters is how many accounts voted.
 	Voters int
+	// Opinions is the total number of opinion posts.
+	Opinions int
 	// MaxSelect is how many options one account may choose.
 	MaxSelect int
 	MinSelect int
