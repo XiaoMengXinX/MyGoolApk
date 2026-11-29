@@ -2,7 +2,6 @@ package app
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -81,8 +80,7 @@ func (a *App) ratingTarget(cx *core.Scope, t *backend.Target, owner bool) core.N
 		Gap: 10, AlignItems: core.AlignCenter, CornerRadius: 12}, "bg-surface-container-low", kids...)
 }
 
-// ratingSummary is what a card shows of a rating: its stars, the stars of
-// each side in a line, and the first part of its text.
+// ratingSummary shows the overall score, individual scores and the first review section.
 func (a *App) ratingSummary(cx *core.Scope, get func() backend.Feed) core.Node {
 	return dynamicShape(cx, func() *backend.FeedRating { return get().Rating }, func(cx *core.Scope, r *backend.FeedRating) core.Node {
 		if r == nil {
@@ -90,11 +88,18 @@ func (a *App) ratingSummary(cx *core.Scope, get func() backend.Feed) core.Node {
 		}
 		kids := []core.Node{ratingScore(r, 16)}
 		if len(r.Sides) > 0 {
-			parts := make([]string, len(r.Sides))
+			parts := make([]core.Node, len(r.Sides))
 			for i, s := range r.Sides {
-				parts[i] = s.Name + " " + strconv.Itoa(s.Stars) + "★"
+				parts[i] = row(core.Style{Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween,
+					Padding: core.Symmetric(5, 8), CornerRadius: 8},
+					"bg-surface-container-low",
+					core.Text{Content: s.Name, Class: "text-on-surface-variant",
+						Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: 1})},
+					row(core.Style{Gap: 2, FlexShrink: 0, AlignItems: core.AlignCenter}, "",
+						label(strconv.Itoa(s.Stars), textCaption, 600, "text-on-surface"), icon(&symbols.Star, 12, "text-star")))
 			}
-			kids = append(kids, core.Text{Content: strings.Join(parts, "   "), MaxLines: 2, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})
+			kids = append(kids, core.View{PointerEvents: core.PointerEventsNone, Children: parts,
+				Style: core.Style{Display: core.DisplayGrid, GridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", Gap: 6}})
 		}
 		if len(r.Sections) > 0 {
 			s := r.Sections[0]
