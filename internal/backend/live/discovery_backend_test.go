@@ -13,13 +13,18 @@ import (
 )
 
 func TestVoteOpinionPages(t *testing.T) {
+	const opinionJSON = `{"id":75285088,"entityType":"feed","feedType":"voteComment","message":"我的观点","extra_key":"6347,6348,6349","likenum":3,"replynum":4,"favnum":5,"forwardnum":6,"vote":{"id":75285075,"type":1,"total_vote_num":8,"total_comment_num":2,"options":[{"id":6347,"title":"甲"},{"id":6348,"title":"乙"},{"id":6349,"title":"丙"}]}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if r.URL.Path == "/v6/feed/detail" && q.Get("id") == "75285088" {
+			fmt.Fprint(w, `{"data":`+opinionJSON+`}`)
+			return
+		}
 		if r.URL.Path != "/v6/vote/commentList" || q.Get("fid") != "75285075" || q.Get("extra_key") != "" {
 			t.Errorf("unexpected opinion request: %s", r.URL)
 		}
 		if q.Get("page") == "1" {
-			fmt.Fprint(w, `{"data":[{"id":75285088,"entityType":"feed","feedType":"voteComment","message":"我的观点","extra_key":"6347,6348,6349","extra_title":"甲@()@乙@()@丙","likenum":3,"vote":{"id":75285075,"type":1,"options":[{"id":6347,"title":"甲"},{"id":6348,"title":"乙"},{"id":6349,"title":"丙"}]}}]}`)
+			fmt.Fprint(w, `{"data":[`+opinionJSON+`]}`)
 			return
 		}
 		if q.Get("page") != "2" || q.Get("firstItem") != "75285088" || q.Get("lastItem") != "75285088" {
@@ -44,6 +49,11 @@ func TestVoteOpinionPages(t *testing.T) {
 	next, err := b.Replies(t.Context(), query)
 	if err != nil || next.HasMore || len(next.Replies) != 0 {
 		t.Fatalf("last opinion page = %+v, %v", next, err)
+	}
+	opinion, err := b.FeedDetail(t.Context(), "75285088")
+	want := backend.Stats{Likes: 3, Comments: 4, Favorites: 5, Forwards: 6}
+	if err != nil || opinion.Kind != backend.PostText || opinion.Vote != nil || opinion.Stats != want {
+		t.Fatalf("opinion detail = %+v, %v", opinion, err)
 	}
 }
 

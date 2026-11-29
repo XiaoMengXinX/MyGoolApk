@@ -359,6 +359,7 @@ func feedsFromObjects(objects []map[string]any) []backend.Feed {
 }
 
 func feedFromObject(object map[string]any) backend.Feed {
+	feedType := firstAPIString(object, "feedType")
 	action := apiObject(object, "userAction")
 	content, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
 	feed := backend.Feed{
@@ -367,7 +368,7 @@ func feedFromObject(object map[string]any) backend.Feed {
 		Title:       firstAPIString(object, "message_title"),
 		Content:     content,
 		Rich:        rich,
-		IsArticle:   firstAPIString(object, "feedType") == "feedArticle" || apiInt(object, "is_html_article") == 1,
+		IsArticle:   feedType == "feedArticle" || apiInt(object, "is_html_article") == 1,
 		Device:      firstAPIString(object, "device_title", "device_name"),
 		Location:    firstAPIString(object, "ip_location", "location"),
 		Target:      targetFromObject(object),
@@ -390,7 +391,7 @@ func feedFromObject(object map[string]any) backend.Feed {
 			break
 		}
 	}
-	feed.Kind = postKindFromAPI(firstAPIString(object, "feedType"))
+	feed.Kind = postKindFromAPI(feedType)
 	if feed.Title == "" && feed.Kind != backend.PostText {
 		feed.Title = firstAPIString(object, "title")
 	}
@@ -455,13 +456,16 @@ func feedFromObject(object map[string]any) backend.Feed {
 	if feed.Kind == backend.PostVideo || apiInt(object, "media_type") == 2 {
 		feed.Video = videoFromObject(object)
 	}
-	if firstAPIString(object, "feedType") == "voteComment" {
+	switch feedType {
+	case "vote":
+		if vote := apiObject(object, "vote"); vote != nil {
+			feed.Vote = voteFromObject(vote)
+		}
+	case "voteComment":
 		// A vote opinion carries its parent poll, but its own detail lists replies.
 		if ids := firstAPIString(object, "extra_key"); ids != "" {
 			feed.VoteChoiceIDs = strings.Split(ids, ",")
 		}
-	} else if vote := apiObject(object, "vote"); vote != nil {
-		feed.Vote = voteFromObject(vote)
 	}
 	if forward := apiObject(object, "forwardSourceFeed"); forward != nil {
 		forwardContent, forwardRich := backend.RichTextFromAPI(firstAPIString(forward, "message"))

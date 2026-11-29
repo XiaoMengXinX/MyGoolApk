@@ -97,6 +97,9 @@ func TestVersusOpinionHasItsOwnPost(t *testing.T) {
 	if !shows(app, "text:热评内容") {
 		t.Fatal("the opinion card did not open its own post")
 	}
+	for _, action := range []string{"写评论", "点赞", "跳到评论区", "收藏", "转发"} {
+		app.Find("role:button /^" + action + "$/")
+	}
 }
 
 type failingVoteBackend struct {
