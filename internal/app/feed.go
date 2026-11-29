@@ -40,7 +40,6 @@ func dynamicOnShape(cx *core.Scope, shape func() feedShape, body func(cx *core.S
 // counts. Cards sit edge to edge on the surface, split by an 8dp band.
 func (a *App) feedCard(cx *core.Scope, get func() backend.Feed) core.Node {
 	open := func() { a.openFeed(get()) }
-	press := pointing(core.View{Role: core.RoleButton, Label: "查看帖子", OnPress: func(core.PressEvent) { open() }})
 	card := core.View{Class: "bg-background", Children: []core.Node{
 		through(column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "",
 			a.feedHeader(cx, get, 40),
@@ -49,18 +48,24 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed) core.Node {
 		)),
 		a.feedFooter(cx, get, open),
 	}}
+	return column(core.Style{}, "",
+		pressFeedCard(cx, card, "查看帖子", open),
+		core.View{Style: core.Style{Height: core.Pt(8)}, Class: "bg-surface-container-low"})
+}
+
+func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) core.View {
+	press := pointing(core.View{Role: core.RoleButton, Label: label, OnPress: func(core.PressEvent) { open() }})
 	if cx.Env().OS() == core.OSMacOS {
 		// AppKit walks up from decorative children to the nearest pressable view.
 		card.Role, card.Label, card.OnPress, card.Style.Cursor = press.Role, press.Label, press.OnPress, press.Style.Cursor
 	} else {
 		// On Android a pressable ancestor would take presses from its children.
-		press.Style = fillAbs.Merge(core.Style{Overflow: core.Hidden, Cursor: press.Style.Cursor})
+		press.Style = fillAbs.Merge(core.Style{CornerRadius: card.Style.CornerRadius,
+			Overflow: core.Hidden, Cursor: press.Style.Cursor})
 		press.Android.Ripple = &core.Ripple{}
 		card.Children = append([]core.Node{press}, card.Children...)
 	}
-	return column(core.Style{}, "",
-		hoverGroup(card, "card", fillAbs),
-		core.View{Style: core.Style{Height: core.Pt(8)}, Class: "bg-surface-container-low"})
+	return hoverGroup(card, "card", fillAbs)
 }
 
 func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed, open func()) core.Node {
@@ -199,7 +204,7 @@ func pill(text func() string, class string) core.Node {
 			s.CornerRadius = 8
 			s.FlexShrink = 0
 			return s
-		}()}
+		}(), PointerEvents: core.PointerEventsNone}
 }
 
 // feedBody arranges the text and media of a card by post kind.
@@ -208,7 +213,8 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 		if !s.title {
 			return core.Group{}
 		}
-		return core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textBody, 600)}
+		return core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface",
+			Style: textStyle(textBody, 600), PointerEvents: core.PointerEventsNone}
 	}
 	switch s.kind {
 	case backend.PostArticle:
@@ -226,13 +232,13 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 				f := get()
 				return joinNonEmpty([]string{countLabel(f.Answers, "个回答"), countLabel(f.Followers, "人关注")}, "  ")
 			},
-			Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}))
+			Class: "text-on-surface-variant", Style: textStyle(textCaption, 400), PointerEvents: core.PointerEventsNone}))
 	case backend.PostAnswer:
 		return through(column(core.Style{Gap: 12}, "", core.Dynamic(func(cx *core.Scope) core.Node {
 			if !s.title {
 				return core.Group{}
 			}
-			return column(core.Style{Padding: core.Symmetric(10, 12), CornerRadius: 8}, "bg-surface-container-high",
+			return column(core.Style{Padding: core.Symmetric(10, 12), CornerRadius: 8, PointerEvents: core.PointerEventsNone}, "bg-surface-container-high",
 				core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textSecondary, 600)})
 		}), a.feedContent(cx, get, s, 5), a.feedMedia(cx, get, s, false, nil)))
 	case backend.PostRating:
@@ -250,7 +256,8 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 		if !has {
 			return core.Group{}
 		}
-		return labelFunc(func() string { return get().Price }, textBody, 600, "text-error")
+		return core.Text{ContentFunc: func() string { return get().Price }, Class: "text-error",
+			Style: textStyle(textBody, 600), PointerEvents: core.PointerEventsNone}
 	})
 	media := a.feedMedia(cx, get, s, false, nil)
 	if s.cover {
@@ -294,7 +301,7 @@ func (a *App) coverImage(cx *core.Scope, get func() backend.Feed, s feedShape) c
 		return ""
 	}, fit, "", fillAbs)
 	return core.View{
-		Class:    "bg-surface-container-highest",
+		Class: "bg-surface-container-highest", PointerEvents: core.PointerEventsNone,
 		Style:    core.Style{Width: core.Pct(100), AspectRatio: ratio, CornerRadius: 12, Overflow: core.Hidden},
 		Children: []core.Node{image},
 	}
@@ -351,7 +358,8 @@ func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, n, cols int)
 	for i := 0; i < n; i++ {
 		i := i
 		cells = append(cells, core.View{
-			Style: core.Style{Width: core.Pct(100 / float32(cols)), AspectRatio: 1},
+			PointerEvents: core.PointerEventsBoxNone,
+			Style:         core.Style{Width: core.Pct(100 / float32(cols)), AspectRatio: 1},
 			Children: []core.Node{thumbnailButton(fmt.Sprintf("查看第 %d 张图片", i+1), func() { a.openImages(get(), i) },
 				insetAbs(gap/2).Merge(core.Style{CornerRadius: 8}), "",
 				a.pic(cx, func() string {
@@ -363,7 +371,8 @@ func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, n, cols int)
 			)},
 		})
 	}
-	return core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Margin: core.All(-gap / 2)}, Children: cells}
+	return core.View{PointerEvents: core.PointerEventsBoxNone,
+		Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Margin: core.All(-gap / 2)}, Children: cells}
 }
 
 func thumbnailButton(label string, open func(), style core.Style, class string, children ...core.Node) core.View {
@@ -727,7 +736,7 @@ func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward, open func
 		if n := len(f.Images); n > 0 {
 			kids = append(kids, a.imageGrid(cx, func() []backend.Image { return fw().Images }, n, 3))
 		}
-		return column(core.Style{Padding: core.All(12), Gap: 8, CornerRadius: 12}, "bg-surface-container-high", kids...)
+		return through(column(core.Style{Padding: core.All(12), Gap: 8, CornerRadius: 12}, "bg-surface-container-high", kids...))
 	})
 }
 

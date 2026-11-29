@@ -32,7 +32,7 @@ func stars(n float64, size core.Points) core.Node {
 
 // ratingTag is the heading of a part of a rating's text, or of who rated.
 func ratingTag(text string, class string) core.Node {
-	return core.Text{Content: text, MaxLines: 1, Class: class,
+	return core.Text{Content: text, MaxLines: 1, Class: class, PointerEvents: core.PointerEventsNone,
 		Style: textStyle(textCaption, 500).Merge(core.Style{Padding: core.Symmetric(1, 6), CornerRadius: 4, AlignSelf: core.AlignStart})}
 }
 
@@ -46,7 +46,7 @@ func ratingScore(r *backend.FeedRating, size core.Points) core.Node {
 	if r.Owner {
 		title, class = "机主评分", "bg-tertiary-container text-on-tertiary-container"
 	}
-	return row(core.Style{Gap: 8, AlignItems: core.AlignCenter, Wrap: core.Wrap}, "",
+	return row(core.Style{Gap: 8, AlignItems: core.AlignCenter, Wrap: core.Wrap, PointerEvents: core.PointerEventsNone}, "",
 		column(core.Style{}, "", ratingTag(title, class)),
 		stars(float64(r.Stars), size), ratingWord(r.Stars, r.Word))
 }
