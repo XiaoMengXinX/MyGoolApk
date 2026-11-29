@@ -10,6 +10,29 @@ import (
 
 type profileTabsBackend struct{ collectionPageBackend }
 
+type usernameProfileBackend struct{ *fakeBackend }
+
+func (b usernameProfileBackend) User(ctx context.Context, user string) (backend.UserProfile, error) {
+	if user == "Ktwo2" {
+		return b.fakeBackend.User(ctx, "31042873")
+	}
+	return b.fakeBackend.User(ctx, user)
+}
+
+func (b usernameProfileBackend) UserEntries(_ context.Context, uid string, _ backend.UserFeedKind, _ backend.PageQuery) (backend.PageEntriesResult, error) {
+	return backend.PageEntriesResult{Entries: []backend.PageEntry{{ID: uid, Kind: backend.EntryCard,
+		Card: &backend.Card{Kind: backend.CardTitle, Title: "UID " + uid}}}}, nil
+}
+
+func TestUsernameLinkUsesResolvedUIDForProfileTabs(t *testing.T) {
+	app := start(t, usernameProfileBackend{newFakeBackend()})
+	app.OpenLinks("https://www.coolapk.com/u/Ktwo2")
+	settle(app)
+	if !shows(app, "text:UID 31042873") {
+		t.Fatal("opening a username link did not load the resolved user's timeline")
+	}
+}
+
 func (b profileTabsBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {
 	p, err := b.fakeBackend.User(ctx, uid)
 	p.HomeFirst = true

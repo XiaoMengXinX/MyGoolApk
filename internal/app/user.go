@@ -54,7 +54,12 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 		return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 	})
 	return a.screen(func() string { return u.profile.Get().Author.Name },
-		iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, uid) }),
+		core.Dynamic(func(*core.Scope) core.Node {
+			if !u.loaded.Get() {
+				return core.Group{}
+			}
+			return iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) })
+		}),
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if u.loaded.Get() && u.err.Get() != "" {
 				return errorBanner(u.err.Get(), u.load, func() { u.err.Set("") })
@@ -140,7 +145,8 @@ func (u *userPageState) load() {
 		return
 	}
 	u.loading = true
-	background(u.a, func(ctx context.Context) (backend.UserProfile, error) { return u.a.backend.User(ctx, u.uid) },
+	user := u.uid
+	background(u.a, func(ctx context.Context) (backend.UserProfile, error) { return u.a.backend.User(ctx, user) },
 		func(profile backend.UserProfile, err error) {
 			u.loading = false
 			if u.home != nil {
@@ -149,6 +155,9 @@ func (u *userPageState) load() {
 			if err != nil {
 				u.err.Set(err.Error())
 				return
+			}
+			if !u.loaded.GetUntracked() {
+				u.uid = profile.Author.ID
 			}
 			u.profile.Set(profile)
 			u.loaded.Set(true)

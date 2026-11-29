@@ -119,9 +119,19 @@ func ResolveLink(raw string) LinkTarget {
 		if id := trimPathID(path, "/feed/"); id != "" {
 			return LinkTarget{Kind: LinkFeed, Param: id}
 		}
+	case strings.HasPrefix(path, "/picture/"):
+		if id := trimPathID(path, "/picture/"); id != "" {
+			return LinkTarget{Kind: LinkFeed, Param: id}
+		}
+	case strings.HasPrefix(path, "/collection/"):
+		if id := trimPathID(path, "/collection/"); id != "" {
+			return LinkTarget{Kind: LinkPage, Param: CollectionURLPrefix + id}
+		}
 	case strings.HasPrefix(path, "/u/"):
-		if uid := trimPathID(path, "/u/"); uid != "" {
-			return LinkTarget{Kind: LinkUser, Param: uid}
+		// Coolapk uses the same path for both a UID and a username.
+		if user, err := url.PathUnescape(strings.Trim(strings.TrimPrefix(path, "/u/"), "/")); err == nil &&
+			user != "" && !strings.Contains(user, "/") {
+			return LinkTarget{Kind: LinkUser, Param: user}
 		}
 	case strings.HasPrefix(path, "/product/"):
 		if id := trimPathID(path, "/product/"); id != "" {
