@@ -44,7 +44,7 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 		a.history = core.NewSignalFunc(cx, a.local.History, nil)
 		a.account.uid = core.NewSignal(cx, "9")
 		return a.historyPage(cx)
-	})
+	}, nsgotest.PendingAlerts())
 	if shows(app, "text:同帖本机记录") {
 		t.Fatal("local rows appeared before the first cloud response")
 	}
@@ -72,6 +72,10 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 		t.Fatal("merged items must be unique and newest first")
 	}
 	app.Press("role:button 清空本机")
+	app.Answer(0)
+	app.WaitFor("text:同帖本机记录", time.Second)
+	app.Press("role:button 清空本机")
+	app.Answer(1)
 	app.WaitForGone("text:同帖本机记录", time.Second)
 	app.WaitFor("text:同帖旧记录", time.Second)
 	app.WaitFor("text:云端话题", time.Second)

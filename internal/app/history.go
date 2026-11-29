@@ -13,8 +13,17 @@ import (
 func (a *App) historyPage(cx *core.Scope) core.Node {
 	clear := core.Show{
 		When: func() bool { return len(a.history.Get()) != 0 },
-		Then: func(*core.Scope) core.Node {
-			return textButton("清空本机", a.clearLocalHistory)
+		Then: func(cx *core.Scope) core.Node {
+			return textButton("清空本机", func() {
+				cx.ShowAlert(core.AlertConfig{
+					Title: "清空本机浏览历史？", Message: "只删除本机的浏览记录，云端记录会保留。", Cancelable: true,
+					Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive}},
+				}, func(choice int) {
+					if choice == 1 {
+						a.clearLocalHistory()
+					}
+				})
+			})
 		},
 	}
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
