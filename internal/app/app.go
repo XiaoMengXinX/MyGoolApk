@@ -151,10 +151,12 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.webPage(cx, r.id)
 	case routeUser:
 		return a.userPage(cx, r.id)
+	case routeUserInfo:
+		return a.userInfoPage(cx, *r.profile)
 	case routeFollows:
-		return a.peoplePage(cx, r.id, backend.UserFollowing)
+		return a.peoplePage(cx, r.id, r.title, backend.UserFollowing)
 	case routeFans:
-		return a.peoplePage(cx, r.id, backend.UserFans)
+		return a.peoplePage(cx, r.id, r.title, backend.UserFans)
 	case routeTopic, routeTopicRatings:
 		return a.topicPage(cx, r.id, r.kind == routeTopicRatings)
 	case routeRatingData:

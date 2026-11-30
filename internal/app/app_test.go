@@ -170,6 +170,7 @@ func (b *fakeBackend) SetFeedLike(_ context.Context, _ string, liked bool) (int,
 }
 func (b *fakeBackend) SetReplyLike(context.Context, string, bool) (int, error) { return 0, nil }
 func (b *fakeBackend) SetUserFollow(context.Context, string, bool) error       { return nil }
+func (b *fakeBackend) SetUserBlocked(context.Context, string, bool) error      { return nil }
 func (b *fakeBackend) TopicRatingTrends(context.Context, string) (backend.RatingTrends, error) {
 	return backend.RatingTrends{}, nil
 }

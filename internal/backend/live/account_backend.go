@@ -497,6 +497,15 @@ func (b *coolapkBackend) SetUserFollow(ctx context.Context, uid string, follow b
 	return err
 }
 
+func (b *coolapkBackend) SetUserBlocked(ctx context.Context, uid string, blocked bool) error {
+	if blocked {
+		_, err := b.client.AddToBlackListWithCtx(ctx, uid)
+		return err
+	}
+	_, err := b.client.RemoveFromBlackListWithCtx(ctx, uid)
+	return err
+}
+
 func (b *coolapkBackend) Collections(ctx context.Context, feedID string, page int) (backend.CollectionPage, error) {
 	objects, err := listObjects(b.client.GetCollectionsWithCtx(ctx, coolapk.CollectionListRequest{
 		UID: b.client.Session().UID, FeedID: feedID, Type: "feed", ShowDefault: 1, Page: page,

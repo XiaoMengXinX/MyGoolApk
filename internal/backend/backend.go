@@ -109,6 +109,7 @@ type Backend interface {
 	SetReplyLike(ctx context.Context, id string, liked bool) (int, error)
 	// SetUserFollow follows or unfollows a user.
 	SetUserFollow(ctx context.Context, uid string, follow bool) error
+	SetUserBlocked(ctx context.Context, uid string, blocked bool) error
 	// Collections lists favorite folders and whether feedID is in each.
 	Collections(ctx context.Context, feedID string, page int) (CollectionPage, error)
 	// SetCollection adds a feed to a favorite folder or removes it.

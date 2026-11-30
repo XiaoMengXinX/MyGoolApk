@@ -31,7 +31,9 @@ var pageVisible = core.NewKey[func() bool]("page-visible", func() bool { return 
 
 type route struct {
 	kind, id string
+	title    string
 	topic    *backend.TopicDetail
+	profile  *backend.UserProfile
 }
 
 // pageLayer is a pushed page of the app's own stack: it comes in as shown

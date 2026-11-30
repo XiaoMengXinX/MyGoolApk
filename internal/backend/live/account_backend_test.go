@@ -55,6 +55,47 @@ func TestChatSendsAndReadsFeedCards(t *testing.T) {
 	}
 }
 
+func TestUserConnectionsUseTheOtherAccountInEachContact(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/user/followList", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("uid") != "10" || q.Has("lastItem") {
+			t.Errorf("unexpected follow query: %s", q.Encode())
+		}
+		if q.Get("page") == "2" {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		fmt.Fprint(w, `{"data":[
+			{"entityType":"contacts","entityId":10,"uid":10,"fuid":12,"fUserInfo":{"uid":12,"username":"摄影者","follow":18,"fans":4,"bio":"摄影","logintime":1750000000}},
+			{"entityType":"contacts","entityId":10,"uid":10,"fuid":13,"fUserInfo":{"uid":13,"username":"旅行者"}}
+		]}`)
+	})
+	mux.HandleFunc("GET /v6/user/fansList", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[{"entityType":"contacts","uid":14,"fuid":10,"userInfo":{"uid":14,"username":"读者"},"fUserInfo":{"uid":10}}]}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	follows, err := b.UserConnections(t.Context(), "10", backend.UserFollowing, 1)
+	if err != nil || len(follows.Users) != 2 || follows.Users[1].Author.ID != "13" {
+		t.Fatalf("following page: %+v, %v", follows, err)
+	}
+	if first := follows.Users[0]; first.Author.ID != "12" || first.FollowCount == nil || *first.FollowCount != 18 || first.FansCount == nil || *first.FansCount != 4 || first.Bio != "摄影" || first.LastActive.Unix() != 1750000000 {
+		t.Fatalf("followed account: %+v", first)
+	}
+	end, err := b.UserConnections(t.Context(), "10", backend.UserFollowing, 2)
+	if err != nil || end.HasMore {
+		t.Fatalf("end of list: %+v, %v", end, err)
+	}
+	fans, err := b.UserConnections(t.Context(), "10", backend.UserFans, 1)
+	if err != nil || len(fans.Users) != 1 || fans.Users[0].Author.ID != "14" {
+		t.Fatalf("followers page: %+v, %v", fans, err)
+	}
+}
+
 func TestServiceNotificationsUseTheirOwnGroupsAndCursor(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v6/notificationV18/list", func(w http.ResponseWriter, r *http.Request) {

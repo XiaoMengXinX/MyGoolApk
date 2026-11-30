@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -18,6 +21,7 @@ type userPageState struct {
 	err        *core.Signal[string]
 	loading    bool
 	followBusy bool
+	blockBusy  bool
 	home       *pager[backend.PageEntry]
 }
 
@@ -54,11 +58,12 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 		return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 	})
 	return a.screen(func() string { return u.profile.Get().Author.Name },
-		core.Dynamic(func(*core.Scope) core.Node {
+		core.Dynamic(func(cx *core.Scope) core.Node {
 			if !u.loaded.Get() {
 				return core.Group{}
 			}
-			return iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) })
+			return row(core.Style{AlignItems: core.AlignCenter}, "",
+				iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) }), u.menu(cx))
 		}),
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if u.loaded.Get() && u.err.Get() != "" {
@@ -126,18 +131,23 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 }
 
 // peoplePage lists the accounts a user follows, or their followers.
-func (a *App) peoplePage(cx *core.Scope, uid string, kind backend.UserConnectionKind) core.Node {
-	title, empty := "关注", "暂无关注"
+func (a *App) peoplePage(cx *core.Scope, uid, title string, kind backend.UserConnectionKind) core.Node {
+	defaultTitle, empty := "关注的人", "暂无关注"
 	if kind == backend.UserFans {
-		title, empty = "粉丝", "暂无粉丝"
+		defaultTitle, empty = "粉丝", "暂无粉丝"
 	}
-	people := newPager(cx, func(ctx context.Context, page int) ([]backend.Author, bool, error) {
+	if title == "" {
+		title = defaultTitle
+	}
+	people := newPager(cx, func(ctx context.Context, page int) ([]backend.UserConnection, bool, error) {
 		r, err := a.backend.UserConnections(ctx, uid, kind, page)
 		return r.Users, r.HasMore, err
-	}, func(p backend.Author) string { return p.ID })
+	}, func(p backend.UserConnection) string { return p.Author.ID })
 	return a.screen(titled(title), nil,
 		pagerList(cx, people, listSpec{pushed: true, empty: empty, bottom: 24},
-			func(cx *core.Scope, get func() backend.Author, r core.ListRow) core.Node { return a.personRow(cx, get) }))
+			func(cx *core.Scope, get func() backend.UserConnection, _ core.ListRow) core.Node {
+				return a.personRow(cx, get)
+			}))
 }
 
 func (u *userPageState) load() {
@@ -174,6 +184,8 @@ var (
 	onCover    = core.RGB(0xFFFFFF)
 	onCoverDim = core.RGBA(0xFFFFFF, 0.8)
 )
+
+const profileActionHeight core.Points = 40
 
 func coverText(get func() string, size core.Points, weight core.FontWeight, color core.Color, lines int) core.Node {
 	return core.Text{ContentFunc: get, MaxLines: lines, Style: textStyle(size, weight).Merge(core.Style{Color: color, FlexShrink: 1})}
@@ -229,7 +241,7 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 		cover,
 		core.View{Style: fillAbs.Merge(core.Style{Background: core.RGBA(0x000000, 0.45)})},
 		column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 12, Left: 16}, Gap: 12}, "",
-			row(core.Style{AlignItems: core.AlignCenter}, "",
+			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 				column(core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
 					JustifyContent: core.JustifyCenter, FlexShrink: 0, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72)),
 				spacer,
@@ -242,6 +254,16 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 					},
 				},
 				u.followButton(cx),
+				core.Show{
+					When: func() bool { return u.uid != a.account.uid.Get() },
+					Then: func(*core.Scope) core.Node {
+						return tap("私信", func() {
+							a.openProfileChat(author())
+						}, core.Style{Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
+							CornerRadius: profileActionHeight / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+							FlexShrink: 0}, "bg-secondary-container", icon(&symbols.Mail, 24, "text-on-secondary-container"))
+					},
+				},
 			),
 			column(core.Style{Gap: 6}, "",
 				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
@@ -262,8 +284,12 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 				return column(core.Style{Gap: 6}, "",
 					row(core.Style{Gap: 20}, "",
 						stat(func() int { return p().LikeCount }, "获赞", nil),
-						stat(func() int { return p().FollowCount }, "关注", func() { a.push(routeFollows, u.uid) }),
-						stat(func() int { return p().FansCount }, "粉丝", func() { a.push(routeFans, u.uid) })),
+						stat(func() int { return p().FollowCount }, "关注", func() {
+							a.nav.Push(route{kind: routeFollows, id: u.uid, title: p().Author.Name + "关注的人"})
+						}),
+						stat(func() int { return p().FansCount }, "粉丝", func() {
+							a.nav.Push(route{kind: routeFans, id: u.uid, title: p().Author.Name + "的粉丝"})
+						})),
 					row(core.Style{Gap: 8, Wrap: core.Wrap}, "",
 						chip(func() string {
 							switch p().Gender {
@@ -293,11 +319,13 @@ func (u *userPageState) followButton(cx *core.Scope) core.Node {
 		if !u.loaded.Get() || u.uid == a.backend.SessionUID() {
 			return core.Group{}
 		}
+		style := core.Style{Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 24),
+			CornerRadius: profileActionHeight / 2, Gap: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
 		if followed.Get() {
-			return tap("取消关注", u.toggleFollow, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderWidth: 1,
-				BorderColor: onCoverDim}, "", coverText(func() string { return "已关注" }, textSecondary, 500, onCover, 1))
+			style.BorderWidth, style.BorderColor = 1, onCoverDim
+			return tap("取消关注", u.toggleFollow, style, "", coverText(func() string { return "已关注" }, textSecondary, 500, onCover, 1))
 		}
-		return tap("关注", u.toggleFollow, core.Style{Direction: core.Row, Padding: core.Symmetric(10, 24), CornerRadius: 20, Gap: 8, Overflow: core.Hidden}, "bg-primary",
+		return tap("关注", u.toggleFollow, style, "bg-primary",
 			icon(&symbols.Add, 18, "text-on-primary"), label("关注", textSecondary, 500, "text-on-primary"))
 	})
 }
@@ -327,11 +355,51 @@ func (u *userPageState) toggleFollow() {
 		})
 }
 
-// personRow is a one-line Material 3 list item for an account.
-func (a *App) personRow(cx *core.Scope, get func() backend.Author) core.Node {
-	return tap("用户", func() { a.openUser(get()) }, core.Style{Direction: core.Row, Height: core.Pt(72), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",
-		a.avatar(cx, get, 40),
-		column(fill, "", authorName(cx, get, textBody)),
-		icon(&symbols.ChevronRight, 24, "text-on-surface-variant"),
-	)
+func (a *App) personRow(cx *core.Scope, get func() backend.UserConnection) core.Node {
+	author := func() backend.Author { return get().Author }
+	stats := func() string {
+		p := get()
+		var parts []string
+		if p.FollowCount != nil {
+			parts = append(parts, fmt.Sprintf("%d关注", *p.FollowCount))
+		}
+		if p.FansCount != nil {
+			parts = append(parts, fmt.Sprintf("%d粉丝", *p.FansCount))
+		}
+		if !p.LastActive.IsZero() {
+			d := max(0, time.Since(p.LastActive))
+			switch {
+			case d >= 24*time.Hour:
+				parts = append(parts, fmt.Sprintf("%d天前活跃", d/(24*time.Hour)))
+			case d >= time.Hour:
+				parts = append(parts, fmt.Sprintf("%d小时前活跃", d/time.Hour))
+			case d >= time.Minute:
+				parts = append(parts, fmt.Sprintf("%d分钟前活跃", d/time.Minute))
+			default:
+				parts = append(parts, "刚刚活跃")
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	secondary := func(text func() string) core.Text {
+		return core.Text{ContentFunc: text, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
+	}
+	v := tap("", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Padding: core.Symmetric(12, 12), Gap: 12, AlignItems: core.AlignStart}, "bg-background",
+		core.View{Style: core.Style{FlexShrink: 0}, Children: []core.Node{
+			a.avatar(cx, author, 44),
+			core.Show{When: func() bool { return author().Verified }, Then: func(*core.Scope) core.Node {
+				return core.View{Style: core.Style{Position: core.Absolute, Right: core.Pt(0), Bottom: core.Pt(0)},
+					Class: "bg-background", Children: []core.Node{icon(&symbols.Verified, 14, "text-primary")}}
+			}},
+		}},
+		column(fill.Merge(core.Style{Gap: 3}), "",
+			core.Text{ContentFunc: func() string { return displayName(author().Name) }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)},
+			core.Show{When: func() bool { return stats() != "" }, Then: func(*core.Scope) core.Node {
+				return secondary(stats)
+			}},
+			core.Show{When: func() bool { return get().Bio != "" }, Then: func(*core.Scope) core.Node {
+				return secondary(func() string { return get().Bio })
+			}}))
+	v.LabelFunc = func() string { return displayName(author().Name) }
+	return v
 }

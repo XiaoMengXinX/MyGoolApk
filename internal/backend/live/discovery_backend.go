@@ -206,22 +206,30 @@ func (b *coolapkBackend) User(ctx context.Context, uid string) (backend.UserProf
 	if firstAPIString(object, "gender") != "" {
 		gender = apiInt(object, "gender")
 	}
+	home := entriesFromObjects(apiObjects(object, "homeTabCardRows"))
+	for _, entry := range home {
+		if c := entry.Card; c != nil && (c.Kind == backend.CardAvatars || c.Kind == backend.CardTopicStrip) {
+			c.Inset = true
+		}
+	}
 	return backend.UserProfile{
-		Author:      authorFromObject(object),
-		Bio:         firstAPIString(object, "bio"),
-		CoverURL:    normalizeCoolapkImage(firstAPIString(object, "cover")),
-		Level:       apiInt(object, "level"),
-		FeedCount:   apiInt(object, "feed"),
-		FollowCount: apiInt(object, "follow"),
-		FansCount:   apiInt(object, "fans"),
-		IsFollowed:  apiInt(object, "isFollow") != 0,
-		VerifyTitle: firstAPIString(object, "verify_title"),
-		LikeCount:   apiInt(object, "be_like_num"),
-		Gender:      gender,
-		Region:      joinNonEmpty(" ", firstAPIString(object, "province"), firstAPIString(object, "city")),
-		LastActive:  apiTime(object, "logintime"),
-		Home:        entriesFromObjects(apiObjects(object, "homeTabCardRows")),
-		HomeFirst:   firstAPIString(object, "selectedTab") == "home",
+		Author:       authorFromObject(object),
+		Bio:          firstAPIString(object, "bio"),
+		CoverURL:     normalizeCoolapkImage(firstAPIString(object, "cover")),
+		Level:        apiInt(object, "level"),
+		FeedCount:    apiInt(object, "feed"),
+		FollowCount:  apiInt(object, "follow"),
+		FansCount:    apiInt(object, "fans"),
+		IsFollowed:   apiInt(object, "isFollow") != 0,
+		IsBlocked:    apiInt(object, "isBlackList") != 0,
+		RegisteredAt: apiTime(object, "regdate"),
+		VerifyTitle:  firstAPIString(object, "verify_title"),
+		LikeCount:    apiInt(object, "be_like_num"),
+		Gender:       gender,
+		Region:       joinNonEmpty(" ", firstAPIString(object, "province"), firstAPIString(object, "city")),
+		LastActive:   apiTime(object, "logintime"),
+		Home:         home,
+		HomeFirst:    firstAPIString(object, "selectedTab") == "home",
 	}, nil
 }
 
@@ -303,18 +311,42 @@ func (b *coolapkBackend) UserConnections(ctx context.Context, uid string, kind b
 	if err != nil {
 		return backend.UserConnectionPage{}, err
 	}
-	b.storeCursor(key, page, feedCursor(objects))
-	users := make([]backend.Author, 0, len(objects))
+	users := make([]backend.UserConnection, 0, len(objects))
 	for _, object := range objects {
-		if user := apiObject(object, "userInfo"); user != nil {
-			object = user
+		user := object
+		if firstAPIString(object, "entityType") == "contacts" {
+			// uid is the follower, fuid is the followed account.
+			field := "fUserInfo"
+			if kind == backend.UserFans {
+				field = "userInfo"
+			}
+			user = apiObject(object, field)
+		} else if info := apiObject(object, "userInfo"); info != nil {
+			user = info
 		}
-		author := authorFromObject(object)
+		author := authorFromObject(user)
 		if author.ID != "" {
-			users = append(users, author)
+			users = append(users, backend.UserConnection{
+				Author: author, Bio: firstAPIString(user, "bio"), FollowCount: connectionCount(user, "follow"),
+				FansCount: connectionCount(user, "fans"), LastActive: apiTime(user, "logintime"),
+			})
 		}
 	}
+	// A contacts row's entityId is the follower's UID, not a pagination cursor.
+	var next apiCursor
+	if len(objects) > 0 {
+		next.last = firstAPIString(objects[len(objects)-1], "id")
+	}
+	b.storeCursor(key, page, next)
 	return backend.UserConnectionPage{Users: users, HasMore: len(objects) > 0}, nil
+}
+
+func connectionCount(user map[string]any, field string) *int {
+	count, err := strconv.Atoi(firstAPIString(user, field))
+	if err != nil {
+		return nil
+	}
+	return &count
 }
 
 // topicHomeURL is the page of the topic tab: its card lists the categories.

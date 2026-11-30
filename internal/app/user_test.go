@@ -5,8 +5,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+
 	"app/internal/backend"
 )
+
+type followListBackend struct{ *fakeBackend }
+
+func (followListBackend) UserConnections(_ context.Context, _ string, _ backend.UserConnectionKind, page int) (backend.UserConnectionPage, error) {
+	if page > 1 {
+		return backend.UserConnectionPage{}, nil
+	}
+	follow, fans := 18, 4
+	return backend.UserConnectionPage{Users: []backend.UserConnection{
+		{Author: backend.Author{ID: "12", Name: "摄影者"}, FollowCount: &follow, FansCount: &fans, Bio: "街头摄影"},
+		{Author: backend.Author{ID: "13", Name: "旅行者"}},
+	}, HasMore: true}, nil
+}
+
+func TestFollowingPageShowsPeopleAndProfileDetails(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{cx: cx, backend: followListBackend{newFakeBackend()}}
+		a.nav = a.newPageStack(cx)
+		return a.peoplePage(cx, "10", "关注的人", backend.UserFollowing)
+	}, nsgotest.Size(360, 760))
+	app.WaitFor("text:没有更多了", time.Second)
+	app.Find("role:button 摄影者")
+	app.Find("role:button 旅行者")
+	app.Find("text:18关注 4粉丝")
+	app.Find("text:街头摄影")
+}
 
 type profileTabsBackend struct{ collectionPageBackend }
 

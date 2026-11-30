@@ -544,15 +544,17 @@ type SearchRank struct {
 
 // UserProfile is the public header of a Coolapk user page.
 type UserProfile struct {
-	Author      Author
-	Bio         string
-	CoverURL    string
-	Level       int
-	FeedCount   int
-	FollowCount int
-	FansCount   int
-	IsFollowed  bool
-	VerifyTitle string
+	Author       Author
+	Bio          string
+	CoverURL     string
+	Level        int
+	FeedCount    int
+	FollowCount  int
+	FansCount    int
+	IsFollowed   bool
+	IsBlocked    bool
+	RegisteredAt time.Time
+	VerifyTitle  string
 	// LikeCount is the likes the account's posts have got.
 	LikeCount int
 	// Gender is 1 for male and 0 for female, -1 when not given.
@@ -588,9 +590,17 @@ const (
 	UserFans
 )
 
+type UserConnection struct {
+	Author      Author
+	Bio         string
+	FollowCount *int
+	FansCount   *int
+	LastActive  time.Time
+}
+
 // UserConnectionPage is one page of public user connections.
 type UserConnectionPage struct {
-	Users   []Author
+	Users   []UserConnection
 	HasMore bool
 }
 

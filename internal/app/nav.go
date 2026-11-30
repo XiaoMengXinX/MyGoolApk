@@ -16,6 +16,7 @@ const (
 	routeFeed         = "feed"
 	routeEvent        = "event"
 	routeUser         = "user"
+	routeUserInfo     = "user-info"
 	routeFollows      = "follows" // the accounts a user follows, by uid
 	routeFans         = "fans"
 	routeTopic        = "topic"

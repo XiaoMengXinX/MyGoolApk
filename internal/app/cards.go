@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net/url"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -190,6 +191,12 @@ func (l *pageList) choose(c *backend.Card, i int) {
 // openCardItem follows an item of a card: to its page in the app where it has
 // one, to a web view for the site's own tools, else in the browser.
 func (a *App) openCardItem(it backend.CardItem) {
+	if link, err := url.Parse(it.URL); err == nil && link.Path == "/user/userFollowList" && (link.Host == "" || backend.IsCoolapkHost(link.Hostname())) {
+		if uid := link.Query().Get("uid"); uid != "" {
+			a.nav.Push(route{kind: routeFollows, id: uid, title: it.Title})
+			return
+		}
+	}
 	target := backend.ResolveLink(it.URL)
 	if target.Title == "" {
 		target.Title = it.Title
@@ -248,7 +255,10 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 		case backend.CardDeviceEnvironment:
 			return core.Group{}
 		case backend.CardAvatars:
-			return a.avatarsCard(cx, c, open)
+			body = a.avatarsCard(cx, c, open)
+			if !c.Inset {
+				return body
+			}
 		case backend.CardTopicStrip:
 			body = a.topicStrip(cx, c)
 		case backend.CardPairs:
@@ -442,9 +452,16 @@ func (a *App) avatarsCard(cx *core.Scope, c *backend.Card, openMore func(backend
 	}
 	var cells []core.Node
 	for _, it := range c.Items[:min(shown, len(c.Items))] {
-		cells = append(cells, cell(it.Title, func() { a.openCardItem(it) }, a.clippedPic(cx, it.Pic, size, size, radius)))
+		var pic core.Node
+		if c.Inset && !it.Round {
+			pic = core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: 8, Overflow: core.Hidden},
+				Children: []core.Node{a.picOf(cx, it.Pic, core.Contain, "", fillAbs)}}
+		} else {
+			pic = a.clippedPic(cx, it.Pic, size, size, radius)
+		}
+		cells = append(cells, cell(it.Title, func() { a.openCardItem(it) }, pic))
 	}
-	if c.URL != "" {
+	if !c.Inset && c.URL != "" {
 		cells = append(cells, cell("查看更多", func() { openMore(backend.CardItem{Title: c.Title, URL: c.URL}) },
 			core.View{Class: "bg-secondary-container", Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				Children: []core.Node{icon(&symbols.ChevronRight, 24, "text-on-secondary-container")}}))
