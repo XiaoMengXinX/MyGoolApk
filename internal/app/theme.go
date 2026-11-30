@@ -35,6 +35,22 @@ func textStyle(size core.Points, weight core.FontWeight) core.Style {
 	return core.Style{FontSize: size, LineHeight: lineHeight(size), FontWeight: weight}
 }
 
+// inkShift is how far above the middle of its line the characters of Chinese
+// text of size show. A line is centered on its font's ascent and descent,
+// and where an ideograph's ink lies between them is the font's design, which
+// the platform's text metrics do not tell: PingFang, on Apple's systems,
+// draws it above the baseline and leaves the room for descenders empty, by
+// 0.0875 em as measured on an iPhone; Android's Noto Sans CJK centers it.
+// Padding with the shift added above and taken off below centers the
+// characters themselves.
+func inkShift(cx *core.Scope, size core.Points) core.Points {
+	switch cx.Env().OS() {
+	case core.OSIOS, core.OSMacOS:
+		return 0.0875 * size
+	}
+	return 0
+}
+
 // newTheme is the Material 3 theme of the app: its color roles are named
 // colors of the palette, so classes such as "bg-surface-container-high" and
 // "text-on-surface-variant" follow the light and dark appearance.

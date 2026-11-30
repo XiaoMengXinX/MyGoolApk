@@ -10,6 +10,10 @@ import (
 
 func (a *App) imageGridCard(cx *core.Scope, c *backend.Card) core.Node {
 	rows := make([]core.Node, 0, (len(c.Items)+1)/2)
+	// The title's two lines sit in the middle of the bar under the picture.
+	shift := inkShift(cx, textBody)
+	bar := core.Style{MinHeight: core.Pt(2*lineHeight(textBody) + 12), JustifyContent: core.JustifyCenter,
+		Padding: core.Edges{Top: 6 + shift, Right: 8, Bottom: 6 - shift, Left: 8}}
 	for start := 0; start < len(c.Items); start += 2 {
 		cells := make([]core.Node, 0, 2)
 		for _, it := range c.Items[start:min(start+2, len(c.Items))] {
@@ -19,8 +23,8 @@ func (a *App) imageGridCard(cx *core.Scope, c *backend.Card) core.Node {
 					core.Style{CornerRadius: 12}, "bg-inverse-surface",
 					core.View{Style: core.Style{AspectRatio: 2.2}, Children: []core.Node{
 						a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
-					core.Text{Content: it.Title, MaxLines: 2, Class: "text-inverse-on-surface",
-						Style: textStyle(textBody, 500).Merge(core.Style{MinHeight: core.Pt(2*lineHeight(textBody) + 12), Padding: core.Symmetric(6, 8)})})},
+					column(bar, "", core.Text{Content: it.Title, MaxLines: 2, Class: "text-inverse-on-surface",
+						Style: textStyle(textBody, 500)}))},
 			})
 		}
 		rows = append(rows, row(core.Style{}, "", cells...))
