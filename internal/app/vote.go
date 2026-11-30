@@ -185,7 +185,7 @@ func (d *detail) submitOpinion() {
 				return
 			}
 			c.isOpen.Set(false)
-			c.text.Set("")
+			c.clear()
 			f := d.feed.GetUntracked()
 			v := *f.Vote
 			v.OpinionPosted = true

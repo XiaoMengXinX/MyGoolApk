@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 
@@ -419,6 +420,8 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 // composer is the bottom sheet that writes a comment or a reply.
 type composer struct {
 	isOpen     *core.Signal[bool]
+	emojiOpen  *core.Signal[bool]
+	editor     *richeditor.Session
 	text       *core.Signal[string]
 	parentID   string
 	replyTo    *core.Signal[string]
@@ -427,10 +430,23 @@ type composer struct {
 }
 
 func newComposer(cx *core.Scope) *composer {
-	return &composer{
-		isOpen: core.NewSignal(cx, false), text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
+	c := &composer{
+		isOpen: core.NewSignal(cx, false), emojiOpen: core.NewSignal(cx, false), editor: newChatEditor(),
+		text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
 		submitting: core.NewSignal(cx, false), err: core.NewSignal(cx, ""),
 	}
+	cx.Cleanup(onEditorText(c.editor, func(text string) {
+		if text != c.text.GetUntracked() {
+			c.text.Set(text)
+			c.err.Set("")
+		}
+	}))
+	cx.Effect(func() { c.editor.SetEditable(!c.submitting.Get()) })
+	return c
+}
+
+func (c *composer) clear() {
+	c.editor.SetContent(chatEditorSchema.TopNode.CreateAndFill(nil, nil, nil))
 }
 
 func (d *detail) openComposer(parentID, replyTo string) {
@@ -439,7 +455,7 @@ func (d *detail) openComposer(parentID, replyTo string) {
 	}
 	c := d.composer
 	if c.parentID != parentID {
-		c.text.Set("")
+		c.clear()
 	}
 	c.parentID = parentID
 	c.replyTo.Set(replyTo)
@@ -459,31 +475,37 @@ func (c *composer) sheet(d *detail) core.Node {
 	}
 	// The keyboard goes with the sheet, however it closes: a press on the
 	// backdrop leaves the field focused otherwise.
-	var field core.Ref
 	d.cx.Effect(func() {
 		if !c.isOpen.Get() {
-			field.Blur()
+			c.editor.Blur()
+			c.emojiOpen.Set(false)
 		}
 	})
+	field := emojiEditorView(c.editor, "内容", "说点什么…", core.Symmetric(12, 16))
+	field.AutoFocus, field.Class = true, "bg-surface-container-highest"
+	field.Style = core.Style{Height: core.Pt(120), CornerRadius: 12, Overflow: core.Hidden}
+	field.OnFocus = func() { c.emojiOpen.Set(false) }
+	emoji := iconAction(&symbols.Mood, "表情", func() {
+		c.editor.Blur()
+		c.emojiOpen.Set(!c.emojiOpen.GetUntracked())
+	})
+	emoji.Disabled = c.submitting.Get
 	return d.a.bottomSheet(c.isOpen.Get, func() {
 		if !c.submitting.GetUntracked() {
 			c.isOpen.Set(false)
 		}
 	},
 		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)},
-		core.Input{
-			Ref: &field, Multiline: true, AutoFocus: true, Placeholder: "说点什么…", Label: "内容",
-			Value: c.text.Get, OnChange: func(s string) { c.text.Set(s); c.err.Set("") },
-			Disabled: c.submitting.Get, Class: "bg-surface-container-highest text-on-surface",
-			Style: func() core.Style {
-				s := textStyle(textBody, 400)
-				s.Height, s.Padding, s.CornerRadius = core.Pt(120), core.Symmetric(12, 16), 12
-				return s
-			}(),
-		},
+		field,
 		row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+			emoji,
 			core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: fill.Merge(textStyle(textCaption, 400))},
 			filledButton("发送", func() bool { return !c.submitting.Get() && strings.TrimSpace(c.text.Get()) != "" }, d.submitComment)),
+		core.Show{When: c.emojiOpen.Get, Then: func(cx *core.Scope) core.Node {
+			return core.View{StyleFunc: func() core.Style {
+				return core.Style{Height: core.Pt(min(192, cx.Env().Window().Height/3))}
+			}, Children: []core.Node{emojiPicker(func(emoji backend.RichSpan) { insertEditorEmoji(c.editor, emoji) })}}
+		}},
 	)
 }
 
@@ -507,7 +529,7 @@ func (d *detail) submitReply() {
 				return
 			}
 			c.isOpen.Set(false)
-			c.text.Set("")
+			c.clear()
 			switch {
 			case draft.ParentID == "":
 				items := slices.Clone(d.replies.items.GetUntracked())
