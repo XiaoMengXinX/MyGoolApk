@@ -50,7 +50,7 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 				density = core.Points(max(cx.Env().PixelRatio(), 1))
 				a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact })}
 				return core.View{TestID: "viewer", Style: fill, Children: []core.Node{
-					a.viewerPage(cx, &viewer{images: []backend.Image{im}})}}
+					a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})}}
 			})
 			var zoomSelector string
 			var original *nsgotest.View

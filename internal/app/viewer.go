@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"mime"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -19,9 +21,14 @@ const tapWindow = 220 * time.Millisecond
 
 // viewer is the pictures the viewer shows.
 type viewer struct {
-	images  []backend.Image
+	images  []viewerImage
 	index   int
 	closing bool
+}
+
+type viewerImage struct {
+	backend.Image
+	data []byte
 }
 
 // viewerMotion is how long the viewer takes to fade in and out.
@@ -31,12 +38,30 @@ const viewerMotion = 180 * time.Millisecond
 // page that shows them: the viewer is no page of the stack, so a picture
 // dragged away shows that page behind it.
 func (a *App) openImages(images []backend.Image, index int) {
-	if len(images) == 0 || a.viewing.GetUntracked() != nil {
+	if len(images) == 0 {
 		return
 	}
-	index = max(0, min(index, len(images)-1))
-	// Start the first picture's thumbnail before the viewer is built.
-	go a.images.fetch(thumbURL(images[index], thumbSmall))
+	items := make([]viewerImage, len(images))
+	for i, im := range images {
+		items[i].Image = im
+	}
+	a.openViewer(items, max(0, min(index, len(items)-1)))
+}
+
+func (a *App) openPicture(src core.ImageSource) {
+	a.openViewer([]viewerImage{{
+		Image: backend.Image{Width: int(src.Size.Width), Height: int(src.Size.Height)},
+		data:  src.Data,
+	}}, 0)
+}
+
+func (a *App) openViewer(images []viewerImage, index int) {
+	if a.viewing.GetUntracked() != nil {
+		return
+	}
+	if im := images[index]; im.data == nil {
+		go a.images.fetch(thumbURL(im.Image, thumbSmall))
+	}
 	a.viewerShown.Set(false)
 	v := &viewer{images: images, index: index}
 	a.viewing.Set(v)
@@ -180,7 +205,8 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	pages := make([]core.Node, len(v.images))
 	for i := range v.images {
 		i := i
-		im := v.images[i]
+		item := v.images[i]
+		im := item.Image
 		pages[i] = core.Show{
 			When: func() bool { return width.Get() > 0 && max(i-current.Get(), current.Get()-i) <= 1 },
 			Then: func(cx *core.Scope) core.Node {
@@ -218,53 +244,11 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					}
 					closing = cx.AfterFunc(tapWindow, func() { closing = nil; a.closeViewer() })
 				}
-				// Over the small copy, the page that is current gets the
-				// screen-wide copy, and a zoomed one the original: originals
-				// run to 2494x3326 and more, which cost frames to decode and
-				// draw at a size the screen does not show unzoomed. Each stays
-				// once loaded.
-				sharp, full := false, false
-				zoomedHere := core.NewSignal(cx, false)
-				// The CDN crops its copies of a long picture to the top, which
-				// under the whole of it showed a slice of it a second time: a
-				// long picture shows its original alone.
-				long := im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
-				medium := func() string {
-					if long {
-						return ""
-					}
-					if current.Get() == i {
-						sharp = true
-					}
-					if sharp {
-						return thumbURL(im, thumbMedium)
-					}
-					return ""
-				}
-				original := func() string {
-					if long && current.Get() == i || zoomedHere.Get() {
-						full = true
-					}
-					if full && (long || thumbURL(im, thumbMedium) != im.URL) {
-						return im.URL
-					}
-					return ""
-				}
-				originalFile := a.imageFile(cx, original)
 				fitted := func() core.Size {
 					return viewerImageSize(im, core.Size{Width: width.Get(), Height: height.Get()})
 				}
-				preview := cachedPicture(originalFile, core.Contain, "", fillAbs)
-				var originalView core.Node = preview
-				if long && im.Width <= maxLongImagePixels/im.Height {
-					originalView = core.Show{
-						When: func() bool { return current.Get() == i },
-						Then: func(cx *core.Scope) core.Node {
-							return fullSizeViewerPicture(cx, originalFile, im, fitted)
-						},
-						Else: func(*core.Scope) core.Node { return preview },
-					}
-				}
+				zoomedHere := core.NewSignal(cx, false)
+				pictures := a.viewerPictures(cx, item, func() bool { return current.Get() == i }, zoomedHere.Get, fitted)
 				return core.Scroll{
 					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: 4, CenterContent: true, HideIndicator: true,
 					OnScroll: func(e core.ScrollEvent) {
@@ -296,16 +280,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 							}
 							desktop.PopupMenu(cx, []desktop.MenuItem{{Label: "保存图片", OnSelect: func() { a.saveImage(v.images[i]) }}}, e.PagePosition, nil)
 						},
-						Children: []core.Node{
-							a.pic(cx, func() string {
-								if long {
-									return ""
-								}
-								return thumbURL(im, thumbSmall)
-							}, core.Contain, "", fillAbs),
-							a.pic(cx, medium, core.Contain, "", fillAbs),
-							originalView,
-						},
+						Children: pictures,
 					}},
 				}
 			},
@@ -342,7 +317,9 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				}
 			}
 			if moving == nil {
-				sp.pan(e)
+				if len(v.images) > 1 {
+					sp.pan(e)
+				}
 				return
 			}
 			to := moving.clamp(core.Point{X: from.X - e.Translation.X, Y: from.Y - e.Translation.Y})
@@ -356,7 +333,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		Horizontal: true, HideIndicator: true, Ref: &pager,
 		// A zoomed picture takes the drags, to move about in it.
 		BehaviorFunc: func() core.ScrollBehavior {
-			return core.ScrollBehavior{Paging: true, NoScroll: byPan || zoomed.Get()}
+			return core.ScrollBehavior{Paging: true, NoScroll: len(v.images) == 1 || byPan || zoomed.Get()}
 		},
 		Style: fill.Merge(core.Style{Direction: core.Row}),
 		OnLayout: func(b core.Bounds) {
@@ -504,7 +481,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			pageX := p.X + core.Points(pos.GetUntracked())*viewport.Width
 			i := max(0, min(int(pageX/viewport.Width), len(v.images)-1))
 			if zp := zooms[i]; zp != nil {
-				size := viewerImageSize(v.images[i], viewport)
+				size := viewerImageSize(v.images[i].Image, viewport)
 				x := max(0, (viewport.Width-size.Width*core.Points(zp.scale))/2)
 				y := max(0, (viewport.Height-size.Height*core.Points(zp.scale))/2)
 				localX := pageX - core.Points(i)*viewport.Width
@@ -568,8 +545,78 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	return column(fill, "", black, content, counter, save)
 }
 
+func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed func() bool, fitted func() core.Size) []core.Node {
+	im := item.Image
+	if item.data != nil {
+		return []core.Node{core.Image{Source: core.ImageSource{Data: item.data,
+			Size: core.Size{Width: core.Points(im.Width), Height: core.Points(im.Height)}}, ResizeMode: core.Contain, Style: fillAbs}}
+	}
+	// Over the small copy, the page that is current gets the
+	// screen-wide copy, and a zoomed one the original: originals
+	// run to 2494x3326 and more, which cost frames to decode and
+	// draw at a size the screen does not show unzoomed. Each stays
+	// once loaded.
+	sharp, full := false, false
+	// The CDN crops its copies of a long picture to the top, which
+	// under the whole of it showed a slice of it a second time: a
+	// long picture shows its original alone.
+	long := im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
+	medium := func() string {
+		if long {
+			return ""
+		}
+		if current() {
+			sharp = true
+		}
+		if sharp {
+			return thumbURL(im, thumbMedium)
+		}
+		return ""
+	}
+	original := func() string {
+		if long && current() || zoomed() {
+			full = true
+		}
+		if full && (long || thumbURL(im, thumbMedium) != im.URL) {
+			return im.URL
+		}
+		return ""
+	}
+	originalFile := a.imageFile(cx, original)
+	preview := cachedPicture(originalFile, core.Contain, "", fillAbs)
+	var originalView core.Node = preview
+	if long && im.Width <= maxLongImagePixels/im.Height {
+		originalView = core.Show{
+			When: func() bool { return current() },
+			Then: func(cx *core.Scope) core.Node {
+				return fullSizeViewerPicture(cx, originalFile, im, fitted)
+			},
+			Else: func(*core.Scope) core.Node { return preview },
+		}
+	}
+	return []core.Node{
+		a.pic(cx, func() string {
+			if long {
+				return ""
+			}
+			return thumbURL(im, thumbSmall)
+		}, core.Contain, "", fillAbs),
+		a.pic(cx, medium, core.Contain, "", fillAbs),
+		originalView,
+	}
+}
+
 // saveImage keeps the original in the mobile photo library or a desktop file.
-func (a *App) saveImage(im backend.Image) {
+func (a *App) saveImage(im viewerImage) {
+	if im.data != nil {
+		media := http.DetectContentType(im.data)
+		ext := ".jpg"
+		if extensions, _ := mime.ExtensionsByType(media); len(extensions) > 0 && media != "image/jpeg" {
+			ext = extensions[0]
+		}
+		a.saveViewerFile(core.SaveOptions{Name: "私信图片" + ext, Data: im.data, MIME: media})
+		return
+	}
 	name := path.Base(strings.SplitN(im.URL, "?", 2)[0])
 	if !strings.Contains(name, ".") {
 		name += ".jpg"
@@ -581,21 +628,25 @@ func (a *App) saveImage(im backend.Image) {
 				a.notice("保存失败：" + err.Error())
 				return
 			}
-			done := func(saved bool, _ string, err error) {
-				switch {
-				case err != nil:
-					a.notice("保存失败：" + err.Error())
-				case saved:
-					a.notice("已保存")
-				}
-			}
-			if os := a.cx.Env().OS(); os == core.OSAndroid || os == core.OSIOS {
-				mobile.SavePhoto(a.cx, mobile.PhotoSaveOptions{Name: name, Path: p}, done)
-			} else {
-				a.cx.SaveFile(core.SaveOptions{Name: name, Path: p}, done)
-			}
+			a.saveViewerFile(core.SaveOptions{Name: name, Path: p})
 		})
 	}()
+}
+
+func (a *App) saveViewerFile(options core.SaveOptions) {
+	done := func(saved bool, _ string, err error) {
+		switch {
+		case err != nil:
+			a.notice("保存失败：" + err.Error())
+		case saved:
+			a.notice("已保存")
+		}
+	}
+	if os := a.cx.Env().OS(); os == core.OSAndroid || os == core.OSIOS {
+		mobile.SavePhoto(a.cx, mobile.PhotoSaveOptions{Name: options.Name, Path: options.Path, MIME: options.MIME, Data: options.Data}, done)
+	} else {
+		a.cx.SaveFile(options, done)
+	}
 }
 
 func viewerImageSize(im backend.Image, viewport core.Size) core.Size {
