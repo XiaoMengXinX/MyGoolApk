@@ -42,8 +42,17 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			listGroup(entry(&symbols.Article, "关于", routeAbout)),
 			core.Show{
 				When: func() bool { return a.account.uid.Get() != "" },
-				Then: func(*core.Scope) core.Node {
-					return listGroup(listItem(&symbols.Logout, "退出登录", nil, a.logout))
+				Then: func(cx *core.Scope) core.Node {
+					return listGroup(listItem(&symbols.Logout, "退出登录", nil, func() {
+						cx.ShowAlert(core.AlertConfig{
+							Title: "退出登录？", Cancelable: true,
+							Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "退出登录", Role: core.AlertDestructive}},
+						}, func(choice int) {
+							if choice == 1 {
+								a.logout()
+							}
+						})
+					}))
 				},
 			},
 			bottomSpace(24, true),
