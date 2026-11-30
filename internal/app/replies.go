@@ -182,7 +182,19 @@ func (d *detail) replyMenu() core.Node {
 		}))
 }
 
+// deleteReply deletes one of the account's comments once the user confirms.
 func (d *detail) deleteReply(r backend.Reply) {
+	d.cx.ShowAlert(core.AlertConfig{
+		Title: "删除这条评论？", Message: "删除后无法恢复。", Cancelable: true,
+		Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "删除", Role: core.AlertDestructive}},
+	}, func(choice int) {
+		if choice == 1 {
+			d.removeReply(r)
+		}
+	})
+}
+
+func (d *detail) removeReply(r backend.Reply) {
 	backgroundErr(d.a, func(ctx context.Context) error { return d.a.backend.DeleteReply(ctx, r.ID) },
 		func(err error) {
 			if err != nil {

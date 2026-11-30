@@ -555,3 +555,41 @@ func TestAISummarySettingsMasterRawModeAndBigCoverOrder(t *testing.T) {
 		}
 	})
 }
+
+type ownReplyBackend struct {
+	*fakeBackend
+	deleted chan string
+}
+
+func (b *ownReplyBackend) DeleteReply(_ context.Context, id string) error {
+	b.deleted <- id
+	return nil
+}
+
+func TestDeletingAnOwnCommentAsksFirst(t *testing.T) {
+	b := &ownReplyBackend{fakeBackend: newFakeBackend(), deleted: make(chan string, 1)}
+	b.uid = "8"
+	app := start(t, b)
+	openCard(app)
+	app.WaitFor("text:热评内容", time.Second)
+	for _, answer := range []int{0, 1} {
+		app.Press("role:button 更多 >> nth=0")
+		app.WaitFor("role:button 删除", time.Second)
+		app.Press("role:button 删除")
+		app.Answer(answer)
+		settle(app)
+	}
+	select {
+	case id := <-b.deleted:
+		if id != "r1" {
+			t.Fatalf("deleted %q", id)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("confirming did not delete the comment")
+	}
+	select {
+	case id := <-b.deleted:
+		t.Fatalf("cancelling deleted %q too", id)
+	default:
+	}
+}

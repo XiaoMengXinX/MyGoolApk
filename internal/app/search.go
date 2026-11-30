@@ -337,7 +337,16 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 				for _, keyword := range h {
 					chips = append(chips, searchChip(keyword, nil, func() { s.submit(keyword) }))
 				}
-				return searchChipSection("搜索历史", chips, iconAction(&symbols.Delete, "清空搜索历史", func() { a.keepSearches(nil) }))
+				return searchChipSection("搜索历史", chips, iconAction(&symbols.Delete, "清空搜索历史", func() {
+					cx.ShowAlert(core.AlertConfig{
+						Title: "清空搜索历史？", Cancelable: true,
+						Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive}},
+					}, func(choice int) {
+						if choice == 1 {
+							a.keepSearches(nil)
+						}
+					})
+				}))
 			}),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				hot := s.hot.Get()
