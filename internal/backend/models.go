@@ -459,6 +459,20 @@ type Feed struct {
 	AIAccessKey     string
 }
 
+// ShareLabel is the post type used after the author's name.
+func (f Feed) ShareLabel() string {
+	if f.HistoryLabel != "" {
+		return f.HistoryLabel
+	}
+	if f.IsArticle {
+		return "图文"
+	}
+	if label := f.Kind.Label(); label != "" {
+		return label
+	}
+	return "动态"
+}
+
 type PurchasePrice struct {
 	Amount        string
 	Configuration string
@@ -761,6 +775,7 @@ type Conversation struct {
 	Title       string
 	AvatarURL   string
 	LastMessage string
+	LastRich    []RichSpan
 	LastTime    time.Time
 	Unread      int
 }
@@ -768,18 +783,55 @@ type Conversation struct {
 // ChatMessage is one message of a private-message thread. A picture
 // message has no text.
 type ChatMessage struct {
-	ID        string
-	Author    Author
-	Mine      bool
-	Text      string
-	Picture   bool
-	CreatedAt time.Time
+	ID         string
+	Author     Author
+	Mine       bool
+	Text       string
+	Rich       []RichSpan
+	Picture    bool
+	SharedFeed *SharedFeed
+	CreatedAt  time.Time
 }
 
 // ChatPage is one page of a thread's messages, newest first.
 type ChatPage struct {
 	Items   []ChatMessage
 	HasMore bool
+	Read    bool
+}
+
+type MessageDraft struct {
+	Text       string
+	Image      *MessageImage
+	SharedFeed *SharedFeed
+}
+
+type SharedFeed struct {
+	ID, Title, Subtitle, Picture string
+	Author                       Author
+	Credit                       string
+	TypeLabel                    string
+	TitleRich, SubtitleRich      []RichSpan
+}
+
+func (f SharedFeed) DisplayCredit() string {
+	if f.Credit != "" {
+		return f.Credit
+	}
+	label := f.TypeLabel
+	if label == "" {
+		label = "动态"
+	}
+	if f.Author.Name != "" {
+		return f.Author.Name + "的" + label
+	}
+	return label
+}
+
+type MessageImage struct {
+	Name, MIME    string
+	Width, Height int
+	Data          []byte
 }
 
 // ConversationPage is one page of private-message threads.

@@ -79,6 +79,8 @@ type Backend interface {
 	Notifications(ctx context.Context, kind NoticeKind, page int) (NotificationPage, error)
 	// MarkNotificationsRead clears the account's unread counts.
 	MarkNotificationsRead(ctx context.Context) error
+	ReplyNotificationSubscription(ctx context.Context) (bool, error)
+	SetReplyNotificationSubscription(ctx context.Context, enabled bool) error
 	// ClearNotifications deletes the entries of the main notification list.
 	ClearNotifications(ctx context.Context) error
 	// NoticeSenders returns the senders of service notices.
@@ -93,11 +95,14 @@ type Backend interface {
 	SetTopicFollow(ctx context.Context, name, productID string, follow bool) error
 	// Conversations returns one page of private-message threads.
 	Conversations(ctx context.Context, page int) (ConversationPage, error)
+	DeleteConversations(ctx context.Context, ukeys []string) ([]string, error)
 	// Chat returns one page of the thread ukey names, newest first, and
 	// marks the thread read with its first page.
 	Chat(ctx context.Context, ukey string, page int) (ChatPage, error)
-	// SendMessage sends text to the account uid.
-	SendMessage(ctx context.Context, uid, text string) error
+	ReceiveChatMessages(ctx context.Context, ukey, after string) (ChatPage, error)
+	ChatImage(ctx context.Context, id string) ([]byte, error)
+	// SendMessage sends a private message to the account uid.
+	SendMessage(ctx context.Context, uid string, draft MessageDraft) error
 	// SetFeedLike likes or unlikes a feed and returns its like count.
 	SetFeedLike(ctx context.Context, id string, liked bool) (int, error)
 	// SetReplyLike likes or unlikes a reply and returns its like count.

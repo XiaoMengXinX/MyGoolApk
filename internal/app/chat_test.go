@@ -1,0 +1,374 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"image/png"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/base/richeditor"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+
+	"app/internal/backend"
+)
+
+type chatTestBackend struct {
+	*fakeBackend
+	sent chan backend.MessageDraft
+}
+
+func (b *chatTestBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+	return backend.ConversationPage{Items: []backend.Conversation{{Ukey: "thread", UID: "12", Title: "酷友", Unread: 1}}}, nil
+}
+
+func (b *chatTestBackend) Chat(context.Context, string, int) (backend.ChatPage, error) {
+	text, rich := backend.RichTextFromAPI("你好[滑稽]")
+	return backend.ChatPage{Items: []backend.ChatMessage{{
+		ID: "11", Author: backend.Author{ID: "12", Name: "酷友"}, Text: text, Rich: rich,
+	}}, Read: true}, nil
+}
+
+func (b *chatTestBackend) SendMessage(_ context.Context, _ string, draft backend.MessageDraft) error {
+	b.sent <- draft
+	return nil
+}
+
+func openTestChat(app *nsgotest.App) {
+	app.Press("role:tab 我的")
+	settle(app)
+	app.Press("role:button 消息")
+	settle(app)
+	app.Press("role:button 私信")
+	settle(app)
+	app.Press("text:酷友")
+	settle(app)
+}
+
+type profileChatBackend struct {
+	*fakeBackend
+	keys chan string
+}
+
+func (b *profileChatBackend) Chat(_ context.Context, key string, _ int) (backend.ChatPage, error) {
+	b.keys <- key
+	return backend.ChatPage{}, nil
+}
+
+func TestProfileOpensPrivateChat(t *testing.T) {
+	b := &profileChatBackend{fakeBackend: newFakeBackend(), keys: make(chan string, 1)}
+	b.uid = "10"
+	app := start(t, b)
+	app.OpenLinks("https://www.coolapk.com/u/9")
+	app.WaitFor("role:button 私信", time.Second)
+	app.Press("role:button 私信")
+	app.WaitFor("text:暂无消息", time.Second)
+	if !shows(app, "role:button 表情") {
+		t.Fatal("empty chat did not show the composer")
+	}
+	if key := <-b.keys; key != "9_10" {
+		t.Fatalf("chat key = %q, want 9_10", key)
+	}
+}
+
+func TestChatKeepsTextDraftWhileSendingPhoto(t *testing.T) {
+	b := &chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)}
+	b.uid = "10"
+	app := start(t, b)
+	openTestChat(app)
+
+	app.Press("id:rich-editor-content")
+	app.Type("role:textbox", "甲😀乙")
+	app.Key("left")
+	app.Key("shift+left")
+	app.Press("role:button 表情")
+	emoji := backend.EmojiChoices()[0].Text
+	app.Press("role:button " + emoji)
+
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
+	app.PickImages = func(nsgotest.ImagePick) []core.PickedFile {
+		return []core.PickedFile{{Name: "photo.png", MIME: "image/png", Data: data.Bytes(), Size: core.Size{Width: 2, Height: 3}}}
+	}
+	app.Press("role:button 更多私信操作")
+	app.WaitForGone("role:button "+emoji, time.Second)
+	app.FastForward(chatPanelMotion.Duration)
+	app.Press("role:button 选图片")
+	app.Find("text:已选图片")
+	select {
+	case <-b.sent:
+		t.Fatal("picking a photo sent it before the user pressed Send")
+	default:
+	}
+	app.Press("role:button 发送图片")
+	select {
+	case draft := <-b.sent:
+		if draft.Text != "" || draft.Image == nil || !bytes.Equal(draft.Image.Data, data.Bytes()) {
+			t.Fatalf("unexpected draft: text=%q, image selected=%t", draft.Text, draft.Image != nil)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the selected photo did not reach the backend")
+	}
+	app.WaitForGone("text:已选图片", time.Second)
+	app.Press("role:button 发送")
+	select {
+	case draft := <-b.sent:
+		if draft.Text != "甲"+emoji+"乙" || draft.Image != nil {
+			t.Fatalf("text draft was lost or changed: %q", draft.Text)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the text draft did not reach the backend")
+	}
+}
+
+func TestChatBackspaceDeletesTextAndInlineEmoji(t *testing.T) {
+	editor := newChatEditor()
+	editor.TypeText("甲👩‍💻", nil)
+	editor.HandleKey("Backspace")
+	if got := editor.Text(); got != "甲" {
+		t.Fatalf("after deleting a grapheme: %q", got)
+	}
+	state := editor.State()
+	emoji := state.Schema.Nodes["emoji"].Create(richeditor.Attrs{"name": "huaji", "token": "[滑稽]"}, nil, nil)
+	editor.Dispatch(state.Tr().ReplaceSelectionWith(emoji, false))
+	editor.HandleKey("Backspace")
+	if got := editor.Text(); got != "甲" {
+		t.Fatalf("after deleting an inline emoji: %q", got)
+	}
+	editor.HandleKey("Backspace")
+	if got := editor.Text(); got != "" {
+		t.Fatalf("after deleting the last character: %q", got)
+	}
+}
+
+type pollingChatBackend struct {
+	*chatTestBackend
+	cursors chan string
+}
+
+func (b *pollingChatBackend) ReceiveChatMessages(_ context.Context, _ string, cursor string) (backend.ChatPage, error) {
+	b.cursors <- cursor
+	if cursor == "11" {
+		return backend.ChatPage{Items: []backend.ChatMessage{{ID: "12", Text: "新私信"}}, Read: true}, nil
+	}
+	return backend.ChatPage{}, nil
+}
+
+func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
+	b := &pollingChatBackend{chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend()}, cursors: make(chan string, 4)}
+	b.uid = "10"
+	app := start(t, b)
+	openTestChat(app)
+	app.FastForward(8 * time.Second)
+	app.WaitUntil(time.Second, func() bool { return len(app.Query("text:新私信")) == 2 })
+	previous := app.Find("text:你好").Bounds().Origin.Y
+	if !slices.ContainsFunc(app.Query("text:新私信"), func(view *nsgotest.View) bool {
+		return view.Bounds().Origin.Y > previous
+	}) {
+		t.Fatal("new message did not appear below the previous message")
+	}
+	app.FastForward(8 * time.Second)
+	for _, want := range []string{"11", "12"} {
+		select {
+		case cursor := <-b.cursors:
+			if cursor != want {
+				t.Fatalf("poll cursor = %q, want %q", cursor, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("poll with cursor %q did not run", want)
+		}
+	}
+	app.Back()
+	app.FastForward(24 * time.Second)
+	settle(app)
+	select {
+	case cursor := <-b.cursors:
+		t.Fatalf("closed chat still polled with %q", cursor)
+	default:
+	}
+}
+
+type pagingChatBackend struct {
+	*chatTestBackend
+	pages chan int
+	older chan struct{}
+}
+
+func (b *pagingChatBackend) Chat(ctx context.Context, _ string, page int) (backend.ChatPage, error) {
+	b.pages <- page
+	if page > 1 {
+		select {
+		case <-b.older:
+			return backend.ChatPage{Items: []backend.ChatMessage{{ID: "0", Text: "更早的消息"}}}, nil
+		case <-ctx.Done():
+			return backend.ChatPage{}, ctx.Err()
+		}
+	}
+	items := make([]backend.ChatMessage, 0, 30)
+	for i := 30; i > 0; i-- {
+		items = append(items, backend.ChatMessage{ID: fmt.Sprint(i), Text: fmt.Sprintf("聊天消息%d", i), Mine: true})
+	}
+	return backend.ChatPage{Items: items, HasMore: true}, nil
+}
+
+func (b *pagingChatBackend) ReceiveChatMessages(context.Context, string, string) (backend.ChatPage, error) {
+	return backend.ChatPage{Items: []backend.ChatMessage{{ID: "31", Text: "刚发送的消息", Mine: true}}}, nil
+}
+
+func TestChatKeepsOlderPageAfterSending(t *testing.T) {
+	b := &pagingChatBackend{chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)}, pages: make(chan int, 4), older: make(chan struct{})}
+	b.uid = "10"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{cx: cx, backend: b, size: core.NewMemo(cx, func() sizeClass { return compact })}
+		a.newAccountState(cx)
+		a.messages = a.newMessageCenter(cx)
+		return a.chatPage(cx, base64.RawURLEncoding.EncodeToString([]byte("thread\x0012\x00酷友")))
+	})
+	app.WaitFor("text:聊天消息30", time.Second)
+	checkPage := func(want int) {
+		t.Helper()
+		select {
+		case got := <-b.pages:
+			if got != want {
+				t.Fatalf("requested page %d, want %d", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("page %d was not requested", want)
+		}
+	}
+	checkPage(1)
+	if app.Find("id:list").Scroll.Refreshable {
+		t.Fatal("chat still enables pull-to-refresh at the older edge")
+	}
+	app.Scroll("id:list", -6000)
+	checkPage(2)
+	close(b.older)
+	app.WaitFor("text:没有更多了", time.Second)
+	app.Scroll("id:list", -6000)
+	settle(app)
+	select {
+	case page := <-b.pages:
+		t.Fatalf("scrolling at the end requested page %d", page)
+	default:
+	}
+	app.Scroll("id:list", 6000)
+	app.Find("text:聊天消息30")
+	app.Press("id:rich-editor-content")
+	app.Type("role:textbox", "刚发送的消息")
+	app.Press("role:button 发送")
+	app.WaitFor("text:刚发送的消息", time.Second)
+	app.ScrollTo("id:list", core.Point{})
+	app.Find("text:更早的消息")
+	select {
+	case page := <-b.pages:
+		t.Fatalf("sending requested history page %d", page)
+	default:
+	}
+}
+
+type shareChatBackend struct{ *chatTestBackend }
+
+func (b shareChatBackend) BrowseHistory(context.Context, int) (backend.BrowseHistoryPage, error) {
+	return backend.BrowseHistoryPage{Items: []backend.BrowseHistoryItem{
+		{Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: "24"}, Title: "看过的动态"},
+		{Target: backend.LinkTarget{Kind: backend.LinkUser, Param: "25"}, Title: "看过的用户"},
+	}}, nil
+}
+
+func (b shareChatBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	switch q.URL {
+	case backend.MyCollectionsURL:
+		return backend.PageEntriesResult{Entries: []backend.PageEntry{
+			{ID: "collection:1", URL: "collection:1", Title: "默认收藏单"},
+			{ID: "collection:2", URL: "collection:2", Title: "摄影收藏"},
+		}}, nil
+	case "collection:1":
+		return backend.PageEntriesResult{}, nil
+	case "collection:2":
+		return backend.PageEntriesResult{Entries: []backend.PageEntry{{ID: "26", Feed: &backend.Feed{ID: "26", Title: "收藏的摄影动态"}}}}, nil
+	}
+	return b.fakeBackend.PageEntries(ctx, q)
+}
+
+func TestChatSharesSelectedCollectionPost(t *testing.T) {
+	b := shareChatBackend{&chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)}}
+	b.uid = "10"
+	app := start(t, b)
+	openTestChat(app)
+	app.Press("role:button 更多私信操作")
+	app.FastForward(chatPanelMotion.Duration)
+	app.Press("role:button 选取动态")
+	app.WaitFor("role:tab 我的动态", time.Second)
+	app.Press("role:tab 浏览历史")
+	app.FastForward(time.Second)
+	app.WaitFor("text:看过的动态", time.Second)
+	if shows(app, "text:看过的用户") {
+		t.Fatal("the feed picker included a user profile")
+	}
+	app.Press("role:tab 收藏")
+	app.FastForward(time.Second)
+	app.WaitFor("role:button 摄影收藏", time.Second)
+	app.Press("role:button 摄影收藏")
+	app.WaitFor("text:收藏的摄影动态", time.Second)
+	app.Press("text:收藏的摄影动态")
+	app.WaitFor("role:button 发送动态", time.Second)
+	select {
+	case <-b.sent:
+		t.Fatal("choosing a feed sent it before confirmation")
+	default:
+	}
+	app.Press("role:button 发送动态")
+	select {
+	case draft := <-b.sent:
+		if draft.SharedFeed == nil || draft.SharedFeed.ID != "26" {
+			t.Fatalf("wrong draft: %+v", draft)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the selected feed did not reach the backend")
+	}
+}
+
+func TestEditorDraftPreservesLineBreaksAndEmoji(t *testing.T) {
+	editor := newChatEditor()
+	var text string
+	stop := onEditorText(editor, func(s string) { text = s })
+	defer stop()
+	editor.TypeText("第一行", nil)
+	editor.HandleKey("Enter")
+	insertEditorEmoji(editor, backend.RichSpan{Name: "huaji", Text: "[滑稽]"})
+	editor.TypeText("第二行", nil)
+	if want := "第一行\n[滑稽]第二行"; text != want {
+		t.Fatalf("draft = %q, want %q", text, want)
+	}
+}
+
+type emptyChatBackend struct {
+	*chatTestBackend
+	calls int
+}
+
+func (b *emptyChatBackend) Chat(context.Context, string, int) (backend.ChatPage, error) {
+	b.calls++
+	if b.calls == 1 {
+		return backend.ChatPage{}, nil
+	}
+	return backend.ChatPage{Items: []backend.ChatMessage{{ID: "11", Text: "第一条私信"}}, Read: true}, nil
+}
+
+func TestOpenEmptyChatReceivesFirstMessage(t *testing.T) {
+	b := &emptyChatBackend{chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend()}}
+	b.uid = "10"
+	app := start(t, b)
+	openTestChat(app)
+	app.WaitFor("text:暂无消息", time.Second)
+	app.FastForward(8 * time.Second)
+	app.WaitUntil(time.Second, func() bool { return len(app.Query("text:第一条私信")) == 2 })
+}

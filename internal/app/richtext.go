@@ -16,6 +16,7 @@ type richOptions struct {
 	class      string      // text color
 	maxLines   int
 	selectable bool
+	preview    bool   // a card opens as one target, including the text in its preview
 	press      func() // runs on a press outside the links, which the text would otherwise take
 	hold       func() // runs on a long press
 }
@@ -87,8 +88,11 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 					if sp.Text == "" {
 						continue
 					}
-					span := core.Span{Content: sp.Text, Class: "text-primary"}
-					if sp.URL != "" {
+					span := core.Span{Content: sp.Text}
+					if !o.preview {
+						span.Class = "text-primary"
+					}
+					if !o.preview && sp.URL != "" {
 						span.OnPress = func(core.PressEvent) { a.openRichSpan(cx, sp) }
 					}
 					out = append(out, span)

@@ -1,6 +1,7 @@
 package live
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,50 @@ import (
 	"app/internal/backend"
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
+
+func TestChatSendsAndReadsFeedCards(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v6/message/send", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var card coolapk.MessageFeedCard
+		if err := json.Unmarshal([]byte(r.FormValue("message_card")), &card); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Query().Get("uid") != "12" || r.FormValue("message") != "https://www.coolapk.com/feed/26" ||
+			card.URL != "/feed/26" || card.Type != "feed" || card.Subtitle != "正文[滑稽]" || card.Title != "摄影图文" ||
+			card.ExtraPic != "https://example.org/avatar.jpg" || card.ExtraText != "<a href='/u/12'>摄影者</a>的图文" {
+			t.Errorf("unexpected feed card: %+v", card)
+		}
+		fmt.Fprint(w, `{"data":true}`)
+	})
+	mux.HandleFunc("GET /v6/message/chat", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"entityType":"message","id":"7","dateline":100,"message":"旧消息"},
+			{"entityType":"message","id":"8","dateline":101,"message":"https://www.coolapk.com/feed/26",
+			"message_card":"{\"type\":\"feed\",\"url\":\"/feed/26\",\"title\":\"摄影图文\",\"sub_title\":\"正文[滑稽]\",\"extra_pic\":\"https://example.org/avatar.jpg\",\"extra_text\":\"<a href='/u/12'>摄影者的图文</a>\"}"}]}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c}
+	if err := b.SendMessage(t.Context(), "12", backend.MessageDraft{SharedFeed: &backend.SharedFeed{ID: "26", Title: "摄影图文", Subtitle: "正文[滑稽]", TypeLabel: "图文",
+		Author: backend.Author{ID: "12", Name: "摄影者", AvatarURL: "https://example.org/avatar.jpg"}}}); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := b.Chat(t.Context(), "10_12", 2)
+	if err != nil || len(chat.Items) != 2 || chat.Items[0].ID != "8" || chat.Items[1].ID != "7" {
+		t.Fatalf("chat = %+v, %v", chat, err)
+	}
+	if card := chat.Items[0].SharedFeed; card == nil || card.ID != "26" || card.Title != "摄影图文" || chat.Items[0].Text != "" ||
+		card.TypeLabel != "图文" || len(card.SubtitleRich) != 2 || card.SubtitleRich[1].Kind != backend.SpanEmoji ||
+		card.DisplayCredit() != "摄影者的图文" || card.Author.ID != "12" || card.Author.AvatarURL != "https://example.org/avatar.jpg" {
+		t.Fatalf("unexpected received feed card: %+v", chat.Items[0])
+	}
+}
 
 func TestServiceNotificationsUseTheirOwnGroupsAndCursor(t *testing.T) {
 	mux := http.NewServeMux()
@@ -88,5 +133,69 @@ func TestBulkNotificationRequests(t *testing.T) {
 	}
 	if err := b.ClearNotifications(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChatKeepsMessagesWhenMarkReadFails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/message/chat", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"entityType":"message","id":"8","fromuid":"12","message":"你好[滑稽]"}]}`)
+	})
+	mux.HandleFunc("GET /v6/message/read", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "read failed", http.StatusBadGateway)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c}
+	chat, err := b.Chat(t.Context(), "test-thread", 1)
+	if err != nil || chat.Read || len(chat.Items) != 1 {
+		t.Fatalf("chat = %+v, %v", chat, err)
+	}
+	msg := chat.Items[0]
+	if msg.ID != "8" || len(msg.Rich) != 2 || msg.Rich[1].Kind != backend.SpanEmoji {
+		t.Fatalf("chat message lost its ID or emoji: %+v", msg)
+	}
+}
+
+func TestChatReceiveDropsTheCursorAndSystemRows(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/message/receive", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("id") != "8" {
+			t.Errorf("wrong message cursor: %s", r.URL)
+		}
+		fmt.Fprint(w, `{"data":[{"entityType":"message","id":"8"},{"entityType":"messageExt","id":"9"},{"entityType":"message","id":"9","fromuid":"12"},{"entityType":"message","id":"10","fromuid":"12"}]}`)
+	})
+	mux.HandleFunc("GET /v6/message/read", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ukey") != "thread" {
+			t.Errorf("wrong read conversation: %s", r.URL)
+		}
+		fmt.Fprint(w, `{"data":true}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c}
+	p, err := b.ReceiveChatMessages(t.Context(), "thread", "8")
+	if err != nil || !p.Read || len(p.Items) != 2 || p.Items[0].ID != "10" || p.Items[1].ID != "9" {
+		t.Fatalf("new messages = %+v, %v", p, err)
+	}
+}
+
+func TestReplySubscriptionReadsTheAccountSetting(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/v6/account/loadConfig" || r.URL.Query().Get("key") != "system_config" {
+			t.Errorf("unexpected config request: %s %s", r.Method, r.URL)
+		}
+		fmt.Fprint(w, `{"data":{"system_config":"{\"subscribe_reply_notify\":\"1\"}"}}`)
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c}
+	if on, err := b.ReplyNotificationSubscription(t.Context()); err != nil || !on {
+		t.Fatalf("reply subscription = %t, %v", on, err)
 	}
 }

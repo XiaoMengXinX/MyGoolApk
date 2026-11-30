@@ -3,6 +3,7 @@ package backend
 import (
 	_ "embed"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,30 @@ var emojiNames = sync.OnceValue(func() map[string]string {
 	}
 	return names
 })
+
+// EmojiChoices returns the bracket tokens and images used by the picker.
+func EmojiChoices() []RichSpan {
+	var choices []RichSpan
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(emojiCatalogText, "\n") {
+		token, name, ok := strings.Cut(line, "\t")
+		if ok && strings.HasPrefix(token, "[") && !seen[name] {
+			seen[name] = true
+			choices = append(choices, RichSpan{Kind: SpanEmoji, Text: token, Name: name})
+		}
+	}
+	slices.SortStableFunc(choices, func(a, b RichSpan) int {
+		ownA, ownB := strings.HasPrefix(a.Name, "coolapk_emotion_"), strings.HasPrefix(b.Name, "coolapk_emotion_")
+		if ownA != ownB {
+			if ownA {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return choices
+}
 
 // LinkKind is where a link opens.
 type LinkKind int

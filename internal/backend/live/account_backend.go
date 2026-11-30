@@ -2,7 +2,11 @@ package live
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/json"
 	"fmt"
+	"html"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -220,8 +224,10 @@ func (b *coolapkBackend) Conversations(ctx context.Context, page int) (backend.C
 	b.storeCursor("conversations", page, feedCursor(objects))
 	items := make([]backend.Conversation, 0, len(objects))
 	for _, object := range objects {
-		last := cleanAPIText(firstAPIString(object, "message"))
-		if last == "" && firstAPIString(object, "message_pic") != "" {
+		last, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
+		if chatSharedFeed(object) != nil {
+			last, rich = "[动态]", nil
+		} else if last == "" && firstAPIString(object, "message_pic") != "" {
 			last = "[图片]"
 		}
 		items = append(items, backend.Conversation{
@@ -230,6 +236,7 @@ func (b *coolapkBackend) Conversations(ctx context.Context, page int) (backend.C
 			Title:       firstAPIString(object, "messageUsername", "username"),
 			AvatarURL:   normalizeCoolapkImage(firstAPIString(object, "messageUserAvatar", "userAvatar")),
 			LastMessage: last,
+			LastRich:    rich,
 			LastTime:    apiTime(object, "dateline"),
 			Unread:      apiInt(object, "unreadNum"),
 		})
@@ -237,37 +244,191 @@ func (b *coolapkBackend) Conversations(ctx context.Context, page int) (backend.C
 	return backend.ConversationPage{Items: items, HasMore: len(objects) > 0}, nil
 }
 
+func (b *coolapkBackend) DeleteConversations(ctx context.Context, ukeys []string) ([]string, error) {
+	deleted := make([]string, 0, len(ukeys))
+	for _, ukey := range ukeys {
+		if _, err := b.client.DeleteChatWithCtx(ctx, ukey); err != nil {
+			return deleted, err
+		}
+		deleted = append(deleted, ukey)
+	}
+	return deleted, nil
+}
+
+func (b *coolapkBackend) ReplyNotificationSubscription(ctx context.Context) (bool, error) {
+	response, err := b.client.GetNotificationSettingsWithCtx(ctx)
+	if err != nil {
+		return false, err
+	}
+	data, err := decodeAPIObject(response.Data)
+	if err != nil {
+		return false, err
+	}
+	raw, ok := data["system_config"].(string)
+	if !ok {
+		return false, fmt.Errorf("服务器没有返回通知设置")
+	}
+	if raw == "" {
+		return false, nil
+	}
+	cfg, err := decodeAPIObject([]byte(raw))
+	if err != nil {
+		return false, err
+	}
+	return apiInt(cfg, "subscribe_reply_notify") == 1, nil
+}
+
+func (b *coolapkBackend) SetReplyNotificationSubscription(ctx context.Context, enabled bool) error {
+	_, err := b.client.SetReplyNotificationSubscriptionWithCtx(ctx, enabled)
+	return err
+}
+
 func (b *coolapkBackend) Chat(ctx context.Context, ukey string, page int) (backend.ChatPage, error) {
 	objects, err := listObjects(b.client.GetChatHistoryWithCtx(ctx, ukey, page))
 	if err != nil {
 		return backend.ChatPage{}, err
 	}
-	if page == 1 {
-		// The thread is read once shown; a failure leaves it marked unread.
-		b.client.MarkChatReadWithCtx(ctx, ukey)
+	items := chatMessages(objects, b.SessionUID())
+	p := backend.ChatPage{Items: items, HasMore: len(items) > 0}
+	if page == 1 && len(items) > 0 {
+		_, err := b.client.MarkChatReadWithCtx(ctx, ukey)
+		p.Read = err == nil
 	}
-	me := b.SessionUID()
+	return p, nil
+}
+
+func chatMessages(objects []map[string]any, me string) []backend.ChatMessage {
 	items := make([]backend.ChatMessage, 0, len(objects))
 	for _, object := range objects {
-		if firstAPIString(object, "entityType") != "message" {
+		id := apiID(object)
+		if firstAPIString(object, "entityType") != "message" || id == "" {
 			continue // the server's notes between the messages
 		}
 		from := firstAPIString(object, "fromuid")
+		text, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
+		shared := chatSharedFeed(object)
+		if shared != nil {
+			text, rich = "", nil
+		}
 		items = append(items, backend.ChatMessage{
-			ID: apiID(object),
+			ID: id,
 			Author: backend.Author{ID: from, Name: firstAPIString(object, "fromusername"),
 				AvatarURL: normalizeCoolapkImage(firstAPIString(object, "fromUserAvatar"))},
-			Mine:      from == me,
-			Text:      cleanAPIText(firstAPIString(object, "message")),
-			Picture:   firstAPIString(object, "message_pic") != "",
-			CreatedAt: apiTime(object, "dateline"),
+			Mine:       from == me,
+			Text:       text,
+			Rich:       rich,
+			Picture:    firstAPIString(object, "message_pic") != "",
+			SharedFeed: shared,
+			CreatedAt:  apiTime(object, "dateline"),
 		})
 	}
-	return backend.ChatPage{Items: items, HasMore: len(objects) > 0}, nil
+	slices.SortStableFunc(items, func(a, b backend.ChatMessage) int {
+		if order := b.CreatedAt.Compare(a.CreatedAt); order != 0 {
+			return order
+		}
+		// Message IDs are numeric and break ties within the same second.
+		if len(a.ID) != len(b.ID) {
+			return len(b.ID) - len(a.ID)
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+	return items
 }
 
-func (b *coolapkBackend) SendMessage(ctx context.Context, uid, text string) error {
-	_, err := b.client.SendMessageWithCtx(ctx, coolapk.MessageRequest{UID: uid, Message: text})
+func chatSharedFeed(object map[string]any) *backend.SharedFeed {
+	data := apiObject(object, "messageCard")
+	if data == nil {
+		data = apiObject(object, "message_card")
+	}
+	if data == nil {
+		if raw := firstAPIString(object, "message_card"); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &data)
+		}
+	}
+	if firstAPIString(data, "type") != "feed" {
+		return nil
+	}
+	target := backend.ResolveLink(firstAPIString(data, "url"))
+	if target.Kind != backend.LinkFeed {
+		return nil
+	}
+	credit, spans := backend.RichTextFromAPI(firstAPIString(data, "extra_text"))
+	author := backend.Author{AvatarURL: normalizeCoolapkImage(firstAPIString(data, "extra_pic"))}
+	for _, span := range spans {
+		if user := backend.ResolveLink(span.URL); user.Kind == backend.LinkUser {
+			author.ID, author.Name = user.Param, span.Text
+			break
+		}
+	}
+	title, titleRich := backend.RichTextFromAPI(firstAPIString(data, "title"))
+	subtitle, subtitleRich := backend.RichTextFromAPI(firstAPIString(data, "sub_title"))
+	label := ""
+	if credit == "图文" || strings.HasSuffix(credit, "的图文") {
+		label = "图文"
+	}
+	return &backend.SharedFeed{ID: target.Param, Title: title, Subtitle: subtitle, TitleRich: titleRich, SubtitleRich: subtitleRich,
+		Picture: normalizeCoolapkImage(firstAPIString(data, "pic")), Author: author, Credit: credit, TypeLabel: label}
+}
+
+func (b *coolapkBackend) ReceiveChatMessages(ctx context.Context, ukey, after string) (backend.ChatPage, error) {
+	objects, err := listObjects(b.client.ReceiveChatMessagesWithCtx(ctx, after))
+	if err != nil {
+		return backend.ChatPage{}, err
+	}
+	me := b.SessionUID()
+	items := slices.DeleteFunc(chatMessages(objects, me), func(m backend.ChatMessage) bool { return m.ID == after })
+	p := backend.ChatPage{Items: items}
+	for _, m := range items {
+		if !m.Mine {
+			_, err := b.client.MarkChatReadWithCtx(ctx, ukey)
+			p.Read = err == nil
+			break
+		}
+	}
+	return p, nil
+}
+
+func (b *coolapkBackend) ChatImage(ctx context.Context, id string) ([]byte, error) {
+	response, err := b.client.ShowMessageImageWithCtx(ctx, id, "n")
+	if err != nil {
+		return nil, err
+	}
+	contentType := response.Header.Get("Content-Type")
+	if !strings.HasPrefix(contentType, "image/") && contentType != "application/octet-stream" {
+		return nil, fmt.Errorf("服务器没有返回私信图片")
+	}
+	return response.Body, nil
+}
+
+func (b *coolapkBackend) SendMessage(ctx context.Context, uid string, draft backend.MessageDraft) error {
+	request := coolapk.MessageRequest{UID: uid, Message: draft.Text}
+	if feed := draft.SharedFeed; feed != nil {
+		path := "/feed/" + feed.ID
+		request.Message = "https://www.coolapk.com" + path
+		request.FeedCard = &coolapk.MessageFeedCard{URL: path, Title: feed.Title, Subtitle: feed.Subtitle,
+			Picture: feed.Picture, ExtraPic: feed.Author.AvatarURL, ExtraText: html.EscapeString(feed.DisplayCredit())}
+		if feed.Author.ID != "" && feed.Author.Name != "" {
+			credit := strings.TrimPrefix(feed.DisplayCredit(), feed.Author.Name)
+			request.FeedCard.ExtraText = fmt.Sprintf("<a href='/u/%s'>%s</a>%s", html.EscapeString(feed.Author.ID), html.EscapeString(feed.Author.Name), html.EscapeString(credit))
+		}
+	}
+	if photo := draft.Image; photo != nil {
+		upload, err := b.client.PrepareUploadWithCtx(ctx, coolapk.UploadPrepareRequest{
+			Bucket: "message", Dir: "message", ToUID: uid,
+			Files: []coolapk.UploadFile{{
+				Name: photo.Name, Resolution: fmt.Sprintf("%dx%d", photo.Width, photo.Height),
+				MD5: fmt.Sprintf("%x", md5.Sum(photo.Data)),
+			}},
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := coolapk.UploadToOSSWithCtx(ctx, upload, []coolapk.OSSFile{{Data: photo.Data, ContentType: photo.MIME}}); err != nil {
+			return err
+		}
+		request.ImageObject = upload.Files[0].UploadFileName
+	}
+	_, err := b.client.SendMessageWithCtx(ctx, request)
 	return err
 }
 

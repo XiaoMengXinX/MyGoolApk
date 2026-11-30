@@ -18,12 +18,12 @@ type pager[T any] struct {
 	loaded     *core.Signal[bool]
 	hasMore    *core.Signal[bool]
 	refreshing *core.Signal[bool]
+	more       *core.Signal[bool]
 	err        *core.Signal[string]
 	moreErr    *core.Signal[string]
 
 	page    int
 	loading bool
-	more    bool
 	gen     int
 	// start reads, on the graph's goroutine, what page asks for, and returns
 	// the fetch of it, which runs on another.
@@ -66,6 +66,7 @@ func newBatchPager[T any](cx *core.Scope, start func(int) func(context.Context) 
 		loaded:     core.NewSignal(cx, false),
 		hasMore:    core.NewSignal(cx, false),
 		refreshing: core.NewSignal(cx, false),
+		more:       core.NewSignal(cx, false),
 		err:        core.NewSignal(cx, ""),
 		moreErr:    core.NewSignal(cx, ""),
 		start:      start,
@@ -86,7 +87,7 @@ func (p *pager[T]) reload() { p.load(false) }
 // restart loads the first page again even while one is on the way, as after
 // its source changed: the answer to the old one is dropped.
 func (p *pager[T]) restart() {
-	p.loading, p.more = false, false
+	p.loading = false
 	p.load(false)
 }
 
@@ -111,7 +112,8 @@ func (p *pager[T]) reset() {
 	p.gen++
 	p.items.Set(nil)
 	p.page = 0
-	p.loading, p.more, p.started = false, false, false
+	p.loading, p.started = false, false
+	p.more.Set(false)
 	p.loaded.Set(false)
 	p.hasMore.Set(false)
 	p.refreshing.Set(false)
@@ -123,14 +125,13 @@ func (p *pager[T]) reset() {
 func (p *pager[T]) load(more bool) {
 	// A first page waits for none: it drops a next page still on the way,
 	// whose answer the new generation ignores.
-	if p.loading || (more && p.more) {
+	if p.loading || (more && p.more.GetUntracked()) {
 		return
 	}
-	p.more = false
+	p.more.Set(more)
 	page := 1
 	if more {
 		page = p.page + 1
-		p.more = true
 	} else {
 		p.loading = true
 	}
@@ -143,7 +144,8 @@ func (p *pager[T]) load(more bool) {
 			if gen != p.gen {
 				return
 			}
-			p.loading, p.more = false, false
+			p.loading = false
+			p.more.Set(false)
 			p.refreshing.Set(false)
 			switch {
 			case err != nil && more:
@@ -336,6 +338,18 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	if spec.footer != nil {
 		footer = append(footer, spec.footer)
 	}
+	var refresh func()
+	// In chat the top edge loads older pages through OnLoadMore.
+	if !spec.inverted {
+		refresh = func() {
+			p.refreshing.Set(true)
+			if spec.onRefresh != nil {
+				spec.onRefresh()
+			} else {
+				p.reload()
+			}
+		}
+	}
 	return core.List{
 		Ref:           &p.list,
 		TestID:        "list",
@@ -375,37 +389,35 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 				case rowEmpty:
 					return statusBlock(spec.empty, spec.emptyHint, "刷新", p.reload)
 				}
-				return pagerFooter(cx, p)
+				return pagerFooter(cx, p, spec.inverted)
 			})
 		},
 		OnScroll:          scrollReport(cx, spec),
 		OffsetValues:      spec.offset,
 		OnLoadMore:        p.loadMore,
 		LoadMoreThreshold: 1.5,
-		OnRefresh: func() {
-			p.refreshing.Set(true)
-			if spec.onRefresh != nil {
-				spec.onRefresh()
-			} else {
-				p.reload()
-			}
-		},
-		Refreshing: p.refreshing.Get,
-		Style:      fill,
+		OnRefresh:         refresh,
+		Refreshing:        p.refreshing.Get,
+		Style:             fill,
 	}
 }
 
 // pagerFooter ends the list: a spinner while more is coming, a retry after
 // a failed page, a note at the end.
-func pagerFooter[T any](cx *core.Scope, p *pager[T]) core.Node {
+func pagerFooter[T any](cx *core.Scope, p *pager[T], inverted bool) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
 		case p.moreErr.Get() != "":
 			return column(core.Style{Padding: core.All(16), Gap: 8, AlignItems: core.AlignCenter}, "",
 				core.Text{Content: p.moreErr.Get(), Class: "text-on-surface-variant", MaxLines: 2, Style: textStyle(textCaption, 400)},
 				textButton("重试", p.retryMore))
-		case p.hasMore.Get():
+		case p.more.Get():
 			return column(core.Style{Padding: core.All(16), AlignItems: core.AlignCenter}, "", spinner())
+		case p.hasMore.Get():
+			if inverted {
+				return nil
+			}
+			return column(core.Style{Padding: core.All(8), AlignItems: core.AlignCenter}, "", textButton("加载更多", p.loadMore))
 		}
 		return column(core.Style{Padding: core.All(16), AlignItems: core.AlignCenter}, "", label("没有更多了", textCaption, 400, "text-on-surface-variant"))
 	})

@@ -138,8 +138,10 @@ func (b *fakeBackend) UnreadCounts(context.Context) (backend.UnreadCounts, error
 func (b *fakeBackend) Notifications(context.Context, backend.NoticeKind, int) (backend.NotificationPage, error) {
 	return backend.NotificationPage{}, nil
 }
-func (b *fakeBackend) MarkNotificationsRead(context.Context) error { return nil }
-func (b *fakeBackend) ClearNotifications(context.Context) error    { return nil }
+func (b *fakeBackend) MarkNotificationsRead(context.Context) error                  { return nil }
+func (b *fakeBackend) ReplyNotificationSubscription(context.Context) (bool, error)  { return false, nil }
+func (b *fakeBackend) SetReplyNotificationSubscription(context.Context, bool) error { return nil }
+func (b *fakeBackend) ClearNotifications(context.Context) error                     { return nil }
 func (b *fakeBackend) NoticeSenders(context.Context) ([]backend.NoticeSender, error) {
 	return nil, nil
 }
@@ -149,9 +151,16 @@ func (b *fakeBackend) ServiceNotices(context.Context, string, int) (backend.Noti
 func (b *fakeBackend) Chat(context.Context, string, int) (backend.ChatPage, error) {
 	return backend.ChatPage{}, nil
 }
-func (b *fakeBackend) SendMessage(context.Context, string, string) error { return nil }
+func (b *fakeBackend) ReceiveChatMessages(context.Context, string, string) (backend.ChatPage, error) {
+	return backend.ChatPage{}, nil
+}
+func (b *fakeBackend) ChatImage(context.Context, string) ([]byte, error)               { return nil, nil }
+func (b *fakeBackend) SendMessage(context.Context, string, backend.MessageDraft) error { return nil }
 func (b *fakeBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
 	return backend.ConversationPage{}, nil
+}
+func (b *fakeBackend) DeleteConversations(_ context.Context, ukeys []string) ([]string, error) {
+	return ukeys, nil
 }
 func (b *fakeBackend) SetFeedLike(_ context.Context, _ string, liked bool) (int, error) {
 	if liked {

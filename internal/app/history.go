@@ -27,30 +27,37 @@ func (a *App) historyPage(cx *core.Scope) core.Node {
 		},
 	}
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		uid := a.account.uid.Get()
-		p := newPager(cx, func(ctx context.Context, page int) ([]backend.BrowseHistoryItem, bool, error) {
-			if uid == "" {
-				return nil, false, nil
-			}
-			history, err := a.backend.BrowseHistory(ctx, page)
-			return history.Items, history.HasMore, err
-		}, historyKey)
-		return pagerRows(cx, p, func(cloud []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
-			if uid != "" && !p.loaded.Get() && p.err.Get() == "" && p.loading {
-				return nil
-			}
-			return mergeHistory(a.history.Get(), cloud)
-		}, historyKey, listSpec{empty: "暂无浏览记录", pushed: true},
-			func(cx *core.Scope, entry func() backend.BrowseHistoryItem, _ core.ListRow) core.Node {
-				return a.historyRow(cx, entry)
-			})
+		return a.historyRows(cx, a.account.uid.Get(), listSpec{empty: "暂无浏览记录", pushed: true}, nil,
+			func(item backend.BrowseHistoryItem) { a.openInApp(item.Target) })
 	})
 	return a.screen(titled("浏览历史"), clear, body)
 }
 
-func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem) core.Node {
+func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func([]backend.BrowseHistoryItem) []backend.BrowseHistoryItem, choose func(backend.BrowseHistoryItem)) core.Node {
+	p := newPager(cx, func(ctx context.Context, page int) ([]backend.BrowseHistoryItem, bool, error) {
+		if uid == "" {
+			return nil, false, nil
+		}
+		history, err := a.backend.BrowseHistory(ctx, page)
+		if filter != nil {
+			history.Items = filter(history.Items)
+		}
+		return history.Items, history.HasMore, err
+	}, historyKey)
+	return pagerRows(cx, p, func(cloud []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
+		if uid != "" && !p.loaded.Get() && p.err.Get() == "" && p.loading {
+			return nil
+		}
+		return mergeHistory(a.history.Get(), cloud)
+	}, historyKey, spec,
+		func(cx *core.Scope, entry func() backend.BrowseHistoryItem, _ core.ListRow) core.Node {
+			return a.historyRow(cx, entry, func() { choose(entry()) })
+		})
+}
+
+func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem, press func()) core.Node {
 	kind := func() string { return entry().KindLabel }
-	return tap("打开浏览记录", func() { a.openInApp(entry().Target) },
+	return tap("打开浏览记录", press,
 		core.Style{Direction: core.Row, Height: core.Pt(72), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",
 		a.avatar(cx, func() backend.Author { return backend.Author{AvatarURL: entry().LogoURL} }, 40),
 		column(fill.Merge(core.Style{Gap: 2}), "",

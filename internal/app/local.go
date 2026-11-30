@@ -92,15 +92,8 @@ func (a *App) recordHistory(feed backend.Feed) {
 	if !a.local.HistoryEnabled || feed.ID == "" {
 		return
 	}
-	postType := feed.HistoryLabel
-	if postType == "" {
-		postType = feed.Kind.Label()
-	}
-	if postType == "" {
-		postType = "动态"
-	}
 	entry := historyEntry{FeedID: feed.ID, Title: feed.Title, Author: feed.Author.Name,
-		AvatarURL: feed.Author.AvatarURL, PostType: postType, ViewedAt: time.Now()}
+		AvatarURL: feed.Author.AvatarURL, PostType: feed.ShareLabel(), ViewedAt: time.Now()}
 	if entry.Title == "" || entry.Title == entry.postTitle() {
 		entry.Title = truncateRunes(feed.Content, 80)
 	}

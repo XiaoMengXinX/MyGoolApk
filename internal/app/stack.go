@@ -27,6 +27,8 @@ var pageTransition = core.Transition{Duration: pageMotion, Easing: emphasized, P
 // of its width.
 const shellShift = -22
 
+var pageVisible = core.NewKey[func() bool]("page-visible", func() bool { return true })
+
 type route struct {
 	kind, id string
 	topic    *backend.TopicDetail
@@ -254,6 +256,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		layers := core.Each(s.layers.Get, func(l *pageLayer) int { return l.id }, func(cx *core.Scope, item func() *pageLayer, _ func() int) core.Node {
 			l := core.Untracked(cx, item)
 			index := func() int { return slices.Index(s.layers.Get(), l) }
+			pageVisible.Provide(cx, func() bool { return !l.leaving.Get() && !s.covers(index()) })
 			return s.under(&l.view, &l.scrim, func() bool { return s.covers(index()) }, page(cx, l.route), func() core.Style {
 				if !l.shown.Get() || l.leaving.Get() {
 					return core.Style{Transform: core.Transform{TranslateXPercent: 100}}
@@ -278,7 +281,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		}
 		return row(fill, "", listPane, pagePane)
 	}
-	stack := s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, _ func() int) base.NavPage {
+	stack := s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, depth func() int) base.NavPage {
 		if r.kind == "" {
 			// The shell is under the stack: a screen another covers is hidden and
 			// laid out empty, which would scroll its lists back to the top and
@@ -288,6 +291,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		// The image viewer covers the page: iOS's edge swipe, which goes to the
 		// stack before any handler, must not pop the page under it.
 		viewing := func() bool { return s.a.viewing.Get() != nil }
+		pageVisible.Provide(cx, func() bool { return depth() == s.nav.Depth() })
 		return base.NavPage{HeaderHidden: true, Class: "bg-background", NoPopOnSwipeFunc: viewing, Children: []core.Node{page(cx, r)}}
 	})
 	// iOS's navigation controller slides the pages over it.

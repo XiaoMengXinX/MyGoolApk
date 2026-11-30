@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -53,30 +51,33 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 		senders:  core.NewSignalFunc(cx, []backend.NoticeSender(nil), nil),
 		sender:   core.NewSignal(cx, ""),
 	}
-	m.service = newQueryPager(cx, m.sender.GetUntracked, func(ctx context.Context, sender string, page int) ([]backend.Notification, bool, error) {
-		// The senders come first: the notices are those of the first one
-		// until another is picked.
-		if sender == "" {
-			senders, err := a.backend.NoticeSenders(ctx)
-			if err != nil || len(senders) == 0 {
-				return nil, false, err
-			}
-			sender = senders[0].Kind
-			cx.Post(func() {
-				m.senders.Set(senders)
-				if m.sender.GetUntracked() == "" {
+	m.service = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
+		selected := m.sender.GetUntracked()
+		return func(ctx context.Context) (pageBatch[backend.Notification], error) {
+			sender := selected
+			var batch pageBatch[backend.Notification]
+			if sender == "" {
+				senders, err := a.backend.NoticeSenders(ctx)
+				if err != nil || len(senders) == 0 {
+					return batch, err
+				}
+				sender = senders[0].Kind
+				batch.apply = func() {
+					m.senders.Set(senders)
 					m.sender.Set(sender)
 				}
-			})
+			}
+			r, err := a.backend.ServiceNotices(ctx, sender, page)
+			batch.items, batch.hasMore = r.Items, r.HasMore
+			return batch, err
 		}
-		r, err := a.backend.ServiceNotices(ctx, sender, page)
-		return r.Items, r.HasMore, err
 	}, func(n backend.Notification) string { return n.ID })
 	return m
 }
 
 // reset drops what the lists loaded, as after signing in or out.
 func (m *messageCenter) reset() {
+	m.updating.Set(false)
 	m.senders.Set(nil)
 	m.sender.Set("")
 	for _, p := range []*pager[backend.Notification]{m.notices, m.likes, m.follows, m.service} {
@@ -108,9 +109,64 @@ func (a *App) messagesPage(cx *core.Scope) core.Node {
 		entry(&symbols.Campaign, "服务通知", noticesService, func() int { return unread().Service }))
 	a.refreshUnread()
 	notices := a.messages.notices
-	list := pagerList(cx, notices, listSpec{pushed: true, empty: "暂无通知", header: entries,
+	list := pagerList(cx, notices, listSpec{pushed: true, empty: "暂无通知", header: core.Group{entries, a.replySubscription(cx)},
 		onRefresh: func() { a.refreshUnread(); notices.reload() }}, a.noticeRow)
 	return a.screen(titled("通知中心"), a.notificationActions(cx), list)
+}
+
+func (a *App) replySubscription(cx *core.Scope) core.Node {
+	ctx, gen := cx.Context(), a.account.gen
+	active, loaded, failed, busy := core.NewSignal(cx, false), core.NewSignal(cx, false), core.NewSignal(cx, false), core.NewSignal(cx, false)
+	load := func() {
+		failed.Set(false)
+		go func() {
+			on, err := a.backend.ReplyNotificationSubscription(ctx)
+			cx.Post(func() {
+				if a.account.gen != gen {
+					return
+				}
+				if err != nil {
+					failed.Set(true)
+					return
+				}
+				active.Set(on)
+				loaded.Set(true)
+			})
+		}()
+	}
+	load()
+	return core.Dynamic(func(*core.Scope) core.Node {
+		if failed.Get() {
+			return row(core.Style{Padding: core.Symmetric(4, 12)}, "", textButton("重试加载回复提醒", load))
+		}
+		if !loaded.Get() {
+			return nil
+		}
+		switcher := m3Switch(active.Get, func(on bool) {
+			if a.account.gen != gen {
+				return
+			}
+			busy.Set(true)
+			go func() {
+				err := a.backend.SetReplyNotificationSubscription(ctx, on)
+				cx.Post(func() {
+					if a.account.gen != gen {
+						return
+					}
+					busy.Set(false)
+					if err != nil {
+						a.notice("设置回复提醒失败：" + err.Error())
+						return
+					}
+					active.Set(on)
+				})
+			}()
+		}, "订阅回复提醒")
+		switcher.Disabled = busy.Get
+		return row(core.Style{Padding: core.Symmetric(8, 16), AlignItems: core.AlignCenter, Gap: 12}, "bg-surface-container-low",
+			core.Text{Content: "订阅回复提醒", Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 500))},
+			switcher)
+	})
 }
 
 func (a *App) notificationActions(cx *core.Scope) core.Node {
@@ -135,8 +191,8 @@ func (a *App) notificationActions(cx *core.Scope) core.Node {
 
 func (a *App) updateNotifications(clear bool) {
 	m := a.messages
-	uid := a.account.uid.GetUntracked()
-	if m.updating.GetUntracked() || uid == "" {
+	gen := a.account.gen
+	if m.updating.GetUntracked() || a.account.uid.GetUntracked() == "" {
 		return
 	}
 	work, title, success := a.backend.MarkNotificationsRead, "标记已读", "已全部标为已读"
@@ -145,10 +201,10 @@ func (a *App) updateNotifications(clear bool) {
 	}
 	m.updating.Set(true)
 	backgroundErr(a, work, func(err error) {
-		m.updating.Set(false)
-		if a.account.uid.GetUntracked() != uid {
+		if a.account.gen != gen {
 			return
 		}
+		m.updating.Set(false)
 		if err != nil {
 			a.notice(title + "失败：" + err.Error())
 			return
@@ -174,25 +230,15 @@ func (a *App) noticesPage(cx *core.Scope, id string) core.Node {
 	case noticesService:
 		return a.screen(titled("服务通知"), nil, a.serviceNotices(cx))
 	}
-	return a.screen(titled("私信"), nil, pagerList(cx, m.conversations, listSpec{pushed: true, empty: "暂无私信"},
-		func(cx *core.Scope, get func() backend.Conversation, r core.ListRow) core.Node {
-			return a.messageRow(cx,
-				func() backend.Author { c := get(); return backend.Author{Name: c.Title, AvatarURL: c.AvatarURL} },
-				func() string { return get().Title }, func() string { return get().LastMessage },
-				func() string { return formatTime(time.Now(), get().LastTime) }, func() bool { return get().Unread > 0 },
-				func() {
-					c := get()
-					m.conversations.update(c.Ukey, func(c backend.Conversation) backend.Conversation { c.Unread = 0; return c })
-					a.push(routeChat, base64.RawURLEncoding.EncodeToString([]byte(c.Ukey+"\x00"+c.UID+"\x00"+c.Title)))
-				})
-		}))
+	return a.conversationsPage(cx)
 }
 
 // noticeRow is a notice of an account: who wrote, what, and when.
 func (a *App) noticeRow(cx *core.Scope, get func() backend.Notification, _ core.ListRow) core.Node {
 	return a.messageRow(cx,
 		func() backend.Author { n := get(); return backend.Author{Name: n.Title, AvatarURL: n.AvatarURL} },
-		func() string { return get().Title }, func() string { return get().Summary },
+		func() string { return get().Title },
+		core.Text{ContentFunc: func() string { return get().Summary }, MaxLines: 2, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)},
 		func() string { return formatTime(time.Now(), get().CreatedAt) }, func() bool { return get().Unread },
 		func() { a.openURL(get().URL) })
 }
@@ -219,7 +265,7 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 			row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8}, "", kids...)}}
 	})
 	return column(fill, "", chips,
-		pagerList(cx, m.service, listSpec{pushed: true, empty: "暂无通知"},
+		pagerList(cx, m.service, listSpec{empty: "暂无通知"},
 			func(cx *core.Scope, get func() backend.Notification, _ core.ListRow) core.Node {
 				body := column(core.Style{Padding: core.Symmetric(12, 16), Gap: 6}, "",
 					row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
@@ -236,11 +282,33 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 					}))
 				return column(core.Style{Padding: core.Symmetric(4, 16)}, "",
 					tap("通知", func() { a.openURL(get().URL) }, core.Style{CornerRadius: 12}, "bg-surface-container-low", body))
-			}))
+			}),
+		a.serviceNoticeActions())
+}
+
+func (a *App) serviceNoticeActions() core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		var actions []core.Node
+		switch a.messages.sender.Get() {
+		case "notify_system":
+			help := func(title, url string) core.Node {
+				return textButton(title, func() { a.openWebPage(title, url) })
+			}
+			actions = []core.Node{
+				help("帮助与反馈", "https://m.coolapk.com/mp/do?c=help&m=questionNew"),
+				help("账号申诉", "https://m.coolapk.com/mp/do?c=complaint"),
+				help("常见问题", "https://m.coolapk.com/mp/do?c=help&m=list"),
+			}
+		case "notify_activity":
+			actions = []core.Node{textButton("最新活动", func() { a.openList("活动", "/page?url=V11_ACTIVITIES") })}
+		}
+		return column(core.Style{FlexShrink: 0, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container-low",
+			row(core.Style{JustifyContent: core.JustifySpaceEvenly, AlignItems: core.AlignCenter}, "", actions...))
+	})
 }
 
 // messageRow is a three-line Material 3 list item with an unread dot.
-func (a *App) messageRow(cx *core.Scope, who func() backend.Author, title, summary, when func() string, unread func() bool, open func()) core.Node {
+func (a *App) messageRow(cx *core.Scope, who func() backend.Author, title func() string, summary core.Node, when func() string, unread func() bool, open func()) core.Node {
 	body := row(core.Style{Padding: core.Symmetric(12, 16), Gap: 16}, "bg-background",
 		a.avatar(cx, who, 40),
 		column(fill.Merge(core.Style{Gap: 4}), "",
@@ -253,88 +321,11 @@ func (a *App) messageRow(cx *core.Scope, who func() backend.Author, title, summa
 					}
 					return core.View{Class: "bg-primary", Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4}}
 				})),
-			core.Text{ContentFunc: summary, MaxLines: 2, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)},
+			summary,
 		),
 	)
 	if open == nil {
 		return body
 	}
 	return tap("消息", open, core.Style{}, "", body)
-}
-
-// chatPage is a private-message thread: its messages, the newest at the
-// bottom, over the field that writes one.
-func (a *App) chatPage(cx *core.Scope, param string) core.Node {
-	raw, _ := base64.RawURLEncoding.DecodeString(param)
-	parts := strings.SplitN(string(raw), "\x00", 3)
-	ukey, uid, name := parts[0], parts[1], parts[2]
-	chat := newPager(cx, func(ctx context.Context, page int) ([]backend.ChatMessage, bool, error) {
-		r, err := a.backend.Chat(ctx, ukey, page)
-		return r.Items, r.HasMore, err
-	}, func(m backend.ChatMessage) string { return m.ID })
-	text, sending := core.NewSignal(cx, ""), core.NewSignal(cx, false)
-	send := func() {
-		sending.Set(true)
-		msg := strings.TrimSpace(text.GetUntracked())
-		backgroundErr(a, func(ctx context.Context) error { return a.backend.SendMessage(ctx, uid, msg) },
-			func(err error) {
-				sending.Set(false)
-				if err != nil {
-					a.notice("发送失败：" + err.Error())
-					return
-				}
-				text.Set("")
-				chat.reload()
-			})
-	}
-	field := core.Input{
-		Multiline: true, Placeholder: "发私信…", Label: "私信",
-		Value: text.Get, OnChange: text.Set, Disabled: sending.Get,
-		Class: "bg-surface-container-highest text-on-surface",
-		Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{MaxHeight: core.Pt(120), Padding: core.Symmetric(12, 16), CornerRadius: 24}),
-	}
-	// The bar stands over the keyboard, or over the system's bar without one.
-	env := a.cx.Env()
-	bar := core.View{Class: "bg-surface-container",
-		Style: core.Style{FlexShrink: 0},
-		StyleFunc: func() core.Style {
-			return core.Style{Padding: core.Edges{Bottom: max(env.SafeArea().Bottom, env.KeyboardHeight())}}
-		},
-		Children: []core.Node{row(core.Style{Padding: core.Edges{Top: 8, Right: 12, Bottom: 8, Left: 16}, Gap: 8, AlignItems: core.AlignEnd}, "",
-			field,
-			filledButton("发送", func() bool { return !sending.Get() && strings.TrimSpace(text.Get()) != "" }, send))}}
-	return a.screen(titled(displayName(name)), nil,
-		pagerList(cx, chat, listSpec{inverted: true, empty: "暂无消息", emptyHint: "发一条私信开始聊天。"},
-			func(cx *core.Scope, get func() backend.ChatMessage, r core.ListRow) core.Node {
-				return a.chatRow(cx, get)
-			}),
-		bar)
-}
-
-// chatRow is a message in its bubble: the account's own at the right, the
-// other's at the left beside its avatar.
-func (a *App) chatRow(cx *core.Scope, get func() backend.ChatMessage) core.Node {
-	body := func() string {
-		if m := get(); m.Picture && m.Text == "" {
-			return "[图片]"
-		}
-		return get().Text
-	}
-	return dynamicShape(cx, func() bool { return get().Mine }, func(cx *core.Scope, mine bool) core.Node {
-		class, text, side := "bg-surface-container-high", "text-on-surface", core.AlignStart
-		if mine {
-			class, text, side = "bg-primary-container", "text-on-primary-container", core.AlignEnd
-		}
-		bubble := column(core.Style{FlexShrink: 1, Gap: 4, AlignItems: side}, "",
-			core.View{Class: class, Style: core.Style{Padding: core.Symmetric(10, 14), CornerRadius: 20},
-				Children: []core.Node{core.Text{ContentFunc: body, Selectable: core.SelectableOn, Class: text, Style: textStyle(textBody, 400)}}},
-			core.Text{ContentFunc: func() string { return formatTimeNow(get().CreatedAt) }, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})
-		if mine {
-			return row(core.Style{Padding: core.Edges{Top: 6, Right: 16, Bottom: 6, Left: 64}, JustifyContent: core.JustifyEnd}, "", bubble)
-		}
-		return row(core.Style{Padding: core.Edges{Top: 6, Right: 64, Bottom: 6, Left: 16}, Gap: 8}, "",
-			tap("主页", func() { a.openUser(get().Author) }, core.Style{FlexShrink: 0, CornerRadius: 18, AlignSelf: core.AlignStart}, "",
-				a.avatar(cx, func() backend.Author { return get().Author }, 36)),
-			bubble)
-	})
 }

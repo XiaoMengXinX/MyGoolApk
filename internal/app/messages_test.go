@@ -1,0 +1,113 @@
+package app
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"app/internal/backend"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+type serviceMessagesBackend struct{ *fakeBackend }
+
+func (serviceMessagesBackend) NoticeSenders(context.Context) ([]backend.NoticeSender, error) {
+	return []backend.NoticeSender{
+		{Kind: "notify_xms_v18", Name: "酷安小秘书"},
+		{Kind: "notify_system", Name: "系统消息"},
+		{Kind: "notify_activity", Name: "活动消息"},
+	}, nil
+}
+
+type deletableConversationsBackend struct {
+	*fakeBackend
+	items []backend.Conversation
+}
+
+func (b *deletableConversationsBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return backend.ConversationPage{Items: slices.Clone(b.items)}, nil
+}
+
+func (b *deletableConversationsBackend) DeleteConversations(_ context.Context, keys []string) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.items = slices.DeleteFunc(b.items, func(c backend.Conversation) bool { return slices.Contains(keys, c.Ukey) })
+	return keys, nil
+}
+
+func TestBatchDeleteOnlyRemovesSelectedConversationsAfterConfirmation(t *testing.T) {
+	b := &deletableConversationsBackend{fakeBackend: newFakeBackend(), items: []backend.Conversation{
+		{Ukey: "a", Title: "测试会话甲"}, {Ukey: "b", Title: "测试会话乙"}, {Ukey: "c", Title: "测试会话丙"},
+	}}
+	b.uid = "10"
+	app := nsgotest.Start(t, Root(func(string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }), nsgotest.PendingAlerts())
+	settle(app)
+	app.Press("role:tab 我的")
+	settle(app)
+	app.Press("role:button 消息")
+	settle(app)
+	app.Press("role:button 私信")
+	app.WaitFor("role:button 批量删除", time.Second)
+	app.Press("role:button 批量删除")
+	app.Press("role:checkbox 测试会话甲")
+	app.Press("role:checkbox 测试会话乙")
+	app.Press("role:button 删除")
+	app.Answer(0)
+	app.Find("role:checkbox 测试会话甲")
+	app.Press("role:button 删除")
+	app.Answer(1)
+	app.WaitForGone("text:测试会话甲", time.Second)
+	app.WaitForGone("text:测试会话乙", time.Second)
+	app.Find("text:测试会话丙")
+}
+
+func TestPagerCanLoadMoreAfterRefreshingToSameCount(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		p := newPager(cx, func(_ context.Context, page int) ([]string, bool, error) {
+			if page == 1 {
+				return []string{"最新私信"}, true, nil
+			}
+			return nil, false, nil
+		}, func(s string) string { return s })
+		return pagerList(cx, p, listSpec{}, func(_ *core.Scope, get func() string, _ core.ListRow) core.Node {
+			return labelFunc(get, textBody, 400, "text-on-surface")
+		})
+	})
+	app.WaitFor("text:没有更多了", time.Second)
+	app.PullToRefresh("id:list")
+	app.WaitFor("role:button 加载更多", time.Second)
+	app.Press("role:button 加载更多")
+	app.WaitFor("text:没有更多了", time.Second)
+}
+
+func (serviceMessagesBackend) ServiceNotices(context.Context, string, int) (backend.NotificationPage, error) {
+	return backend.NotificationPage{}, nil
+}
+
+func TestServiceNotificationActionsFollowSelectedGroup(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	app := start(t, serviceMessagesBackend{b})
+	app.Press("role:tab 我的")
+	settle(app)
+	app.Press("role:button 消息")
+	settle(app)
+	app.Press("role:button 服务通知")
+	app.WaitFor("role:button 系统消息", time.Second)
+	if shows(app, "role:button 常见问题") {
+		t.Fatal("the secretary group should not show system actions")
+	}
+	app.Press("role:button 系统消息")
+	app.Find("role:button 常见问题")
+	app.Find("role:button 帮助与反馈")
+	app.Find("role:button 账号申诉")
+	app.Press("role:button 活动消息")
+	app.Find("role:button 最新活动")
+	if shows(app, "role:button 常见问题") {
+		t.Fatal("the previous group's actions are still visible")
+	}
+}
