@@ -19,6 +19,12 @@ Android和macOS支持在应用内检查更新。Android请选择对应架构的A
 | iOS | `mygoolapk-<version>-ios.ipa` | 未签名IPA，请使用设备支持的侧载工具安装，例如TrollStore、AltStore、SideStore或Sideloadly。 |
 | macOS | `mygoolapk-<version>-macos-universal.dmg` | 支持Apple Silicon和Intel。使用ad-hoc签名，首次打开可能需要在系统设置中允许运行。 |
 
+iOS用户可在SideStore的「浏览 → Sources → +」添加下方源地址，用来安装和更新MyGoolApk正式版。
+
+```text
+https://www.coolapk1s.com/sidestore.json
+```
+
 Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`www.coolapk.com`和`m.coolapk.com`的HTTPS链接。如果域名已关联到官方酷安，先关闭官方酷安的「打开支持的链接」。
 
 ## 本地构建与测试

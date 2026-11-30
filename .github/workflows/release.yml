@@ -175,6 +175,16 @@ jobs:
           fi
           sh scripts/build-release.sh ios -version "$VERSION"
 
+      - name: Generate SideStore source
+        if: needs.prepare.outputs.prerelease == 'false'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 scripts/gen_sidestore_source.py --repo "$REPO" --tag "$TAG" \
+            dist/releases/*-ios.ipa > dist/releases/sidestore.json
+
       - name: Build macOS Universal DMG (ad-hoc signed)
         if: needs.prepare.outputs.ios_only != 'true'
         working-directory: ${{ env.APP_DIR }}
@@ -196,6 +206,7 @@ jobs:
           path: |
             ${{ env.APP_DIR }}/dist/releases/*-ios.ipa
             ${{ env.APP_DIR }}/dist/releases/*-ios.ipa.sha256
+            ${{ env.APP_DIR }}/dist/releases/sidestore.json
             ${{ env.APP_DIR }}/dist/releases/*-macos-universal.dmg
             ${{ env.APP_DIR }}/dist/releases/*-macos-universal.dmg.sha256
             ${{ env.APP_DIR }}/dist/releases/appcast-macos_universal.xml
