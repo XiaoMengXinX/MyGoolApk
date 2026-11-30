@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -561,14 +562,26 @@ type favorites struct {
 	d       *detail
 	isOpen  *core.Signal[bool]
 	folders *pager[backend.Collection]
-	busy    bool
+	changes *core.Signal[map[string]bool]
+	saving  *core.Signal[bool]
 }
 
 func (a *App) newFavorites(cx *core.Scope, d *detail) *favorites {
-	f := &favorites{d: d, isOpen: core.NewSignal(cx, false)}
-	f.folders = newPager(cx, func(ctx context.Context, page int) ([]backend.Collection, bool, error) {
-		r, err := a.backend.Collections(ctx, d.id, page)
-		return r.Items, r.HasMore, err
+	f := &favorites{
+		d: d, isOpen: core.NewSignal(cx, false), saving: core.NewSignal(cx, false),
+		changes: core.NewSignalFunc[map[string]bool](cx, nil, nil),
+	}
+	var cursor backend.ListCursor
+	f.folders = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Collection], error) {
+		from := cursor
+		if page == 1 {
+			from = backend.ListCursor{}
+		}
+		return func(ctx context.Context) (pageBatch[backend.Collection], error) {
+			r, err := a.backend.Collections(ctx, d.id, page, from)
+			return pageBatch[backend.Collection]{items: r.Items, hasMore: r.HasMore,
+				apply: func() { cursor = r.Cursor }}, err
+		}
 	}, func(col backend.Collection) string { return col.ID })
 	return f
 }
@@ -577,75 +590,86 @@ func (f *favorites) open() {
 	if !f.d.a.requireLogin() {
 		return
 	}
+	f.changes.Set(make(map[string]bool))
 	f.isOpen.Set(true)
-	if f.folders.started && !f.busy {
+	if f.folders.started {
 		f.folders.reset()
 	}
 }
 
 func (f *favorites) sheet() core.Node {
-	return f.d.a.bottomSheet(f.isOpen.Get, func() { f.isOpen.Set(false) },
+	return f.d.a.bottomSheet(f.isOpen.Get, func() {
+		if !f.saving.GetUntracked() {
+			f.isOpen.Set(false)
+		}
+	},
 		core.Show{When: f.isOpen.Get, Then: func(cx *core.Scope) core.Node {
-			return column(core.Style{Height: core.Pt(360)}, "",
+			return column(core.Style{Height: core.Pt(360), Gap: 8}, "",
 				label("收藏到", textBody, 500, "text-on-surface"),
-				pagerList(cx, f.folders, listSpec{empty: "暂无收藏夹", emptyHint: "在酷安中创建收藏夹后可在这里选择。"},
-					func(cx *core.Scope, get func() backend.Collection, r core.ListRow) core.Node { return f.folderRow(get) }))
+				pagerList(cx, f.folders, listSpec{noRefresh: true, empty: "暂无收藏夹", emptyHint: "在酷安中创建收藏夹后可在这里选择。"},
+					func(cx *core.Scope, get func() backend.Collection, _ core.ListRow) core.Node { return f.folderRow(get) }),
+				row(core.Style{JustifyContent: core.JustifyEnd}, "",
+					filledButton("保存", func() bool { return len(f.changes.Get()) > 0 && !f.saving.Get() }, f.save)))
 		}})
 }
 
 func (f *favorites) folderRow(get func() backend.Collection) core.Node {
-	return tap("收藏夹", func() {
-		col := get()
-		if !f.busy {
-			f.toggle(col.ID, !col.Contains)
+	checked := func() bool {
+		folder := get()
+		if next, changed := f.changes.Get()[folder.ID]; changed {
+			return next
 		}
+		return folder.Contains
+	}
+	button := tap("", func() {
+		folder := get()
+		changes := maps.Clone(f.changes.GetUntracked())
+		if _, changed := changes[folder.ID]; changed {
+			delete(changes, folder.ID)
+		} else {
+			changes[folder.ID] = !folder.Contains
+		}
+		f.changes.Set(changes)
 	}, core.Style{Direction: core.Row, Height: core.Pt(64), Padding: core.Symmetric(0, 8), Gap: 16, AlignItems: core.AlignCenter}, "",
 		icon(&symbols.Folder, 24, "text-on-surface-variant"),
 		column(fill.Merge(core.Style{Gap: 2}), "",
 			core.Text{ContentFunc: func() string { return get().Name }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 400)},
 			core.Text{ContentFunc: func() string { return formatCount(get().Count) + " 个内容" }, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if get().Contains {
-				return icon(&symbols.Check, 24, "text-primary")
-			}
-			return core.Group{}
-		}),
+		core.Show{When: checked, Then: func(*core.Scope) core.Node {
+			return icon(&symbols.Check, 24, "text-primary")
+		}},
 	)
+	button.Role, button.Checked, button.Disabled = core.RoleCheckbox, checked, f.saving.Get
+	button.LabelFunc = func() string { return get().Name }
+	return button
 }
 
-func (f *favorites) toggle(folderID string, add bool) {
-	f.busy = true
+func (f *favorites) save() {
+	var addIDs, removeIDs []string
+	changes := f.changes.GetUntracked()
+	for _, folder := range f.folders.items.GetUntracked() {
+		if selected, changed := changes[folder.ID]; changed {
+			if selected {
+				addIDs = append(addIDs, folder.ID)
+			} else {
+				removeIDs = append(removeIDs, folder.ID)
+			}
+		}
+	}
+	f.saving.Set(true)
 	d := f.d
-	backgroundErr(d.a, func(ctx context.Context) error { return d.a.backend.SetCollection(ctx, folderID, d.id, add) }, func(err error) {
+	background(d.a, func(ctx context.Context) (backend.FavoriteStatus, error) {
+		return d.a.backend.SetCollections(ctx, d.id, addIDs, removeIDs)
+	}, func(status backend.FavoriteStatus, err error) {
+		f.saving.Set(false)
 		if err != nil {
-			f.busy = false
 			d.a.notice("收藏失败：" + err.Error())
 			return
 		}
-		f.folders.update(folderID, func(col backend.Collection) backend.Collection {
-			if col.Contains != add {
-				col.Contains = add
-				if add {
-					col.Count++
-				} else {
-					col.Count--
-				}
-			}
-			return col
-		})
-		// The post carries the total across collections, including pages the sheet hasn't loaded.
-		background(d.a, func(ctx context.Context) (backend.Feed, error) { return d.a.backend.FeedDetail(ctx, d.id) },
-			func(latest backend.Feed, err error) {
-				f.busy = false
-				if err != nil {
-					d.a.notice("收藏数量刷新失败：" + err.Error())
-					return
-				}
-				feed := d.feed.GetUntracked()
-				feed.Favorited = latest.Favorited
-				feed.Stats.Favorites = latest.Stats.Favorites
-				d.feed.Set(feed)
-			})
+		feed := d.feed.GetUntracked()
+		feed.Favorited, feed.Stats.Favorites = status.Favorited, status.Count
+		d.feed.Set(feed)
+		f.isOpen.Set(false)
 	})
 }
 

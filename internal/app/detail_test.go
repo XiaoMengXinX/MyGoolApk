@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,45 +221,60 @@ func TestSummaryStreamsInTheSameCard(t *testing.T) {
 
 type collectionBackend struct {
 	*fakeBackend
-	removed bool
+	writes chan [2][]string
 }
 
-func (b *collectionBackend) Collections(_ context.Context, _ string, page int) (backend.CollectionPage, error) {
+func (b *collectionBackend) Collections(context.Context, string, int, backend.ListCursor) (backend.CollectionPage, error) {
 	return backend.CollectionPage{Items: []backend.Collection{
-		{ID: "folder", Name: "收藏夹示例", Count: 3, Contains: true},
-	}, HasMore: page == 1}, nil
+		{ID: "folder1", Name: "收藏夹示例", Count: 3, Contains: true},
+		{ID: "folder2", Name: "旅行", Count: 1, Contains: true},
+		{ID: "folder3", Name: "摄影"},
+	}}, nil
 }
 
-func (b *collectionBackend) SetCollection(_ context.Context, _, _ string, add bool) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.removed = !add
-	return nil
+func (b *collectionBackend) SetCollections(_ context.Context, _ string, addIDs, removeIDs []string) (backend.FavoriteStatus, error) {
+	b.writes <- [2][]string{addIDs, removeIDs}
+	return backend.FavoriteStatus{Favorited: true, Count: 21}, nil
 }
 
 func (b *collectionBackend) FeedDetail(ctx context.Context, id string) (backend.Feed, error) {
 	f, err := b.fakeBackend.FeedDetail(ctx, id)
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	f.Favorited = true
 	f.Stats.Favorites = 23
-	if b.removed {
-		f.Stats.Favorites = 21
-	}
 	return f, err
 }
 
-func TestPostUsesServerFavoriteCountAfterRemovingFromFolder(t *testing.T) {
-	b := &collectionBackend{fakeBackend: newFakeBackend()}
+func TestPostSavesFolderChangesTogetherAndUsesServerFavoriteCount(t *testing.T) {
+	b := &collectionBackend{fakeBackend: newFakeBackend(), writes: make(chan [2][]string, 2)}
 	b.uid = "42"
 	app := start(t, b)
 	openCard(app)
 	app.WaitFor("role:button 收藏 >> text:23", time.Second)
 	app.Press("role:button 收藏")
-	app.WaitFor("text:收藏夹示例", time.Second)
-	app.Press("role:button 收藏夹 >> text:收藏夹示例")
-	app.WaitFor("text:2 个内容", time.Second)
-	app.Back()
+	app.WaitFor("role:checkbox 收藏夹示例", time.Second)
+	if app.Find("role:dialog >> id:list").Scroll.Refreshable {
+		t.Fatal("the favorite picker enabled pull-to-refresh")
+	}
+	app.Press("role:checkbox 收藏夹示例")
+	app.Press("role:checkbox 摄影")
+	if app.Find("role:checkbox 收藏夹示例").Props.Checked || !app.Find("role:checkbox 摄影").Props.Checked {
+		t.Fatal("picker did not reflect the selected folders")
+	}
+	select {
+	case <-b.writes:
+		t.Fatal("folder changes were sent before Save")
+	default:
+	}
+	app.Press("role:button 保存")
+	select {
+	case changes := <-b.writes:
+		if !slices.Equal(changes[0], []string{"folder3"}) || !slices.Equal(changes[1], []string{"folder1"}) {
+			t.Fatalf("sent folder changes %v", changes)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Save did not submit the folder changes")
+	}
+	app.WaitForGone("role:button 保存", time.Second)
 	app.WaitFor("role:button 收藏 >> text:21", time.Second)
 }
 

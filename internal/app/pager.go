@@ -266,6 +266,7 @@ type listSpec struct {
 	pushed bool
 	// onRefresh runs on a pull to refresh; nil reloads the pager.
 	onRefresh func()
+	noRefresh bool
 	// onScroll hears the list scroll.
 	onScroll func(core.ScrollEvent)
 	// offset follows the list's offset on the platform's main thread.
@@ -340,7 +341,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	}
 	var refresh func()
 	// In chat the top edge loads older pages through OnLoadMore.
-	if !spec.inverted {
+	if !spec.inverted && !spec.noRefresh {
 		refresh = func() {
 			p.refreshing.Set(true)
 			if spec.onRefresh != nil {

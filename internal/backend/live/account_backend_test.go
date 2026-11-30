@@ -5,11 +5,63 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"app/internal/backend"
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
+
+func TestFavoritePickerUsesSessionFoldersAndCollectionCursors(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/collection/list", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		want := url.Values{"uid": {""}, "id": {"26"}, "type": {"feed"}, "showDefault": {"1"}, "page": {q.Get("page")}}
+		if q.Get("page") == "2" {
+			want.Set("firstItem", "101")
+			want.Set("lastItem", "102")
+		}
+		if q.Encode() != want.Encode() {
+			t.Errorf("unexpected folder query: %s", q.Encode())
+		}
+		if q.Get("page") == "1" {
+			fmt.Fprint(w, `{"data":[{"entityType":"collection","id":-99,"defaultCollected":1},
+				{"entityType":"collection","id":101,"isBeCollected":1,"item_num":3},
+				{"entityType":"collection","id":102}]}`)
+		} else {
+			fmt.Fprint(w, `{"data":[]}`)
+		}
+	})
+	mux.HandleFunc("POST /v6/collection/addItem", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+		}
+		want := url.Values{"id": {"-99,102"}, "cancelId": {"101"}, "targetId": {"26"}, "type": {"feed"}}
+		if r.PostForm.Encode() != want.Encode() || r.URL.RawQuery != "" {
+			t.Errorf("unexpected collection form: %s", r.PostForm.Encode())
+		}
+		fmt.Fprint(w, `{"data":{"favnum":5,"collect":1}}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	c.SetSession(coolapk.Session{UID: "10"})
+	b := &coolapkBackend{client: c}
+	first, err := b.Collections(t.Context(), "26", 1, backend.ListCursor{})
+	if err != nil || !first.HasMore || len(first.Items) != 3 || first.Items[0].ID != "-99" || first.Items[0].Contains ||
+		!first.Items[1].Contains || first.Items[1].Count != 3 {
+		t.Fatalf("first page = %+v, %v", first, err)
+	}
+	last, err := b.Collections(t.Context(), "26", 2, first.Cursor)
+	if err != nil || last.HasMore {
+		t.Fatalf("last page = %+v, %v", last, err)
+	}
+	status, err := b.SetCollections(t.Context(), "26", []string{"-99", "102"}, []string{"101"})
+	if err != nil || !status.Favorited || status.Count != 5 {
+		t.Fatalf("favorite status = %+v, %v", status, err)
+	}
+}
 
 func TestChatSendsAndReadsFeedCards(t *testing.T) {
 	mux := http.NewServeMux()

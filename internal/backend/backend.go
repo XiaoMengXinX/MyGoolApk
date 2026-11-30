@@ -111,9 +111,9 @@ type Backend interface {
 	SetUserFollow(ctx context.Context, uid string, follow bool) error
 	SetUserBlocked(ctx context.Context, uid string, blocked bool) error
 	// Collections lists favorite folders and whether feedID is in each.
-	Collections(ctx context.Context, feedID string, page int) (CollectionPage, error)
-	// SetCollection adds a feed to a favorite folder or removes it.
-	SetCollection(ctx context.Context, collectionID, feedID string, add bool) error
+	Collections(ctx context.Context, feedID string, page int, cursor ListCursor) (CollectionPage, error)
+	// SetCollections updates a feed's folder membership and returns its overall favorite status.
+	SetCollections(ctx context.Context, feedID string, addIDs, removeIDs []string) (FavoriteStatus, error)
 	CollectionDetail(ctx context.Context, id string) (CollectionDetail, error)
 	SetCollectionFollow(ctx context.Context, id string, follow bool) error
 	CheckCollectionCount(ctx context.Context) error

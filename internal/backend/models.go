@@ -859,6 +859,11 @@ type Collection struct {
 	Contains bool
 }
 
+type FavoriteStatus struct {
+	Favorited bool
+	Count     int
+}
+
 type CollectionDraft struct {
 	Title, Description, CoverURL string
 	Public                       bool
@@ -875,6 +880,7 @@ type CollectionDetail struct {
 type CollectionPage struct {
 	Items   []Collection
 	HasMore bool
+	Cursor  ListCursor
 }
 
 // ReplyDraft submits a comment to a feed or to one reply.

@@ -276,10 +276,10 @@ func TestAccountListRequests(t *testing.T) {
 		cursor backend.ListCursor
 	}{
 		{backend.PageQuery{URL: backend.MyCollectionsURL, Page: 1}, "/collection/list",
-			url.Values{"showDefault": {"0"}, "page": {"1"}},
+			url.Values{"uid": {""}, "showDefault": {"0"}, "page": {"1"}},
 			`[{"entityType":"collection","id":101,"title":"默认收藏单","item_num":0,"is_open":0}]`, "collection:101", backend.ListCursor{FirstItem: "101", LastItem: "101"}},
 		{backend.PageQuery{URL: backend.MyCollectionsURL, Page: 2, Cursor: backend.ListCursor{FirstItem: "101", LastItem: "101"}}, "/collection/list",
-			url.Values{"showDefault": {"0"}, "page": {"2"}, "firstItem": {"101"}, "lastItem": {"101"}},
+			url.Values{"uid": {""}, "showDefault": {"0"}, "page": {"2"}, "firstItem": {"101"}, "lastItem": {"101"}},
 			`[]`, "", backend.ListCursor{FirstItem: "101", LastItem: "101"}},
 		{backend.PageQuery{URL: backend.FollowedCollectionsURL, Title: "关注", Page: 2, Cursor: backend.ListCursor{FirstItem: "102", LastItem: "102"}}, "/page/dataList",
 			url.Values{"url": {"#/collection/followList"}, "title": {"我关注的收藏单"}, "page": {"2"}, "firstItem": {"102"}, "lastItem": {"102"}},

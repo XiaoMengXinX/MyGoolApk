@@ -506,33 +506,52 @@ func (b *coolapkBackend) SetUserBlocked(ctx context.Context, uid string, blocked
 	return err
 }
 
-func (b *coolapkBackend) Collections(ctx context.Context, feedID string, page int) (backend.CollectionPage, error) {
+func (b *coolapkBackend) Collections(ctx context.Context, feedID string, page int, cursor backend.ListCursor) (backend.CollectionPage, error) {
 	objects, err := listObjects(b.client.GetCollectionsWithCtx(ctx, coolapk.CollectionListRequest{
-		UID: b.client.Session().UID, FeedID: feedID, Type: "feed", ShowDefault: 1, Page: page,
+		FeedID: feedID, Type: "feed", ShowDefault: 1, Page: page,
+		FirstItem: cursor.FirstItem, LastItem: cursor.LastItem,
 	}))
 	if err != nil {
 		return backend.CollectionPage{}, err
 	}
 	items := make([]backend.Collection, 0, len(objects))
 	for _, object := range objects {
+		id := apiID(object)
+		if id == "" || firstAPIString(object, "entityType") != "collection" {
+			continue
+		}
+		// -99 is the default folder before its first use and is not a cursor.
+		if id != "-99" {
+			if cursor.FirstItem == "" {
+				cursor.FirstItem = id
+			}
+			cursor.LastItem = id
+		}
 		items = append(items, backend.Collection{
-			ID:       apiID(object),
+			ID:       id,
 			Name:     firstAPIString(object, "title"),
 			Count:    apiInt(object, "item_num"),
 			Contains: apiInt(object, "isBeCollected") == 1,
 		})
 	}
-	return backend.CollectionPage{Items: items, HasMore: len(objects) > 0}, nil
+	return backend.CollectionPage{Items: items, HasMore: len(items) > 0, Cursor: cursor}, nil
 }
 
-func (b *coolapkBackend) SetCollection(ctx context.Context, collectionID, feedID string, add bool) error {
-	var err error
-	if add {
-		_, err = b.client.AddToCollectionWithCtx(ctx, collectionID, feedID, "feed")
-	} else {
-		_, err = b.client.RemoveFromCollectionWithCtx(ctx, collectionID, feedID, "feed")
+func (b *coolapkBackend) SetCollections(ctx context.Context, feedID string, addIDs, removeIDs []string) (backend.FavoriteStatus, error) {
+	response, err := b.client.UpdateCollectionItemsWithCtx(ctx, feedID, "feed", addIDs, removeIDs)
+	if err != nil {
+		return backend.FavoriteStatus{}, err
 	}
-	return err
+	object, err := decodeAPIObject(response.Data)
+	if err != nil {
+		return backend.FavoriteStatus{}, err
+	}
+	count, countErr := strconv.Atoi(firstAPIString(object, "favnum"))
+	collected, collectErr := strconv.Atoi(firstAPIString(object, "collect"))
+	if countErr != nil || collectErr != nil {
+		return backend.FavoriteStatus{}, fmt.Errorf("收藏响应缺少状态或数量")
+	}
+	return backend.FavoriteStatus{Favorited: collected == 1, Count: count}, nil
 }
 
 func (b *coolapkBackend) CollectionDetail(ctx context.Context, id string) (backend.CollectionDetail, error) {

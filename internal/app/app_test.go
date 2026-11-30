@@ -183,10 +183,12 @@ func (b *fakeBackend) Topic(context.Context, string, string) (backend.TopicDetai
 	return backend.TopicDetail{}, nil
 }
 func (b *fakeBackend) SetTopicFollow(context.Context, string, string, bool) error { return nil }
-func (b *fakeBackend) Collections(context.Context, string, int) (backend.CollectionPage, error) {
+func (b *fakeBackend) Collections(context.Context, string, int, backend.ListCursor) (backend.CollectionPage, error) {
 	return backend.CollectionPage{}, nil
 }
-func (b *fakeBackend) SetCollection(context.Context, string, string, bool) error { return nil }
+func (b *fakeBackend) SetCollections(context.Context, string, []string, []string) (backend.FavoriteStatus, error) {
+	return backend.FavoriteStatus{}, nil
+}
 func (b *fakeBackend) CollectionDetail(context.Context, string) (backend.CollectionDetail, error) {
 	return backend.CollectionDetail{}, nil
 }
