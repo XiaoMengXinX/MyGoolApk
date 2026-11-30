@@ -13,12 +13,25 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 	at := core.NewSignal(cx, 0)
 	settledPage := core.NewSignal(cx, 0)
 	var ref core.Ref
+	// On a touch screen the pictures slide by a pan (pageSlide) in a scroll
+	// view that does not scroll: a drag that starts on them going up or down
+	// fails the pan at once and scrolls the post. A paged scroll view there
+	// keeps iOS's list waiting for its pan until the finger lifts, so the
+	// post only moves by the glide after it.
+	var slide *pageSlide
+	if count > 1 && swipesByPan(cx) {
+		slide = newPageSlide(cx, width, count)
+	}
 	pageAt := func(e core.ScrollEvent) int {
 		return max(0, min(int(e.Offset.X/e.Size.Width+0.5), count-1))
 	}
 	goTo := func(next int, animated bool) {
 		if !animated {
 			settledPage.Set(next)
+		}
+		if slide != nil {
+			slide.show(&ref, next, animated)
+			return
 		}
 		ref.ScrollTo(core.Point{X: core.Points(next) * width.GetUntracked()}, animated)
 	}
@@ -36,10 +49,14 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 			}},
 		}
 	}
+	content := row(core.Style{Height: core.Pct(100)}, "", pages...)
+	if slide != nil {
+		content = slide.row(pages, func(i int) { at.Set(i) })
+	}
 	pager := core.Scroll{
 		Ref:        &ref,
 		Horizontal: true, HideIndicator: true,
-		Behavior:  core.ScrollBehavior{Paging: true, NoScroll: count == 1},
+		Behavior:  core.ScrollBehavior{Paging: true, NoScroll: count == 1 || slide != nil},
 		Style:     core.Style{Overflow: core.Hidden},
 		StyleFunc: func() core.Style { return core.Style{AspectRatio: bigCoverRatio(get())} },
 		OnLayout: func(b core.Bounds) {
@@ -56,7 +73,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 				at.Set(pageAt(e))
 			}
 		},
-		Children: []core.Node{row(core.Style{Height: core.Pct(100)}, "", pages...)},
+		Children: []core.Node{content},
 	}
 	if count == 1 {
 		return pager
