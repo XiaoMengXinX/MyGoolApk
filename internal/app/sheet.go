@@ -109,11 +109,6 @@ func draggableSheetSurface(cx *core.Scope, open func() bool, onClose func(), cla
 	drag := core.NewAnimatedValue(cx, 0)
 	down := core.Interpolate(drag, core.Interpolation{Input: []float64{0, 1}, Output: []float64{0, 1}, ExtrapolateRight: core.ExtrapolateExtend})
 	var height core.Points
-	cx.Effect(func() {
-		if open() {
-			drag.Set(0)
-		}
-	})
 	header := core.View{
 		TestID: "sheet-grip",
 		Style: core.Style{FlexShrink: 0, Gap: sheetGap,
