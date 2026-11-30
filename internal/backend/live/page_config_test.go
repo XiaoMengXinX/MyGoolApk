@@ -27,6 +27,20 @@ func TestServerPageConfigs(t *testing.T) {
 			]}
 		]}`)
 	})
+	mux.HandleFunc("GET /v6/account/loadConfig", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("key") != "my_page_card_config" {
+			t.Errorf("account config query = %q", r.URL.RawQuery)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, `{"data":[
+			{"entityTemplate":"textLinkListCard","entityId":14809,"entities":[{"entityType":"textLink","title":"常见问题","url":"https://m.coolapk.com/mp/do?c=help&m=questionNew"}]},
+			{"entityType":"entity_type_user_card_manager","title":"我的卡片","entityFixed":1},
+			{"entityTemplate":"iconScrollCard","entityId":1001,"title":"我关注的话题","url":"/topic/myFollowTopicList?title=我关注的话题","entities":[{"entityType":"topic","title":"测试话题"}]},
+			{"entityTemplate":"tipsCard","entityId":1005,"title":"我的问答","extraData":"{\"placeHolder\":\"你还没有发布过问答\"}"},
+			{"entityTemplate":"iconListCard","entityId":1003,"title":"浏览历史","url":"/member/hitHistoryList?title=浏览历史","entities":[{"entityType":"history","title":"历史条目","url":"/feed/1"}]}
+		]}`)
+	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	client := coolapk.New()
@@ -39,5 +53,12 @@ func TestServerPageConfigs(t *testing.T) {
 		len(config.Digital.Tabs) != 1 || config.Digital.Tabs[0].URL != backend.ProductCategoriesURL ||
 		len(config.Discovery.Tabs) != 1 || config.Discovery.Tabs[0].Title != "生活" {
 		t.Fatalf("main config = %+v, %v", config, err)
+	}
+	cards, err := b.AccountCards(t.Context())
+	if err != nil || len(cards) != 4 || !cards[0].Manager ||
+		cards[1].ID != "1001" || cards[1].Card.URL != backend.MyTopicsURL ||
+		cards[2].ID != "1005" || len(cards[2].Card.Note) != 1 || cards[2].Card.Note[0].Text != "你还没有发布过问答" ||
+		cards[3].Card.URL != backend.MyHistoryURL || len(cards[3].Card.Items) != 1 || cards[3].Card.Items[0].URL != "/feed/1" {
+		t.Fatalf("account cards = %+v, %v", cards, err)
 	}
 }

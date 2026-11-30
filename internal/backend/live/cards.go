@@ -285,7 +285,7 @@ func cardItem(e map[string]any) (backend.CardItem, bool) {
 	default:
 		it.Title = firstAPIString(e, "title")
 		it.Subtitle = firstAPIString(e, "subTitle", "description")
-		it.Pic = firstAPIString(e, "pic", "logo")
+		it.Pic = firstAPIString(e, "pic", "logo", "cover_pic")
 		it.URL = firstAPIString(e, "url")
 		// A tab of an iconTabLinkGridCard may name a server page alone.
 		if firstAPIString(e, "entityType") == "iconTabLink" && it.URL != "" &&

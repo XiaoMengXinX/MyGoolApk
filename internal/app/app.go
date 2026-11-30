@@ -168,6 +168,10 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.composePage(cx, r.id)
 	case routeHistory:
 		return a.historyPage(cx)
+	case routeAccountArticles:
+		return a.myArticlesPage(cx, r.id)
+	case routeAccountCards:
+		return a.accountCardsPage()
 	case routeSettings:
 		return a.settingsPage(cx)
 	case routeAbout:

@@ -95,19 +95,7 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 			continue
 		}
 		titles = append(titles, tab.title)
-		var cursor backend.ListCursor
-		var contentURL string
-		lists = append(lists, newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
-			q := backend.PageQuery{Title: tab.title, Page: page, Cursor: cursor, ContentURL: contentURL}
-			return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
-				r, err := u.a.backend.UserEntries(ctx, u.uid, tab.kind, q)
-				if err != nil {
-					return pageBatch[backend.PageEntry]{}, err
-				}
-				return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore,
-					apply: func() { cursor, contentURL = r.Cursor, r.ContentURL }}, nil
-			}
-		}, func(e backend.PageEntry) string { return e.ID }))
+		lists = append(lists, u.a.userEntriesPager(cx, u.uid, tab.title, tab.kind))
 	}
 	tab := core.NewSignal(cx, selected)
 	// The profile is over the tabs' lists and scrolls away with the shown one.
@@ -145,6 +133,22 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 			})
 	})
 	return over.view(u.header(cx), simpleTabs(cx, tab, slide, titles...), pages)
+}
+
+func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.UserFeedKind) *pager[backend.PageEntry] {
+	var cursor backend.ListCursor
+	var contentURL string
+	return newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
+		q := backend.PageQuery{Title: title, Page: page, Cursor: cursor, ContentURL: contentURL}
+		return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
+			r, err := a.backend.UserEntries(ctx, uid, kind, q)
+			if err != nil {
+				return pageBatch[backend.PageEntry]{}, err
+			}
+			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore,
+				apply: func() { cursor, contentURL = r.Cursor, r.ContentURL }}, nil
+		}
+	}, func(e backend.PageEntry) string { return e.ID })
 }
 
 // peoplePage lists the accounts a user follows, or their followers.

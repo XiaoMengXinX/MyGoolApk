@@ -65,3 +65,59 @@ func tabConfig(object map[string]any) backend.TabConfig {
 	}
 	return config
 }
+
+func (b *coolapkBackend) AccountCards(ctx context.Context) ([]backend.AccountCard, error) {
+	objects, err := listObjects(b.client.LoadAccountConfigKeyWithCtx(ctx, "my_page_card_config"))
+	if err != nil {
+		return nil, err
+	}
+	var cards []backend.AccountCard
+	for _, object := range objects {
+		title := firstAPIString(object, "title")
+		if firstAPIString(object, "entityType") == "entity_type_user_card_manager" {
+			cards = append(cards, backend.AccountCard{Manager: true, Card: backend.Card{Title: title}})
+			continue
+		}
+
+		var card *backend.Card
+		switch firstAPIString(object, "entityTemplate") {
+		case "tipsCard":
+			if note := firstAPIString(cardExtra(object), "placeHolder"); note != "" {
+				card = &backend.Card{Kind: backend.CardNote, Title: title, Note: []backend.RichSpan{{Text: note}}}
+			}
+		case "textLinkListCard":
+			card = &backend.Card{Kind: backend.CardList, Title: title}
+			for _, object := range apiObjects(object, "entities") {
+				if item, ok := cardItem(object); ok && item.URL != "" {
+					u, err := url.Parse(item.URL)
+					if err == nil && backend.IsCoolapkHost(u.Hostname()) &&
+						u.Path == "/mp/do" && u.Query().Get("c") == "help" && u.Query().Get("m") == "questionNew" {
+						continue
+					}
+					card.Items = append(card.Items, item)
+				}
+			}
+		case "iconScrollCard", "iconListCard":
+			card = cardFromObject(object)
+		}
+		if card == nil || (len(card.Items) == 0 && len(card.Note) == 0) {
+			continue
+		}
+		if card.Kind == backend.CardAvatars {
+			card.Inset = true
+		}
+		switch path, _, _ := strings.Cut(card.URL, "?"); path {
+		case "/topic/myFollowTopicList":
+			card.URL = backend.MyTopicsURL
+		case "/member/recentHistoryList":
+			card.URL = backend.MyRecentVisitsURL
+		case "/member/hitHistoryList":
+			card.URL = backend.MyHistoryURL
+		case "/collection/myCollectionList":
+			card.URL = backend.MyCollectionsURL
+		}
+		id := apiID(object)
+		cards = append(cards, backend.AccountCard{ID: id, Fixed: title == "" || apiInt(object, "entityFixed") == 1, Card: *card})
+	}
+	return cards, nil
+}

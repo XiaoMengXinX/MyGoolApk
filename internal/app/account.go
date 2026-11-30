@@ -18,25 +18,32 @@ const (
 // accountState is the signed-in profile and the message-center badges. The
 // session itself lives in the backend; uid mirrors it for the views.
 type accountState struct {
-	uid         *core.Signal[string]
-	profile     *core.Signal[backend.UserProfile]
-	loaded      *core.Signal[bool]
-	err         *core.Signal[string]
-	unread      *core.Signal[backend.UnreadCounts]
-	loading     bool
-	gen         int
-	unreadGen   int
-	collections *core.Signal[int]
+	uid          *core.Signal[string]
+	profile      *core.Signal[backend.UserProfile]
+	loaded       *core.Signal[bool]
+	err          *core.Signal[string]
+	unread       *core.Signal[backend.UnreadCounts]
+	loading      bool
+	gen          int
+	unreadGen    int
+	collections  *core.Signal[int]
+	cards        *core.Signal[[]backend.AccountCard]
+	cardLayout   *core.Signal[accountCardLayout]
+	cardsLoading bool
+	cardsGen     int
 }
 
 func (a *App) newAccountState(cx *core.Scope) {
+	uid := a.backend.SessionUID()
 	a.account = accountState{
-		uid:         core.NewSignal(cx, a.backend.SessionUID()),
+		uid:         core.NewSignal(cx, uid),
 		profile:     core.NewSignalFunc(cx, backend.UserProfile{}, nil),
 		loaded:      core.NewSignal(cx, false),
 		err:         core.NewSignal(cx, ""),
 		unread:      core.NewSignal(cx, backend.UnreadCounts{}),
 		collections: core.NewSignal(cx, 0),
+		cards:       core.NewSignalFunc(cx, []backend.AccountCard(nil), nil),
+		cardLayout:  core.NewSignalFunc(cx, a.local.AccountCards[uid], nil),
 	}
 }
 
@@ -105,7 +112,12 @@ func (a *App) resetAccount() {
 	s := &a.account
 	s.gen++
 	s.loading = false
-	s.uid.Set(a.backend.SessionUID())
+	uid := a.backend.SessionUID()
+	s.uid.Set(uid)
+	s.cardsGen++
+	s.cardsLoading = false
+	s.cards.Set(nil)
+	s.cardLayout.Set(a.local.AccountCards[uid])
 	s.profile.Set(backend.UserProfile{})
 	s.loaded.Set(false)
 	s.err.Set("")
@@ -165,10 +177,17 @@ func (a *App) signedOut() {
 	})
 }
 
+const meCardGap core.Points = 16
+
 // mePage is the account tab: the profile, then the lists and settings.
 func (a *App) mePage(cx *core.Scope) core.Node {
 	s := &a.account
 	signedIn := func() bool { return s.uid.Get() != "" }
+	cx.Effect(func() {
+		if a.tab.Get() == 3 && signedIn() {
+			a.loadAccountCards()
+		}
+	})
 	head := core.Dynamic(func(cx *core.Scope) core.Node {
 		a.ensureAccount()
 		switch {
@@ -183,48 +202,61 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 	})
 	shortcuts := core.Dynamic(func(cx *core.Scope) core.Node {
 		if !signedIn() {
-			return core.Group{}
+			return listGroup(listItem(&symbols.History, "浏览历史", nil, a.openHistory))
 		}
 		return a.myShortcuts()
 	})
-	group := core.Dynamic(func(cx *core.Scope) core.Node {
-		var items []core.Node
-		if signedIn() {
-			items = append(items,
-				listItem(&symbols.Mail, "消息", badge(func() int { return s.unread.Get().Total() }),
-					func() { a.push(routeMessages, "") }),
-				listItem(&symbols.Tag, "我的关注", nil, func() { a.openList("我的关注", accountFollows) }),
-				listItem(&symbols.Folder, "我的收藏", nil, func() { a.openList("我的收藏", accountCollections) }),
-				listItem(&symbols.Star, "我的点评", nil, func() { a.openList("我的点评", accountRatings) }),
-				listItem(&symbols.History, "我的常去", nil, func() { a.openList("我的常去", backend.MyRecentVisitsURL) }),
-				listItem(&symbols.Block, "黑名单", nil, func() { a.openList("黑名单", backend.MyBlocksURL) }))
-		} else {
-			items = append(items, listItem(&symbols.History, "浏览历史", nil, a.openHistory))
-		}
-		items = append(items, listItem(&symbols.Settings, "设置", nil, a.openSettings))
-		return column(core.Style{CornerRadius: 28, Overflow: core.Hidden}, "bg-surface-container-low", items...)
-	})
+	messages := core.View{Style: core.Style{FlexShrink: 0}, Children: []core.Node{
+		iconAction(&symbols.Mail, "消息", func() { a.push(routeMessages, "") }),
+		core.View{
+			Style:         core.Style{Position: core.Absolute, Top: core.Pt(2), Right: core.Pt(2), Overflow: core.Hidden},
+			PointerEvents: core.PointerEventsNone,
+			Children:      []core.Node{badge(func() int { return s.unread.Get().Total() })},
+		},
+	}}
 	return column(fill, "bg-background",
-		a.topBar(label("我的", textTitle, 400, "text-on-surface")),
+		a.topBar(
+			core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
+			core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }},
+			iconAction(&symbols.Settings, "设置", a.openSettings)),
 		core.Scroll{Style: fill, Children: []core.Node{
-			column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 16}, "", head, shortcuts, group, bottomSpace(24, false)),
+			column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
+				head, column(core.Style{}, "", shortcuts, a.accountCardSection())),
 		}},
 	)
 }
 
 func (a *App) myShortcuts() core.Node {
 	item := func(glyph *symbol, name string, open func()) core.Node {
-		return tap(name, open, fill.Merge(core.Style{AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(14, 0), CornerRadius: 16}), "",
+		return tap(name, open, fill.Merge(core.Style{AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(14, 2), CornerRadius: 16}), "",
 			icon(glyph, 24, "text-on-surface-variant"),
-			label(name, textCaption, 500, "text-on-surface"))
+			core.Text{Content: name, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 500)})
 	}
 	list := func(title, url string) func() { return func() { a.openList(title, url) } }
-	return row(core.Style{Padding: core.Symmetric(4, 4), CornerRadius: 28}, "bg-surface-container-low",
-		item(&symbols.Article, "我的动态", func() { a.openUser(backend.Author{ID: a.account.uid.GetUntracked()}) }),
-		item(&symbols.FavoriteOutline, "我的赞", list("我的赞", backend.MyLikesURL)),
-		item(&symbols.Comment, "我的回复", list("我的回复", accountReplies)),
-		item(&symbols.History, "历史", a.openHistory),
-	)
+	articles := func() { a.push(routeAccountArticles, a.account.uid.GetUntracked()) }
+	return listGroup(
+		row(core.Style{Padding: core.Edges{Top: 4, Left: 4, Right: 4}}, "",
+			item(&symbols.FavoriteOutline, "我的赞", list("我的赞", backend.MyLikesURL)),
+			item(&symbols.Comment, "我的回复", list("我的回复", accountReplies)),
+			item(&symbols.Article, "我的图文", articles),
+			item(&symbols.History, "浏览历史", a.openHistory)),
+		row(core.Style{Padding: core.Edges{Bottom: 4, Left: 4, Right: 4}}, "",
+			item(&symbols.Tag, "我的关注", list("我的关注", accountFollows)),
+			item(&symbols.Folder, "我的收藏", list("我的收藏", accountCollections)),
+			item(&symbols.Star, "我的点评", list("我的点评", accountRatings)),
+			item(&symbols.Block, "黑名单", list("黑名单", backend.MyBlocksURL))))
+}
+
+const routeAccountArticles = "account-articles"
+
+func (a *App) myArticlesPage(cx *core.Scope, uid string) core.Node {
+	const title = "我的图文"
+	p := a.userEntriesPager(cx, uid, title, backend.UserFeedArticles)
+	return a.screen(titled(title), nil, pagerList(cx, p,
+		listSpec{pushed: true, empty: "暂无图文", skeleton: skeletonCard, bottom: 24},
+		func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+			return a.entryView(cx, get, nil, nil)
+		}))
 }
 
 const accountRatings = "account:ratings"

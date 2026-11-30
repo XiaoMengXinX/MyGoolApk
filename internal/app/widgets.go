@@ -11,7 +11,7 @@ import (
 func spinner() core.Node { return ui.Spinner{Size: 28, LineWidth: 3} }
 
 // textButton is a Material 3 text button.
-func textButton(text string, fn func()) core.Node {
+func textButton(text string, fn func()) core.View {
 	return tap(text, fn, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
 		label(text, textSecondary, 500, "text-primary"))
 }

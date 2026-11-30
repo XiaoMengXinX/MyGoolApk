@@ -14,3 +14,12 @@ type ConfiguredTab struct {
 	Name, Title, URL string
 	Fixed, Hidden    bool
 }
+
+// AccountCard is a card on the signed-in account's My page. The manager
+// marks the position of the section's configuration button.
+type AccountCard struct {
+	ID      string
+	Manager bool
+	Fixed   bool
+	Card    Card
+}

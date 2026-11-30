@@ -31,20 +31,21 @@ func (e historyEntry) postTitle() string {
 // localState is what the app keeps on the device: the browsing history, the
 // recent searches, the appearance and the window.
 type localState struct {
-	History              []historyEntry `json:"history,omitempty"`
-	HistoryEnabled       bool           `json:"historyEnabled"`
-	ThemeMode            int            `json:"themeMode"` // 0 follows the system, 1 light, 2 dark
-	FollowGroup          int            `json:"followGroup,omitempty"`
-	HomeChannels         []string       `json:"homeChannels"` // nil keeps the default channels
-	RandomDeviceModel    bool           `json:"randomDeviceModel,omitempty"`
-	AISummaryEnabled     bool           `json:"aiSummaryEnabled"`
-	OfficialAISummary    bool           `json:"officialAISummary"`
-	OfficialAIRawMode    bool           `json:"officialAIRawMode,omitempty"`
-	OfficialAIShortPosts bool           `json:"officialAIShortPosts,omitempty"`
-	OfficialAIShortAuto  bool           `json:"officialAIShortAuto,omitempty"`
-	ImageCacheLimitMB    int64          `json:"imageCacheLimitMB,omitempty"`
-	Searches             []string       `json:"searches,omitempty"`
-	TradeCity            string         `json:"tradeCity,omitempty"` // the city of the second-hand posts nearby
+	History              []historyEntry               `json:"history,omitempty"`
+	HistoryEnabled       bool                         `json:"historyEnabled"`
+	ThemeMode            int                          `json:"themeMode"` // 0 follows the system, 1 light, 2 dark
+	FollowGroup          int                          `json:"followGroup,omitempty"`
+	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
+	AccountCards         map[string]accountCardLayout `json:"accountCards,omitempty"`
+	RandomDeviceModel    bool                         `json:"randomDeviceModel,omitempty"`
+	AISummaryEnabled     bool                         `json:"aiSummaryEnabled"`
+	OfficialAISummary    bool                         `json:"officialAISummary"`
+	OfficialAIRawMode    bool                         `json:"officialAIRawMode,omitempty"`
+	OfficialAIShortPosts bool                         `json:"officialAIShortPosts,omitempty"`
+	OfficialAIShortAuto  bool                         `json:"officialAIShortAuto,omitempty"`
+	ImageCacheLimitMB    int64                        `json:"imageCacheLimitMB,omitempty"`
+	Searches             []string                     `json:"searches,omitempty"`
+	TradeCity            string                       `json:"tradeCity,omitempty"` // the city of the second-hand posts nearby
 	// Proxy and DNS are the advanced network settings as typed
 	// (netconf.ParseProxy, netconf.ParseDNS).
 	Proxy string `json:"proxy,omitempty"`

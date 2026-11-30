@@ -31,6 +31,8 @@ type Backend interface {
 	Search(ctx context.Context, q SearchQuery) (SearchPage, error)
 	// MainConfig returns the root tabs and recommended search keywords.
 	MainConfig(ctx context.Context) (MainConfig, error)
+	// AccountCards returns the signed-in account's My page cards.
+	AccountCards(ctx context.Context) ([]AccountCard, error)
 	// SearchSuggestions returns matching search keywords.
 	SearchSuggestions(ctx context.Context, keyword string) ([]string, error)
 	// User returns a public user profile.
@@ -232,6 +234,7 @@ const (
 	MyBlocksURL       = "my:blocks"
 	MyCollectionsURL  = "my:collections"
 	MyRecentVisitsURL = "my:recent-visits"
+	MyHistoryURL      = "my:history"
 	// MyTopicsURL and MyProductsURL are server lists of what the account follows.
 	MyTopicsURL            = "#/topic/userFollowTagList"
 	MyProductsURL          = "#/product/followProductList"
