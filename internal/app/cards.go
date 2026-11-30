@@ -249,7 +249,7 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 			if len(c.Results) > 0 {
 				return a.searchPreview(cx, c, open)
 			}
-			body = a.listCard(cx, c)
+			body = a.listCard(cx, c, grouped)
 		case backend.CardTimeline:
 			body = a.timelineCard(cx, c)
 		case backend.CardProductList:
@@ -696,12 +696,17 @@ func (a *App) chipsCard(cx *core.Scope, c *backend.Card) core.Node {
 }
 
 // listCard is a few rows with an icon, a name and a line under it.
-func (a *App) listCard(cx *core.Scope, c *backend.Card) core.Node {
+func (a *App) listCard(cx *core.Scope, c *backend.Card, grouped bool) core.Node {
 	thumbnails := slices.ContainsFunc(c.Items, func(item backend.CardItem) bool { return item.Pic != "" })
 	rows := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		var thumbnail core.Node = core.Group{}
-		if it.Pic != "" {
+		if grouped && it.Pic != "" && !it.Round {
+			thumbnail = core.View{
+				Style:    core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: 0},
+				Children: []core.Node{a.picOf(cx, it.Pic, core.Contain, "", fillAbs)},
+			}
+		} else if it.Pic != "" {
 			radius := core.Points(10)
 			if it.Round {
 				radius = 20
@@ -712,13 +717,13 @@ func (a *App) listCard(cx *core.Scope, c *backend.Card) core.Node {
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-surface-container-low",
 				icon(&symbols.Article, 20, "text-on-surface-variant"))
 		}
+		lines := []core.Node{core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textSecondary, 500)}}
+		if it.Subtitle != "" || !grouped {
+			lines = append(lines, core.Text{Content: it.Subtitle, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})
+		}
 		rows[i] = tap(it.Title, func() { a.openCardItem(it) },
 			core.Style{Direction: core.Row, Padding: core.Symmetric(8, 16), Gap: 12, AlignItems: core.AlignCenter}, "",
-			thumbnail,
-			column(fill.Merge(core.Style{Gap: 2}), "",
-				core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textSecondary, 500)},
-				core.Text{Content: it.Subtitle, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}),
-		)
+			thumbnail, column(fill.Merge(core.Style{Gap: 2}), "", lines...))
 	}
 	return column(core.Style{Padding: core.Symmetric(4, 0)}, "", rows...)
 }
