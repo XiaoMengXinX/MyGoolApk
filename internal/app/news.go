@@ -20,7 +20,7 @@ func (a *App) imageGridCard(cx *core.Scope, c *backend.Card) core.Node {
 					core.View{Style: core.Style{AspectRatio: 2.2}, Children: []core.Node{
 						a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
 					core.Text{Content: it.Title, MaxLines: 2, Class: "text-inverse-on-surface",
-						Style: textStyle(textBody, 500).Merge(core.Style{Height: core.Pt(56), Padding: core.Symmetric(6, 8)})})},
+						Style: textStyle(textBody, 500).Merge(core.Style{MinHeight: core.Pt(2*lineHeight(textBody) + 12), Padding: core.Symmetric(6, 8)})})},
 			})
 		}
 		rows = append(rows, row(core.Style{}, "", cells...))
