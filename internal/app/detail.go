@@ -616,7 +616,7 @@ func (d *detail) summarySheet(cx *core.Scope) core.Node {
 		if !d.covered() {
 			d.summarySheetOpen.Set(false)
 		}
-	}, "bg-background", 0,
+	}, "bg-background", 0, sheetDragHandle,
 		row(core.Style{Padding: core.Symmetric(0, 16), Gap: 6, AlignItems: core.AlignCenter}, "",
 			icon(&symbols.AutoAwesome, 18, "text-primary"),
 			label("AI 总结", textBody, 500, "text-on-surface"),

@@ -16,7 +16,7 @@ func (a *App) chatFeedPicker(cx *core.Scope, open func() bool, close func(), cho
 	slide := newPageSlide(cx, width, 3)
 	uid := a.account.uid.GetUntracked()
 	loadingPost := false
-	return a.sheet(open, close, "bg-background", 0, core.View{
+	return a.sheet(open, close, "bg-background", 0, sheetDragHandle, nil, core.View{
 		Style: core.Style{Width: core.Pct(100)},
 		StyleFunc: func() core.Style {
 			return core.Style{Height: core.Pt(cx.Env().Window().Height * 0.65)}

@@ -160,24 +160,23 @@ func (d *detail) popupReplyMenu(r backend.Reply, at core.Point) {
 // replyMenu is the sheet of the actions of the comment d.menu holds.
 func (d *detail) replyMenu() core.Node {
 	closeMenu := func() { d.menu.Set(nil) }
-	item := func(act replyAction) core.Node {
-		return tap(act.name, func() {
-			r := *d.menu.GetUntracked()
-			closeMenu()
-			act.run(r)
-		}, core.Style{Direction: core.Row, Height: core.Pt(56), Gap: 16, AlignItems: core.AlignCenter}, "",
-			icon(act.glyph, 24, "text-on-surface-variant"), label(act.name, textBody, 400, "text-on-surface"))
-	}
-	return d.a.bottomSheet(func() bool { return d.menu.Get() != nil }, closeMenu,
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			r := d.menu.Get()
+	return d.a.sheet(func() bool { return d.menu.Get() != nil }, closeMenu, "bg-surface-container-low", sheetSidePadding, sheetDragSurface, nil,
+		core.Dynamic(func(*core.Scope) core.Node {
+			// Keep the actions mounted through the sheet's exit motion.
+			r := d.menu.GetUntracked()
 			if r == nil {
 				return core.Group{}
 			}
 			actions := d.replyActions(*r)
 			items := make([]core.Node, len(actions))
 			for i, act := range actions {
-				items[i] = item(act)
+				button := tap(act.name, func() {
+					closeMenu()
+					act.run(*r)
+				}, core.Style{Direction: core.Row, Height: core.Pt(56), Gap: 16, AlignItems: core.AlignCenter}, "",
+					icon(act.glyph, 24, "text-on-surface-variant"), label(act.name, textBody, 400, "text-on-surface"))
+				button.Disabled = func() bool { return d.menu.Get() == nil }
+				items[i] = button
 			}
 			return column(core.Style{}, "", items...)
 		}))
@@ -387,7 +386,7 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 			d.thread.Set(nil)
 			d.threadY = 0
 		}
-	}, "bg-background", 0,
+	}, "bg-background", 0, sheetDragHandle,
 		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500).Merge(core.Style{Padding: core.Symmetric(0, 16)})},
 		core.View{
 			// The sheet is as wide as what it holds, which a list is not: it
@@ -537,7 +536,7 @@ func (c *composer) sheet(d *detail) core.Node {
 			}
 		}}},
 	}
-	return d.a.bottomSheet(c.isOpen.Get, func() {
+	return d.a.bottomSheetWithHeader(c.isOpen.Get, func() {
 		if !c.submitting.GetUntracked() {
 			c.isOpen.Set(false)
 		}
@@ -641,19 +640,18 @@ func (f *favorites) open() {
 }
 
 func (f *favorites) sheet() core.Node {
-	return f.d.a.bottomSheet(f.isOpen.Get, func() {
+	return f.d.a.bottomSheetWithHeader(f.isOpen.Get, func() {
 		if !f.saving.GetUntracked() {
 			f.isOpen.Set(false)
 		}
-	},
-		core.Show{When: f.isOpen.Get, Then: func(cx *core.Scope) core.Node {
-			return column(core.Style{Height: core.Pt(360), Gap: 8}, "",
-				label("收藏到", textBody, 500, "text-on-surface"),
+	}, label("收藏到", textBody, 500, "text-on-surface"),
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			return column(core.Style{Height: core.Pt(360 - lineHeight(textBody) - sheetGap), Gap: 8}, "",
 				pagerList(cx, f.folders, listSpec{noRefresh: true, empty: "暂无收藏夹", emptyHint: "在酷安中创建收藏夹后可在这里选择。"},
 					func(cx *core.Scope, get func() backend.Collection, _ core.ListRow) core.Node { return f.folderRow(get) }),
 				row(core.Style{JustifyContent: core.JustifyEnd}, "",
-					filledButton("保存", func() bool { return len(f.changes.Get()) > 0 && !f.saving.Get() }, f.save)))
-		}})
+					filledButton("保存", func() bool { return f.isOpen.Get() && len(f.changes.Get()) > 0 && !f.saving.Get() }, f.save)))
+		}))
 }
 
 func (f *favorites) folderRow(get func() backend.Collection) core.Node {
@@ -682,7 +680,8 @@ func (f *favorites) folderRow(get func() backend.Collection) core.Node {
 			return icon(&symbols.Check, 24, "text-primary")
 		}},
 	)
-	button.Role, button.Checked, button.Disabled = core.RoleCheckbox, checked, f.saving.Get
+	button.Role, button.Checked = core.RoleCheckbox, checked
+	button.Disabled = func() bool { return !f.isOpen.Get() || f.saving.Get() }
 	button.LabelFunc = func() string { return get().Name }
 	return button
 }

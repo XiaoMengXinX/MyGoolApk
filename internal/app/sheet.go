@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -8,25 +10,44 @@ import (
 const (
 	sheetSidePadding   = 24
 	sheetBottomPadding = 16
+	sheetTopPadding    = 12
+	sheetGap           = 12
+	sheetGripHeight    = 4
 	dialogPadding      = 24
+)
+
+type sheetDragArea uint8
+
+const (
+	sheetDragHandle sheetDragArea = iota
+	sheetDragSurface
 )
 
 // bottomSheet is a Material 3 modal bottom sheet: a 28dp rounded surface with
 // a drag handle over a scrim. It rises above the software keyboard and the
 // system's bottom bar, so a field in it stays in sight.
 func (a *App) bottomSheet(open func() bool, onClose func(), children ...core.Node) core.Node {
-	return a.sheet(open, onClose, "bg-surface-container-low", sheetSidePadding, children...)
+	return a.bottomSheetWithHeader(open, onClose, nil, children...)
+}
+
+func (a *App) bottomSheetWithHeader(open func() bool, onClose func(), header core.Node, children ...core.Node) core.Node {
+	return a.sheet(open, onClose, "bg-surface-container-low", sheetSidePadding, sheetDragHandle, header, children...)
 }
 
 // sheet is a bottom sheet of class whose content keeps side from its edges.
+// A header is part of the drag area above the body.
 // A window wider than a phone's shows it as a dialog in its middle, as
 // Material 3 does on larger screens.
-func (a *App) sheet(open func() bool, onClose func(), class string, side core.Points, children ...core.Node) core.Node {
-	return core.Dynamic(func(*core.Scope) core.Node {
+func (a *App) sheet(open func() bool, onClose func(), class string, side core.Points, dragArea sheetDragArea, header core.Node, children ...core.Node) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if a.wide() {
-			return a.sheetDialog(open, onClose, class, side, children...)
+			content := children
+			if header != nil {
+				content = append([]core.Node{header}, children...)
+			}
+			return a.sheetDialog(open, onClose, class, side, content...)
 		}
-		return a.bottomSheetOf(open, onClose, class, side, children...)
+		return bottomSheetOf(cx, open, onClose, class, side, dragArea, header, children)
 	})
 }
 
@@ -48,26 +69,79 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 	}
 }
 
-func (a *App) bottomSheetOf(open func() bool, onClose func(), class string, side core.Points, children ...core.Node) core.Node {
-	env := a.cx.Env()
-	handle := core.View{Class: "bg-on-surface-variant/40", Style: core.Style{Width: core.Pt(32), Height: core.Pt(4), CornerRadius: 2, AlignSelf: core.AlignCenter, FlexShrink: 0}}
-	return base.Sheet{
+func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class string, side core.Points, dragArea sheetDragArea, header core.Node, children []core.Node) core.Node {
+	env := cx.Env()
+	style := func() core.Style {
+		bottom := max(env.SafeArea().Bottom, env.KeyboardHeight())
+		return core.Style{Padding: core.Edges{Top: sheetTopPadding, Right: side, Bottom: bottom + sheetBottomPadding, Left: side}, Gap: sheetGap,
+			CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
+	}
+	handle := core.View{Class: "bg-on-surface-variant/40", PointerEvents: core.PointerEventsNone,
+		Style: core.Style{Width: core.Pt(32), Height: core.Pt(sheetGripHeight), CornerRadius: 2, AlignSelf: core.AlignCenter, FlexShrink: 0}}
+	top := []core.Node{handle}
+	if header != nil {
+		top = append(top, header)
+	}
+	sheet := base.Sheet{
 		Open: open,
 		OnOpenChange: func(isOpen bool, _ base.Reason) {
 			if !isOpen {
 				onClose()
 			}
 		},
-		// Android's sheet pan takes vertical drags from child lists;
-		// PanScrollHandoff currently coordinates them only on iOS.
-		CloseOnSwipe:  env.OS() != core.OSAndroid,
-		BackdropStyle: core.Style{Background: core.RGBA(0x000000, 0.32)},
-		PopupClass:    class,
-		PopupStyleFunc: func() core.Style {
-			bottom := max(env.SafeArea().Bottom, env.KeyboardHeight())
-			return core.Style{Padding: core.Edges{Top: 12, Right: side, Bottom: bottom + sheetBottomPadding, Left: side}, Gap: 12,
-				CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
+		CloseOnSwipe:   true,
+		BackdropStyle:  core.Style{Background: core.RGBA(0x000000, 0.32)},
+		PopupClass:     class,
+		PopupStyleFunc: style,
+		Children:       append(top, children...),
+	}
+	if env.OS() == core.OSAndroid && dragArea == sheetDragHandle {
+		// Android does not hand off a sheet's pan from nested scroll views.
+		sheet.CloseOnSwipe, sheet.PopupClass, sheet.PopupStyleFunc = false, "", nil
+		sheet.Children = []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+			return draggableSheetSurface(cx, open, onClose, class, side, style, top, children)
+		})}
+	}
+	return sheet
+}
+
+func draggableSheetSurface(cx *core.Scope, open func() bool, onClose func(), class string, side core.Points, style func() core.Style, top, children []core.Node) core.Node {
+	drag := core.NewAnimatedValue(cx, 0)
+	down := core.Interpolate(drag, core.Interpolation{Input: []float64{0, 1}, Output: []float64{0, 1}, ExtrapolateRight: core.ExtrapolateExtend})
+	var height core.Points
+	cx.Effect(func() {
+		if open() {
+			drag.Set(0)
+		}
+	})
+	header := core.View{
+		TestID: "sheet-grip",
+		Style: core.Style{FlexShrink: 0, Gap: sheetGap,
+			Margin:  core.Edges{Top: -sheetTopPadding, Right: -side, Bottom: -sheetGap, Left: -side},
+			Padding: core.Edges{Top: sheetTopPadding, Right: side, Bottom: sheetGap, Left: side}},
+		Children:      top,
+		PanActivation: core.PanActivation{ActiveOffsetY: 8, FailOffsetX: 12},
+		PanValues:     core.AnimatedXY{Y: drag},
+		OnPan: func(e core.PanEvent) {
+			if e.Phase != core.GestureEnded && e.Phase != core.GestureCancelled {
+				return
+			}
+			// Match the release distance and velocity of base.Sheet.
+			if e.Phase == core.GestureEnded && e.Values.Y > 0 && (e.Values.Y >= 0.3*height || e.Velocity.Y >= 800) {
+				onClose()
+			}
+			if core.Untracked(cx, open) {
+				if core.Untracked(cx, cx.Env().ReduceMotion) {
+					drag.Set(0)
+				} else {
+					cx.StartAnimation(core.Timing(drag, 0, core.TimingConfig{Duration: 200 * time.Millisecond, Easing: core.BezierEasing(core.EaseOut)}), nil)
+				}
+			}
 		},
-		Children: append([]core.Node{handle}, children...),
+	}
+	return core.View{
+		Class: class, Style: core.Style{Animated: &core.AnimatedStyle{TranslateY: down}}, StyleFunc: style,
+		OnLayout: func(b core.Bounds) { height = b.Size.Height },
+		Children: append([]core.Node{header}, children...),
 	}
 }
