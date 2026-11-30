@@ -5,11 +5,17 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+const (
+	sheetSidePadding   = 24
+	sheetBottomPadding = 16
+	dialogPadding      = 24
+)
+
 // bottomSheet is a Material 3 modal bottom sheet: a 28dp rounded surface with
 // a drag handle over a scrim. It rises above the software keyboard and the
 // system's bottom bar, so a field in it stays in sight.
 func (a *App) bottomSheet(open func() bool, onClose func(), children ...core.Node) core.Node {
-	return a.sheet(open, onClose, "bg-surface-container-low", 24, children...)
+	return a.sheet(open, onClose, "bg-surface-container-low", sheetSidePadding, children...)
 }
 
 // sheet is a bottom sheet of class whose content keeps side from its edges.
@@ -37,7 +43,7 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 		BackdropStyle: core.Style{Background: core.RGBA(0x000000, 0.32)},
 		PopupClass:    class,
 		PopupStyle: core.Style{Width: core.Pt(dialogWidth), MaxWidth: core.Pct(90), MaxHeight: core.Pct(85), CornerRadius: 28, Overflow: core.Hidden,
-			Padding: core.Edges{Top: 24, Right: side, Bottom: 24, Left: side}, Gap: 12},
+			Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12},
 		Children: children,
 	}
 }
@@ -59,7 +65,7 @@ func (a *App) bottomSheetOf(open func() bool, onClose func(), class string, side
 		PopupClass:    class,
 		PopupStyleFunc: func() core.Style {
 			bottom := max(env.SafeArea().Bottom, env.KeyboardHeight())
-			return core.Style{Padding: core.Edges{Top: 12, Right: side, Bottom: bottom + 16, Left: side}, Gap: 12,
+			return core.Style{Padding: core.Edges{Top: 12, Right: side, Bottom: bottom + sheetBottomPadding, Left: side}, Gap: 12,
 				CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
 		},
 		Children: append([]core.Node{handle}, children...),

@@ -9,7 +9,10 @@ import (
 	"app/internal/backend"
 )
 
-var chatPanelMotion = core.Transition{Duration: 200 * time.Millisecond, Easing: emphasized, Properties: core.TransitionTransform}
+const composerPanelDuration = 200 * time.Millisecond
+
+var composerPanelMotion = core.Transition{Duration: composerPanelDuration, Easing: emphasized, Properties: core.TransitionLayout}
+var chatPanelMotion = core.Transition{Duration: composerPanelDuration, Easing: emphasized, Properties: core.TransitionTransform}
 
 var chatEditorSchema = func() *richeditor.Schema {
 	schema, err := richeditor.NewSchema(richeditor.SchemaSpec{Nodes: []richeditor.NodeSpec{

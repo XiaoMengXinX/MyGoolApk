@@ -421,7 +421,6 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 // composer is the bottom sheet that writes a comment or a reply.
 type composer struct {
 	isOpen     *core.Signal[bool]
-	emojiOpen  *core.Signal[bool]
 	editor     *richeditor.Session
 	text       *core.Signal[string]
 	parentID   string
@@ -432,7 +431,7 @@ type composer struct {
 
 func newComposer(cx *core.Scope) *composer {
 	c := &composer{
-		isOpen: core.NewSignal(cx, false), emojiOpen: core.NewSignal(cx, false), editor: newChatEditor(),
+		isOpen: core.NewSignal(cx, false), editor: newChatEditor(),
 		text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
 		submitting: core.NewSignal(cx, false), err: core.NewSignal(cx, ""),
 	}
@@ -465,6 +464,18 @@ func (d *detail) openComposer(parentID, replyTo string) {
 }
 
 func (c *composer) sheet(d *detail) core.Node {
+	emojiOpen, emojiMounted := core.NewSignal(d.cx, false), core.NewSignal(d.cx, false)
+	setEmojiOpen := func(open bool) {
+		if emojiOpen.GetUntracked() == open {
+			return
+		}
+		// The sheet's top edge moves with the picker as it grows or shrinks.
+		d.cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+		if open {
+			emojiMounted.Set(true)
+		}
+		emojiOpen.Set(open)
+	}
 	title := func() string {
 		if d.feed.Get().Vote != nil {
 			return "发表观点"
@@ -479,18 +490,53 @@ func (c *composer) sheet(d *detail) core.Node {
 	d.cx.Effect(func() {
 		if !c.isOpen.Get() {
 			c.editor.Blur()
-			c.emojiOpen.Set(false)
+			emojiOpen.Set(false)
+			emojiMounted.Set(false)
 		}
 	})
 	field := emojiEditorView(c.editor, "内容", "说点什么…", core.Symmetric(12, 16))
 	field.AutoFocus, field.Class = true, "bg-surface-container-highest"
 	field.Style = core.Style{Height: core.Pt(120), CornerRadius: 12, Overflow: core.Hidden}
-	field.OnFocus = func() { c.emojiOpen.Set(false) }
+	field.OnFocus = func() { setEmojiOpen(false) }
 	emoji := iconAction(&symbols.Mood, "表情", func() {
 		c.editor.Blur()
-		c.emojiOpen.Set(!c.emojiOpen.GetUntracked())
+		setEmojiOpen(!emojiOpen.GetUntracked())
 	})
 	emoji.Disabled = c.submitting.Get
+	panelHeight := func() core.Points { return min(192, d.cx.Env().Window().Height/3) }
+	panelGap := func() core.Points {
+		if d.a.wide() {
+			return dialogPadding
+		}
+		return sheetBottomPadding
+	}
+	panel := core.View{
+		Style: core.Style{
+			Margin:     core.Edges{Left: -sheetSidePadding, Right: -sheetSidePadding},
+			FlexShrink: 0, Overflow: core.Hidden, Transition: composerPanelMotion,
+		},
+		StyleFunc: func() core.Style {
+			if emojiOpen.Get() {
+				return core.Style{Height: core.Pt(panelGap() + panelHeight())}
+			}
+			return core.Style{Height: core.Pt(0)}
+		},
+		OnTransitionEnd: func() {
+			if !emojiOpen.GetUntracked() {
+				emojiMounted.Set(false)
+			}
+		},
+		AccessibilityElementsHidden: func() bool { return !emojiOpen.Get() },
+		Children: []core.Node{core.Show{When: emojiMounted.Get, Then: func(*core.Scope) core.Node {
+			return core.View{
+				Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
+				StyleFunc: func() core.Style {
+					return core.Style{Top: core.Pt(panelGap()), Height: core.Pt(panelHeight())}
+				},
+				Children: []core.Node{emojiPicker(func(emoji backend.RichSpan) { insertEditorEmoji(c.editor, emoji) })},
+			}
+		}}},
+	}
 	return d.a.bottomSheet(c.isOpen.Get, func() {
 		if !c.submitting.GetUntracked() {
 			c.isOpen.Set(false)
@@ -498,15 +544,12 @@ func (c *composer) sheet(d *detail) core.Node {
 	},
 		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)},
 		field,
-		row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-			emoji,
-			core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: fill.Merge(textStyle(textCaption, 400))},
-			filledButton("发送", func() bool { return !c.submitting.Get() && strings.TrimSpace(c.text.Get()) != "" }, d.submitComment)),
-		core.Show{When: c.emojiOpen.Get, Then: func(cx *core.Scope) core.Node {
-			return core.View{StyleFunc: func() core.Style {
-				return core.Style{Height: core.Pt(min(192, cx.Env().Window().Height/3))}
-			}, Children: []core.Node{emojiPicker(func(emoji backend.RichSpan) { insertEditorEmoji(c.editor, emoji) })}}
-		}},
+		column(core.Style{}, "",
+			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+				emoji,
+				core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: fill.Merge(textStyle(textCaption, 400))},
+				filledButton("发送", func() bool { return !c.submitting.Get() && strings.TrimSpace(c.text.Get()) != "" }, d.submitComment)),
+			panel),
 	)
 }
 

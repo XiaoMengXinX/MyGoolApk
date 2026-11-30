@@ -192,9 +192,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 	// The bar stands over the keyboard, or over the system's bar without one.
 	env := a.cx.Env()
 	bar := core.View{Class: "bg-surface-container",
-		Style: core.Style{FlexShrink: 0, Overflow: core.Hidden, Transition: core.Transition{
-			Duration: chatPanelMotion.Duration, Easing: emphasized, Properties: core.TransitionLayout,
-		}},
+		Style: core.Style{FlexShrink: 0, Overflow: core.Hidden, Transition: composerPanelMotion},
 		StyleFunc: func() core.Style {
 			return core.Style{Height: core.Pt(composerHeight + max(env.SafeArea().Bottom, env.KeyboardHeight()) + panel.Get().height())}
 		},

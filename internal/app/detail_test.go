@@ -219,6 +219,39 @@ func TestSummaryStreamsInTheSameCard(t *testing.T) {
 	}
 }
 
+func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact })}
+		c := newComposer(cx)
+		d := &detail{a: a, cx: cx, feed: core.NewSignalFunc(cx, backend.Feed{}, nil), composer: c}
+		return column(fill, "bg-background", textButton("写评论", func() { c.isOpen.Set(true) }), c.sheet(d))
+	}, nsgotest.Size(360, 760), nsgotest.ManualFrames())
+	app.Press("role:button 写评论")
+	app.Advance(400 * time.Millisecond)
+	panel := app.Find("role:dialog")
+	closed := panel.ShownFrame.Origin.Y
+	app.Press("role:button 表情")
+	open := panel.Frame.Origin.Y
+	if open >= closed {
+		t.Fatalf("opening did not grow the sheet: open=%v, closed=%v", open, closed)
+	}
+	app.Advance(50 * time.Millisecond)
+	if y := panel.ShownFrame.Origin.Y; y <= open || y >= closed {
+		t.Fatalf("opening skipped its intermediate position: open=%v, current=%v, closed=%v", open, y, closed)
+	}
+	app.Advance(200 * time.Millisecond)
+	app.Press("role:button 表情")
+	app.Advance(50 * time.Millisecond)
+	if y := panel.ShownFrame.Origin.Y; y <= open || y >= closed {
+		t.Fatalf("closing skipped its intermediate position: open=%v, current=%v, closed=%v", open, y, closed)
+	}
+	app.Advance(200 * time.Millisecond)
+	if panel.ShownFrame.Origin.Y != closed {
+		t.Fatalf("closing did not restore the sheet: got %v, want %v", panel.ShownFrame.Origin.Y, closed)
+	}
+}
+
 type collectionBackend struct {
 	*fakeBackend
 	writes chan [2][]string
