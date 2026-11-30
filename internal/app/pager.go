@@ -251,8 +251,9 @@ const (
 
 // listSpec describes the rows around a pager's items.
 type listSpec struct {
-	empty     string
-	emptyHint string
+	estimatedSize core.Points
+	empty         string
+	emptyHint     string
 	// skeleton is the loading row; nil shows a spinner.
 	skeleton func() core.Node
 	// header is shown above the rows.
@@ -305,7 +306,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	}
 	count := func() int {
 		if n := len(shown.Get()); n > 0 {
-			if spec.singlePage {
+			if spec.singlePage || spec.inverted {
 				return n
 			}
 			return n + 1
@@ -341,6 +342,12 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		header = append(header, spec.header)
 	}
 	footer := []core.Node{bottomSpace(spec.bottom, spec.pushed)}
+	if spec.inverted {
+		footer = append(footer, core.Show{
+			When: func() bool { return len(shown.Get()) > 0 },
+			Then: func(cx *core.Scope) core.Node { return pagerFooter(cx, p, true) },
+		})
+	}
 	if spec.footer != nil {
 		footer = append(footer, spec.footer)
 	}
@@ -360,11 +367,15 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 			}
 		}
 	}
+	estimatedSize := spec.estimatedSize
+	if estimatedSize == 0 {
+		estimatedSize = 220
+	}
 	return core.List{
 		Ref:           &p.list,
 		TestID:        "list",
 		Count:         count,
-		EstimatedSize: 220,
+		EstimatedSize: estimatedSize,
 		Inverted:      spec.inverted,
 		Header:        core.Group(header),
 		Footer:        core.Group(footer),

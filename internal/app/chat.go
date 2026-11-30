@@ -39,6 +39,11 @@ const (
 	chatPanelAttachments
 )
 
+const (
+	chatAvatarSize  = 36
+	chatRowPaddingY = 6
+)
+
 func (p chatPanel) height() core.Points {
 	switch p {
 	case chatPanelEmoji:
@@ -88,6 +93,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 			}}, err
 		}
 	}, func(m backend.ChatMessage) string { return m.ID })
+	chat.ensure()
 	syncNow := a.pollChat(cx, chat, ukey, syncConversation)
 	text, sending := core.NewSignal(cx, ""), core.NewSignal(cx, false)
 	photo := core.NewSignal(cx, (*core.PickedFile)(nil))
@@ -131,7 +137,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 				} else {
 					editor.SetContent(chatEditorSchema.TopNode.CreateAndFill(nil, nil, nil))
 				}
-				chat.list.ScrollToEnd(false)
+				chat.list.ScrollToIndex(0, false)
 				syncNow()
 				a.messages.conversations.reload()
 			})
@@ -238,10 +244,24 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 			}),
 		}}
 	return a.screen(titled(displayName(name)), nil,
-		pagerList(cx, chat, listSpec{inverted: true, empty: "暂无消息", emptyHint: "发一条私信开始聊天。"},
-			func(cx *core.Scope, get func() backend.ChatMessage, _ core.ListRow) core.Node {
-				return a.chatRow(cx, get)
-			}),
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			// Mount the inverted list with its first page so it starts at its
+			// end without carrying a gesture over from the loading state.
+			if chat.loaded.Get() {
+				// Use the minimum message height so measuring the rows grows
+				// the initial scroll range instead of shrinking it.
+				return pagerList(cx, chat, listSpec{inverted: true, estimatedSize: chatAvatarSize + 2*chatRowPaddingY,
+					empty: "暂无消息", emptyHint: "发一条私信开始聊天。"},
+					func(cx *core.Scope, get func() backend.ChatMessage, _ core.ListRow) core.Node {
+						return a.chatRow(cx, get)
+					})
+			}
+			var status core.Node = spinner()
+			if err := chat.err.Get(); err != "" {
+				status = statusBlock("加载失败", err, "重试", chat.retry)
+			}
+			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", status)
+		}),
 		bar,
 		core.Show{When: pickingFeed.Get, Then: func(cx *core.Scope) core.Node {
 			close := func() { pickingFeed.Set(false) }
@@ -258,6 +278,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 	const interval = 8 * time.Second
 	visible, uid := pageVisible.Use(cx), a.account.uid.GetUntracked()
 	var syncNow func()
+	var sent, synced uint64
 	cx.Effect(func() {
 		if !visible() || cx.Env().Lifecycle() != core.LifecycleActive || uid == "" ||
 			a.account.uid.Get() != uid || !chat.loaded.Get() {
@@ -267,7 +288,6 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 		var stop func() bool
 		var poll func()
 		schedule := func(delay time.Duration) { stop = cx.AfterFunc(delay, poll) }
-		pending := false
 		poll = func() {
 			stop = nil
 			if ctx.Err() != nil {
@@ -277,6 +297,8 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 				schedule(interval)
 				return
 			}
+			requested := sent
+			afterSend := requested != synced
 			var cursor string
 			if items := chat.items.GetUntracked(); len(items) > 0 {
 				cursor = items[0].ID
@@ -284,7 +306,9 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 			go func() {
 				var result backend.ChatPage
 				var err error
-				if cursor == "" {
+				// The history includes sent messages even when the receive
+				// endpoint returns no new messages for this cursor.
+				if afterSend || cursor == "" {
 					result, err = a.backend.Chat(ctx, ukey, 1)
 				} else {
 					result, err = a.backend.ReceiveChatMessages(ctx, ukey, cursor)
@@ -296,16 +320,21 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 					delay := interval
 					if err != nil {
 						delay = 3 * interval
-					} else if len(result.Items) > 0 {
+					} else {
+						synced = requested
+					}
+					if err == nil && len(result.Items) > 0 {
 						merged := mergeByID(result.Items, chat.items.GetUntracked(), chat.id)
 						chat.items.Set(merged)
 						if cursor == "" {
 							chat.hasMore.Set(result.HasMore)
 						}
 						syncConversation(result.Read, &merged[0])
+						if afterSend {
+							chat.list.ScrollToIndex(0, false)
+						}
 					}
-					if pending {
-						pending = false
+					if sent != requested {
 						poll()
 					} else {
 						schedule(delay)
@@ -315,13 +344,16 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 		}
 		syncNow = func() {
 			if stop == nil {
-				pending = true
 				return
 			}
 			stop()
 			poll()
 		}
-		schedule(interval)
+		if sent != synced {
+			poll()
+		} else {
+			schedule(interval)
+		}
 		cx.Cleanup(func() {
 			syncNow = nil
 			if stop != nil {
@@ -330,6 +362,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 		})
 	})
 	return func() {
+		sent++
 		if syncNow != nil {
 			syncNow()
 		} else if !chat.loaded.GetUntracked() {
@@ -396,12 +429,12 @@ func (a *App) chatRow(cx *core.Scope, get func() backend.ChatMessage) core.Node 
 			}},
 			core.Text{ContentFunc: func() string { return formatTimeNow(get().CreatedAt) }, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})
 		if mine {
-			return row(core.Style{Padding: core.Edges{Top: 6, Right: 16, Bottom: 6, Left: 64}, Gap: 8, JustifyContent: core.JustifyEnd}, "", bubble,
-				a.avatar(cx, func() backend.Author { return get().Author }, 36))
+			return row(core.Style{Padding: core.Edges{Top: chatRowPaddingY, Right: 16, Bottom: chatRowPaddingY, Left: 64}, Gap: 8, JustifyContent: core.JustifyEnd}, "", bubble,
+				a.avatar(cx, func() backend.Author { return get().Author }, chatAvatarSize))
 		}
-		return row(core.Style{Padding: core.Edges{Top: 6, Right: 64, Bottom: 6, Left: 16}, Gap: 8}, "",
-			tap("主页", func() { a.openUser(get().Author) }, core.Style{FlexShrink: 0, CornerRadius: 18, AlignSelf: core.AlignStart}, "",
-				a.avatar(cx, func() backend.Author { return get().Author }, 36)),
+		return row(core.Style{Padding: core.Edges{Top: chatRowPaddingY, Right: 64, Bottom: chatRowPaddingY, Left: 16}, Gap: 8}, "",
+			tap("主页", func() { a.openUser(get().Author) }, core.Style{FlexShrink: 0, CornerRadius: chatAvatarSize / 2, AlignSelf: core.AlignStart}, "",
+				a.avatar(cx, func() backend.Author { return get().Author }, chatAvatarSize)),
 			bubble)
 	})
 }

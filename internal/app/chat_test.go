@@ -198,6 +198,7 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 type pagingChatBackend struct {
 	*chatTestBackend
 	pages chan int
+	first chan struct{}
 	older chan struct{}
 }
 
@@ -211,7 +212,17 @@ func (b *pagingChatBackend) Chat(ctx context.Context, _ string, page int) (backe
 			return backend.ChatPage{}, ctx.Err()
 		}
 	}
-	items := make([]backend.ChatMessage, 0, 30)
+	select {
+	case <-b.first:
+	case <-ctx.Done():
+		return backend.ChatPage{}, ctx.Err()
+	}
+	items := make([]backend.ChatMessage, 0, 31)
+	select {
+	case sent := <-b.sent:
+		items = append(items, backend.ChatMessage{ID: "31", Text: sent.Text, Mine: true})
+	default:
+	}
 	for i := 30; i > 0; i-- {
 		items = append(items, backend.ChatMessage{ID: fmt.Sprint(i), Text: fmt.Sprintf("聊天消息%d", i), Mine: true})
 	}
@@ -219,20 +230,26 @@ func (b *pagingChatBackend) Chat(ctx context.Context, _ string, page int) (backe
 }
 
 func (b *pagingChatBackend) ReceiveChatMessages(context.Context, string, string) (backend.ChatPage, error) {
-	return backend.ChatPage{Items: []backend.ChatMessage{{ID: "31", Text: "刚发送的消息", Mine: true}}}, nil
+	return backend.ChatPage{}, nil
 }
 
 func TestChatKeepsOlderPageAfterSending(t *testing.T) {
-	b := &pagingChatBackend{chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)}, pages: make(chan int, 4), older: make(chan struct{})}
+	b := &pagingChatBackend{
+		chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)},
+		pages:           make(chan int, 4),
+		first:           make(chan struct{}),
+		older:           make(chan struct{}),
+	}
 	b.uid = "10"
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, backend: b, size: core.NewMemo(cx, func() sizeClass { return compact })}
 		a.newAccountState(cx)
 		a.messages = a.newMessageCenter(cx)
-		return a.chatPage(cx, base64.RawURLEncoding.EncodeToString([]byte("thread\x0012\x00酷友")))
+		return core.View{TestID: "conversation", Style: fill, Children: []core.Node{
+			a.chatPage(cx, base64.RawURLEncoding.EncodeToString([]byte("thread\x0012\x00酷友"))),
+		}}
 	})
-	app.WaitFor("text:聊天消息30", time.Second)
 	checkPage := func(want int) {
 		t.Helper()
 		select {
@@ -245,6 +262,21 @@ func TestChatKeepsOlderPageAfterSending(t *testing.T) {
 		}
 	}
 	checkPage(1)
+	finger := app.Touch("id:conversation", core.Point{X: 150, Y: 200})
+	if len(app.QueryMounted("id:list")) != 0 {
+		t.Fatal("message list took input before the first page loaded")
+	}
+	close(b.first)
+	app.WaitFor("text:聊天消息30", time.Second)
+	finger.Move(core.Point{X: 150, Y: 270})
+	finger.Lift()
+	atBottom := func() bool {
+		list := app.Find("id:list")
+		return list.Offset.Y >= list.Content.Height-list.Bounds().Size.Height-1
+	}
+	if !atBottom() {
+		t.Fatal("chat did not open at the newest message")
+	}
 	if app.Find("id:list").Scroll.Refreshable {
 		t.Fatal("chat still enables pull-to-refresh at the older edge")
 	}
@@ -259,12 +291,15 @@ func TestChatKeepsOlderPageAfterSending(t *testing.T) {
 		t.Fatalf("scrolling at the end requested page %d", page)
 	default:
 	}
-	app.Scroll("id:list", 6000)
-	app.Find("text:聊天消息30")
+	if atBottom() {
+		t.Fatal("chat did not scroll back to older messages")
+	}
 	app.Press("id:rich-editor-content")
 	app.Type("role:textbox", "刚发送的消息")
 	app.Press("role:button 发送")
-	app.WaitFor("text:刚发送的消息", time.Second)
+	app.WaitFor("id:list >> text:刚发送的消息", time.Second)
+	checkPage(1)
+	app.WaitUntil(time.Second, atBottom)
 	app.ScrollTo("id:list", core.Point{})
 	app.Find("text:更早的消息")
 	select {
