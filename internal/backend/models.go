@@ -521,7 +521,7 @@ const (
 	SearchChannels
 )
 
-// SearchQuery selects one page of global search results.
+// SearchQuery selects one page of search results, optionally within a user or topic.
 type SearchQuery struct {
 	Keyword  string
 	Kind     SearchKind
@@ -530,11 +530,12 @@ type SearchQuery struct {
 	FeedType string
 	City     string
 	UserID   string
+	Topic    string
 }
 
 const SearchTradeNegotiable = "negotiable"
 
-// SearchPage contains global results or, for an empty keyword, search discovery.
+// SearchPage contains search results or, for an empty keyword, search discovery.
 type SearchPage struct {
 	Entries     []PageEntry
 	HasMore     bool

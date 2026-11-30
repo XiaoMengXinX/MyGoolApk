@@ -173,6 +173,47 @@ func TestProfileSearchKeepsEachUsersCursor(t *testing.T) {
 	}
 }
 
+func TestTopicSearchKeepsEachTopicsCursor(t *testing.T) {
+	topicIDs := map[string]string{"小米手机": "41", "Android": "42"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		id := topicIDs[q.Get("pageParam")]
+		if r.URL.Path != "/v6/search" || q.Get("type") != "feed" || q.Get("pageType") != "tag" ||
+			q.Get("searchValue") != "HyperOS" || id == "" {
+			t.Errorf("unexpected topic search: %s", r.URL)
+		}
+		if q.Get("feedType") == "feedArticle" {
+			if !q.Has("sort") || q.Get("sort") != "" || q.Get("isStrict") != "1" {
+				t.Errorf("wrong strict topic filters: %s", r.URL)
+			}
+		} else if q.Get("sort") != "none" || q.Get("isStrict") != "0" {
+			t.Errorf("wrong default topic filters: %s", r.URL)
+		}
+		if q.Get("page") == "1" {
+			fmt.Fprintf(w, `{"data":[{"entityType":"feed","id":%q}]}`, id)
+			return
+		}
+		if q.Get("pageParam") != "小米手机" || q.Get("firstItem") != id || q.Get("lastItem") != id {
+			t.Errorf("wrong topic or cursor: %s", r.URL)
+		}
+		fmt.Fprint(w, `{"data":[]}`)
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	for _, q := range []backend.SearchQuery{
+		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "小米手机", Page: 1},
+		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "Android", Page: 1},
+		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "小米手机", Page: 2},
+		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "小米手机", Sort: "none", FeedType: "feedArticle", Page: 1},
+	} {
+		if _, err := b.Search(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCombinedSearchKeepsShortcutsAndResultGroups(t *testing.T) {
 	const selector = "https://m.coolapk.com/mp/productSelector/configSearch?&callFunction=indexSearch"
 	mux := http.NewServeMux()

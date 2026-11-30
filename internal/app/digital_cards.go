@@ -53,7 +53,7 @@ func rankBadge(rank int) core.Node {
 	if rank <= 3 {
 		class = "bg-primary text-on-primary"
 	}
-	return core.Text{Content: strconv.Itoa(rank), Class: class, Style: textStyle(textCaption, 600).Merge(core.Style{
+	return core.Text{Content: strconv.Itoa(rank), MaxLines: 1, Class: class, Style: textStyle(textCaption, 600).Merge(core.Style{
 		Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), MinWidth: core.Pt(16),
 		Padding: core.Symmetric(0, 3), CornerRadius: 4, TextAlign: core.TextAlignCenter,
 	})}

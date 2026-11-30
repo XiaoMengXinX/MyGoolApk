@@ -24,8 +24,6 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 		return searchDiscovery(objects), nil
 	}
 	searchType := searchTypes[q.Kind]
-	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + q.UserID + ":" + q.Keyword
-	cursor := b.cursor(key, q.Page)
 	sort := q.Sort
 	negotiable := q.Kind == backend.SearchTrades && sort == backend.SearchTradeNegotiable
 	if negotiable {
@@ -33,11 +31,16 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	}
 	request := coolapk.SearchRequest{
 		Type: searchType, FeedType: q.FeedType, Sort: sort, SearchValue: q.Keyword,
-		Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last, CityCode: q.City, Strict: sort == "none",
+		Page: q.Page, CityCode: q.City, Strict: sort == "none",
 	}
 	if q.UserID != "" {
 		request.PageType, request.PageParam = "user", q.UserID
+	} else if q.Topic != "" {
+		request.PageType, request.PageParam = "tag", q.Topic
 	}
+	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + request.PageType + ":" + strconv.Quote(request.PageParam) + ":" + q.Keyword
+	cursor := b.cursor(key, q.Page)
+	request.FirstItem, request.LastItem = cursor.first, cursor.last
 	objects, err := listObjects(b.client.SearchWithCtx(ctx, request))
 	if err != nil {
 		return backend.SearchPage{}, err

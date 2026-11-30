@@ -89,7 +89,11 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		}
 		return title
 	}
-	return a.screen(shown, nil, core.Dynamic(func(cx *core.Scope) core.Node {
+	var search core.Node
+	if productID == "" && name != "" {
+		search = iconAction(&symbols.Search, "搜索此话题的内容", func() { a.push(routeTopicSearch, name) })
+	}
+	return a.screen(shown, search, core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
 		case !loaded.Get() && errText.Get() != "":
 			return statusBlock("加载失败", errText.Get(), "重试", func() { errText.Set(""); load() })

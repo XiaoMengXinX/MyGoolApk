@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,7 +57,12 @@ func (a *App) searchResultView(cx *core.Scope, tab searchResultTab, spec listSpe
 		sort := searchFilterChips(feedSearchOrders, 8, func() string { return tab.query.Get().Sort }, func(value string) {
 			tab.apply(func(q *backend.SearchQuery) { q.Sort = value })
 		})
-		types := optionMenu(cx, "动态类型", core.AlignEnd, feedSearchTypes, func() string { return tab.query.Get().FeedType }, func(value string) {
+		options := feedSearchTypes
+		if tab.query.GetUntracked().Topic != "" {
+			options = slices.DeleteFunc(slices.Clone(options), func(o option) bool { return o.value == "rating" || o.value == "goods" })
+			options[0].label = "全部"
+		}
+		types := optionMenu(cx, "动态类型", core.AlignEnd, options, func() string { return tab.query.Get().FeedType }, func(value string) {
 			tab.apply(func(q *backend.SearchQuery) { q.FeedType = value })
 		})
 		return column(fill, "bg-background", searchFilterBar(sort, types), a.entryList(cx, tab.list, spec))

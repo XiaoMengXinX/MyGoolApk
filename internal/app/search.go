@@ -11,7 +11,7 @@ import (
 	"app/internal/telemetry"
 )
 
-const suggestDelay = 250 * time.Millisecond
+const searchTypingDelay = 250 * time.Millisecond
 
 var searchTabs = [...]pageTab{
 	backend.SearchAll:       {Title: "综合", Kind: tabPage},
@@ -33,11 +33,12 @@ type searchSubmission struct {
 type searchPageState struct {
 	a         *App
 	cx        *core.Scope
-	userID    string
+	scope     backend.SearchQuery
 	field     core.Ref
 	input     *core.Signal[string]
 	submitted *core.Signal[searchSubmission]
 	editing   *core.Signal[bool]
+	topic     *searchResultTab
 
 	hot         *core.Signal[backend.SearchPage]
 	hotTab      *core.Signal[int]
@@ -56,9 +57,9 @@ func (a *App) searchPlaceholder() string {
 	return "搜索酷安"
 }
 
-func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
+func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 	s := &searchPageState{
-		a: a, cx: cx, userID: userID,
+		a: a, cx: cx, scope: scope,
 		input:       core.NewSignal(cx, ""),
 		submitted:   core.NewSignalFunc(cx, searchSubmission{}, nil),
 		editing:     core.NewSignal(cx, false),
@@ -68,20 +69,25 @@ func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 		hotErr:      core.NewSignal(cx, ""),
 		suggestions: core.NewSignalFunc(cx, []string(nil), nil),
 	}
-	if keyword != "" {
-		s.submitSearch(keyword, false)
+	if scope.Keyword != "" {
+		s.submitSearch(scope.Keyword, false)
 	}
 	placeholder := a.searchPlaceholder
-	if userID == "" {
-		s.loadHot()
-	} else {
+	switch {
+	case scope.Topic != "":
+		placeholder = titled("搜索此话题的内容")
+		tab := s.resultTab(cx, "", backend.SearchFeeds)
+		s.topic = &tab
+	case scope.UserID != "":
 		placeholder = titled("搜索此用户的动态")
+	default:
+		s.loadHot()
 	}
 
 	input := core.Input{
 		Ref:    &s.field,
 		TestID: "search-field",
-		Value:  s.input.Get, PlaceholderFunc: placeholder, Label: "搜索", AutoFocus: keyword == "",
+		Value:  s.input.Get, PlaceholderFunc: placeholder, Label: "搜索", AutoFocus: scope.Keyword == "",
 		ReturnKeyType: core.ReturnKeySearch,
 		OnChange:      s.typed, OnSubmit: s.submit,
 		OnFocus: func() {
@@ -107,8 +113,14 @@ func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 					return iconAction(&symbols.Close, "清除", s.clear)
 				}),
 				iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) }))))
+	if s.topic != nil {
+		hasQuery := core.NewMemo(cx, func() bool { return s.topic.query.Get().Keyword != "" })
+		return column(fill, "bg-background", bar, core.Show{When: hasQuery.Get, Then: func(cx *core.Scope) core.Node {
+			return a.searchResultView(cx, *s.topic, listSpec{pushed: true})
+		}})
+	}
 	showSuggestions := core.NewMemo(cx, func() bool {
-		if userID != "" {
+		if scope.UserID != "" {
 			return false
 		}
 		query := strings.TrimSpace(s.input.Get())
@@ -116,7 +128,7 @@ func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 	})
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
 		search := s.submitted.Get()
-		if userID != "" {
+		if scope.UserID != "" {
 			if search.keyword == "" {
 				return core.Group{}
 			}
@@ -133,9 +145,14 @@ func (a *App) searchPage(cx *core.Scope, keyword, userID string) core.Node {
 }
 
 func (s *searchPageState) resultTab(cx *core.Scope, keyword string, kind backend.SearchKind) searchResultTab {
-	query := core.NewSignal(cx, backend.SearchQuery{Keyword: keyword, Kind: kind, UserID: s.userID})
+	initial := s.scope
+	initial.Keyword, initial.Kind = keyword, kind
+	query := core.NewSignal(cx, initial)
 	l := &pageList{
 		p: newQueryPager(cx, query.GetUntracked, func(ctx context.Context, q backend.SearchQuery, page int) ([]backend.PageEntry, bool, error) {
+			if q.Keyword == "" {
+				return nil, false, nil
+			}
 			q.Page = page
 			r, err := s.a.backend.Search(ctx, q)
 			return r.Entries, r.HasMore, err
@@ -201,11 +218,21 @@ func (s *searchPageState) loadHot() {
 
 func (s *searchPageState) typed(text string) {
 	s.input.Set(text)
+	if s.topic != nil {
+		s.stopTypingTimer()
+		keyword := strings.TrimSpace(text)
+		if keyword == "" {
+			s.searchTopic("")
+		} else {
+			s.stopTimer = s.cx.AfterFunc(searchTypingDelay, func() { s.searchTopic(keyword) })
+		}
+		return
+	}
 	s.suggest(text)
 }
 
 func (s *searchPageState) suggest(text string) {
-	if s.userID != "" {
+	if s.scope.UserID != "" || s.topic != nil {
 		return
 	}
 	query := strings.TrimSpace(text)
@@ -218,7 +245,7 @@ func (s *searchPageState) suggest(text string) {
 	}
 	s.suggestFor = query
 	gen := s.suggestGen
-	s.stopTimer = s.cx.AfterFunc(suggestDelay, func() {
+	s.stopTimer = s.cx.AfterFunc(searchTypingDelay, func() {
 		background(s.a, func(ctx context.Context) ([]string, error) { return s.a.backend.SearchSuggestions(ctx, query) },
 			func(items []string, err error) {
 				if gen != s.suggestGen {
@@ -233,22 +260,30 @@ func (s *searchPageState) suggest(text string) {
 	})
 }
 
-// clear empties the field and shows the hot searches again.
 func (s *searchPageState) clear() {
 	s.input.Set("")
 	s.submitted.Set(searchSubmission{})
 	s.clearSuggestions()
+	if s.topic != nil {
+		s.searchTopic("")
+	}
 }
 
 func (s *searchPageState) stopEditing() {
 	s.editing.Set(false)
-	s.clearSuggestions()
+	if s.topic == nil {
+		s.clearSuggestions()
+	}
 }
 
 func (s *searchPageState) clearSuggestions() {
 	s.suggestions.Set(nil)
 	s.suggestFor = ""
 	s.suggestGen++ // drops suggestions still on the way
+	s.stopTypingTimer()
+}
+
+func (s *searchPageState) stopTypingTimer() {
 	if s.stopTimer != nil {
 		s.stopTimer()
 		s.stopTimer = nil
@@ -256,11 +291,21 @@ func (s *searchPageState) clearSuggestions() {
 }
 
 func (s *searchPageState) submit(raw string) {
+	if s.topic != nil {
+		s.stopTypingTimer()
+		s.searchTopic(strings.TrimSpace(raw))
+		s.cx.DismissKeyboard()
+		return
+	}
 	s.submitSearch(raw, true)
 }
 
+func (s *searchPageState) searchTopic(keyword string) {
+	s.topic.apply(func(q *backend.SearchQuery) { q.Keyword = keyword })
+}
+
 func (s *searchPageState) submitSearch(raw string, measure bool) {
-	if s.userID != "" {
+	if s.scope.UserID != "" {
 		s.search(raw, backend.SearchFeeds, measure)
 		return
 	}
@@ -278,7 +323,7 @@ func (s *searchPageState) search(raw string, kind backend.SearchKind, measure bo
 	s.stopEditing()
 	s.cx.DismissKeyboard()
 	// A pasted link of the site opens the page it names.
-	if s.userID == "" && (strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://")) {
+	if s.scope.UserID == "" && (strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://")) {
 		if t := backend.ResolveLink(q); t.Kind != backend.LinkSearch && s.a.openInApp(t) {
 			return
 		}
@@ -327,7 +372,7 @@ func (s *searchPageState) suggestionList(cx *core.Scope) core.Node {
 func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 	a := s.a
 	return core.Scroll{Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsHandled}, Children: []core.Node{
-		column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: 24, Left: 16}, Gap: 24}, "",
+		column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 24}, "",
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				h := a.searchHistory.Get()
 				if len(h) == 0 {
@@ -383,6 +428,7 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 				return core.Group{}
 			}),
 		),
+		bottomSpace(24, true),
 	}}
 }
 
@@ -432,7 +478,7 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 			for i, item := range rank.Items {
 				open := func() { s.cx.DismissKeyboard(); s.a.openCardItem(item) }
 				rows = append(rows, tap(item.Title, open, core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Height: core.Pt(42), Gap: 8}, "",
-					core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), FlexShrink: 0}, Children: []core.Node{rankBadge(i + 1)}},
+					core.View{Style: core.Style{Width: core.Pt(28), Height: core.Pt(18), FlexShrink: 0}, Children: []core.Node{rankBadge(i + 1)}},
 					core.Text{Content: item.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
 					heatLine(func() string { return item.Hot }, func() string { return item.Hot }, "text-error")))
 			}

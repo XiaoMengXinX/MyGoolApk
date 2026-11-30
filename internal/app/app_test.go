@@ -345,7 +345,7 @@ func TestSearchShowsSuggestionsWhenRefocusingUnchangedKeyword(t *testing.T) {
 	}
 
 	app.Focus(field)
-	app.FastForward(suggestDelay)
+	app.FastForward(searchTypingDelay)
 	settle(app)
 	if app.Find(field).Text != "相机" || !shows(app, suggestion) {
 		t.Fatalf("refocusing the unchanged query did not show suggestions:\n%s", app.Dump())

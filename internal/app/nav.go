@@ -26,6 +26,7 @@ const (
 	routeWeb          = "web" // a page of the site shown in the app, by base64url of "title\x00url"
 	routeSearch       = "search"
 	routeUserSearch   = "user-search"
+	routeTopicSearch  = "topic-search"
 	routeMessages     = "messages"
 	routeNotices      = "notices" // a list of the message center, by its entry
 	routeChat         = "chat"    // a private-message thread, by base64url of "ukey\x00uid\x00name"
