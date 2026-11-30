@@ -121,7 +121,7 @@ func (b *coolapkBackend) UnreadCounts(ctx context.Context) (backend.UnreadCounts
 		Follows:       apiInt(object, "contacts_follow"),
 		Messages:      apiInt(object, "message"),
 		Service:       apiInt(object, "notification_v18_service"),
-		Badge:         apiInt(object, "badge_v18"),
+		Badge:         apiInt(object, "badge_v18", "badge"),
 	}, nil
 }
 

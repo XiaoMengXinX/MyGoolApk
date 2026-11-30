@@ -13,6 +13,47 @@ import (
 
 type serviceMessagesBackend struct{ *fakeBackend }
 
+type readingNoticesBackend struct {
+	*fakeBackend
+	title string
+	badge int
+}
+
+func (b *readingNoticesBackend) Notifications(_ context.Context, kind backend.NoticeKind, page int) (backend.NotificationPage, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if kind != backend.NoticesAll || page != 1 {
+		return backend.NotificationPage{}, nil
+	}
+	b.badge = 0
+	return backend.NotificationPage{Items: []backend.Notification{{ID: "1", Title: b.title}}}, nil
+}
+
+func (b *readingNoticesBackend) UnreadCounts(context.Context) (backend.UnreadCounts, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return backend.UnreadCounts{Badge: b.badge}, nil
+}
+
+func TestNotificationCenterReloadsAndUpdatesBadge(t *testing.T) {
+	b := &readingNoticesBackend{fakeBackend: newFakeBackend(), title: "首次通知", badge: 72}
+	b.uid = "10"
+	app := start(t, b)
+	app.Press("role:tab 我的")
+	app.WaitFor("text:/^72$/ >> nth=0", time.Second)
+	app.Press("role:button 消息")
+	app.WaitFor("text:首次通知", time.Second)
+	app.Back()
+	app.WaitForGone("text:首次通知", time.Second)
+	app.WaitForGone("text:/^72$/", time.Second)
+
+	b.mu.Lock()
+	b.title, b.badge = "新到通知", 1
+	b.mu.Unlock()
+	app.Press("role:button 消息")
+	app.WaitFor("text:新到通知", time.Second)
+}
+
 func (serviceMessagesBackend) NoticeSenders(context.Context) ([]backend.NoticeSender, error) {
 	return []backend.NoticeSender{
 		{Kind: "notify_xms_v18", Name: "酷安小秘书"},

@@ -617,12 +617,12 @@ type UnreadCounts struct {
 	Follows       int
 	Messages      int
 	Service       int // the notices of the site itself
-	Badge         int // the server's own total
+	Badge         int // the server's total, including overlapping categories
 }
 
 // Total is the count the entry of the message center shows.
 func (u UnreadCounts) Total() int {
-	return max(u.Badge, u.Notifications+u.Likes+u.Follows+u.Messages+u.Service)
+	return u.Badge
 }
 
 // TopicDetail is the page of a topic or a product: its head and the lists

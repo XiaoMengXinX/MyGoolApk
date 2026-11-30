@@ -230,6 +230,35 @@ func TestBulkNotificationRequests(t *testing.T) {
 	}
 }
 
+func TestUnreadCountsUsesServerBadge(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		data string
+		want int
+	}{
+		{"service included in notifications", `{"notification_v18":1,"notification_v18_service":1,"badge_v18":1}`, 1},
+		{"follow included in notifications", `{"notification_v18":1,"contacts_follow":1,"message":3,"badge_v18":4}`, 4},
+		{"explicit zero", `{"notification_v18":1,"badge_v18":0,"badge":1}`, 0},
+		{"legacy badge", `{"notification":2,"badge":"2"}`, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /v6/notification/checkCount", func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"data":%s}`, test.data)
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			c := coolapk.New()
+			c.APIEndpoint = server.URL + "/v6"
+			b := &coolapkBackend{client: c}
+			counts, err := b.UnreadCounts(t.Context())
+			if err != nil || counts.Total() != test.want {
+				t.Fatalf("unread counts = %+v, %v; want total %d", counts, err, test.want)
+			}
+		})
+	}
+}
+
 func TestChatKeepsMessagesWhenMarkReadFails(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v6/message/chat", func(w http.ResponseWriter, r *http.Request) {

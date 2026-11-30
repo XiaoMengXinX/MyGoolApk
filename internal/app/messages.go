@@ -34,9 +34,16 @@ type messageCenter struct {
 
 func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 	notices := func(kind backend.NoticeKind) *pager[backend.Notification] {
-		return newPager(cx, func(ctx context.Context, page int) ([]backend.Notification, bool, error) {
-			r, err := a.backend.Notifications(ctx, kind, page)
-			return r.Items, r.HasMore, err
+		return newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
+			return func(ctx context.Context) (pageBatch[backend.Notification], error) {
+				r, err := a.backend.Notifications(ctx, kind, page)
+				batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore}
+				// The server clears the list's unread count when serving its first page.
+				if page == 1 {
+					batch.apply = a.refreshUnread
+				}
+				return batch, err
+			}
 		}, func(n backend.Notification) string { return n.ID })
 	}
 	m := &messageCenter{
@@ -55,20 +62,26 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 		selected := m.sender.GetUntracked()
 		return func(ctx context.Context) (pageBatch[backend.Notification], error) {
 			sender := selected
-			var batch pageBatch[backend.Notification]
+			var senders []backend.NoticeSender
 			if sender == "" {
-				senders, err := a.backend.NoticeSenders(ctx)
+				var err error
+				senders, err = a.backend.NoticeSenders(ctx)
 				if err != nil || len(senders) == 0 {
-					return batch, err
+					return pageBatch[backend.Notification]{}, err
 				}
 				sender = senders[0].Kind
-				batch.apply = func() {
-					m.senders.Set(senders)
-					m.sender.Set(sender)
-				}
 			}
 			r, err := a.backend.ServiceNotices(ctx, sender, page)
-			batch.items, batch.hasMore = r.Items, r.HasMore
+			batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore}
+			if page == 1 {
+				batch.apply = func() {
+					if senders != nil {
+						m.senders.Set(senders)
+						m.sender.Set(sender)
+					}
+					a.refreshUnread()
+				}
+			}
 			return batch, err
 		}
 	}, func(n backend.Notification) string { return n.ID })
@@ -107,10 +120,7 @@ func (a *App) messagesPage(cx *core.Scope) core.Node {
 		entry(&symbols.PersonFill, "关注", noticesFollows, func() int { return unread().Follows }),
 		entry(&symbols.MailFill, "私信", noticesChats, func() int { return unread().Messages }),
 		entry(&symbols.Campaign, "服务通知", noticesService, func() int { return unread().Service }))
-	a.refreshUnread()
-	notices := a.messages.notices
-	list := pagerList(cx, notices, listSpec{pushed: true, empty: "暂无通知", header: core.Group{entries, a.replySubscription(cx)},
-		onRefresh: func() { a.refreshUnread(); notices.reload() }}, a.noticeRow)
+	list := a.noticeList(cx, a.messages.notices, listSpec{pushed: true, empty: "暂无通知", header: core.Group{entries, a.replySubscription(cx)}})
 	return a.screen(titled("通知中心"), a.notificationActions(cx), list)
 }
 
@@ -224,13 +234,20 @@ func (a *App) noticesPage(cx *core.Scope, id string) core.Node {
 	m := a.messages
 	switch id {
 	case noticesLikes:
-		return a.screen(titled("点赞"), nil, pagerList(cx, m.likes, listSpec{pushed: true, empty: "暂无点赞"}, a.noticeRow))
+		return a.screen(titled("点赞"), nil, a.noticeList(cx, m.likes, listSpec{pushed: true, empty: "暂无点赞"}))
 	case noticesFollows:
-		return a.screen(titled("关注"), nil, pagerList(cx, m.follows, listSpec{pushed: true, empty: "暂无新关注"}, a.noticeRow))
+		return a.screen(titled("关注"), nil, a.noticeList(cx, m.follows, listSpec{pushed: true, empty: "暂无新关注"}))
 	case noticesService:
 		return a.screen(titled("服务通知"), nil, a.serviceNotices(cx))
 	}
 	return a.conversationsPage(cx)
+}
+
+func (a *App) noticeList(cx *core.Scope, p *pager[backend.Notification], spec listSpec) core.Node {
+	if p.started {
+		p.reload()
+	}
+	return pagerList(cx, p, spec, a.noticeRow)
 }
 
 // noticeRow is a notice of an account: who wrote, what, and when.
@@ -247,6 +264,9 @@ func (a *App) noticeRow(cx *core.Scope, get func() backend.Notification, _ core.
 // their senders over the notices of the picked one.
 func (a *App) serviceNotices(cx *core.Scope) core.Node {
 	m := a.messages
+	if m.service.started {
+		m.service.reload()
+	}
 	chips := core.Dynamic(func(cx *core.Scope) core.Node {
 		senders := m.senders.Get()
 		if len(senders) == 0 {
