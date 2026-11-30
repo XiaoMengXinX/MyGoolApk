@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -77,4 +78,28 @@ func TestSystemCoolapkWebLinkOpensInApp(t *testing.T) {
 	if got := app.Find("id:site-web").Web.Source.Src; got != url {
 		t.Fatalf("system web link opened %q, want %q", got, url)
 	}
+}
+
+func TestAccountAppealShowsItsTitleBeforeTheWebsiteLoads(t *testing.T) {
+	app := start(t, newFakeBackend())
+	const (
+		appeal = "https://m.coolapk.com/mp/do?c=complaint"
+		help   = "https://m.coolapk.com/mp/do?c=help&m=list"
+	)
+	app.OpenLinks(appeal)
+	app.WaitFor("text:/^账号申诉$/", time.Second)
+	app.Back()
+	app.WaitForGone("id:site-web", time.Second)
+
+	app.OpenLinks(help)
+	web := app.WaitFor("id:site-web", time.Second)
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoad, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: help, Title: "帮助与反馈"}})
+	app.Find("text:/^帮助与反馈$/")
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoadStart, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: appeal, Loading: true}})
+	app.Find("text:/^账号申诉$/")
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoad, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: help, Title: "帮助与反馈"}})
+	app.Find("text:/^帮助与反馈$/")
 }

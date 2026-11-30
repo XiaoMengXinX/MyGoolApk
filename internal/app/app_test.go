@@ -120,7 +120,13 @@ func (b *fakeBackend) TopicList(_ context.Context, c backend.TopicCategory, _ in
 	return backend.TopicPage{Items: []backend.TopicItem{{ID: "1", Title: c.Title + "话题", Subtitle: "1万热度"}}}, nil
 }
 func (b *fakeBackend) SessionUID() string { return b.uid }
-func (b *fakeBackend) UserAgent() string  { return "" }
+func (b *fakeBackend) SessionCookie() string {
+	if b.uid == "" {
+		return ""
+	}
+	return "uid=" + b.uid + ";username=test;token=test"
+}
+func (b *fakeBackend) UserAgent() string { return "" }
 func (b *fakeBackend) ImportSession(context.Context, string, string, string) error {
 	return nil
 }

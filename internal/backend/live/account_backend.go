@@ -17,6 +17,8 @@ import (
 
 func (b *coolapkBackend) SessionUID() string { return b.client.Session().UID }
 
+func (b *coolapkBackend) SessionCookie() string { return b.client.Session().Cookie() }
+
 func (b *coolapkBackend) UserAgent() string { return b.client.Device.UserAgent() }
 
 func (b *coolapkBackend) ImportSession(ctx context.Context, uid, username, token string) error {

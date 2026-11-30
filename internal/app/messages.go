@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -307,23 +308,50 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 }
 
 func (a *App) serviceNoticeActions() core.Node {
-	return core.Dynamic(func(*core.Scope) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
 		var actions []core.Node
 		switch a.messages.sender.Get() {
 		case "notify_system":
-			help := func(title, url string) core.Node {
-				return textButton(title, func() { a.openWebPage(title, url) })
+			help := func(title, query string) core.Node {
+				return textButton(title, func() { a.openServiceHelp(cx, title, query) })
 			}
 			actions = []core.Node{
-				help("帮助与反馈", "https://m.coolapk.com/mp/do?c=help&m=questionNew"),
-				help("账号申诉", "https://m.coolapk.com/mp/do?c=complaint"),
-				help("常见问题", "https://m.coolapk.com/mp/do?c=help&m=list"),
+				help("常见问题", "c=help&m=questionNew"),
+				help(accountAppealTitle, "c=complaint"),
+				help("帮助与反馈", "c=help&m=list"),
 			}
 		case "notify_activity":
 			actions = []core.Node{textButton("最新活动", func() { a.openList("活动", "/page?url=V11_ACTIVITIES") })}
 		}
 		return column(core.Style{FlexShrink: 0, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container-low",
 			row(core.Style{JustifyContent: core.JustifySpaceEvenly, AlignItems: core.AlignCenter}, "", actions...))
+	})
+}
+
+func (a *App) openServiceHelp(cx *core.Scope, title, query string) {
+	const host = "m.coolapk.com"
+	header := a.backend.SessionCookie()
+	if header == "" {
+		a.openLogin()
+		return
+	}
+	session, err := http.ParseCookie(header)
+	if err != nil {
+		a.notice("无法同步网页登录状态")
+		return
+	}
+	cookies := make([]core.WebCookie, 0, len(session))
+	for _, cookie := range session {
+		cookies = append(cookies, core.WebCookie{
+			Name: cookie.Name, Value: cookie.Value, Domain: host, Secure: true, HTTPOnly: true,
+		})
+	}
+	cx.SetWebCookies(cookies, func(err error) {
+		if err != nil {
+			a.notice("无法同步网页登录状态")
+			return
+		}
+		a.openWebPage(title, "https://"+host+"/mp/do?"+query)
 	})
 }
 

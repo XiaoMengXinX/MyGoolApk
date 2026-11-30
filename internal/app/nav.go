@@ -74,16 +74,31 @@ func (a *App) openWebPage(title, raw string) {
 	a.push(routeWeb, base64.RawURLEncoding.EncodeToString([]byte(title+"\x00"+raw)))
 }
 
+const accountAppealTitle = "账号申诉"
+
+func isAccountAppealURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Hostname() == "m.coolapk.com" &&
+		strings.TrimSuffix(u.Path, "/") == "/mp/do" && u.Query().Get("c") == "complaint"
+}
+
 // webPage is a page of the site in a web view that identifies as the app.
 func (a *App) webPage(cx *core.Scope, param string) core.Node {
 	raw, _ := base64.RawURLEncoding.DecodeString(param)
 	named, src, _ := strings.Cut(string(raw), "\x00")
 	title := core.NewSignal(cx, named)
-	body, back := a.siteContent(cx, src, func(value string) {
-		if named == "" && value != "" {
-			title.Set(value)
+	updateTitle := func(n core.WebNavigation) {
+		switch {
+		case isAccountAppealURL(n.URL):
+			title.Set(accountAppealTitle)
+		case named != "":
+			title.Set(named)
+		case !n.Loading && n.Title != "":
+			title.Set(n.Title)
 		}
-	}, nil, nil, nil)
+	}
+	updateTitle(core.WebNavigation{URL: src})
+	body, back := a.siteContent(cx, src, updateTitle, nil, nil, nil)
 	return a.screenBack(func() {
 		if !back() {
 			a.nav.Pop()
@@ -92,7 +107,7 @@ func (a *App) webPage(cx *core.Scope, param string) core.Node {
 }
 
 // siteContent is shared by standalone site pages and web tabs inside a topic.
-func (a *App) siteContent(cx *core.Scope, src string, title func(string), active func() bool,
+func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNavigation), active func() bool,
 	loaded func(string, *core.Ref), headerScroll func(string)) (core.Node, func() bool) {
 	loading := core.NewSignal(cx, true)
 	failed := core.NewSignal(cx, "")
@@ -130,6 +145,8 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 				web.Load(core.WebSource{Src: src})
 			}
 			a.openInApp(t)
+		} else if !ok && onNavigate != nil {
+			onNavigate(n)
 		}
 	}
 	// The view may have gone to the link by the time it hears of it; it
@@ -139,8 +156,8 @@ func (a *App) siteContent(cx *core.Scope, src string, title func(string), active
 		loading.Set(n.Loading)
 		if _, ok := native(n); ok && n.CanGoBack {
 			web.GoBack()
-		} else if title != nil {
-			title(n.Title)
+		} else if onNavigate != nil {
+			onNavigate(n)
 		}
 	}
 	script := secureImages

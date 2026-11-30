@@ -143,9 +143,31 @@ func TestServiceNotificationActionsFollowSelectedGroup(t *testing.T) {
 		t.Fatal("the secretary group should not show system actions")
 	}
 	app.Press("role:button 系统消息")
-	app.Find("role:button 常见问题")
-	app.Find("role:button 帮助与反馈")
-	app.Find("role:button 账号申诉")
+	for _, entry := range []struct{ title, query string }{
+		{"常见问题", "c=help&m=questionNew"},
+		{"账号申诉", "c=complaint"},
+		{"帮助与反馈", "c=help&m=list"},
+	} {
+		app.Press("role:button " + entry.title)
+		web := app.WaitFor("id:site-web", time.Second)
+		want := "https://m.coolapk.com/mp/do?" + entry.query
+		if got := web.Web.Source.Src; got != want {
+			t.Fatalf("%s opened %q, want %q", entry.title, got, want)
+		}
+		app.Back()
+		app.WaitForGone("id:site-web", time.Second)
+	}
+	cookies := map[string]string{"uid": "10", "username": "test", "token": "test"}
+	for _, cookie := range app.WebCookies {
+		if want, ok := cookies[cookie.Name]; !ok || cookie.Value != want ||
+			cookie.Domain != "m.coolapk.com" || !cookie.Secure || !cookie.HTTPOnly {
+			t.Fatalf("unexpected website cookie: %s", cookie.Name)
+		}
+		delete(cookies, cookie.Name)
+	}
+	if len(cookies) != 0 {
+		t.Fatal("the website did not receive the account session")
+	}
 	app.Press("role:button 活动消息")
 	app.Find("role:button 最新活动")
 	if shows(app, "role:button 常见问题") {
