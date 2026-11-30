@@ -157,7 +157,7 @@ func (a *App) logout() {
 // signedOut shows the app as a guest's after the session ended.
 func (a *App) signedOut() {
 	a.resetAccount()
-	a.home.reload(tabFollow, tabHeadline)
+	a.home.GetUntracked().reload(tabFollow, tabHeadline)
 	a.cx.ClearWebsiteData(func(err error) {
 		if err != nil {
 			a.notice("清除网页登录状态失败：" + err.Error())

@@ -35,6 +35,7 @@ type localState struct {
 	HistoryEnabled       bool           `json:"historyEnabled"`
 	ThemeMode            int            `json:"themeMode"` // 0 follows the system, 1 light, 2 dark
 	FollowGroup          int            `json:"followGroup,omitempty"`
+	HomeChannels         []string       `json:"homeChannels"` // nil keeps the default channels
 	RandomDeviceModel    bool           `json:"randomDeviceModel,omitempty"`
 	AISummaryEnabled     bool           `json:"aiSummaryEnabled"`
 	OfficialAISummary    bool           `json:"officialAISummary"`

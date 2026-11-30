@@ -33,9 +33,15 @@ func iconButton(glyph *symbol, name, class string, fn func()) core.View {
 }
 
 func (a *App) homePage(cx *core.Scope) core.Node {
+	channels := a.channels
 	return column(fill, "bg-background",
 		a.homeTopBar(cx),
-		a.home.view(cx, a.topics.view),
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			g := a.home.Get()
+			g.trailing = iconAction(&symbols.Tune, "全部频道", channels.openPicker)
+			return g.view(cx, a.topics.view)
+		}),
+		channels.view(),
 	)
 }
 

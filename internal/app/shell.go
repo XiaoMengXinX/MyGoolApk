@@ -204,7 +204,7 @@ func (a *App) refreshDestination() {
 
 // destinationTabs is the tabs of destination i, nil for one without.
 func (a *App) destinationTabs(i int) *tabGroup {
-	g := []*tabGroup{a.home, a.digital, a.discovery}
+	g := []*tabGroup{a.home.GetUntracked(), a.digital.GetUntracked(), a.discovery.GetUntracked()}
 	if i < len(g) {
 		return g[i]
 	}

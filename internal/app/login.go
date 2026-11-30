@@ -82,7 +82,7 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 					// are not imported again while it slides out.
 					a.resetAccount()
 					a.loadAccount()
-					a.home.reload(tabFollow, tabHeadline)
+					a.home.GetUntracked().reload(tabFollow, tabHeadline)
 					a.nav.Pop()
 				})
 			}()

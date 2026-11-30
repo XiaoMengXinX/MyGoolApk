@@ -2,7 +2,6 @@ package app
 
 import (
 	"log"
-	"math/rand/v2"
 	"path/filepath"
 	"time"
 
@@ -48,11 +47,6 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.viewerShown = core.NewSignal(cx, false)
 		a.searchHistory = core.NewSignalFunc(cx, a.local.Searches, nil)
 		a.searchKeyword = core.NewSignal(cx, "")
-		background(a, b.SearchKeywords, func(keywords []string, err error) {
-			if err == nil && len(keywords) > 0 {
-				a.searchKeyword.Set(keywords[rand.IntN(len(keywords))])
-			}
-		})
 		a.history = core.NewSignalFunc(cx, a.local.History, nil)
 		a.insecureTLS = core.NewSignal(cx, false)
 		a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
@@ -109,22 +103,25 @@ type App struct {
 		at   time.Time
 	}
 
-	home, digital, discovery *tabGroup
+	home, digital, discovery *core.Signal[*tabGroup]
+	channels                 *homeChannelPicker
 }
 
 func (a *App) view(cx *core.Scope) core.Node {
 	a.tab = core.NewSignal(cx, 0)
-	a.home = a.newTabGroup(cx, homeTabs, 2)
-	a.digital = a.newTabGroup(cx, digitalTabs, 1)
-	a.discovery = a.newTabGroup(cx, discoveryTabs, 0)
+	a.channels = newHomeChannelPicker(cx, a)
+	a.home = core.NewSignal(cx, a.newTabGroup(cx, a.channels.config.visible(a.local.HomeChannels), headlineTab))
+	a.digital = core.NewSignal(cx, a.newTabGroup(cx, digitalTabs, 1))
+	a.discovery = core.NewSignal(cx, a.newTabGroup(cx, discoveryTabs, 0))
+	a.loadMainConfig()
 	topics := a.topics.view
 	dests := []destination{
 		{title: "首页", outline: &symbols.Home, filled: &symbols.HomeFill, content: a.homePage},
 		{title: "数码", outline: &symbols.Devices, filled: &symbols.DevicesFill, content: func(cx *core.Scope) core.Node {
-			return column(fill, "bg-background", a.rootTopBar("数码"), a.digital.view(cx, topics))
+			return column(fill, "bg-background", a.rootTopBar("数码"), core.Dynamic(func(cx *core.Scope) core.Node { return a.digital.Get().view(cx, topics) }))
 		}},
 		{title: "发现", outline: &symbols.Explore, filled: &symbols.ExploreFill, content: func(cx *core.Scope) core.Node {
-			return column(fill, "bg-background", a.rootTopBar("发现"), a.discovery.view(cx, topics))
+			return column(fill, "bg-background", a.rootTopBar("发现"), core.Dynamic(func(cx *core.Scope) core.Node { return a.discovery.Get().view(cx, topics) }))
 		}},
 		{title: "我的", outline: &symbols.Person, filled: &symbols.PersonFill, content: a.mePage,
 			unread: func() int { return a.account.unread.Get().Total() }},
@@ -216,25 +213,25 @@ func (a *App) rootBack() core.Node {
 // takesBack reports whether backFromRoot takes back now: a page to pop, or
 // another tab or destination to go to.
 func (a *App) takesBack() bool {
-	return a.nav.Depth() > 0 || a.tab.Get() != 0 || a.home.selected.Get() != headlineTab
+	return a.nav.Depth() > 0 || a.tab.Get() != 0 || a.home.Get().selected.Get() != a.home.Get().first
 }
 
-// headlineTab is the home tab the app opens on, and back leads to.
+// headlineTab is the fallback default and the last built-in fixed home tab.
 const headlineTab = 2
 
-// backFromRoot makes back leave the app from the headline tab only: from any
-// other tab or category it first shows that one.
+// backFromRoot returns to the default home tab before leaving the app.
 func (a *App) backFromRoot() bool {
 	if a.nav.Depth() > 0 {
 		return a.nav.Pop()
 	}
+	home := a.home.GetUntracked()
 	if a.tab.GetUntracked() != 0 {
 		a.tab.Set(0)
-		a.home.selectTab(headlineTab)
+		home.selectTab(home.first)
 		return true
 	}
-	if a.home.selected.GetUntracked() != headlineTab {
-		a.home.selectTab(headlineTab)
+	if home.selected.GetUntracked() != home.first {
+		home.selectTab(home.first)
 		return true
 	}
 	return false

@@ -79,8 +79,8 @@ func (b *fakeBackend) Search(_ context.Context, q backend.SearchQuery) (backend.
 	}
 	return backend.SearchPage{}, nil
 }
-func (b *fakeBackend) SearchKeywords(context.Context) ([]string, error) {
-	return []string{"户外兴趣小组"}, nil
+func (b *fakeBackend) MainConfig(context.Context) (backend.MainConfig, error) {
+	return backend.MainConfig{SearchKeywords: []string{"户外兴趣小组"}}, nil
 }
 func (b *fakeBackend) SearchSuggestions(context.Context, string) ([]string, error) { return nil, nil }
 func (b *fakeBackend) User(_ context.Context, uid string) (backend.UserProfile, error) {

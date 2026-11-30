@@ -84,8 +84,8 @@ func TestSearchDiscoveryAndRequestParameters(t *testing.T) {
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
 	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
-	if keywords, err := b.SearchKeywords(t.Context()); err != nil || len(keywords) != 1 || keywords[0] != "户外兴趣小组" {
-		t.Fatalf("recommended keywords = %v, %v", keywords, err)
+	if config, err := b.MainConfig(t.Context()); err != nil || len(config.SearchKeywords) != 1 || config.SearchKeywords[0] != "户外兴趣小组" {
+		t.Fatalf("recommended keywords = %v, %v", config.SearchKeywords, err)
 	}
 	page, err := b.Search(t.Context(), backend.SearchQuery{})
 	if err != nil || len(page.HotSearches) != 2 || page.HotSearches[0].URL != "/page?url=NEWS" || page.HotSearches[0].Pic == "" ||

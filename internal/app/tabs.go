@@ -109,7 +109,8 @@ type tabGroup struct {
 	// jump shows page i, as the strip's taps and the back key do.
 	jump func(i int, animated bool)
 	// first is the tab the group opens on.
-	first int
+	first    int
+	trailing core.Node
 }
 
 // scrollToTop shows the first row of the selected tab.
@@ -149,8 +150,11 @@ func (g *tabGroup) home() {
 
 // select shows tab i.
 func (g *tabGroup) selectTab(i int) {
-	if g.selected.GetUntracked() != i && g.jump != nil {
-		g.selected.Set(i)
+	if g.selected.GetUntracked() == i {
+		return
+	}
+	g.selected.Set(i)
+	if g.jump != nil {
 		g.tabRefs[i].Reveal(core.RevealOptions{})
 		g.jump(i, true)
 	}
@@ -188,7 +192,7 @@ func (g *tabGroup) list(cx *core.Scope, i int) *pageList {
 	switch tab.Kind {
 	case tabHeadline:
 		l = a.newPageList(cx, backend.HeadlineURL, tab.Title, nil, 0, "")
-		if g == a.home && i == g.first {
+		if g == a.home.GetUntracked() {
 			a.telemetry.watchHome(cx, l)
 		}
 	case tabFollow:
@@ -457,9 +461,14 @@ func (g *tabGroup) strip(cx *core.Scope) core.Node {
 			return core.Style{Left: core.Pt(centers[0] - bar/2)}
 		},
 	})
-	return column(core.Style{FlexShrink: 0}, "bg-background",
-		sideScroll{Style: core.Style{Height: core.Pt(48), FlexGrow: 0},
-			Children: []core.Node{row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 8)}, "", tabs...)}},
+	scroll := sideScroll{Style: core.Style{Height: core.Pt(48)},
+		Children: []core.Node{row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 8)}, "", tabs...)}}
+	var strip core.Node = scroll
+	if g.trailing != nil {
+		scroll.Style = fill.Merge(scroll.Style)
+		strip = row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", scroll, g.trailing)
+	}
+	return column(core.Style{FlexShrink: 0}, "bg-background", strip,
 		core.View{Style: core.Style{Height: core.Pt(1)}, Class: "bg-outline-variant"},
 	)
 }

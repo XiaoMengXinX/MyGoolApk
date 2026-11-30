@@ -62,27 +62,6 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0 || negotiable && more}, nil
 }
 
-func (b *coolapkBackend) SearchKeywords(ctx context.Context) ([]string, error) {
-	objects, err := listObjects(b.client.GetMainInitWithCtx(ctx))
-	if err != nil {
-		return nil, err
-	}
-	for _, object := range objects {
-		if firstAPIString(object, "entityTemplate") != "textCard" ||
-			firstAPIString(object, "title") != "热门搜索/社区版" {
-			continue
-		}
-		var keywords []string
-		for _, item := range apiObjects(object, "entities") {
-			if title := strings.TrimSpace(firstAPIString(item, "title")); title != "" {
-				keywords = append(keywords, title)
-			}
-		}
-		return keywords, nil
-	}
-	return nil, nil
-}
-
 func searchDiscovery(objects []map[string]any) backend.SearchPage {
 	var page backend.SearchPage
 	for _, card := range objects {
