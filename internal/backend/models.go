@@ -415,6 +415,9 @@ type RatingSection struct {
 // Feed is one card of a feed list or one post's detail.
 type Feed struct {
 	ID string
+	// FromAPI is the list request the server says the post came from
+	// (extra_fromApi); the detail request names it back.
+	FromAPI string
 	// BigCover presents a picture carousel before the text in post details.
 	BigCover    bool
 	Author      Author
@@ -806,6 +809,15 @@ type ChatMessage struct {
 }
 
 // ChatPage is one page of a thread's messages, newest first.
+// ChatQuery selects messages of a conversation. Newest and Oldest are the
+// ids of the newest and oldest messages shown, empty before any is; page 1
+// with them asks for the messages newer than Newest.
+type ChatQuery struct {
+	Ukey           string
+	Page           int
+	Newest, Oldest string
+}
+
 type ChatPage struct {
 	Items   []ChatMessage
 	HasMore bool

@@ -16,6 +16,7 @@ type detail struct {
 	a              *App
 	cx             *core.Scope
 	id             string
+	fromAPI        string // the seed's list, which the loaded detail would replace with its own
 	feed           *core.Signal[backend.Feed]
 	has            *core.Signal[bool] // seeded from a card or loaded
 	err            *core.Signal[string]
@@ -61,7 +62,7 @@ type detail struct {
 
 func (a *App) newDetail(cx *core.Scope, id string, seed backend.Feed) *detail {
 	d := &detail{
-		a: a, cx: cx, id: id, depth: a.nav.Depth(),
+		a: a, cx: cx, id: id, fromAPI: seed.FromAPI, depth: a.nav.Depth(),
 		feed:             core.NewSignalFunc(cx, seed, nil),
 		has:              core.NewSignal(cx, seed.Author.ID != "" && seed.Kind != backend.PostArticle && seed.Vote == nil),
 		err:              core.NewSignal(cx, ""),
@@ -274,7 +275,7 @@ func (d *detail) load() {
 	var ctx context.Context
 	d.cx.Run(func() { ctx = d.cx.Context() })
 	go func() {
-		feed, err := d.a.backend.FeedDetail(ctx, d.id)
+		feed, err := d.a.backend.FeedDetail(ctx, d.id, d.fromAPI)
 		var docs postDocuments
 		if err == nil {
 			docs = preparePostDocuments(feed)

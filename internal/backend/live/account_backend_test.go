@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"app/internal/backend"
@@ -96,7 +97,7 @@ func TestChatSendsAndReadsFeedCards(t *testing.T) {
 		Author: backend.Author{ID: "12", Name: "摄影者", AvatarURL: "https://example.org/avatar.jpg"}}}); err != nil {
 		t.Fatal(err)
 	}
-	chat, err := b.Chat(t.Context(), "10_12", 2)
+	chat, err := b.Chat(t.Context(), backend.ChatQuery{Ukey: "10_12", Page: 2})
 	if err != nil || len(chat.Items) != 2 || chat.Items[0].ID != "8" || chat.Items[1].ID != "7" {
 		t.Fatalf("chat = %+v, %v", chat, err)
 	}
@@ -242,7 +243,7 @@ func TestChatKeepsMessagesWhenMarkReadFails(t *testing.T) {
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
 	b := &coolapkBackend{client: c}
-	chat, err := b.Chat(t.Context(), "test-thread", 1)
+	chat, err := b.Chat(t.Context(), backend.ChatQuery{Ukey: "test-thread", Page: 1})
 	if err != nil || chat.Read || len(chat.Items) != 1 {
 		t.Fatalf("chat = %+v, %v", chat, err)
 	}
@@ -252,27 +253,24 @@ func TestChatKeepsMessagesWhenMarkReadFails(t *testing.T) {
 	}
 }
 
-func TestChatReceiveDropsTheCursorAndSystemRows(t *testing.T) {
+func TestChatAsksForNewMessagesAfterTheShownOnes(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v6/message/receive", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("id") != "8" {
-			t.Errorf("wrong message cursor: %s", r.URL)
+	mux.HandleFunc("GET /v6/message/chat", func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("ukey") != "thread" || q.Get("page") != "1" || q.Get("firstItem") != "10" || q.Get("lastItem") != "3" {
+			t.Errorf("unexpected chat request: %s", r.URL)
 		}
-		fmt.Fprint(w, `{"data":[{"entityType":"message","id":"8"},{"entityType":"messageExt","id":"9"},{"entityType":"message","id":"9","fromuid":"12"},{"entityType":"message","id":"10","fromuid":"12"}]}`)
+		fmt.Fprint(w, `{"data":[{"entityType":"messageExtra"},{"entityType":"message","id":"11","fromuid":"12"},{"entityType":"message","id":"12","fromuid":"12"}]}`)
 	})
 	mux.HandleFunc("GET /v6/message/read", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("ukey") != "thread" {
-			t.Errorf("wrong read conversation: %s", r.URL)
-		}
-		fmt.Fprint(w, `{"data":true}`)
+		fmt.Fprint(w, `{"data":{}}`)
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
 	b := &coolapkBackend{client: c}
-	p, err := b.ReceiveChatMessages(t.Context(), "thread", "8")
-	if err != nil || !p.Read || len(p.Items) != 2 || p.Items[0].ID != "10" || p.Items[1].ID != "9" {
+	p, err := b.Chat(t.Context(), backend.ChatQuery{Ukey: "thread", Page: 1, Newest: "10", Oldest: "3"})
+	if err != nil || !p.Read || len(p.Items) != 2 || p.Items[0].ID != "12" || p.Items[1].ID != "11" {
 		t.Fatalf("new messages = %+v, %v", p, err)
 	}
 }
@@ -290,5 +288,76 @@ func TestReplySubscriptionReadsTheAccountSetting(t *testing.T) {
 	b := &coolapkBackend{client: c}
 	if on, err := b.ReplyNotificationSubscription(t.Context()); err != nil || !on {
 		t.Fatalf("reply subscription = %t, %v", on, err)
+	}
+}
+
+func TestRefreshSessionTakesTheRotatedToken(t *testing.T) {
+	var cookies []string
+	answers := []string{
+		`{"data":{"uid":"10","username":"酷友","token":"old","refreshToken":"new"}}`,
+		`{"data":{"uid":"10","username":"酷友","token":"new"}}`,
+		`{"status":-1,"message":"登录信息有误"}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v6/account/checkLoginInfo" {
+			t.Errorf("unexpected request: %s", r.URL)
+		}
+		cookies = append(cookies, r.Header.Get("Cookie"))
+		fmt.Fprint(w, answers[len(cookies)-1])
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	c.SetSession(coolapk.Session{UID: "10", Username: "酷友", Token: "old"})
+	b := &coolapkBackend{client: c, dir: t.TempDir()}
+	for range 2 {
+		if err := b.RefreshSession(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.RefreshSession(t.Context()); err != backend.ErrSignedOut || b.SessionUID() != "" {
+		t.Fatalf("a refused session returned %v and kept uid %q", err, b.SessionUID())
+	}
+	tokens := []string{"token=old", "token=new", "token=new"}
+	for i, want := range tokens {
+		if !strings.HasSuffix(cookies[i], want) {
+			t.Errorf("launch %d sent %q, want %s", i+1, cookies[i], want)
+		}
+	}
+	if saved, err := loadCoolapkIdentity(b.dir, backend.DeviceProfile{}); err != nil || saved.Session.UID != "" {
+		t.Fatalf("saved session = %+v, %v", saved.Session, err)
+	}
+}
+
+func TestFeedDetailNamesItsListAndLaterCommentPagesItsType(t *testing.T) {
+	var requests []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v6/feed/detail", func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, "detail fromApi="+r.URL.Query().Get("fromApi"))
+		fmt.Fprint(w, `{"data":{"id":7,"feedType":"feedArticle","extra_fromApi":"/v6/feed/detail?id=7"}}`)
+	})
+	mux.HandleFunc("GET /v6/feed/replyList", func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, "replies page="+r.URL.Query().Get("page")+" feedType="+r.URL.Query().Get("feedType"))
+		fmt.Fprint(w, `{"data":[{"entityType":"feed_reply","id":1}]}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor), feedTypes: make(map[string]string)}
+	feed := feedFromObject(map[string]any{"id": "7", "extra_fromApi": "/v6/main/indexV8?page=1"})
+	for page := 1; page <= 2; page++ {
+		if page == 2 {
+			if _, err := b.FeedDetail(t.Context(), "7", feed.FromAPI); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := b.Replies(t.Context(), backend.ReplyQuery{FeedID: "7", Page: page}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"replies page=1 feedType=", "detail fromApi=/v6/main/indexV8?page=1", "replies page=2 feedType=feedArticle"}
+	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("requests:\n%s", strings.Join(requests, "\n"))
 	}
 }

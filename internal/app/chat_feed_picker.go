@@ -61,7 +61,7 @@ func (a *App) chatFeedPicker(cx *core.Scope, open func() bool, close func(), cho
 						loadingPost = true
 						ctx := cx.Context()
 						go func() {
-							feed, err := a.backend.FeedDetail(ctx, item.Target.Param)
+							feed, err := a.backend.FeedDetail(ctx, item.Target.Param, "")
 							cx.Post(func() {
 								loadingPost = false
 								if !open() || a.account.uid.GetUntracked() != uid {

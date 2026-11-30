@@ -28,6 +28,7 @@ type coolapkBackend struct {
 	// configs are the versions of the products shown, by product id: the
 	// product's page tells them, and the card of its list shows them.
 	configs     map[string][]map[string]any
+	feedTypes   map[string]string // by post id, read with its detail, for its later comment pages
 	followURL   string
 	followTitle string
 }
@@ -111,6 +112,7 @@ func New(dir string, profile backend.DeviceProfile) (backend.Backend, error) {
 		systemProfile: identity.SystemProfile,
 		cursors:       make(map[string]apiCursor),
 		productTags:   make(map[string]string),
+		feedTypes:     make(map[string]string),
 		configs:       make(map[string][]map[string]any),
 	}, nil
 }
@@ -207,12 +209,12 @@ func (b *coolapkBackend) productTag(ctx context.Context, id, title string) (stri
 	return tag, nil
 }
 
-func (b *coolapkBackend) FeedDetail(ctx context.Context, id string) (backend.Feed, error) {
+func (b *coolapkBackend) FeedDetail(ctx context.Context, id, fromAPI string) (backend.Feed, error) {
 	feedID, err := strconv.Atoi(id)
 	if err != nil || feedID <= 0 {
 		return backend.Feed{}, fmt.Errorf("无效的帖子编号")
 	}
-	response, err := b.client.GetFeedDetailRawWithCtx(ctx, feedID, 0)
+	response, err := b.client.GetFeedDetailRawWithCtx(ctx, coolapk.FeedDetailRequest{ID: feedID, FromAPI: fromAPI})
 	if err != nil {
 		return backend.Feed{}, err
 	}
@@ -225,6 +227,9 @@ func (b *coolapkBackend) FeedDetail(ctx context.Context, id string) (backend.Fee
 		return backend.Feed{}, fmt.Errorf("帖子响应缺少编号")
 	}
 	feed.Markup = firstAPIString(object, "message")
+	b.mu.Lock()
+	b.feedTypes[feed.ID] = firstAPIString(object, "feedType")
+	b.mu.Unlock()
 	return feed, nil
 }
 
@@ -262,9 +267,15 @@ func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (bac
 		listType := map[backend.ReplySort]string{
 			backend.RepliesRecent: "lastupdate_desc", backend.RepliesLatest: "dateline_desc", backend.RepliesHot: "popular",
 		}[q.Sort]
-		response, err = b.client.GetFeedRepliesWithCtx(ctx, numericID, coolapk.ListRequest{
-			Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last,
-		}, listType, q.Sort == backend.RepliesAuthor)
+		// The iOS client asks for the first page together with the detail,
+		// before it knows the post's feedType.
+		var feedType string
+		if q.Page > 1 {
+			b.mu.Lock()
+			feedType = b.feedTypes[q.FeedID]
+			b.mu.Unlock()
+		}
+		response, err = b.client.GetFeedRepliesWithCtx(ctx, numericID, feedType, list, listType, q.Sort == backend.RepliesAuthor)
 	}
 	objects, err := listObjects(response, err)
 	if err != nil {
@@ -364,6 +375,7 @@ func feedFromObject(object map[string]any) backend.Feed {
 	content, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
 	feed := backend.Feed{
 		ID:          apiID(object),
+		FromAPI:     firstAPIString(object, "extra_fromApi"),
 		BigCover:    apiInt(object, "is_html_article") == 2,
 		Title:       firstAPIString(object, "message_title"),
 		Content:     content,

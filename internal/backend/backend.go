@@ -17,8 +17,9 @@ type Backend interface {
 	Feed(ctx context.Context, q FeedQuery) (FeedPage, error)
 	// Event returns the details and discussion tabs of an activity.
 	Event(ctx context.Context, id string) (EventDetail, error)
-	// FeedDetail returns one post.
-	FeedDetail(ctx context.Context, id string) (Feed, error)
+	// FeedDetail returns one post. fromAPI is the FromAPI of the list entry
+	// the post was opened from, empty when it was opened otherwise.
+	FeedDetail(ctx context.Context, id, fromAPI string) (Feed, error)
 	// FeedSummary returns an AI summary of a post, passing its pieces to delta
 	// as they arrive. ErrNoSummary means the post has none, or the service
 	// cannot write one now.
@@ -62,6 +63,11 @@ type Backend interface {
 	// ImportSession validates the credentials the web login set, requests
 	// CDID and persists the session.
 	ImportSession(ctx context.Context, uid, username, token string) error
+	// RefreshSession checks the saved session, as the official clients do at
+	// every launch, and keeps the token the server rotates to. It returns
+	// ErrSignedOut after signing out when the server no longer takes the
+	// session.
+	RefreshSession(ctx context.Context) error
 	// Logout clears the account's credentials; the device stays as it is.
 	Logout() error
 	// Device returns the identity requests carry now.
@@ -98,9 +104,10 @@ type Backend interface {
 	DeleteConversations(ctx context.Context, ukeys []string) ([]string, error)
 	// Chat returns one page of the thread ukey names, newest first, and
 	// marks the thread read with its first page.
-	Chat(ctx context.Context, ukey string, page int) (ChatPage, error)
-	ReceiveChatMessages(ctx context.Context, ukey, after string) (ChatPage, error)
-	ChatImage(ctx context.Context, id string) ([]byte, error)
+	Chat(ctx context.Context, q ChatQuery) (ChatPage, error)
+	// ChatImage returns the picture of message id: the thumbnail a thread
+	// shows, or the full picture.
+	ChatImage(ctx context.Context, id string, full bool) ([]byte, error)
 	// SendMessage sends a private message to the account uid.
 	SendMessage(ctx context.Context, uid string, draft MessageDraft) error
 	// SetFeedLike likes or unlikes a feed and returns its like count.
@@ -130,6 +137,10 @@ type Backend interface {
 // ErrNoSummary is FeedSummary's error when the post has no AI summary:
 // it is too short for one, or the service cannot write one now.
 var ErrNoSummary = errors.New("backend: no summary for this post")
+
+// ErrSignedOut is RefreshSession's error when the server no longer takes the
+// saved session.
+var ErrSignedOut = errors.New("backend: the session is no longer valid")
 
 // SummaryMode selects which backend and output format FeedSummary uses.
 type SummaryMode int

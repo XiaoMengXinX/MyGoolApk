@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -131,11 +132,30 @@ func guestAvatar(size core.Points) core.Node {
 		icon(&symbols.Person, size*0.6, "text-on-surface-variant"))
 }
 
+// refreshSession checks the saved session at launch, alongside the first
+// pages, as the official clients do.
+func (a *App) refreshSession() {
+	if a.account.uid.GetUntracked() == "" {
+		return
+	}
+	backgroundErr(a, a.backend.RefreshSession, func(err error) {
+		if errors.Is(err, backend.ErrSignedOut) {
+			a.signedOut()
+			a.notice("登录已失效，请重新登录")
+		}
+	})
+}
+
 func (a *App) logout() {
 	if err := a.backend.Logout(); err != nil {
 		a.notice("退出失败：" + err.Error())
 		return
 	}
+	a.signedOut()
+}
+
+// signedOut shows the app as a guest's after the session ended.
+func (a *App) signedOut() {
 	a.resetAccount()
 	a.home.reload(tabFollow, tabHeadline)
 	a.cx.ClearWebsiteData(func(err error) {

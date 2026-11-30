@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"slices"
@@ -41,6 +42,25 @@ func (b *coolapkBackend) importSession(ctx context.Context, session coolapk.Sess
 		return err
 	}
 	if _, err := b.client.EnsureCDIDWithCtx(ctx); err != nil {
+		return err
+	}
+	return b.saveIdentity()
+}
+
+func (b *coolapkBackend) RefreshSession(ctx context.Context) error {
+	if b.SessionUID() == "" {
+		return nil
+	}
+	// checkLoginInfo answers with a new refreshToken now and then, which the
+	// session takes in place of the one it sent.
+	if _, err := b.client.CheckLoginInfoWithCtx(ctx); err != nil {
+		var apiErr *coolapk.APIError
+		if errors.As(err, &apiErr) && apiErr.Message == "登录信息有误" {
+			if err := b.Logout(); err != nil {
+				return err
+			}
+			return backend.ErrSignedOut
+		}
 		return err
 	}
 	return b.saveIdentity()
@@ -217,11 +237,19 @@ func noticeFromObject(object map[string]any, kind backend.NoticeKind) backend.No
 
 func (b *coolapkBackend) Conversations(ctx context.Context, page int) (backend.ConversationPage, error) {
 	cursor := b.cursor("conversations", page)
-	objects, err := listObjects(b.client.GetMessageListWithCtx(ctx, coolapk.ListRequest{Page: page, LastItem: cursor.last}))
+	objects, err := listObjects(b.client.GetMessageListWithCtx(ctx, coolapk.ListRequest{Page: page, FirstItem: cursor.first, LastItem: cursor.last}))
 	if err != nil {
 		return backend.ConversationPage{}, err
 	}
-	b.storeCursor("conversations", page, feedCursor(objects))
+	// The conversations' cursor is their ukey (entityId), not their id,
+	// which names the last message; the first stays the first page's.
+	if len(objects) > 0 {
+		next := apiCursor{first: cursor.first, last: firstAPIString(objects[len(objects)-1], "ukey")}
+		if page == 1 {
+			next.first = firstAPIString(objects[0], "ukey")
+		}
+		b.storeCursor("conversations", page, next)
+	}
 	items := make([]backend.Conversation, 0, len(objects))
 	for _, object := range objects {
 		last, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
@@ -283,15 +311,17 @@ func (b *coolapkBackend) SetReplyNotificationSubscription(ctx context.Context, e
 	return err
 }
 
-func (b *coolapkBackend) Chat(ctx context.Context, ukey string, page int) (backend.ChatPage, error) {
-	objects, err := listObjects(b.client.GetChatHistoryWithCtx(ctx, ukey, page))
+func (b *coolapkBackend) Chat(ctx context.Context, q backend.ChatQuery) (backend.ChatPage, error) {
+	objects, err := listObjects(b.client.GetChatHistoryWithCtx(ctx, q.Ukey, coolapk.ListRequest{
+		Page: q.Page, FirstItem: q.Newest, LastItem: q.Oldest,
+	}))
 	if err != nil {
 		return backend.ChatPage{}, err
 	}
 	items := chatMessages(objects, b.SessionUID())
 	p := backend.ChatPage{Items: items, HasMore: len(items) > 0}
-	if page == 1 && len(items) > 0 {
-		_, err := b.client.MarkChatReadWithCtx(ctx, ukey)
+	if q.Page == 1 && len(items) > 0 {
+		_, err := b.client.MarkChatReadWithCtx(ctx, q.Ukey)
 		p.Read = err == nil
 	}
 	return p, nil
@@ -370,26 +400,12 @@ func chatSharedFeed(object map[string]any) *backend.SharedFeed {
 		Picture: normalizeCoolapkImage(firstAPIString(data, "pic")), Author: author, Credit: credit, TypeLabel: label}
 }
 
-func (b *coolapkBackend) ReceiveChatMessages(ctx context.Context, ukey, after string) (backend.ChatPage, error) {
-	objects, err := listObjects(b.client.ReceiveChatMessagesWithCtx(ctx, after))
-	if err != nil {
-		return backend.ChatPage{}, err
+func (b *coolapkBackend) ChatImage(ctx context.Context, id string, full bool) ([]byte, error) {
+	size := "s"
+	if full {
+		size = "n"
 	}
-	me := b.SessionUID()
-	items := slices.DeleteFunc(chatMessages(objects, me), func(m backend.ChatMessage) bool { return m.ID == after })
-	p := backend.ChatPage{Items: items}
-	for _, m := range items {
-		if !m.Mine {
-			_, err := b.client.MarkChatReadWithCtx(ctx, ukey)
-			p.Read = err == nil
-			break
-		}
-	}
-	return p, nil
-}
-
-func (b *coolapkBackend) ChatImage(ctx context.Context, id string) ([]byte, error) {
-	response, err := b.client.ShowMessageImageWithCtx(ctx, id, "n")
+	response, err := b.client.ShowMessageImageWithCtx(ctx, id, size)
 	if err != nil {
 		return nil, err
 	}

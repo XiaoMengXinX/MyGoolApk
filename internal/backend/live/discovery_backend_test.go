@@ -35,7 +35,7 @@ func TestVoteOpinionPages(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor), feedTypes: make(map[string]string)}
 	query := backend.ReplyQuery{FeedID: "75285075", Of: backend.RepliesOfVote, Page: 1}
 	first, err := b.Replies(t.Context(), query)
 	if err != nil || !first.HasMore || len(first.Replies) != 1 || first.Replies[0].Opinion == nil {
@@ -50,7 +50,7 @@ func TestVoteOpinionPages(t *testing.T) {
 	if err != nil || next.HasMore || len(next.Replies) != 0 {
 		t.Fatalf("last opinion page = %+v, %v", next, err)
 	}
-	opinion, err := b.FeedDetail(t.Context(), "75285088")
+	opinion, err := b.FeedDetail(t.Context(), "75285088", "")
 	want := backend.Stats{Likes: 3, Comments: 4, Favorites: 5, Forwards: 6}
 	if err != nil || opinion.HistoryLabel != "观点" || opinion.Kind != backend.PostText || opinion.Vote != nil || opinion.Stats != want {
 		t.Fatalf("opinion detail = %+v, %v", opinion, err)

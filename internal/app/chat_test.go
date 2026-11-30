@@ -27,7 +27,7 @@ func (b *chatTestBackend) Conversations(context.Context, int) (backend.Conversat
 	return backend.ConversationPage{Items: []backend.Conversation{{Ukey: "thread", UID: "12", Title: "酷友", Unread: 1}}}, nil
 }
 
-func (b *chatTestBackend) Chat(context.Context, string, int) (backend.ChatPage, error) {
+func (b *chatTestBackend) Chat(context.Context, backend.ChatQuery) (backend.ChatPage, error) {
 	text, rich := backend.RichTextFromAPI("你好[滑稽]")
 	return backend.ChatPage{Items: []backend.ChatMessage{{
 		ID: "11", Author: backend.Author{ID: "12", Name: "酷友"}, Text: text, Rich: rich,
@@ -55,8 +55,8 @@ type profileChatBackend struct {
 	keys chan string
 }
 
-func (b *profileChatBackend) Chat(_ context.Context, key string, _ int) (backend.ChatPage, error) {
-	b.keys <- key
+func (b *profileChatBackend) Chat(_ context.Context, q backend.ChatQuery) (backend.ChatPage, error) {
+	b.keys <- q.Ukey
 	return backend.ChatPage{}, nil
 }
 
@@ -153,9 +153,12 @@ type pollingChatBackend struct {
 	cursors chan string
 }
 
-func (b *pollingChatBackend) ReceiveChatMessages(_ context.Context, _ string, cursor string) (backend.ChatPage, error) {
-	b.cursors <- cursor
-	if cursor == "11" {
+func (b *pollingChatBackend) Chat(ctx context.Context, q backend.ChatQuery) (backend.ChatPage, error) {
+	if q.Newest == "" {
+		return b.chatTestBackend.Chat(ctx, q)
+	}
+	b.cursors <- q.Newest
+	if q.Newest == "11" {
 		return backend.ChatPage{Items: []backend.ChatMessage{{ID: "12", Text: "新私信"}}, Read: true}, nil
 	}
 	return backend.ChatPage{}, nil
@@ -166,7 +169,7 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 	b.uid = "10"
 	app := start(t, b)
 	openTestChat(app)
-	app.FastForward(8 * time.Second)
+	app.FastForward(30 * time.Second)
 	app.WaitUntil(time.Second, func() bool { return len(app.Query("text:新私信")) == 2 })
 	previous := app.Find("text:你好").Bounds().Origin.Y
 	if !slices.ContainsFunc(app.Query("text:新私信"), func(view *nsgotest.View) bool {
@@ -174,7 +177,7 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 	}) {
 		t.Fatal("new message did not appear below the previous message")
 	}
-	app.FastForward(8 * time.Second)
+	app.FastForward(30 * time.Second)
 	for _, want := range []string{"11", "12"} {
 		select {
 		case cursor := <-b.cursors:
@@ -186,7 +189,7 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 		}
 	}
 	app.Back()
-	app.FastForward(24 * time.Second)
+	app.FastForward(60 * time.Second)
 	settle(app)
 	select {
 	case cursor := <-b.cursors:
@@ -202,7 +205,8 @@ type pagingChatBackend struct {
 	older chan struct{}
 }
 
-func (b *pagingChatBackend) Chat(ctx context.Context, _ string, page int) (backend.ChatPage, error) {
+func (b *pagingChatBackend) Chat(ctx context.Context, q backend.ChatQuery) (backend.ChatPage, error) {
+	page := q.Page
 	b.pages <- page
 	if page > 1 {
 		select {
@@ -227,10 +231,6 @@ func (b *pagingChatBackend) Chat(ctx context.Context, _ string, page int) (backe
 		items = append(items, backend.ChatMessage{ID: fmt.Sprint(i), Text: fmt.Sprintf("聊天消息%d", i), Mine: true})
 	}
 	return backend.ChatPage{Items: items, HasMore: true}, nil
-}
-
-func (b *pagingChatBackend) ReceiveChatMessages(context.Context, string, string) (backend.ChatPage, error) {
-	return backend.ChatPage{}, nil
 }
 
 func TestChatKeepsOlderPageAfterSending(t *testing.T) {
@@ -390,7 +390,7 @@ type emptyChatBackend struct {
 	calls int
 }
 
-func (b *emptyChatBackend) Chat(context.Context, string, int) (backend.ChatPage, error) {
+func (b *emptyChatBackend) Chat(context.Context, backend.ChatQuery) (backend.ChatPage, error) {
 	b.calls++
 	if b.calls == 1 {
 		return backend.ChatPage{}, nil
@@ -404,6 +404,6 @@ func TestOpenEmptyChatReceivesFirstMessage(t *testing.T) {
 	app := start(t, b)
 	openTestChat(app)
 	app.WaitFor("text:暂无消息", time.Second)
-	app.FastForward(8 * time.Second)
+	app.FastForward(30 * time.Second)
 	app.WaitUntil(time.Second, func() bool { return len(app.Query("text:第一条私信")) == 2 })
 }

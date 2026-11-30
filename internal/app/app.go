@@ -69,6 +69,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		})
 		a.newAccountState(cx)
 		a.messages = a.newMessageCenter(cx)
+		a.refreshSession()
 		return a.view(cx)
 	}
 }

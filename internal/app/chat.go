@@ -83,9 +83,15 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 			a.refreshUnread()
 		}
 	}
-	chat := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.ChatMessage], error) {
+	var chat *pager[backend.ChatMessage]
+	chat = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.ChatMessage], error) {
+		q := backend.ChatQuery{Ukey: ukey, Page: page}
+		if page > 1 {
+			q = chatQueryAfter(ukey, chat.items.GetUntracked())
+			q.Page = page
+		}
 		return func(context.Context) (pageBatch[backend.ChatMessage], error) {
-			r, err := a.backend.Chat(ctx, ukey, page)
+			r, err := a.backend.Chat(ctx, q)
 			return pageBatch[backend.ChatMessage]{items: r.Items, hasMore: r.HasMore, apply: func() {
 				if r.Read && a.account.gen == gen {
 					syncConversation(true, nil)
@@ -94,8 +100,8 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 		}
 	}, func(m backend.ChatMessage) string { return m.ID })
 	chat.ensure()
-	syncNow := a.pollChat(cx, chat, ukey, syncConversation)
 	text, sending := core.NewSignal(cx, ""), core.NewSignal(cx, false)
+	syncNow := a.pollChat(cx, chat, ukey, sending.GetUntracked, syncConversation)
 	photo := core.NewSignal(cx, (*core.PickedFile)(nil))
 	shared := core.NewSignal(cx, (*backend.SharedFeed)(nil))
 	pickingFeed := core.NewSignal(cx, false)
@@ -272,99 +278,92 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 		}})
 }
 
-// Poll only while this conversation is on screen. The reply to each poll
-// supplies the next cursor, without reloading the older messages.
-func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey string, syncConversation func(bool, *backend.ChatMessage)) func() {
-	const interval = 8 * time.Second
+// chatQueryAfter asks for the messages newer than those shown, newest first,
+// as the official client's 30 second refresh does.
+func chatQueryAfter(ukey string, shown []backend.ChatMessage) backend.ChatQuery {
+	q := backend.ChatQuery{Ukey: ukey, Page: 1}
+	if len(shown) > 0 {
+		q.Newest, q.Oldest = shown[0].ID, shown[len(shown)-1].ID
+	}
+	return q
+}
+
+// pollChat asks for new messages every 30 seconds while the conversation is
+// on screen, as the official iOS client does, skipping a turn while a
+// message is sent or a request is on the way. The function it returns asks
+// at once, after a message was sent.
+func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey string, sending func() bool, syncConversation func(bool, *backend.ChatMessage)) func() {
+	const interval = 30 * time.Second
 	visible, uid := pageVisible.Use(cx), a.account.uid.GetUntracked()
-	var syncNow func()
-	var sent, synced uint64
+	var poll func()
+	// afterSend asks for the next answer to bring the sent message into view;
+	// a send while a request is on the way asks again after it.
+	afterSend, again := false, false
 	cx.Effect(func() {
 		if !visible() || cx.Env().Lifecycle() != core.LifecycleActive || uid == "" ||
 			a.account.uid.Get() != uid || !chat.loaded.Get() {
 			return
 		}
 		ctx := cx.Context()
+		polling := false
 		var stop func() bool
-		var poll func()
-		schedule := func(delay time.Duration) { stop = cx.AfterFunc(delay, poll) }
 		poll = func() {
-			stop = nil
-			if ctx.Err() != nil {
+			if stop != nil {
+				stop()
+			}
+			stop = cx.AfterFunc(interval, poll)
+			if polling {
+				again = again || afterSend
 				return
 			}
-			if chat.loading {
-				schedule(interval)
+			if chat.loading || sending() {
 				return
 			}
-			requested := sent
-			afterSend := requested != synced
-			var cursor string
-			if items := chat.items.GetUntracked(); len(items) > 0 {
-				cursor = items[0].ID
-			}
+			polling = true
+			scroll := afterSend
+			afterSend = false
+			q := chatQueryAfter(ukey, chat.items.GetUntracked())
 			go func() {
-				var result backend.ChatPage
-				var err error
-				// The history includes sent messages even when the receive
-				// endpoint returns no new messages for this cursor.
-				if afterSend || cursor == "" {
-					result, err = a.backend.Chat(ctx, ukey, 1)
-				} else {
-					result, err = a.backend.ReceiveChatMessages(ctx, ukey, cursor)
-				}
+				result, err := a.backend.Chat(ctx, q)
 				cx.Post(func() {
+					polling = false
 					if ctx.Err() != nil {
 						return
-					}
-					delay := interval
-					if err != nil {
-						delay = 3 * interval
-					} else {
-						synced = requested
 					}
 					if err == nil && len(result.Items) > 0 {
 						merged := mergeByID(result.Items, chat.items.GetUntracked(), chat.id)
 						chat.items.Set(merged)
-						if cursor == "" {
+						if q.Newest == "" {
 							chat.hasMore.Set(result.HasMore)
 						}
 						syncConversation(result.Read, &merged[0])
-						if afterSend {
+						if scroll {
 							chat.list.ScrollToIndex(0, false)
 						}
 					}
-					if sent != requested {
+					if again {
+						again, afterSend = false, true
 						poll()
-					} else {
-						schedule(delay)
 					}
 				})
 			}()
 		}
-		syncNow = func() {
-			if stop == nil {
-				return
-			}
-			stop()
-			poll()
-		}
-		if sent != synced {
+		if afterSend {
 			poll()
 		} else {
-			schedule(interval)
+			stop = cx.AfterFunc(interval, poll)
 		}
 		cx.Cleanup(func() {
-			syncNow = nil
+			poll = nil
 			if stop != nil {
 				stop()
 			}
 		})
 	})
 	return func() {
-		sent++
-		if syncNow != nil {
-			syncNow()
+		afterSend = true
+		if poll != nil {
+			poll()
 		} else if !chat.loaded.GetUntracked() {
 			chat.reload()
 		}
@@ -491,10 +490,38 @@ func (a *App) chatPicture(cx *core.Scope, id string) core.Node {
 	photo := core.NewSignal(cx, (*core.ImageSource)(nil))
 	failed := core.NewSignal(cx, false)
 	ctx := cx.Context()
+	// The thread shows the thumbnail, as the official client does, and the
+	// viewer the full picture.
+	openingFull := false
+	openFull := func() {
+		if openingFull {
+			return
+		}
+		openingFull = true
+		go func() {
+			b, err := a.backend.ChatImage(ctx, id, true)
+			cx.Post(func() {
+				openingFull = false
+				if err != nil {
+					a.notice("加载图片失败：" + err.Error())
+					return
+				}
+				source := core.ImageSource{Data: b}
+				cx.ImageSize(source, func(size core.Size, err error) {
+					if err != nil || size.Width <= 0 || size.Height <= 0 {
+						a.notice("加载图片失败")
+						return
+					}
+					source.Size = size
+					a.openPicture(source)
+				})
+			})
+		}()
+	}
 	load := func() {
 		failed.Set(false)
 		go func() {
-			b, err := a.backend.ChatImage(ctx, id)
+			b, err := a.backend.ChatImage(ctx, id, false)
 			cx.Post(func() {
 				if err != nil {
 					failed.Set(true)
@@ -523,7 +550,7 @@ func (a *App) chatPicture(cx *core.Scope, id string) core.Node {
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-surface-container-low", spinner())
 		}
 		size := core.ScaleDown.Fit(src.Size, core.Size{Width: 220, Height: 260}, core.ObjectPosition{}).Size
-		return tap("查看私信图片", func() { a.openPicture(*src) }, core.Style{Width: core.Pt(size.Width), MaxWidth: core.Pct(100),
+		return tap("查看私信图片", openFull, core.Style{Width: core.Pt(size.Width), MaxWidth: core.Pct(100),
 			AspectRatio: float32(size.Width / size.Height), CornerRadius: 8}, "",
 			core.Image{Source: *src, ResizeMode: core.Contain, Style: fillAbs})
 	})
