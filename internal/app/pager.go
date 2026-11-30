@@ -259,6 +259,8 @@ type listSpec struct {
 	header core.Node
 	// footer is shown below the rows.
 	footer core.Node
+	// singlePage is a complete set of rows and has no paging controls.
+	singlePage bool
 	// padding below the last row.
 	bottom core.Points
 	// pushed says the list is on a page pushed over the shell, which draws under
@@ -303,6 +305,9 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	}
 	count := func() int {
 		if n := len(shown.Get()); n > 0 {
+			if spec.singlePage {
+				return n
+			}
 			return n + 1
 		}
 		if !p.loaded.Get() && p.err.Get() == "" && spec.skeleton != nil {
@@ -338,6 +343,10 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	footer := []core.Node{bottomSpace(spec.bottom, spec.pushed)}
 	if spec.footer != nil {
 		footer = append(footer, spec.footer)
+	}
+	var loadMore func()
+	if !spec.singlePage {
+		loadMore = p.loadMore
 	}
 	var refresh func()
 	// In chat the top edge loads older pages through OnLoadMore.
@@ -395,7 +404,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		},
 		OnScroll:          scrollReport(cx, spec),
 		OffsetValues:      spec.offset,
-		OnLoadMore:        p.loadMore,
+		OnLoadMore:        loadMore,
 		LoadMoreThreshold: 1.5,
 		OnRefresh:         refresh,
 		Refreshing:        p.refreshing.Get,

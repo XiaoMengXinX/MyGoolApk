@@ -66,8 +66,11 @@ func TestUsernameLinkUsesResolvedUIDForProfileTabs(t *testing.T) {
 func (b profileTabsBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {
 	p, err := b.fakeBackend.User(ctx, uid)
 	p.HomeFirst = true
-	p.Home = []backend.PageEntry{{ID: "home-card", Kind: backend.EntryCard,
-		Card: &backend.Card{Kind: backend.CardTitle, Title: "热门动态"}}}
+	p.Home = []backend.PageEntry{
+		{ID: "home-card", Kind: backend.EntryCard, Card: &backend.Card{Kind: backend.CardTitle, Title: "热门动态"}},
+		{ID: "home-footer", Kind: backend.EntryCard,
+			Card: &backend.Card{Kind: backend.CardFooterLink, Title: "全部热门动态", URL: "#/feed/userHotFeedList?uid=" + uid}},
+	}
 	return p, err
 }
 
@@ -90,6 +93,20 @@ func TestProfileShowsServerHomeAndReplies(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:热门动态") {
 		t.Fatal("the server-selected profile home did not open")
+	}
+	listOf := func(v *nsgotest.View) *nsgotest.View {
+		for ; v != nil; v = v.Parent {
+			if v.Props.TestID == "list" {
+				return v
+			}
+		}
+		return nil
+	}
+	home := listOf(app.Find("role:button 全部热门动态"))
+	for _, note := range app.QueryMounted("text:没有更多了") {
+		if listOf(note) == home {
+			t.Fatal("the profile preview showed a paging footer")
+		}
 	}
 	app.Press("role:tab 回复")
 	app.FastForward(time.Second)

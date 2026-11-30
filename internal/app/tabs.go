@@ -510,12 +510,7 @@ func (a *App) entryView(cx *core.Scope, get func() backend.PageEntry, l *pageLis
 		case backend.EntryOfflineEvent:
 			return a.offlineEventCard(cx, get)
 		case backend.EntryFeed:
-			return a.feedCard(cx, func() backend.Feed {
-				if f := get().Feed; f != nil {
-					return *f
-				}
-				return backend.Feed{}
-			})
+			return a.feedEntryCard(cx, get, true)
 		}
 		return a.entryRow(cx, get)
 	})

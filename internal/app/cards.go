@@ -281,6 +281,13 @@ func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList
 				return cardTitle(c.Title, core.Edges{Top: 16, Right: 16, Bottom: 4, Left: 16})
 			}
 			body = core.Group{}
+		case backend.CardFooterLink:
+			button := tap(c.Title, func() { open(backend.CardItem{Title: c.Title, URL: c.URL}) },
+				core.Style{MinHeight: core.Pt(36), MaxWidth: core.Pct(100), Padding: core.Symmetric(0, 16), CornerRadius: 18,
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-background",
+				core.Text{Content: c.Title, MaxLines: 1, Class: "text-primary", Style: textStyle(textSecondary, 500)})
+			button.HitSlop = core.Edges{Top: 6, Bottom: 6}
+			return column(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 16)}, "bg-surface-container-low", button)
 		case backend.CardSelector:
 			return selectorCard(c, l)
 		case backend.CardTabs:

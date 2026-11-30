@@ -39,6 +39,21 @@ func TestDailyNoticeAndTopicDiscussions(t *testing.T) {
 	}
 }
 
+func TestProfileHotFeedUsesAHeaderAndFooterLink(t *testing.T) {
+	objects, err := decodeAPIObjects(json.RawMessage(`[
+		{"entityType":"card","entityTemplate":"titleCard","entityId":"homeTabUserHotFeedTitleCard","title":"他的热门动态","url":"#/feed/userHotFeedList?uid=42"},
+		{"entityType":"card","entityTemplate":"refreshCard","entityId":"homeTabUserHotFeedMoreCard","title":"他的全部热门动态","url":"#/feed/userHotFeedList?uid=42"}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	if len(entries) != 2 || entries[0].Card.Kind != backend.CardTitle || entries[1].Card.Kind != backend.CardFooterLink ||
+		entries[0].Card.URL != "#/feed/userHotFeedList?uid=42" || entries[0].Card.URL != entries[1].Card.URL {
+		t.Fatalf("profile hot feed cards = %+v", entries)
+	}
+}
+
 func TestFeedPublishingLayouts(t *testing.T) {
 	for _, mode := range []int{0, 1, 2} {
 		feed := feedFromObject(map[string]any{"id": "75269467", "feedType": "feed", "is_html_article": float64(mode)})

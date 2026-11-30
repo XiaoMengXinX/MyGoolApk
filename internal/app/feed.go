@@ -37,8 +37,8 @@ func dynamicOnShape(cx *core.Scope, shape func() feedShape, body func(cx *core.S
 }
 
 // feedCard is a post in a list: author, text and media, then the topic and
-// counts. Cards sit edge to edge on the surface, split by an 8dp band.
-func (a *App) feedCard(cx *core.Scope, get func() backend.Feed) core.Node {
+// counts. A divider separates it from the next row when requested.
+func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool) core.Node {
 	open := func() { a.openFeed(get()) }
 	card := core.View{Class: "bg-background", Children: []core.Node{
 		through(column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "",
@@ -54,9 +54,21 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed) core.Node {
 		)),
 		a.feedFooter(cx, get, open),
 	}}
-	return column(core.Style{}, "",
-		pressFeedCard(cx, card, "查看帖子", open),
+	post := pressFeedCard(cx, card, "查看帖子", open)
+	if !divider {
+		return post
+	}
+	return column(core.Style{}, "", post,
 		core.View{Style: core.Style{Height: core.Pt(8)}, Class: "bg-surface-container-low"})
+}
+
+func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divider bool) core.Node {
+	return a.feedCard(cx, func() backend.Feed {
+		if f := get().Feed; f != nil {
+			return *f
+		}
+		return backend.Feed{}
+	}, divider)
 }
 
 func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) core.View {

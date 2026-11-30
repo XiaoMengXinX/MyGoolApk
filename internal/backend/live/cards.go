@@ -121,6 +121,9 @@ func cardFromObject(o map[string]any) *backend.Card {
 		if c.Title == "" || apiInt(extra, "showToast") != 0 || apiInt(extra, "breakLine") != 0 {
 			return nil
 		}
+		if template == "refreshCard" && c.URL != "" && firstAPIString(o, "entityId") == "homeTabUserHotFeedMoreCard" {
+			c.Kind = backend.CardFooterLink
+		}
 		return c
 	}
 	if kind == backend.CardNote {

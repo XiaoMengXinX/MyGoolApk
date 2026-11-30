@@ -226,6 +226,8 @@ const (
 	CardDeviceEnvironment
 	CardTopicStrip
 	CardLowestPrice
+	// CardFooterLink opens the full list at the end of a preview.
+	CardFooterLink
 )
 
 // Card is a card of a server page.

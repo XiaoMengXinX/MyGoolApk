@@ -115,16 +115,33 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 	slide := newPageSlide(cx, core.NewSignal(cx, core.Points(0)), len(lists))
 	pages := tabPages(cx, tab, slide, func(cx *core.Scope, i int) core.Node {
 		p := lists[i]
-		spec := over.under(cx, i, listSpec{pushed: true, empty: "暂无内容", bottom: 24, skeleton: skeletonCard,
+		isHome := p == u.home
+		spec := listSpec{pushed: true, empty: "暂无内容", skeleton: skeletonCard, singlePage: isHome,
 			onRefresh: func() {
 				u.load()
-				if p != u.home {
+				if !isHome {
 					p.reload()
 				}
-			}}, func() { p.items.Get(); p.loaded.Get() })
-		return pagerList(cx, p, spec,
-			func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
-				return u.a.entryView(cx, get, nil, nil)
+			}}
+		if !isHome {
+			spec.bottom = 24
+		}
+		return pagerList(cx, p, over.under(cx, i, spec, func() { p.items.Get(); p.loaded.Get() }),
+			func(cx *core.Scope, get func() backend.PageEntry, r core.ListRow) core.Node {
+				if !isHome {
+					return u.a.entryView(cx, get, nil, nil)
+				}
+				return dynamicShape(cx, func() bool {
+					items := p.items.Get()
+					next := r.Index() + 1
+					return get().Kind == backend.EntryFeed && next < len(items) &&
+						items[next].Card != nil && items[next].Card.Kind == backend.CardFooterLink
+				}, func(cx *core.Scope, beforeFooter bool) core.Node {
+					if beforeFooter {
+						return u.a.feedEntryCard(cx, get, false)
+					}
+					return u.a.entryView(cx, get, nil, nil)
+				})
 			})
 	})
 	return over.view(u.header(cx), simpleTabs(cx, tab, slide, titles...), pages)
