@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"mime"
 	"net/http"
@@ -60,7 +61,7 @@ func (a *App) openViewer(images []viewerImage, index int) {
 		return
 	}
 	if im := images[index]; im.data == nil {
-		go a.images.fetch(thumbURL(im.Image, thumbSmall))
+		go a.images.fetch(context.Background(), thumbURL(im.Image, thumbSmall))
 	}
 	a.viewerShown.Set(false)
 	v := &viewer{images: images, index: index}
@@ -622,7 +623,7 @@ func (a *App) saveImage(im viewerImage) {
 		name += ".jpg"
 	}
 	go func() {
-		p, err := a.images.fetch(im.URL)
+		p, err := a.images.fetch(context.Background(), im.URL)
 		a.cx.Post(func() {
 			if err != nil {
 				a.notice("保存失败：" + err.Error())

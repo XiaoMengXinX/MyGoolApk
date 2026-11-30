@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -44,6 +45,10 @@ type download struct {
 	done chan struct{}
 	path string
 	err  error
+	// waiters are the fetches that wait for it; when the last gives up, the
+	// download stops and frees its slot for the pictures still on screen.
+	waiters int
+	cancel  context.CancelFunc
 }
 
 func newImageStore(dir, userAgent string) *imageStore {
@@ -74,8 +79,8 @@ func (s *imageStore) cached(url string) (string, bool) {
 }
 
 // fetch returns the file of url, downloading it unless it is on disk. Calls
-// for one url share a download.
-func (s *imageStore) fetch(url string) (string, error) {
+// for one url share a download, which stops once every call's ctx is done.
+func (s *imageStore) fetch(ctx context.Context, url string) (string, error) {
 	s.mu.Lock()
 	if p, ok := s.cached(url); ok {
 		s.mu.Unlock()
@@ -83,25 +88,46 @@ func (s *imageStore) fetch(url string) (string, error) {
 	}
 	d := s.inflight[url]
 	if d == nil {
-		d = &download{done: make(chan struct{})}
+		downloadCtx, cancel := context.WithCancel(context.Background())
+		d = &download{done: make(chan struct{}), cancel: cancel}
 		s.inflight[url] = d
 		go func() {
-			d.path, d.err = s.download(url)
+			d.path, d.err = s.download(downloadCtx, url)
+			cancel()
 			s.mu.Lock()
-			delete(s.inflight, url)
+			if s.inflight[url] == d {
+				delete(s.inflight, url)
+			}
 			s.mu.Unlock()
 			close(d.done)
 		}()
 	}
+	d.waiters++
 	s.mu.Unlock()
-	<-d.done
-	return d.path, d.err
+	select {
+	case <-d.done:
+		return d.path, d.err
+	case <-ctx.Done():
+		s.mu.Lock()
+		if d.waiters--; d.waiters == 0 {
+			d.cancel()
+			if s.inflight[url] == d {
+				delete(s.inflight, url)
+			}
+		}
+		s.mu.Unlock()
+		return "", ctx.Err()
+	}
 }
 
-func (s *imageStore) download(url string) (string, error) {
-	s.slots <- struct{}{}
+func (s *imageStore) download(ctx context.Context, url string) (string, error) {
+	select {
+	case s.slots <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	defer func() { <-s.slots }()
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
@@ -271,10 +297,15 @@ func (a *App) imageFile(cx *core.Scope, url func() string) func() string {
 			return
 		}
 		src.Set("")
+		// A row the list rebinds, or a page that closes, stops waiting.
+		ctx, cancel := context.WithCancel(context.Background())
+		cx.Cleanup(cancel)
 		go func() {
-			p, err := a.images.fetch(u)
+			p, err := a.images.fetch(ctx, u)
 			if err != nil {
-				log.Printf("image: %v", err)
+				if ctx.Err() == nil {
+					log.Printf("image: %v", err)
+				}
 				return
 			}
 			cx.Post(func() {
