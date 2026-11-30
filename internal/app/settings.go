@@ -37,6 +37,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
+				entry(&symbols.Tune, "高级", routeAdvancedSettings),
 			),
 			listGroup(entry(&symbols.Article, "关于", routeAbout)),
 			core.Show{

@@ -18,6 +18,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		cx.SetTheme(newTheme())
 		hoverable = cx.Env().Desktop()
 		local := loadLocalState(cx.DataDir())
+		applyNetwork(local, false)
 		var profile backend.DeviceProfile
 		if cx.Env().OS() == core.OSIOS && !local.RandomDeviceModel {
 			profile = physicalDevice(cx.Env())
@@ -53,6 +54,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 			}
 		})
 		a.history = core.NewSignalFunc(cx, a.local.History, nil)
+		a.insecureTLS = core.NewSignal(cx, false)
 		a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
 		a.officialAISummary = core.NewSignal(cx, a.local.OfficialAISummary)
 		a.officialAIRawMode = core.NewSignal(cx, a.local.OfficialAIRawMode)
@@ -95,6 +97,7 @@ type App struct {
 	officialAISummary *core.Signal[bool]
 	officialAIRawMode *core.Signal[bool]
 	telemetry         *telemetryControl
+	insecureTLS       *core.Signal[bool] // certificate checks are off until the next launch
 	topics            *topicHome
 	loginOpening      bool
 	usesRealModel     bool
@@ -175,6 +178,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.privacySettingsPage(cx)
 	case routeAISettings:
 		return a.aiSettingsPage(cx)
+	case routeAdvancedSettings:
+		return a.advancedSettingsPage(cx)
 	case routeDevice:
 		return a.devicePage(cx)
 	case routeSearch:

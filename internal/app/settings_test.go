@@ -51,3 +51,37 @@ func TestAboutSettingsOpensGitHubRepository(t *testing.T) {
 		t.Fatalf("unexpected repository link: %v", app.OpenedURLs)
 	}
 }
+
+func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	settle(app)
+	app.Press("role:button 高级")
+	app.WaitFor("text:不使用代理", time.Second)
+
+	app.Press("role:button 代理")
+	app.Type("role:textbox 代理", "ftp://h:1")
+	app.Press("role:button 保存")
+	app.WaitFor("text:不支持 ftp 代理，请使用 http、https 或 socks5", time.Second)
+	app.Press("role:button 取消")
+	app.WaitFor("text:不使用代理", time.Second)
+	app.Press("role:button 代理")
+	app.Type("role:textbox 代理", "127.0.0.1:9000")
+	app.Press("role:button 保存")
+	app.WaitFor("text:127.0.0.1:9000", time.Second)
+
+	app.Press("role:switch 关闭证书验证")
+	app.WaitFor("role:button 关闭验证（3）", time.Second)
+	app.Press("role:button 关闭验证（3）")
+	if app.Find("role:switch 关闭证书验证").Props.Checked {
+		t.Fatal("certificate checks went off before the delay")
+	}
+	app.FastForward(3 * time.Second)
+	app.WaitForGone("role:button 关闭验证（1）", time.Second)
+	app.Press("role:button 关闭验证")
+	app.WaitUntil(time.Second, func() bool { return app.Find("role:switch 关闭证书验证").Props.Checked })
+	app.Press("role:switch 关闭证书验证")
+	app.WaitUntil(time.Second, func() bool { return !app.Find("role:switch 关闭证书验证").Props.Checked })
+	applyNetwork(localState{}, false)
+}

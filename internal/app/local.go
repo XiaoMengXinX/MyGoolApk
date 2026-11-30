@@ -44,6 +44,10 @@ type localState struct {
 	ImageCacheLimitMB    int64          `json:"imageCacheLimitMB,omitempty"`
 	Searches             []string       `json:"searches,omitempty"`
 	TradeCity            string         `json:"tradeCity,omitempty"` // the city of the second-hand posts nearby
+	// Proxy and DNS are the advanced network settings as typed
+	// (netconf.ParseProxy, netconf.ParseDNS).
+	Proxy string `json:"proxy,omitempty"`
+	DNS   string `json:"dns,omitempty"`
 	// Window is where a desktop's window was, to open there again.
 	Window core.WindowFrame `json:"window,omitzero"`
 }

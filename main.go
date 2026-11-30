@@ -6,6 +6,7 @@ import (
 
 	"app/internal/app"
 	"app/internal/backend/live"
+	"app/internal/netconf"
 )
 
 // The app is written in Simplified Chinese: the framework's own words, as
@@ -14,4 +15,7 @@ func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 
 // A desktop's window opens wide enough for the pages beside the lists, and
 // hidden: the app shows it once it is where it was last time.
-func main() { nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), nsgo.StartHidden()) }
+func main() {
+	netconf.Install()
+	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), nsgo.StartHidden())
+}

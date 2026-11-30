@@ -22,7 +22,7 @@ type captureClient struct {
 
 func newCaptureClient(token string) captureClient {
 	return captureClient{token: token, endpoint: endpoint, http: &http.Client{
-		Transport:     http.DefaultTransport.(*http.Transport).Clone(),
+		Transport:     http.DefaultTransport,
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
