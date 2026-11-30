@@ -1,7 +1,7 @@
-From 6712ad82bc2e6477123452a9e3c654761fac4f7f Mon Sep 17 00:00:00 2001
+From 1382c39b6b33886437b522d8728c15c2e8807bd0 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 12:32:29 +0800
-Subject: [PATCH 3/7] feat(ios): hand scrolls that start on a view to its
+Subject: [PATCH 2/3] feat(ios): hand scrolls that start on a view to its
  scroll target
 
 ---
@@ -14,10 +14,10 @@ Subject: [PATCH 3/7] feat(ios): hand scrolls that start on a view to its
  create mode 100644 internal/platform/ios/scrolltarget.go
 
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index 9385724f0..381421d56 100644
+index df199c961..ee1dd4963 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
-@@ -30,7 +30,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
+@@ -31,7 +31,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
  | Rich text by touch | `rich-editor.md`, #1368, [#1338](https://github.com/nsgo-dev/nsgo/issues/1338) | A `RichEditor` selects by touch with handles and the system edit menu on iOS and Android. Headless tests cover gestures and edit actions; an iOS 27 simulator checks native long-press selection, handle dragging, visible menu actions changing with editability and Copy through the input responder. Android’s wire protocol and Java runtime compile against API 36. Physical iOS and Android acceptance remains open (2026-11-22). |
  | Nearest-neighbor sampling | [#1209](https://github.com/nsgo-dev/nsgo/issues/1209) | Verify each host's pixels, HarmonyOS's and mini programs' included |
  | Pixel buffers everywhere | [Pixel buffers](architecture/images.md#pixel-buffers), [#107](https://github.com/nsgo-dev/nsgo/issues/107), [#1101](https://github.com/nsgo-dev/nsgo/issues/1101) | Measure frame continuity and cost at 960×540 and 1920×1080 at 60 fps on macOS, Windows and Linux, and at 1920×1080 on Android. Skip copies for hidden and minimized windows. Give QQ, Douyin and Alipay a canvas binding for image views. Verify that a `Shader` shows each version of a 960×540 texture rewritten at 60 fps without blank frames on macOS, iOS, Windows, Linux, Android and the web. Android and the web have 960×540 frame captures and timing measurements. Headless checks cover Apple image views, Metal texture uploads and Linux drawing. WeChat Developer Tools verified pixel images and draws of offscreen buffers. A HarmonyOS device showed each version of a buffer rewritten each frame in an image view and a canvas, and its per-frame cost is recorded. Shader frames at 960×540 were checked on macOS, an iOS simulator, Android, Chrome, Linux's llvmpipe and Windows CI (#1115), and the Pixel 3 XL's pipe cost for them is recorded. [Performance](architecture/performance.md#keeping-frames-cheap) |
@@ -41,7 +41,7 @@ index 4047af86d..1aeb92ce2 100644
  		return true
  	}
 diff --git a/internal/platform/ios/ios.go b/internal/platform/ios/ios.go
-index 71fd3fa69..396e601b0 100644
+index 5f5ac3ad2..ff89e14fb 100644
 --- a/internal/platform/ios/ios.go
 +++ b/internal/platform/ios/ios.go
 @@ -107,6 +107,7 @@ type view struct {
@@ -52,7 +52,7 @@ index 71fd3fa69..396e601b0 100644
  
  	// A text's content, spans and selection, whether a view is an area,
  	// and the long press that selects in it.
-@@ -393,6 +394,7 @@ func loadUIKit() {
+@@ -395,6 +396,7 @@ func loadUIKit() {
  	common = append(common, accessMethods()...)
  	common = append(common, focusMethods()...)
  	common = append(common, gestureMethods()...)
@@ -60,7 +60,7 @@ index 71fd3fa69..396e601b0 100644
  	common = append(common, navMethods()...)
  	registerGestures()
  	registerTouches()
-@@ -1681,6 +1683,7 @@ func (s *surface) apply(b *driver.MountBatch) {
+@@ -1691,6 +1693,7 @@ func (s *surface) apply(b *driver.MountBatch) {
  			}
  		case driver.ItemViewProps:
  			v.setProps(it.ViewProps)
@@ -68,7 +68,7 @@ index 71fd3fa69..396e601b0 100644
  			p := it.ViewProps
  			if isTopmostCaptureProps(v.props) {
  				if !slices.Contains(s.topmostCaptures, v) {
-@@ -1953,6 +1956,9 @@ func (s *surface) delete(v *view, kept bool) {
+@@ -1966,6 +1969,9 @@ func (s *surface) delete(v *view, kept bool) {
  	apple.ForgetDecor(layer)
  	v.forgetContent()
  	forgetGate(v.pan)

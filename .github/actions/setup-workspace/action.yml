@@ -68,7 +68,14 @@ runs:
           nsgo_dir=$(cd "$APP_DIR" && python3 -c 'import os; print(os.path.normpath(os.path.join(os.getcwd(), "../nsgo")))')
           echo "Cloning nsgo-dev/nsgo ($nsgo_ver) into $nsgo_dir"
           rm -rf "$nsgo_dir"
-          git clone --depth 1 --branch "$nsgo_ver" https://github.com/nsgo-dev/nsgo.git "$nsgo_dir"
+          if [[ "$nsgo_ver" =~ -[0-9]{14}-([0-9a-f]{12})$ ]]; then
+            # A pseudo-version names a commit by the first 12 digits of its hash.
+            git clone --filter=blob:none --no-checkout https://github.com/nsgo-dev/nsgo.git "$nsgo_dir"
+            git -C "$nsgo_dir" checkout --detach "${BASH_REMATCH[1]}"
+          else
+            git clone --depth 1 --branch "$nsgo_ver" https://github.com/nsgo-dev/nsgo.git "$nsgo_dir"
+          fi
+          nsgo_base=$(git -C "$nsgo_dir" rev-parse HEAD)
           shopt -s nullglob
           patches=("$PWD/$APP_DIR"/patches/nsgo/*.patch)
           if [ "${#patches[@]}" -gt 0 ]; then
@@ -79,7 +86,7 @@ runs:
           fi
           echo "patched=true" >> "$GITHUB_OUTPUT"
           echo "dir=$nsgo_dir" >> "$GITHUB_OUTPUT"
-          if git -C "$nsgo_dir" diff --name-only "$nsgo_ver"..HEAD | grep -q '^internal/platform/android/java/'; then
+          if git -C "$nsgo_dir" diff --name-only "$nsgo_base"..HEAD | grep -q '^internal/platform/android/java/'; then
             echo "android-java-changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "android-java-changed=false" >> "$GITHUB_OUTPUT"

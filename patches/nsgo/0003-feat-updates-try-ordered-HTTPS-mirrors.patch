@@ -1,7 +1,7 @@
-From 3ff7933bbb90e724d444b0fe120fad14246d1447 Mon Sep 17 00:00:00 2001
+From b9f219b8d3c668bf72cca5a931ccbb01fceca94d Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Sat, 28 Nov 2026 05:13:41 +0800
-Subject: [PATCH 6/7] feat(updates): try ordered HTTPS mirrors
+Subject: [PATCH 3/3] feat(updates): try ordered HTTPS mirrors
 
 ---
  changelog.d/update-mirrors.md                 |   3 +
@@ -233,10 +233,10 @@ index ce0564719..59b3b0906 100644
  - Linux asks `OnQuitRequest` before restarting after its package manager finishes. Cancellation keeps the current process running; a deferred answer can finish saving first. The package is already installed on disk. On Windows, WinSparkle waits on its worker thread for the same decision, leaving the app's main thread free; denial prevents installer launch, and cleanup releases an unanswered callback before joining the updater's workers. The approved shutdown bypasses a second close request, so a tray or window-close handler cannot strand an installer beside the old process.
  - The Linux appcast lists signed items for the release's Debian package (`.deb`), Arch package (`.pkg.tar.gz`) and AppImage (`.AppImage`). The Linux backend selects the matching item—installing `.deb` through `pkexec dpkg`, `.pkg.tar.gz`/`.pkg.tar.zst` through `pkexec pacman`, or atomically replacing `$APPIMAGE` with executable permissions before restarting—and falls back to the release's page for installs outside those formats; the backend resolves ownership once at launch, before any appcast request. Android hands its APK to the system installer, which asks the user and keeps store installs out of the direct channel.
 diff --git a/docs/public/en/building.md b/docs/public/en/building.md
-index 5bc91b760..b736cee84 100644
+index 2ce25086a..12cc35fd3 100644
 --- a/docs/public/en/building.md
 +++ b/docs/public/en/building.md
-@@ -604,12 +604,15 @@ updates:
+@@ -631,12 +631,15 @@ updates:
    key: zE0hx2FZwwHy6X7LbEP3GjTTE3KWfCAp5gsaBysC+vg=  # the public key nsgo keygen prints
    # channel: store                    # direct, store, steam or none; direct by default with a key, none without
    # feed: https://example.com/hello/  # where the appcasts and installers are; by default the latest GitHub release
@@ -284,10 +284,10 @@ index b0ae8be15..50985513a 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index 8eb460929..140cd279d 100644
+index e420226fb..5182c541f 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -725,7 +725,9 @@ func Run(app engine.App, opts Options) {
+@@ -728,7 +728,9 @@ func Run(app engine.App, opts Options) {
  		opts.LaunchedAtLogin = login
  		s = startOwn(app, opts)
  	})
@@ -909,7 +909,7 @@ index cb39555dd..5d3faab71 100644
  	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
  	serve(t, 200, signed)
 diff --git a/project/project.go b/project/project.go
-index f7af340c0..056fea509 100644
+index 14f3b52d6..2c5e25d5d 100644
 --- a/project/project.go
 +++ b/project/project.go
 @@ -496,11 +496,12 @@ type ReleaseConfig struct {
@@ -931,10 +931,10 @@ index f7af340c0..056fea509 100644
  
  // SteamConfig is nsgo.yaml's steam section.
 diff --git a/project/validate.go b/project/validate.go
-index 799165b2e..3d039a726 100644
+index 8eed7d4d1..8b32e031e 100644
 --- a/project/validate.go
 +++ b/project/validate.go
-@@ -654,7 +654,7 @@ func (c *Config) validateUpdates() error {
+@@ -672,7 +672,7 @@ func (c *Config) validateUpdates() error {
  		return err
  	}
  	if u.Key == "" {
@@ -944,7 +944,7 @@ index 799165b2e..3d039a726 100644
  		}
  		return nil
 diff --git a/skills/nsgo/references/shipping.md b/skills/nsgo/references/shipping.md
-index dd5176619..67f3a5174 100644
+index 7883be806..eca99422a 100644
 --- a/skills/nsgo/references/shipping.md
 +++ b/skills/nsgo/references/shipping.md
 @@ -52,6 +52,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre

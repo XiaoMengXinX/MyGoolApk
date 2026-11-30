@@ -32,7 +32,7 @@ Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`ww
 
 ### 准备依赖目录
 
-`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo `v0.4.0`。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
+`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo（上游`main`的`f24443e09530`）。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
 
 ```sh
 # 从存放项目的父目录开始
@@ -42,7 +42,8 @@ mkdir -p coolapk-mygo && cd coolapk-mygo
 git clone https://github.com/XiaoMengXinX/MyGoolApk.git app-nsgo
 
 # 应用NSGo补丁
-git clone --depth 1 --branch v0.4.0 https://github.com/nsgo-dev/nsgo.git nsgo
+git clone --filter=blob:none https://github.com/nsgo-dev/nsgo.git nsgo
+git -C nsgo checkout f24443e09530
 git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ```
 
