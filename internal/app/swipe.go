@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -319,6 +320,22 @@ type pageSlide struct {
 	shift  *core.Memo[core.AnimatedNode] // the row's translation, resisting past the ends
 	run    *core.AnimationRun
 	from   float64 // the value as a drag began
+	// still, when set, is called as a drag begins and as a spring ends
+	// with the row on its page.
+	still func()
+	// On iOS a drag loops an animation of clock, a value no view shows,
+	// as hold. NSGo moves the row from the touches themselves and runs its
+	// frame clock only while an animation does, and without a display
+	// link asking for the full rate a ProMotion iPhone delivers touches
+	// and shows their moves at 60 Hz. The running animation keeps the
+	// clock ticking at the screen's rate (the iOS backend's wantedPace and
+	// applyFrameRate), so the drag is shown at 120 Hz. This leans on how
+	// the frame clock is paced, not on a documented contract: check a
+	// drag's frame rate after upgrading NSGo, and drop clock and hold once
+	// a PanValues pan holds the full rate itself, as a sliding screen
+	// does (fullRateLink).
+	clock *core.AnimatedValue
+	hold  *core.AnimationRun
 }
 
 // pageSpring settles the row on a page, critically damped.
@@ -329,6 +346,9 @@ func newPageSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *p
 	s.offset = s.value
 	if s.byPan {
 		s.offset = core.Mul(s.value, core.Constant(-1))
+		if cx.Env().OS() == core.OSIOS {
+			s.clock = core.NewAnimatedValue(cx, 0)
+		}
 	}
 	s.shift = core.NewMemoFunc(cx, func() core.AnimatedNode {
 		w := float64(width.Get())
@@ -365,7 +385,17 @@ func (s *pageSlide) pan(settle func(i int)) func(core.PanEvent) {
 		switch e.Phase {
 		case core.GestureBegan:
 			s.from = float64(e.Values.X)
+			if s.still != nil {
+				s.still()
+			}
+			if s.clock != nil && s.hold == nil {
+				s.hold = s.cx.StartAnimation(core.Loop(core.Timing(s.clock, 1, core.TimingConfig{Duration: time.Second}), 0), nil)
+			}
 		case core.GestureEnded, core.GestureCancelled:
+			if s.hold != nil {
+				s.hold.Stop()
+				s.hold = nil
+			}
 			start := int(math.Round(-s.from / w))
 			to := -(float64(e.Values.X) + float64(e.Velocity.X)*0.2) / w
 			i := max(start-1, min(int(math.Round(to)), start+1))
@@ -404,7 +434,11 @@ func (s *pageSlide) slide(i int, spring *core.SpringConfig) {
 		s.value.Set(to)
 		return
 	}
-	s.run = s.cx.StartAnimation(core.Spring(s.value, to, *spring), nil)
+	s.run = s.cx.StartAnimation(core.Spring(s.value, to, *spring), func(finished bool) {
+		if finished && s.still != nil {
+			s.still()
+		}
+	})
 }
 
 // scroll is what a scroll view of the row follows: its offset, when it is

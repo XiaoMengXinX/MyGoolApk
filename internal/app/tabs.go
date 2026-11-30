@@ -97,10 +97,15 @@ type tabGroup struct {
 	// which moves the strip's indicator as a finger drags them.
 	selected *core.Signal[int]
 	pos      *core.Signal[float32]
-	width    *core.Signal[core.Points]
-	slide    *pageSlide
-	pages    core.Ref
-	tabRefs  []*core.Ref
+	// rest is the page the pages lie still on, or a drag starts from: the
+	// pages near it are built. A swipe settling on a page builds the next
+	// one once its spring ends, so mounting a list does not hold up the
+	// spring's frames.
+	rest    *core.Signal[float32]
+	width   *core.Signal[core.Points]
+	slide   *pageSlide
+	pages   core.Ref
+	tabRefs []*core.Ref
 	// jump shows page i, as the strip's taps and the back key do.
 	jump func(i int, animated bool)
 	// first is the tab the group opens on.
@@ -158,6 +163,7 @@ func (a *App) newTabGroup(cx *core.Scope, tabs []pageTab, selected int) *tabGrou
 		selected: core.NewSignal(cx, selected),
 		first:    selected,
 		pos:      core.NewSignal(cx, float32(selected)),
+		rest:     core.NewSignal(cx, float32(selected)),
 		width:    core.NewSignal(cx, core.Points(0)),
 		tabRefs:  make([]*core.Ref, len(tabs)),
 	}
@@ -246,7 +252,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			},
 			Children: []core.Node{core.Show{
 				When: func() bool {
-					near := g.width.Get() > 0 && abs32(g.pos.Get()-float32(i)) < 1.6
+					near := g.width.Get() > 0 && abs32(g.rest.Get()-float32(i)) < 1.6
 					built = built || near
 					return built
 				},
@@ -300,10 +306,16 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 	last, glide := core.Points(-1), -1
 	slide := newPageSlide(cx, g.width, len(g.tabs))
 	g.slide = slide
+	if slide.byPan {
+		slide.still = func() { g.rest.Set(g.pos.GetUntracked()) }
+	} else {
+		cx.Effect(func() { g.rest.Set(g.pos.Get()) })
+	}
 	jump := func(i int, animated bool) {
 		w := g.width.GetUntracked()
 		if slide.byPan {
 			g.pos.Set(float32(i))
+			g.rest.Set(float32(i))
 			slide.show(&g.pages, i, animated)
 			return
 		}
