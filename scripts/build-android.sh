@@ -8,12 +8,12 @@ mkdir -p -m 700 .nsgo
 stage=$(mktemp -d "$app_dir/.work/android-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
-# NSGo's app_links also claims iOS signing entitlements. Stage the Android
-# manifest config inside the same Go module and keep the existing debug key.
+# Coolapk's own hosts are offered as Android links only: NSGo's app_links also
+# claims iOS Associated Domains, which these hosts do not grant. Stage the
+# Android config inside the same Go module and keep the existing debug key.
 cp ./*.go "$stage/"
 cp -R android assets resources "$stage/"
 ln -s "$app_dir/.nsgo" "$stage/.nsgo"
-cat nsgo.yaml > "$stage/nsgo.yaml"
-printf '\napp_links: [coolapk.com, www.coolapk.com, m.coolapk.com]\n' >> "$stage/nsgo.yaml"
+sed 's/^app_links: \[\(.*\)\]$/app_links: [\1, coolapk.com, www.coolapk.com, m.coolapk.com]/' nsgo.yaml > "$stage/nsgo.yaml"
 
 sh scripts/build.sh -target android_arm64,android_x64 -output "$app_dir/dist" "$@" "$stage"

@@ -13,6 +13,7 @@ icon:
     background: "#16b36c"
     monochrome: assets/IconForeground.png
 
+app_links: [coolapk1s.com, www.coolapk1s.com]
 url_schemes: [coolmarket, coolapk, mygoolapk]
 
 apple:
