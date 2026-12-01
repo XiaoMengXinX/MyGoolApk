@@ -30,6 +30,14 @@ func lineHeight(size core.Points) core.Points {
 // airy as the official client's.
 const feedLineHeight core.Points = 27
 
+// Comments read in short runs at the secondary size, spaced as the official
+// client's: its comment lines are about 27dp apart and its nested reply rows
+// about 29dp, with the row gap.
+const (
+	commentLineHeight core.Points = 26
+	threadLineHeight  core.Points = 22
+)
+
 // textZoom is the in-app text size over the one the system sets. The tree
 // is built again when it changes (textScaled), so styles read it as they are
 // made.

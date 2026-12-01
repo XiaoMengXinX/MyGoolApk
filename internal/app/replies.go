@@ -56,7 +56,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 						rich = []backend.RichSpan{{Kind: backend.SpanText, Text: text}}
 					}
 					return append(replyLead(r), rich...), text
-				}, richOptions{size: textSecondary, class: "text-on-surface", hold: func() { d.menu.Set(new(get())) }})
+				}, richOptions{size: textSecondary, lineHeight: commentLineHeight, class: "text-on-surface", hold: func() { d.menu.Set(new(get())) }})
 			}),
 			dynamicShape(cx, func() replyShape {
 				r := get()
@@ -337,7 +337,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 			spans = append(spans, body...)
 			// A press on a reply answers it, and a long one opens its menu.
 			kids = append(kids, a.richText(cx, func() ([]backend.RichSpan, string) { return spans, "" },
-				richOptions{size: textSecondary, class: "text-on-surface",
+				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface",
 					press: func() { d.openComposer(child.ID, displayName(child.Author.Name)) },
 					hold:  func() { d.menu.Set(&child) }}))
 			if len(child.Images) > 0 {
@@ -351,7 +351,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 			}
 			kids = append(kids, tap(text, func() { d.openThread(r) }, core.Style{}, "", label(text, textSecondary, 500, "text-primary")))
 		}
-		return column(core.Style{Padding: core.All(12), Gap: 8, CornerRadius: 8}, "bg-surface-container-low", kids...)
+		return column(core.Style{Padding: core.All(12), Gap: 7, CornerRadius: 8}, "bg-surface-container-low", kids...)
 	})
 }
 
