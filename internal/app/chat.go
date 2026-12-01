@@ -107,6 +107,13 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 	pickingFeed := core.NewSignal(cx, false)
 	panel := core.NewSignal(cx, chatPanelClosed)
 	panelContent := core.NewSignal(cx, chatPanelClosed)
+	// The messages move with the bar as a panel opens or closes.
+	setPanel := func(p chatPanel) {
+		if panel.GetUntracked() != p {
+			cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+			panel.Set(p)
+		}
+	}
 	editor := newChatEditor()
 	cx.Cleanup(onEditorText(editor, text.Set))
 	canSend := func() bool {
@@ -116,7 +123,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 	send := func() {
 		sending.Set(true)
 		editor.SetEditable(false)
-		panel.Set(chatPanelClosed)
+		setPanel(chatPanelClosed)
 		draft := backend.MessageDraft{SharedFeed: shared.GetUntracked()}
 		if picked := photo.GetUntracked(); picked != nil {
 			draft.Image = &backend.MessageImage{Name: picked.Name, MIME: picked.MIME,
@@ -150,7 +157,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 		}()
 	}
 	pick := chatAttachmentAction(&symbols.Photo, "图片", "选图片", func() {
-		panel.Set(chatPanelClosed)
+		setPanel(chatPanelClosed)
 		cx.PickImages(core.PickOptions{}, func(files []core.PickedFile) {
 			if len(files) > 0 {
 				photo.Set(&files[0])
@@ -158,18 +165,18 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 		})
 	})
 	pickFeed := chatAttachmentAction(&symbols.Article, "动态", "选取动态", func() {
-		panel.Set(chatPanelClosed)
+		setPanel(chatPanelClosed)
 		pickingFeed.Set(true)
 	})
 	panelButton := func(glyph *symbol, name string, target chatPanel) core.View {
 		button := tap(name, func() {
 			if panel.GetUntracked() == target {
-				panel.Set(chatPanelClosed)
+				setPanel(chatPanelClosed)
 				return
 			}
 			editor.Blur()
 			panelContent.Set(target)
-			panel.Set(target)
+			setPanel(target)
 		}, core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: core.NoShrink, CornerRadius: 24,
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
 			core.View{Style: core.Style{Transition: chatPanelMotion}, StyleFunc: func() core.Style {
@@ -189,7 +196,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 	}
 	field := emojiEditorView(editor, "私信", "发私信…", core.Edges{Top: 12, Bottom: 12, Right: 12})
 	field.Style = fill.Merge(core.Style{Height: core.Pt(48)})
-	field.OnFocus = func() { panel.Set(chatPanelClosed) }
+	field.OnFocus = func() { setPanel(chatPanelClosed) }
 	const composerHeight = 64
 	composer := row(core.Style{Height: core.Pt(composerHeight), Padding: core.Symmetric(8, 12), Gap: 4, AlignItems: core.AlignEnd}, "",
 		row(fill.Merge(core.Style{MinHeight: core.Pt(48), AlignItems: core.AlignCenter, CornerRadius: 24}), "bg-surface-container-highest",
@@ -202,11 +209,18 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 			return button
 		}})
 	// The bar stands over the keyboard, or over the system's bar without one.
+	// Its keyboard inset is an env term, so the layout above it, the messages
+	// included, moves on the keyboard's own curve.
 	env := a.cx.Env()
 	bar := core.View{Class: "bg-surface-container",
-		Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion},
+		Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion,
+			PaddingEnv: core.EnvEdges{Bottom: core.EnvKeyboard}},
 		StyleFunc: func() core.Style {
-			return core.Style{Height: core.Pt(composerHeight + max(env.SafeArea().Bottom, env.KeyboardHeight()) + panel.Get().height())}
+			bottom := panel.Get().height()
+			if env.KeyboardHeight() == 0 {
+				bottom += env.SafeArea().Bottom
+			}
+			return core.Style{Padding: core.Edges{Bottom: bottom}}
 		},
 		OnTransitionEnd: func() {
 			if panel.GetUntracked() == chatPanelClosed {
@@ -249,25 +263,41 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 					Height: core.Pt(content.height())}, Children: []core.Node{child}}
 			}),
 		}}
+	// The messages keep their full height and rest on the bar, which the
+	// view around them clips from the top as the bar grows. The list's own
+	// viewport never changes, so its latest message stays on top of the bar
+	// as the keyboard or a panel opens, moving with it.
+	messages := core.Dynamic(func(cx *core.Scope) core.Node {
+		// Mount the inverted list with its first page so it starts at its
+		// end without carrying a gesture over from the loading state.
+		if chat.loaded.Get() {
+			// Use the minimum message height so measuring the rows grows
+			// the initial scroll range instead of shrinking it.
+			return pagerList(cx, chat, listSpec{inverted: true, estimatedSize: chatAvatarSize + 2*chatRowPaddingY,
+				empty: "暂无消息", emptyHint: "发一条私信开始聊天。"},
+				func(cx *core.Scope, get func() backend.ChatMessage, _ core.ListRow) core.Node {
+					return a.chatRow(cx, get)
+				})
+		}
+		var status core.Node = spinner()
+		if err := chat.err.Get(); err != "" {
+			status = statusBlock("加载失败", err, "重试", chat.retry)
+		}
+		return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", status)
+	})
+	raised := func() core.Points {
+		lift := panel.Get().height()
+		if k := env.KeyboardHeight(); k > 0 {
+			lift += max(k-env.SafeArea().Bottom, 0)
+		}
+		return lift
+	}
 	return a.screen(titled(displayName(name)), nil,
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			// Mount the inverted list with its first page so it starts at its
-			// end without carrying a gesture over from the loading state.
-			if chat.loaded.Get() {
-				// Use the minimum message height so measuring the rows grows
-				// the initial scroll range instead of shrinking it.
-				return pagerList(cx, chat, listSpec{inverted: true, estimatedSize: chatAvatarSize + 2*chatRowPaddingY,
-					empty: "暂无消息", emptyHint: "发一条私信开始聊天。"},
-					func(cx *core.Scope, get func() backend.ChatMessage, _ core.ListRow) core.Node {
-						return a.chatRow(cx, get)
-					})
-			}
-			var status core.Node = spinner()
-			if err := chat.err.Get(); err != "" {
-				status = statusBlock("加载失败", err, "重试", chat.retry)
-			}
-			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", status)
-		}),
+		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
+			core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)},
+				StyleFunc: func() core.Style { return core.Style{Top: core.Pt(-raised())} },
+				Children:  []core.Node{messages}},
+		}},
 		bar,
 		core.Show{When: pickingFeed.Get, Then: func(cx *core.Scope) core.Node {
 			close := func() { pickingFeed.Set(false) }
