@@ -50,7 +50,7 @@ func (a *App) composePage(cx *core.Scope, topic string) core.Node {
 			Class: "text-on-surface",
 			Style: func() core.Style {
 				s := textStyle(textBody, 400)
-				s.FlexGrow, s.FlexShrink, s.FlexBasis, s.Padding = 1, 1, core.Pt(0), core.Symmetric(8, 16)
+				s.FlexGrow, s.FlexBasis, s.Padding = 1, core.Pt(0), core.Symmetric(8, 16)
 				return s
 			}(),
 		},
@@ -60,7 +60,7 @@ func (a *App) composePage(cx *core.Scope, topic string) core.Node {
 			}
 			return errorBanner(errText.Get(), nil, func() { errText.Set("") })
 		}),
-		row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8, AlignItems: core.AlignCenter, FlexShrink: 0,
+		row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink,
 			PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				if publishing.Get() {

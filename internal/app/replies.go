@@ -21,12 +21,12 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 	a := d.a
 	author := func() backend.Author { return get().Author }
 	v := row(core.Style{Padding: core.Edges{Top: 12, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "bg-background",
-		link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: 0, CornerRadius: 18, AlignSelf: core.AlignStart},
+		link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.NoShrink, CornerRadius: 18, AlignSelf: core.AlignStart},
 			a.avatar(cx, author, 36)),
 		column(fill.Merge(core.Style{Gap: 6}), "",
 			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 				// The name opens the author, as the avatar does.
-				link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: 1, MinWidth: core.Pt(0)},
+				link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					authorName(cx, author, textSecondary)),
 				dynamicShape(cx, func() bool { return get().IsAuthor }, func(cx *core.Scope, owner bool) core.Node {
 					if !owner {
@@ -530,7 +530,7 @@ func (c *composer) sheet(d *detail) core.Node {
 	panel := core.View{
 		Style: core.Style{
 			Margin:     core.Edges{Left: -sheetSidePadding, Right: -sheetSidePadding},
-			FlexShrink: 0, Overflow: core.Hidden, Transition: composerPanelMotion,
+			FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion,
 		},
 		StyleFunc: func() core.Style {
 			if emojiOpen.Get() {

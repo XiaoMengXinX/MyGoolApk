@@ -92,7 +92,7 @@ func (a *App) devicePage(cx *core.Scope) core.Node {
 	field := func(name string, v *core.Signal[string]) core.Node {
 		return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 			core.Text{Content: name, Class: "text-on-surface-variant",
-				Style: textStyle(textSecondary, 400).Merge(core.Style{Width: core.Pt(76), FlexShrink: 0})},
+				Style: textStyle(textSecondary, 400).Merge(core.Style{Width: core.Pt(76), FlexShrink: core.NoShrink})},
 			core.Input{Value: v.Get, OnChange: v.Set, Label: name, Disabled: resetting.Get, Class: "text-on-surface border-outline",
 				Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{
 					BorderWidth: 1, CornerRadius: 8, Padding: core.Symmetric(0, 12), Height: core.Pt(48),

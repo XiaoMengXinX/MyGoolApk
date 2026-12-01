@@ -29,7 +29,7 @@ func backAction(fn func()) core.View {
 
 func iconButton(glyph *symbol, name, class string, fn func()) core.View {
 	return tap(name, fn, core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24, AlignItems: core.AlignCenter,
-		JustifyContent: core.JustifyCenter, FlexShrink: 0, Overflow: core.Hidden}, "", icon(glyph, 24, class))
+		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", icon(glyph, 24, class))
 }
 
 func (a *App) homePage(cx *core.Scope) core.Node {
@@ -48,7 +48,7 @@ func (a *App) homePage(cx *core.Scope) core.Node {
 func (a *App) homeTopBar(cx *core.Scope) core.Node {
 	return a.topBar(
 		tap("账号", func() { a.tab.Set(3) }, core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, AlignItems: core.AlignCenter,
-			JustifyContent: core.JustifyCenter, FlexShrink: 0, Overflow: core.Hidden}, "", a.accountAvatar(cx, 32)),
+			JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", a.accountAvatar(cx, 32)),
 		tap("搜索", a.openSearch, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24, Padding: core.Symmetric(0, 16),
 			Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
 			icon(&symbols.Search, 24, "text-on-surface-variant"),
@@ -70,7 +70,7 @@ func (a *App) rootTopBar(title string) core.Node {
 // area itself: a screen pushed on the stack reports no inset at its top.
 func (a *App) underStatusBar(children ...core.Node) core.Node {
 	env := a.cx.Env()
-	return core.View{Class: "bg-background", Style: core.Style{FlexShrink: 0},
+	return core.View{Class: "bg-background", Style: core.Style{FlexShrink: core.NoShrink},
 		// A desktop's window has no status bar: the bar keeps 8dp from the title
 		// bar, which the 56dp row's 4dp alone leaves too close.
 		StyleFunc: func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8)}} },

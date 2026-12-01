@@ -272,7 +272,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					Children: []core.Node{core.View{
 						StyleFunc: func() core.Style {
 							size := fitted()
-							return core.Style{Width: core.Pt(size.Width), Height: core.Pt(size.Height), FlexShrink: 0, Overflow: core.Hidden}
+							return core.Style{Width: core.Pt(size.Width), Height: core.Pt(size.Height), FlexShrink: core.NoShrink, Overflow: core.Hidden}
 						},
 						OnPress:     press,
 						OnLongPress: holdToSave(i),

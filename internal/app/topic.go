@@ -456,7 +456,7 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 			rail = append(rail, categoryTab(cat.Title, func() bool { return t.selected.Get() == i }, func() { t.selected.Set(i) }))
 		}
 		return row(fill, "",
-			core.Scroll{HideIndicator: true, Style: core.Style{Width: core.Pt(88), FlexShrink: 0}, Class: "bg-surface-container-low",
+			core.Scroll{HideIndicator: true, Style: core.Style{Width: core.Pt(88), FlexShrink: core.NoShrink}, Class: "bg-surface-container-low",
 				Children: []core.Node{column(core.Style{Padding: core.Symmetric(8, 8), Gap: 4}, "", rail...)}},
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				return column(fill, "", pagerList(cx, t.pager(t.selected.Get()), listSpec{pushed: true, empty: "暂无话题"},

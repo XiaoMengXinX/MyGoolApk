@@ -187,7 +187,7 @@ func (a *App) notificationActions(cx *core.Scope) core.Node {
 		view.Style.Disabled = &core.Style{Opacity: core.Alpha(0.4)}
 		return view
 	}
-	return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: 0}, "",
+	return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
 		button(&symbols.DoneAll, "全部已读", func() { a.updateNotifications(false) }),
 		button(&symbols.Delete, "清除通知", func() {
 			cx.ShowAlert(core.AlertConfig{Title: "清除通知？", Message: "将删除通知中心的评论、回复和提及通知。", Cancelable: true,
@@ -323,7 +323,7 @@ func (a *App) serviceNoticeActions() core.Node {
 		case "notify_activity":
 			actions = []core.Node{textButton("最新活动", func() { a.openList("活动", "/page?url=V11_ACTIVITIES") })}
 		}
-		return column(core.Style{FlexShrink: 0, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container-low",
+		return column(core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container-low",
 			row(core.Style{JustifyContent: core.JustifySpaceEvenly, AlignItems: core.AlignCenter}, "", actions...))
 	})
 }

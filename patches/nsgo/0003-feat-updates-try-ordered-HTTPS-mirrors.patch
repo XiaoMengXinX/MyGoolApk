@@ -1,4 +1,4 @@
-From b9f219b8d3c668bf72cca5a931ccbb01fceca94d Mon Sep 17 00:00:00 2001
+From 2fd78e5a23a855fc6965870eb2c800999766b059 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Sat, 28 Nov 2026 05:13:41 +0800
 Subject: [PATCH 3/3] feat(updates): try ordered HTTPS mirrors
@@ -272,7 +272,7 @@ index a35afbbb9..d37be265a 100644
 +		Feed: updateFeed, Key: updateKey, Mirrors: updateMirrors, Automatic: updateAutomatic == "1", Channel: updateChannel, Development: info.Development}
  }
 diff --git a/internal/driver/services.go b/internal/driver/services.go
-index b0ae8be15..50985513a 100644
+index 7fae5b7a3..2d1beea16 100644
 --- a/internal/driver/services.go
 +++ b/internal/driver/services.go
 @@ -20,6 +20,7 @@ type Update struct {
@@ -284,10 +284,10 @@ index b0ae8be15..50985513a 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index e420226fb..5182c541f 100644
+index 3c4736744..9b5bbacc6 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -728,7 +728,9 @@ func Run(app engine.App, opts Options) {
+@@ -748,7 +748,9 @@ func Run(app engine.App, opts Options) {
  		opts.LaunchedAtLogin = login
  		s = startOwn(app, opts)
  	})

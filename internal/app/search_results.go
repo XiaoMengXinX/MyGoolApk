@@ -78,7 +78,7 @@ func (a *App) searchResultView(cx *core.Scope, tab searchResultTab, spec listSpe
 }
 
 func searchFilterBar(children ...core.Node) core.Node {
-	return row(core.Style{Height: core.Pt(56), FlexShrink: 0, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
+	return row(core.Style{Height: core.Pt(56), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
 }
 
 func searchFilterChips(options []option, inset core.Points, selected func() string, apply func(string)) core.Node {
@@ -156,7 +156,7 @@ func (a *App) searchPreview(cx *core.Scope, c *backend.Card, open func(backend.C
 func (a *App) searchMatchRow(cx *core.Scope, product bool, get func() backend.PageEntry) core.Node {
 	var thumbnail core.Node
 	if product {
-		thumbnail = core.View{Class: "bg-white", Style: core.Style{Width: core.Pt(56), Height: core.Pt(56), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: 0},
+		thumbnail = core.View{Class: "bg-white", Style: core.Style{Width: core.Pt(56), Height: core.Pt(56), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 			Children: []core.Node{a.pic(cx, func() string { return get().LogoURL }, core.Contain, "", fillAbs)}}
 	} else {
 		thumbnail = a.clippedPicFrom(cx, func() string { return get().LogoURL }, 48, 48, 10)
@@ -180,7 +180,7 @@ func (a *App) searchMatchRow(cx *core.Scope, product bool, get func() backend.Pa
 				return icon(&symbols.ChevronRight, 20, "text-on-surface-variant")
 			}
 			value, _ := strconv.ParseFloat(score, 64)
-			return column(core.Style{Gap: 2, AlignItems: core.AlignCenter, FlexShrink: 0}, "",
+			return column(core.Style{Gap: 2, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
 				label(score, textTitle, 600, "text-on-surface"), stars(value/2, 12))
 		}))
 	view.LabelFunc = func() string { return get().Title }

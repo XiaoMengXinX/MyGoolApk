@@ -52,6 +52,6 @@ func icon(s *symbol, size core.Points, class string) core.Node {
 		// The view clips the glyph: its 960-point canvas otherwise counts as
 		// overflow, which on iOS widened a list around an icon that nothing
 		// clipped (the stars of a rating card) and let it scroll sideways.
-		return core.SVGView{SVG: s.in(c), Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0, Overflow: core.Hidden}}
+		return core.SVGView{SVG: s.in(c), Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink, Overflow: core.Hidden}}
 	})
 }

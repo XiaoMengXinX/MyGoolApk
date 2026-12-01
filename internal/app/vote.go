@@ -19,7 +19,7 @@ func (d *detail) votePage(cx *core.Scope) core.Node {
 	header := column(core.Style{Padding: core.All(16), Gap: 14}, "bg-background",
 		labelFunc(title, textTitle, 600, "text-on-surface"),
 		row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-			link("作者主页", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: 1, MinWidth: core.Pt(0)},
+			link("作者主页", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				a.avatar(cx, author, 24), authorName(cx, author, textSecondary)),
 			spacer, labelFunc(func() string { return formatTimeNow(get().PublishedAt) }, textCaption, 400, "text-on-surface-variant")),
 		core.Show{When: func() bool { f := get(); return f.Content != "" || len(f.Rich) > 0 }, Then: func(cx *core.Scope) core.Node {
@@ -391,9 +391,9 @@ func versusResults(v *backend.Vote, leftPercent int, hasVotes bool) core.Node {
 		}
 		names[i] = row(fill.Merge(core.Style{Gap: 6, AlignItems: core.AlignBaseline, JustifyContent: align}), "",
 			core.Text{Content: fmt.Sprintf("%d%%", percents[i]), MaxLines: 1,
-				Style: textStyle(textTitle, 700).Merge(core.Style{Color: core.RGB(voteSideColor(o, i)), FlexShrink: 0})},
+				Style: textStyle(textTitle, 700).Merge(core.Style{Color: core.RGB(voteSideColor(o, i)), FlexShrink: core.NoShrink})},
 			core.Text{Content: o.Text, MaxLines: 2, Class: "text-on-surface",
-				Style: textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})})
+				Style: textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})})
 		count := []core.Node{label(fmt.Sprintf("%d票", o.Votes), textSecondary, 600, countClass)}
 		if o.Chosen {
 			count = append(count, icon(&symbols.Check, 16, countClass))

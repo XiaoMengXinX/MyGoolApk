@@ -468,7 +468,7 @@ func (g *tabGroup) strip(cx *core.Scope) core.Node {
 		scroll.Style = fill.Merge(scroll.Style)
 		strip = row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", scroll, g.trailing)
 	}
-	return column(core.Style{FlexShrink: 0}, "bg-background", strip,
+	return column(core.Style{FlexShrink: core.NoShrink}, "bg-background", strip,
 		core.View{Style: core.Style{Height: core.Pt(1)}, Class: "bg-outline-variant"},
 	)
 }
@@ -551,7 +551,7 @@ func (a *App) entryRow(cx *core.Scope, get func() backend.PageEntry) core.Node {
 		}
 	}, core.Style{Direction: core.Row, Padding: core.Symmetric(12, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",
 		core.View{
-			Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), Overflow: core.Hidden, FlexShrink: 0},
+			Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), Overflow: core.Hidden, FlexShrink: core.NoShrink},
 			StyleFunc: func() core.Style {
 				if get().Round {
 					return core.Style{CornerRadius: 24}
@@ -580,7 +580,7 @@ func skeletonCard() core.Node {
 		return core.View{Class: "bg-surface-container-high", Style: core.Style{Width: core.Pct(width), Height: core.Pt(12), CornerRadius: 6}}
 	}
 	return row(core.Style{Padding: core.Edges{Top: 12, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "bg-background",
-		core.View{Class: "bg-surface-container-high", Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), CornerRadius: 18, FlexShrink: 0}},
+		core.View{Class: "bg-surface-container-high", Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), CornerRadius: 18, FlexShrink: core.NoShrink}},
 		column(fill.Merge(core.Style{Gap: 8}), "", bar(40), bar(100), bar(70)),
 	)
 }

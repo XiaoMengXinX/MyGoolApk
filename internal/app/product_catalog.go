@@ -72,7 +72,7 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 				})
 		})
 		return row(fill, "",
-			core.Scroll{HideIndicator: true, Class: "bg-background", Style: core.Style{Width: core.Pt(86), FlexShrink: 0},
+			core.Scroll{HideIndicator: true, Class: "bg-background", Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
 				Children: []core.Node{column(core.Style{Gap: 4, Padding: core.Symmetric(6, 6), PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", rail...)}},
 			column(fill, "bg-surface-container-low", content))
 	})

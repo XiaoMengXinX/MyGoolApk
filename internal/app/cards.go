@@ -478,7 +478,7 @@ func (a *App) avatarsCard(cx *core.Scope, c *backend.Card, openMore func(backend
 	const shown = 10
 	const size, width, radius = 48, 68, 24
 	cell := func(name string, open func(), pic core.Node) core.Node {
-		return tap(name, open, core.Style{Width: core.Pt(width), FlexShrink: 0, Gap: 6, Padding: core.Symmetric(4, 2), AlignItems: core.AlignCenter, CornerRadius: 12}, "", pic,
+		return tap(name, open, core.Style{Width: core.Pt(width), FlexShrink: core.NoShrink, Gap: 6, Padding: core.Symmetric(4, 2), AlignItems: core.AlignCenter, CornerRadius: 12}, "", pic,
 			core.Text{Content: name, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
 	}
 	var cells []core.Node
@@ -529,7 +529,7 @@ func (a *App) topicStrip(cx *core.Scope, c *backend.Card, grouped bool) core.Nod
 	cells := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		cell := tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{MinWidth: core.Pt(64), FlexShrink: 0, Gap: gap, Padding: core.Symmetric(4, 4),
+			core.Style{MinWidth: core.Pt(64), FlexShrink: core.NoShrink, Gap: gap, Padding: core.Symmetric(4, 4),
 				AlignItems: core.AlignCenter, CornerRadius: 12}, "",
 			a.clippedPic(cx, it.Pic, 56, 56, 12),
 			core.Text{Content: it.Title, MaxLines: 1, Class: ink, Style: caption})
@@ -610,7 +610,7 @@ func (a *App) tilesCard(cx *core.Scope, c *backend.Card) core.Node {
 	tiles := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		tiles[i] = tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{Width: core.Pt(width), Height: core.Pt(height), FlexShrink: 0, CornerRadius: 12}, "bg-surface-container-high",
+			core.Style{Width: core.Pt(width), Height: core.Pt(height), FlexShrink: core.NoShrink, CornerRadius: 12}, "bg-surface-container-high",
 			a.picOf(cx, it.Pic, core.Cover, "", fillAbs),
 			core.View{Class: "bg-black/40", Style: fillAbs.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Padding: core.All(4)}),
 				PointerEvents: core.PointerEventsNone,
@@ -714,7 +714,7 @@ func (a *App) listCard(cx *core.Scope, c *backend.Card, grouped bool) core.Node 
 		var thumbnail core.Node = core.Group{}
 		if grouped && it.Pic != "" && !it.Round {
 			thumbnail = core.View{
-				Style:    core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: 0},
+				Style:    core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 				Children: []core.Node{a.picOf(cx, it.Pic, core.Contain, "", fillAbs)},
 			}
 		} else if it.Pic != "" {
@@ -724,7 +724,7 @@ func (a *App) listCard(cx *core.Scope, c *backend.Card, grouped bool) core.Node 
 			}
 			thumbnail = a.clippedPic(cx, it.Pic, 40, 40, radius)
 		} else if thumbnails {
-			thumbnail = column(core.Style{Width: core.Pt(40), Height: core.Pt(40), FlexShrink: 0, CornerRadius: 10,
+			thumbnail = column(core.Style{Width: core.Pt(40), Height: core.Pt(40), FlexShrink: core.NoShrink, CornerRadius: 10,
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-surface-container-low",
 				icon(&symbols.Article, 20, "text-on-surface-variant"))
 		}
@@ -758,7 +758,7 @@ func (a *App) editorialCard(cx *core.Scope, c *backend.Card) core.Node {
 	items := make([]core.Node, 0, len(c.Items))
 	for _, it := range c.Items {
 		items = append(items, tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{Width: core.Pt(width), CornerRadius: 12, FlexShrink: 0}, "bg-surface-container-high",
+			core.Style{Width: core.Pt(width), CornerRadius: 12, FlexShrink: core.NoShrink}, "bg-surface-container-high",
 			a.clippedPic(cx, it.Pic, width, width*0.45, 0),
 			core.Text{Content: it.Title, MaxLines: 2, Class: "text-on-surface",
 				Style: textStyle(textSecondary, 600).Merge(core.Style{Padding: core.Symmetric(8, 12), MinHeight: core.Pt(52)})}))
@@ -867,6 +867,6 @@ func (a *App) clippedPic(cx *core.Scope, url string, w, h, radius core.Points) c
 // An image's own corner radius does not clip what it draws, the view around it does.
 func (a *App) clippedPicFrom(cx *core.Scope, url func() string, w, h, radius core.Points) core.Node {
 	return core.View{
-		Style:    core.Style{Width: core.Pt(w), Height: core.Pt(h), CornerRadius: radius, Overflow: core.Hidden, FlexShrink: 0},
+		Style:    core.Style{Width: core.Pt(w), Height: core.Pt(h), CornerRadius: radius, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 		Children: []core.Node{a.pic(cx, url, core.Cover, "", fillAbs)}}
 }

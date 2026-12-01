@@ -196,9 +196,9 @@ func (h *headed) webPage(i int, ref *core.Ref, web core.Node) core.Node {
 	return core.Scroll{Ref: ref, Style: fill, HideIndicator: true,
 		OnScroll: h.scrolled(i), OffsetValues: core.AnimatedXY{Y: h.ys[i]},
 		Children: []core.Node{
-			core.View{StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.top.Get()), FlexShrink: 0} }},
+			core.View{StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.top.Get()), FlexShrink: core.NoShrink} }},
 			core.View{StyleFunc: func() core.Style {
-				return core.Style{Height: core.Pt(max(0, h.viewport.Get()-h.top.Get()+h.head.Get())), FlexShrink: 0}
+				return core.Style{Height: core.Pt(max(0, h.viewport.Get()-h.top.Get()+h.head.Get())), FlexShrink: core.NoShrink}
 			}, OnLayout: func(core.Bounds) {
 				if i != h.shown.GetUntracked() {
 					h.follow(i)

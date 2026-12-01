@@ -175,7 +175,7 @@ func accountCardToggle(title string, added bool, toggle func()) core.Node {
 	button := column(core.Style{Width: core.Pt(28), Height: core.Pt(28), CornerRadius: 14,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, background, glyph)
 	target := core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24,
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: 0}
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
 	if toggle == nil {
 		return column(target, "", button)
 	}
@@ -190,7 +190,7 @@ func accountCardOrder(cx *core.Scope, cards []backend.AccountCard, move func(int
 	handle := func() core.View {
 		return core.View{
 			Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), Overflow: core.Hidden,
-				Gap: 4, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: 0},
+				Gap: 4, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
 			Children: []core.Node{accountCardBar(16, "bg-on-surface-variant"), accountCardBar(16, "bg-on-surface-variant")},
 		}
 	}

@@ -47,7 +47,7 @@ func statusBlock(title, detail, action string, fn func()) core.Node {
 func errorBanner(text string, retry, dismiss func()) core.Node {
 	kids := []core.Node{core.Text{Content: text, Class: "text-on-error-container", MaxLines: 2, Style: func() core.Style {
 		s := textStyle(textSecondary, 400)
-		s.FlexGrow, s.FlexShrink, s.FlexBasis = 1, 1, core.Pt(0)
+		s.FlexGrow, s.FlexBasis = 1, core.Pt(0)
 		return s
 	}()}}
 	if retry != nil {
@@ -167,10 +167,10 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 		Children: []core.Node{core.View{Class: "bg-primary",
 			Style: core.Style{Width: core.Pt(32), Height: core.Pt(3), CornerRadii: core.Corners{TopLeft: 3, TopRight: 3}}}},
 	}
-	return column(core.Style{FlexShrink: 0}, "bg-background",
+	return column(core.Style{FlexShrink: core.NoShrink}, "bg-background",
 		sideScroll{Style: core.Style{Height: core.Pt(48)}, Children: []core.Node{
 			row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 8)}, "",
-				core.View{Style: core.Style{Height: core.Pct(100), Direction: core.Row, FlexShrink: 0},
+				core.View{Style: core.Style{Height: core.Pct(100), Direction: core.Row, FlexShrink: core.NoShrink},
 					StyleFunc: func() core.Style { return core.Style{Width: core.Pt(stripWidth())} },
 					Children:  append(tabs, indicator)})}},
 		core.View{Style: core.Style{Height: core.Pt(1)}, Class: "bg-outline-variant"})
@@ -232,7 +232,7 @@ func filledButton(text string, enabled func() bool, fn func()) core.Node {
 			}
 			return core.Style{Opacity: core.Alpha(0.4)}
 		},
-		Style:    core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, Overflow: core.Hidden, FlexShrink: 0, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+		Style:    core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 		Children: []core.Node{label(text, textSecondary, 500, "text-on-primary")},
 	})
 }
@@ -252,7 +252,7 @@ func m3Switch(on func() bool, set func(bool), name string) core.View {
 			}
 			return "bg-outline"
 		},
-		Style: core.Style{Width: core.Pt(52), Height: core.Pt(32), CornerRadius: 16, FlexShrink: 0, Overflow: core.Hidden,
+		Style: core.Style{Width: core.Pt(52), Height: core.Pt(32), CornerRadius: 16, FlexShrink: core.NoShrink, Overflow: core.Hidden,
 			Transition: move},
 		Children: []core.Node{
 			core.View{Class: "bg-surface-container-highest", Style: insetAbs(2).Merge(core.Style{CornerRadius: 14, Transition: move}),

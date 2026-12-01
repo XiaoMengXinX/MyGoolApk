@@ -89,7 +89,7 @@ func labelFunc(content func() string, size core.Points, weight core.FontWeight, 
 }
 
 // fill is the style of a view that takes the rest of its parent.
-var fill = core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinHeight: core.Pt(0), MinWidth: core.Pt(0)}
+var fill = core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinHeight: core.Pt(0), MinWidth: core.Pt(0)}
 
 // spacer pushes its siblings apart.
 var spacer core.Node = core.View{Style: core.Style{FlexGrow: 1}}
@@ -109,9 +109,9 @@ func insetAbs(d core.Points) core.Style {
 // shell ends above its own bar.
 func bottomSpace(h core.Points, pushed bool) core.Node {
 	if !pushed {
-		return core.View{Style: core.Style{Height: core.Pt(h), FlexShrink: 0}}
+		return core.View{Style: core.Style{Height: core.Pt(h), FlexShrink: core.NoShrink}}
 	}
-	return column(core.Style{FlexShrink: 0}, "",
+	return column(core.Style{FlexShrink: core.NoShrink}, "",
 		core.View{Style: core.Style{Height: core.Pt(h)}},
 		core.View{Style: core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}})
 }

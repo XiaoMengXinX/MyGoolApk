@@ -284,7 +284,7 @@ func postDocumentStyles(cx *core.Scope) textview.Styles {
 			BorderColors: core.EdgeColors{Left: outline}},
 		textview.PartList:            {Gap: 4},
 		textview.PartListItem:        {Direction: core.Row, AlignItems: core.AlignStart, Gap: 8},
-		textview.PartListItemContent: {Gap: 4, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+		textview.PartListItemContent: {Gap: 4, FlexGrow: 1, MinWidth: core.Pt(0)},
 		textview.PartTaskMarker: {Width: core.Pt(16), Height: core.Pt(16), Margin: core.Edges{Top: 5},
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, BorderWidth: 1, BorderColor: outline,
 			CornerRadius: 4, FontSize: textCaption, LineHeight: 14},

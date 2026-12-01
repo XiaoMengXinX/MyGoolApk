@@ -219,7 +219,7 @@ var (
 const profileActionHeight core.Points = 40
 
 func coverText(get func() string, size core.Points, weight core.FontWeight, color core.Color, lines int) core.Node {
-	return core.Text{ContentFunc: get, MaxLines: lines, Style: textStyle(size, weight).Merge(core.Style{Color: color, FlexShrink: 1})}
+	return core.Text{ContentFunc: get, MaxLines: lines, Style: textStyle(size, weight).Merge(core.Style{Color: color, FlexShrink: core.Shrink(1)})}
 }
 
 // header is the profile over the account's cover, laid out as the official
@@ -274,7 +274,7 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 		column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 12, Left: 16}, Gap: 12}, "",
 			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 				column(core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
-					JustifyContent: core.JustifyCenter, FlexShrink: 0, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72)),
+					JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72)),
 				spacer,
 				core.Show{
 					When: func() bool { return u.uid == a.account.uid.Get() },
@@ -292,7 +292,7 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 							a.openProfileChat(author())
 						}, core.Style{Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
 							CornerRadius: profileActionHeight / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-							FlexShrink: 0}, "bg-secondary-container", icon(&symbols.Mail, 24, "text-on-secondary-container"))
+							FlexShrink: core.NoShrink}, "bg-secondary-container", icon(&symbols.Mail, 24, "text-on-secondary-container"))
 					},
 				},
 			),
@@ -416,7 +416,7 @@ func (a *App) personRow(cx *core.Scope, get func() backend.UserConnection) core.
 		return core.Text{ContentFunc: text, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
 	}
 	v := tap("", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Padding: core.Symmetric(12, 12), Gap: 12, AlignItems: core.AlignStart}, "bg-background",
-		core.View{Style: core.Style{FlexShrink: 0}, Children: []core.Node{
+		core.View{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{
 			a.avatar(cx, author, 44),
 			core.Show{When: func() bool { return author().Verified }, Then: func(*core.Scope) core.Node {
 				return core.View{Style: core.Style{Position: core.Absolute, Right: core.Pt(0), Bottom: core.Pt(0)},

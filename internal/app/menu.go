@@ -43,7 +43,7 @@ func optionMenu(cx *core.Scope, name string, align core.Align, options []option,
 	rest := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{TranslateY: -4}}
 	return base.Menu{Placement: core.PlaceBottom, Align: align, Offset: 8, Margin: 8,
 		LabelFunc:     func() string { return name + "，" + value() },
-		Style:         core.Style{FlexShrink: 0, Height: core.Pt(48)},
+		Style:         core.Style{FlexShrink: core.NoShrink, Height: core.Pt(48)},
 		PopupClass:    "bg-surface-container",
 		PopupStyle:    popup,
 		StartingStyle: rest, EndingStyle: rest,

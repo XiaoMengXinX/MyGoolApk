@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/XiaoMengXinX/CoolapkApi-Go v0.0.0
 	github.com/ebitengine/purego v0.11.3
-	github.com/nsgo-dev/nsgo v0.4.1-0.20261130123751-f24443e09530
+	github.com/nsgo-dev/nsgo v0.4.1-nightly.20261201
 	github.com/openai/openai-go/v3 v3.109.0
 	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
 	github.com/yuin/goldmark v1.8.7

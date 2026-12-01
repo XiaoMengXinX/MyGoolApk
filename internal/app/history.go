@@ -64,12 +64,12 @@ func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem,
 			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 				row(fill.Merge(core.Style{Gap: 6, AlignItems: core.AlignCenter}), "",
 					core.Text{ContentFunc: func() string { return entry().Title }, MaxLines: 1,
-						Class: "text-on-surface", Style: textStyle(textBody, 400).Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})},
+						Class: "text-on-surface", Style: textStyle(textBody, 400).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})},
 					core.Show{When: func() bool { return kind() != "" }, Then: func(*core.Scope) core.Node {
 						return pill(kind, "bg-surface-container-high text-on-surface-variant")
 					}}),
 				core.Text{ContentFunc: func() string { return formatTimeNow(entry().ViewedAt) }, MaxLines: 1,
-					Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: 0})}),
+					Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: core.NoShrink})}),
 			core.Show{When: func() bool { return entry().Subtitle != "" }, Then: func(*core.Scope) core.Node {
 				return core.Text{ContentFunc: func() string { return entry().Subtitle }, MaxLines: 1,
 					Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}

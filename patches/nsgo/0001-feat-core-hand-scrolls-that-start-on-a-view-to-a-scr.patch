@@ -1,4 +1,4 @@
-From b3d0f86c4e3ed87e13a0fdd877fa39cf952a5711 Mon Sep 17 00:00:00 2001
+From dd592c298e301218eefe0237a94c828ed35a8bad Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 07:17:37 +0800
 Subject: [PATCH 1/3] feat(core): hand scrolls that start on a view to a scroll
@@ -51,7 +51,7 @@ index 6dde1ca02..3c13b4e93 100644
 +	}
 +}
 diff --git a/core/element.go b/core/element.go
-index 8a093c989..b4d87a2f8 100644
+index 98504b046..cc34c5ce2 100644
 --- a/core/element.go
 +++ b/core/element.go
 @@ -117,6 +117,16 @@ type View struct {
@@ -107,7 +107,7 @@ index 7a9c6cb1e..0980855be 100644
 +	}
 +}
 diff --git a/core/tree.go b/core/tree.go
-index c1e42ecfb..e344466ee 100644
+index f5a19553d..f1c9b253e 100644
 --- a/core/tree.go
 +++ b/core/tree.go
 @@ -123,6 +123,8 @@ type Tree struct {
@@ -133,7 +133,7 @@ index c1e42ecfb..e344466ee 100644
  	// tip is the tooltip's: what shows it as the pointer comes onto the
  	// view or the keyboard's focus into it, and hides it.
  	tip *tooltipHooks
-@@ -1326,6 +1331,7 @@ func (t *Tree) discard(n *node) {
+@@ -1329,6 +1334,7 @@ func (t *Tree) discard(n *node) {
  	if n.kind == 0 {
  		delete(t.regions, n)
  	}
@@ -141,7 +141,7 @@ index c1e42ecfb..e344466ee 100644
  	if n.kind == driver.KindModal {
  		// What it covered comes back to the keymap (keyActive).
  		t.keysChanged = true
-@@ -2072,6 +2078,13 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
+@@ -2078,6 +2084,13 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
  	if v.Invalid != nil {
  		t.bindBool(cx, n, v.Invalid, &n.ownProps().Invalid)
  	}
@@ -156,7 +156,7 @@ index c1e42ecfb..e344466ee 100644
  		p := n.ownProps()
  		cx.renderEffect(func() {
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index f954ae70f..df199c961 100644
+index e6d8db8e4..844cb0b9a 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
 @@ -31,6 +31,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
@@ -168,7 +168,7 @@ index f954ae70f..df199c961 100644
  | Store uploads | `tooling.md` (Releases), #1052, #1054, [#1202](https://github.com/nsgo-dev/nsgo/issues/1202) | `nsgo publish` uploads the AAB `build -channel store` makes to Play's tracks (#1230); uploads to TestFlight (#1229) and itch.io (#1561) and text-based store listings for App Store Connect and Google Play (#1564) are implemented |
  | Google Play upload verification | [#1230](https://github.com/nsgo-dev/nsgo/issues/1230), [Google Play publishing](architecture/tool.md#google-play-publishing) | A signed App Bundle uploads to a real app's internal track and the committed release appears in Play Console |
 diff --git a/internal/driver/mount.go b/internal/driver/mount.go
-index fb2abb8d0..450fc3523 100644
+index 83b02e0ef..fbb289520 100644
 --- a/internal/driver/mount.go
 +++ b/internal/driver/mount.go
 @@ -1196,6 +1196,9 @@ type ViewProps struct {

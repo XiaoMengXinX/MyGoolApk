@@ -77,7 +77,7 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class strin
 			CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
 	}
 	handle := core.View{Class: "bg-on-surface-variant/40", PointerEvents: core.PointerEventsNone,
-		Style: core.Style{Width: core.Pt(32), Height: core.Pt(sheetGripHeight), CornerRadius: 2, AlignSelf: core.AlignCenter, FlexShrink: 0}}
+		Style: core.Style{Width: core.Pt(32), Height: core.Pt(sheetGripHeight), CornerRadius: 2, AlignSelf: core.AlignCenter, FlexShrink: core.NoShrink}}
 	top := []core.Node{handle}
 	if header != nil {
 		top = append(top, header)
@@ -111,7 +111,7 @@ func draggableSheetSurface(cx *core.Scope, open func() bool, onClose func(), cla
 	var height core.Points
 	header := core.View{
 		TestID: "sheet-grip",
-		Style: core.Style{FlexShrink: 0, Gap: sheetGap,
+		Style: core.Style{FlexShrink: core.NoShrink, Gap: sheetGap,
 			Margin:  core.Edges{Top: -sheetTopPadding, Right: -side, Bottom: -sheetGap, Left: -side},
 			Padding: core.Edges{Top: sheetTopPadding, Right: side, Bottom: sheetGap, Left: side}},
 		Children:      top,

@@ -99,7 +99,7 @@ func (p *homeChannelPicker) view() core.Node {
 	top := func() core.Points { return max(env.SafeArea().Top, 8) + topBarHeight }
 	panelMotion := core.Transition{Duration: 230 * time.Millisecond, Easing: emphasized, Properties: core.TransitionLayout}
 	collapsed := core.Style{MaxHeight: core.Pt(0)}
-	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: 0, Padding: core.Edges{Left: 16, Right: 4}}, "",
+	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Padding: core.Edges{Left: 16, Right: 4}}, "",
 		core.Text{Content: "我的频道", Style: fill.Merge(textStyle(textTitle, 500)), Class: "text-on-surface"},
 		core.Dynamic(func(*core.Scope) core.Node {
 			if p.editing.Get() {
@@ -120,16 +120,16 @@ func (p *homeChannelPicker) view() core.Node {
 		LayerStyle:        core.Style{JustifyContent: core.JustifyStart},
 		BackdropStyle:     core.Style{Background: core.RGBA(0x000000, 0.32)},
 		BackdropStyleFunc: func() core.Style { return core.Style{Top: core.Pt(top())} },
-		PopupStyle:        core.Style{Width: core.Pct(100), MaxWidth: core.Pt(640), FlexShrink: 0, Overflow: core.Hidden, Transition: panelMotion},
+		PopupStyle:        core.Style{Width: core.Pct(100), MaxWidth: core.Pt(640), FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: panelMotion},
 		PopupStyleFunc:    func() core.Style { return core.Style{Margin: core.Edges{Top: top()}} },
 		Children: []core.Node{core.View{
 			Class: "bg-surface-container-low",
-			Style: core.Style{FlexShrink: 0, Overflow: core.Hidden, CornerRadii: core.Corners{BottomLeft: 24, BottomRight: 24},
+			Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, CornerRadii: core.Corners{BottomLeft: 24, BottomRight: 24},
 				Padding: core.Edges{Top: 4, Bottom: 16}},
 			StyleFunc: func() core.Style {
 				return core.Style{MaxHeight: core.Pt(max(0, env.Window().Height-top()-env.SafeArea().Bottom-12))}
 			},
-			Children: []core.Node{header, core.Scroll{Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			Children: []core.Node{header, core.Scroll{Style: core.Style{FlexShrink: core.Shrink(1)}, Children: []core.Node{
 				column(core.Style{Padding: core.Edges{Left: 16, Right: 16}, Gap: 8}, "",
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						tabs, editing := p.gridTabs.Get(), p.editing.Get()
@@ -318,7 +318,7 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 		})
 	}
 	rows := (len(tabs) + channelColumns - 1) / channelColumns
-	return core.View{Style: core.Style{Height: core.Pt(core.Points(rows*channelRowStep - channelGap)), FlexShrink: 0},
+	return core.View{Style: core.Style{Height: core.Pt(core.Points(rows*channelRowStep - channelGap)), FlexShrink: core.NoShrink},
 		OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) }, Children: nodes}
 }
 

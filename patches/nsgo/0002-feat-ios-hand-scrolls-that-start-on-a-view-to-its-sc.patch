@@ -1,4 +1,4 @@
-From 1382c39b6b33886437b522d8728c15c2e8807bd0 Mon Sep 17 00:00:00 2001
+From a72cd38ac229941e4cb21eea64dc9f78b73e40c5 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 12:32:29 +0800
 Subject: [PATCH 2/3] feat(ios): hand scrolls that start on a view to its
@@ -14,7 +14,7 @@ Subject: [PATCH 2/3] feat(ios): hand scrolls that start on a view to its
  create mode 100644 internal/platform/ios/scrolltarget.go
 
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index df199c961..ee1dd4963 100644
+index 844cb0b9a..1a74d6db9 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
 @@ -31,7 +31,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build

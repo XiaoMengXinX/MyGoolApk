@@ -101,7 +101,7 @@ func (a *App) deviceRatingTile(cx *core.Scope, item func() backend.CardItem, tit
 	}
 	identity := tap("", func() { a.openCardItem(item()) },
 		core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, CornerRadius: 8}, "",
-		core.View{Style: core.Style{Width: core.Pt(44), Height: core.Pt(44), FlexShrink: 0, CornerRadius: 8, Overflow: core.Hidden,
+		core.View{Style: core.Style{Width: core.Pt(44), Height: core.Pt(44), FlexShrink: core.NoShrink, CornerRadius: 8, Overflow: core.Hidden,
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 			Children: []core.Node{
 				a.pic(cx, func() string { return item().Pic }, core.Contain, "", fillAbs),

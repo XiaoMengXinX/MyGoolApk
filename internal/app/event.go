@@ -17,7 +17,7 @@ func (a *App) offlineEventCard(cx *core.Scope, get func() backend.PageEntry) cor
 		a.openCardItem(backend.CardItem{Title: e.Title, URL: e.URL})
 	}, core.Style{Direction: core.Row, Gap: 12, Padding: core.All(12), CornerRadius: 16,
 		Margin: core.Edges{Left: 12, Right: 12, Bottom: 8}, AlignItems: core.AlignStart}, "bg-surface-container-low",
-		core.View{Style: core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 12, Overflow: core.Hidden, FlexShrink: 0},
+		core.View{Style: core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 12, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 			Children: []core.Node{a.pic(cx, func() string { return get().LogoURL }, core.Cover, "", fillAbs)}},
 		column(fill.Merge(core.Style{Gap: 8}), "",
 			core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textBody, 600)},

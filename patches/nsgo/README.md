@@ -1,6 +1,6 @@
 # NSGo patches
 
-These patches apply, in order, to the NSGo commit named in `go.mod` (the pseudo-version `github.com/nsgo-dev/nsgo v0.4.1-0.20261130123751-f24443e09530`, upstream `main` at `f24443e09530`):
+These patches apply, in order, to the NSGo release named in `go.mod` (`github.com/nsgo-dev/nsgo v0.4.1-nightly.20261201`, upstream `main` at `b030a05e6`):
 
 1. `0001`: `core.View.ScrollTarget` hands the scrolls that start on a view to a scroll view it names: on macOS the wheel and touchpad over it, on Android a drag along the scroll view's axis, natively and with the platform's glide. A head laid over lists, as on the topic and event pages, scrolls the list shown through it. Windows, Linux and the web hand nothing yet.
 2. `0002`: iOS's `ScrollTarget`. A vertical drag on the view moves the target's content natively, stretching past its edges and gliding on at UIKit's normal deceleration, at the screen's full rate.
@@ -10,7 +10,7 @@ These patches apply, in order, to the NSGo commit named in `go.mod` (the pseudo-
 
 ```sh
 git clone --filter=blob:none https://github.com/nsgo-dev/nsgo.git nsgo
-git -C nsgo checkout f24443e09530
+git -C nsgo checkout v0.4.1-nightly.20261201
 git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ANDROID_HOME=~/Library/Android/sdk sh nsgo/internal/platform/android/runtime/build.sh
 ```

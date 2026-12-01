@@ -31,7 +31,7 @@ func (s sideScroll) Render(cx *core.Scope) core.Node {
 			offset = e.Offset.X
 		}
 	}
-	trackStyle := core.Style{Direction: core.Row, FlexShrink: 0}
+	trackStyle := core.Style{Direction: core.Row, FlexShrink: core.NoShrink}
 	track := core.View{
 		Style:         trackStyle,
 		OnLayout:      func(b core.Bounds) { content = b.Size.Width; measure() },

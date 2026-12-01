@@ -116,7 +116,7 @@ func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed, open func()) c
 			When: func() bool { return get().Vote == nil },
 			Then: func(*core.Scope) core.Node {
 				return link("查看帖子", open, core.Style{Height: core.Pt(32), AutoMargin: core.SideLeft,
-					JustifyContent: core.JustifyCenter, FlexShrink: 0}, feedStats(get))
+					JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, feedStats(get))
 			},
 		}
 		return through(row(core.Style{
@@ -148,7 +148,7 @@ func (a *App) targetChip(cx *core.Scope, get func() *backend.Target) core.Node {
 }
 
 func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), background, foreground string) core.Node {
-	chip := tap("", open, core.Style{Direction: core.Row, Height: core.Pt(32), FlexShrink: 1, MinWidth: core.Pt(0),
+	chip := tap("", open, core.Style{Direction: core.Row, Height: core.Pt(32), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
 		Padding: core.Edges{Left: 6, Right: 8}, Gap: 4, AlignItems: core.AlignCenter, CornerRadius: 8}, background,
 		dynamicShape(cx, func() bool { return logo() != "" }, func(cx *core.Scope, has bool) core.Node {
 			if has {
@@ -157,7 +157,7 @@ func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), b
 			return icon(&symbols.Tag, 18, foreground)
 		}),
 		core.Text{ContentFunc: title, MaxLines: 1, Class: foreground,
-			Style: textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})})
+			Style: textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})})
 	chip.LabelFunc = title
 	return chip
 }
@@ -171,9 +171,9 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 	return through(row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 		// The avatar and the name open the author as one; the room beside them
 		// is the card's.
-		link("作者主页", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter, FlexShrink: 1, MinWidth: core.Pt(0)},
+		link("作者主页", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 			a.avatar(cx, author, size),
-			column(core.Style{Gap: 2, FlexShrink: 1, MinWidth: core.Pt(0)}, "",
+			column(core.Style{Gap: 2, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, "",
 				authorName(cx, author, textBody),
 				core.Text{ContentFunc: meta, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)},
 			)),
@@ -196,14 +196,14 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 
 // avatar is a user's picture in a circle, or a gray disc without one.
 func (a *App) avatar(cx *core.Scope, get func() backend.Author, size core.Points) core.Node {
-	return core.View{Class: "bg-surface-container-highest", Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, Overflow: core.Hidden, FlexShrink: 0},
+	return core.View{Class: "bg-surface-container-highest", Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 		Children: []core.Node{a.pic(cx, func() string { return get().AvatarURL }, core.Cover, "", fillAbs)}}
 }
 
 func authorName(cx *core.Scope, get func() backend.Author, size core.Points) core.Node {
 	return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 		core.Text{ContentFunc: func() string { return displayName(get().Name) }, MaxLines: 1, Class: "text-on-surface",
-			Style: func() core.Style { s := textStyle(size, 500); s.FlexShrink = 1; return s }()},
+			Style: func() core.Style { s := textStyle(size, 500); s.FlexShrink = core.Shrink(1); return s }()},
 		dynamicShape(cx, func() bool { return get().Verified }, func(cx *core.Scope, verified bool) core.Node {
 			if verified {
 				return icon(&symbols.Verified, size, "text-primary")
@@ -226,7 +226,7 @@ func pill(text func() string, class string) core.Node {
 			s := textStyle(textCaption, 500)
 			s.Padding = core.Symmetric(2, 8)
 			s.CornerRadius = 8
-			s.FlexShrink = 0
+			s.FlexShrink = core.NoShrink
 			return s
 		}(), PointerEvents: core.PointerEventsNone}
 }
@@ -566,7 +566,7 @@ func (a *App) linkCard(cx *core.Scope, get func() *backend.Link, detail bool, ca
 	}
 	lead := dynamicShape(cx, func() bool { return link().CoverURL != "" }, func(cx *core.Scope, cover bool) core.Node {
 		if !cover {
-			return core.View{Class: "bg-primary-container", Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 16, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: 0},
+			return core.View{Class: "bg-primary-container", Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 16, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
 				Children: []core.Node{icon(&symbols.Link, 18, "text-on-primary-container")}}
 		}
 		return a.clippedPicFrom(cx, func() string {
@@ -641,7 +641,7 @@ func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward, open func
 
 // feedStats shows a card's counts; the post page makes them actions.
 func feedStats(get func() backend.Feed) core.Node {
-	return row(core.Style{Gap: 16, AlignItems: core.AlignCenter, FlexShrink: 0}, "",
+	return row(core.Style{Gap: 16, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			m := core.NewMemo(cx, func() bool { return get().Liked })
 			return core.Dynamic(func(cx *core.Scope) core.Node {

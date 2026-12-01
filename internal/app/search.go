@@ -458,7 +458,7 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 	tabs := make([]core.Node, 0, len(ranks))
 	for i, rank := range ranks {
 		tabs = append(tabs, pressable(core.View{Role: core.RoleTab, Label: rank.Title,
-			Style:   core.Style{Padding: core.Symmetric(0, 6), Height: core.Pt(44), FlexShrink: 0, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			Style:   core.Style{Padding: core.Symmetric(0, 6), Height: core.Pt(44), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 			OnPress: func(core.PressEvent) { s.hotTab.Set(i) },
 			Children: []core.Node{core.Text{Content: rank.Title, MaxLines: 1, Style: textStyle(textSecondary, 600), ClassFunc: func() string {
 				if s.hotTab.Get() == i {
@@ -481,7 +481,7 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 			for i, item := range rank.Items {
 				open := func() { s.cx.DismissKeyboard(); s.a.openCardItem(item) }
 				rows = append(rows, tap(item.Title, open, core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Height: core.Pt(42), Gap: 8}, "",
-					core.View{Style: core.Style{Width: core.Pt(28), Height: core.Pt(18), FlexShrink: 0}, Children: []core.Node{rankBadge(i + 1)}},
+					core.View{Style: core.Style{Width: core.Pt(28), Height: core.Pt(18), FlexShrink: core.NoShrink}, Children: []core.Node{rankBadge(i + 1)}},
 					core.Text{Content: item.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
 					heatLine(func() string { return item.Hot }, func() string { return item.Hot }, "text-error")))
 			}

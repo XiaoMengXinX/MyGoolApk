@@ -81,7 +81,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	return column(fill, "bg-background",
 		core.View{Style: fill, Children: sections},
 		core.Show{When: func() bool { return !a.wide() }, Then: func(*core.Scope) core.Node {
-			return row(core.Style{Padding: core.Symmetric(0, 8), FlexShrink: 0, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
+			return row(core.Style{Padding: core.Symmetric(0, 8), FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
 				core.View{Style: core.Style{Direction: core.Row, Height: core.Pt(barHeight), FlexGrow: 1}, Role: core.RoleTabList, Label: "酷安", Children: items})
 		}},
 	)
@@ -97,7 +97,7 @@ func (a *App) rail(dests []destination) core.Node {
 	return core.View{
 		Role: core.RoleTabList, Label: "酷安", Class: "bg-surface-container",
 		// Its items are railWidth wide; the safe area at its side widens it.
-		Style: core.Style{FlexShrink: 0, Padding: core.Edges{Top: 16}, Gap: 12, AlignItems: core.AlignCenter,
+		Style: core.Style{FlexShrink: core.NoShrink, Padding: core.Edges{Top: 16}, Gap: 12, AlignItems: core.AlignCenter,
 			PaddingEnv: core.EnvEdges{Top: core.EnvSafeArea, Left: core.EnvSafeArea, Bottom: core.EnvSafeArea}},
 		Children: items,
 	}

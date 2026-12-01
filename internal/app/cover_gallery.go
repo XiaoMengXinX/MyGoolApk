@@ -39,7 +39,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 	for i := range pages {
 		pages[i] = core.View{
 			StyleFunc: func() core.Style {
-				return core.Style{Width: core.Pt(width.Get()), Height: core.Pct(100), FlexShrink: 0}
+				return core.Style{Width: core.Pt(width.Get()), Height: core.Pct(100), FlexShrink: core.NoShrink}
 			},
 			Children: []core.Node{core.View{
 				Role: core.RoleButton, Label: fmt.Sprintf("查看第 %d 张图片", i+1),
@@ -93,7 +93,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		return pointing(core.View{
 			Role: core.RoleButton, Label: name, Disabled: func() bool { return settledPage.Get() == edge },
 			Class: "bg-secondary-container",
-			Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), FlexShrink: 0, CornerRadius: 18,
+			Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), FlexShrink: core.NoShrink, CornerRadius: 18,
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 				Disabled: &core.Style{Opacity: core.Alpha(0.4)}},
 			OnPress:  func(core.PressEvent) { turn(delta) },
@@ -143,7 +143,7 @@ func pageIndicators(at func() int, count int, goTo func(int, bool)) core.Node {
 		dots[i] = dot
 		if goTo != nil {
 			dots[i] = link(fmt.Sprintf("切换到第 %d 张图片", i+1), func() { goTo(i, true) },
-				core.Style{Width: core.Pt(18), Height: core.Pt(36), FlexShrink: 1,
+				core.Style{Width: core.Pt(18), Height: core.Pt(36), FlexShrink: core.Shrink(1),
 					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, dot)
 		}
 	}
@@ -152,7 +152,7 @@ func pageIndicators(at func() int, count int, goTo func(int, bool)) core.Node {
 	}
 	var width core.Points
 	return core.View{
-		Style:         core.Style{Direction: core.Row, FlexShrink: 1},
+		Style:         core.Style{Direction: core.Row, FlexShrink: core.Shrink(1)},
 		Children:      dots,
 		OnLayout:      func(b core.Bounds) { width = b.Size.Width },
 		PanActivation: core.PanActivation{ActiveOffsetX: 4, FailOffsetY: 6},

@@ -170,7 +170,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 			editor.Blur()
 			panelContent.Set(target)
 			panel.Set(target)
-		}, core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: 0, CornerRadius: 24,
+		}, core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: core.NoShrink, CornerRadius: 24,
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
 			core.View{Style: core.Style{Transition: chatPanelMotion}, StyleFunc: func() core.Style {
 				if target == chatPanelAttachments && panel.Get() == target {
@@ -204,7 +204,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 	// The bar stands over the keyboard, or over the system's bar without one.
 	env := a.cx.Env()
 	bar := core.View{Class: "bg-surface-container",
-		Style: core.Style{FlexShrink: 0, Overflow: core.Hidden, Transition: composerPanelMotion},
+		Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion},
 		StyleFunc: func() core.Style {
 			return core.Style{Height: core.Pt(composerHeight + max(env.SafeArea().Bottom, env.KeyboardHeight()) + panel.Get().height())}
 		},
@@ -404,7 +404,7 @@ func (a *App) chatRow(cx *core.Scope, get func() backend.ChatMessage) core.Node 
 		if mine {
 			class, text, side = "bg-primary-container", "text-on-primary-container", core.AlignEnd
 		}
-		bubble := column(core.Style{FlexShrink: 1, Gap: 4, AlignItems: side}, "",
+		bubble := column(core.Style{FlexShrink: core.Shrink(1), Gap: 4, AlignItems: side}, "",
 			core.Show{When: func() bool { return get().SharedFeed != nil }, Then: func(cx *core.Scope) core.Node {
 				return a.sharedFeedCard(cx, func() *backend.SharedFeed { return get().SharedFeed })
 			}},
@@ -432,7 +432,7 @@ func (a *App) chatRow(cx *core.Scope, get func() backend.ChatMessage) core.Node 
 				a.avatar(cx, func() backend.Author { return get().Author }, chatAvatarSize))
 		}
 		return row(core.Style{Padding: core.Edges{Top: chatRowPaddingY, Right: 64, Bottom: chatRowPaddingY, Left: 16}, Gap: 8}, "",
-			tap("主页", func() { a.openUser(get().Author) }, core.Style{FlexShrink: 0, CornerRadius: chatAvatarSize / 2, AlignSelf: core.AlignStart}, "",
+			tap("主页", func() { a.openUser(get().Author) }, core.Style{FlexShrink: core.NoShrink, CornerRadius: chatAvatarSize / 2, AlignSelf: core.AlignStart}, "",
 				a.avatar(cx, func() backend.Author { return get().Author }, chatAvatarSize)),
 			bubble)
 	})
@@ -441,7 +441,7 @@ func (a *App) chatRow(cx *core.Scope, get func() backend.ChatMessage) core.Node 
 func (a *App) sharedFeedCard(cx *core.Scope, get func() *backend.SharedFeed) core.Node {
 	open := func() { a.push(routeFeed, get().ID) }
 	return tap("打开分享的动态", open,
-		core.Style{Width: core.Pt(256), MaxWidth: core.Pct(100), FlexShrink: 1, Padding: core.All(12), Gap: 8, CornerRadius: 12}, "bg-surface-container-low",
+		core.Style{Width: core.Pt(256), MaxWidth: core.Pct(100), FlexShrink: core.Shrink(1), Padding: core.All(12), Gap: 8, CornerRadius: 12}, "bg-surface-container-low",
 		row(core.Style{Gap: 8, AlignItems: core.AlignStart}, "",
 			core.Show{When: func() bool { return get().Picture != "" }, Then: func(cx *core.Scope) core.Node {
 				return a.sharedFeedThumbnail(cx, get)

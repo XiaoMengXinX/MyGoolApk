@@ -91,7 +91,7 @@ func (a *App) conversationsPage(cx *core.Scope) core.Node {
 				func() string { return formatTimeNow(get().LastTime) }, func() bool { return get().Unread > 0 }, nil)
 			chosen := func() bool { return slices.Contains(selected.Get(), get().Ukey) }
 			choice := core.View{
-				Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), BorderWidth: 2, CornerRadius: 4, FlexShrink: 0,
+				Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), BorderWidth: 2, CornerRadius: 4, FlexShrink: core.NoShrink,
 					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Margin: core.Edges{Right: 16}},
 				ClassFunc: func() string {
 					if chosen() {

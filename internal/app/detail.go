@@ -499,7 +499,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		Then: func(*core.Scope) core.Node {
 			button := compactChip("Markdown", d.markdown.Get, func() { d.markdown.Set(!d.markdown.GetUntracked()) })
 			button.Style.CornerRadius = 16
-			button.Style.FlexShrink = 0
+			button.Style.FlexShrink = core.NoShrink
 			button.HitSlop = core.Symmetric(8, 0)
 			return button
 		},
@@ -633,7 +633,7 @@ func (d *detail) authorHeader(cx *core.Scope) core.Node {
 				action, text, border, foreground = "取消关注", "已关注", "border-outline-variant", "text-on-surface-variant"
 			}
 			button := tap(action, d.toggleAuthorFollow, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 16),
-				CornerRadius: 16, BorderWidth: 1, FlexShrink: 0, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+				CornerRadius: 16, BorderWidth: 1, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				border, label(text, textSecondary, 500, foreground))
 			button.HitSlop = core.Symmetric(8, 0)
 			return button
@@ -884,7 +884,7 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	marked := core.NewMemo(cx, func() bool { return feed().Favorited })
 	// The bar's 64dp stand above the system's bar, whose room is the padding
 	// of the view around it.
-	return column(core.Style{FlexShrink: 0, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container", row(
+	return column(core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container", row(
 		core.Style{Height: core.Pt(64), Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter}, "",
 		tap("写评论", func() { d.openComposer("", "") }, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
 			Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
@@ -914,7 +914,7 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 
 func barAction(glyph *symbol, class string, count func() int, name string, fn func()) core.Node {
 	return tap(name, fn, core.Style{Height: core.Pt(52), MinWidth: core.Pt(44), Padding: core.Symmetric(0, 4), Gap: 2,
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 12, FlexShrink: 0}, class,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 12, FlexShrink: core.NoShrink}, class,
 		icon(glyph, 22, class), labelFunc(func() string { return formatCount(count()) }, textCaption, 400, class))
 }
 

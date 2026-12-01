@@ -140,7 +140,7 @@ func (a *App) accountAvatar(cx *core.Scope, size core.Points) core.Node {
 // the theme's color, which an account's own picture would take the place of.
 func guestAvatar(size core.Points) core.Node {
 	return column(core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, AlignItems: core.AlignCenter,
-		JustifyContent: core.JustifyCenter, FlexShrink: 0}, "bg-surface-container-highest",
+		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "bg-surface-container-highest",
 		icon(&symbols.Person, size*0.6, "text-on-surface-variant"))
 }
 
@@ -206,7 +206,7 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 		}
 		return a.myShortcuts()
 	})
-	messages := core.View{Style: core.Style{FlexShrink: 0}, Children: []core.Node{
+	messages := core.View{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{
 		iconAction(&symbols.Mail, "消息", func() { a.push(routeMessages, "") }),
 		core.View{
 			Style:         core.Style{Position: core.Absolute, Top: core.Pt(2), Right: core.Pt(2), Overflow: core.Hidden},

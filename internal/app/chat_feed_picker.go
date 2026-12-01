@@ -172,7 +172,7 @@ func (a *App) chatCollectionPicker(cx *core.Scope, choose func(backend.SharedFee
 				}
 			}))
 		}
-		return column(fill, "", sideScroll{Style: core.Style{Height: core.Pt(48), FlexShrink: 0}, Children: []core.Node{
+		return column(fill, "", sideScroll{Style: core.Style{Height: core.Pt(48), FlexShrink: core.NoShrink}, Children: []core.Node{
 			row(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), Gap: 8, AlignItems: core.AlignCenter}, "", chips...),
 		}}, core.Dynamic(func(cx *core.Scope) core.Node {
 			url := folder.Get()

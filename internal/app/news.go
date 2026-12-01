@@ -61,7 +61,7 @@ func (a *App) newsRow(cx *core.Scope, get func() backend.PageEntry, compact bool
 		case 0:
 		case 1:
 			words = column(fill.Merge(core.Style{Gap: 12, MinWidth: core.Pt(0), JustifyContent: core.JustifySpaceBetween}), "", headline, meta)
-			body = row(core.Style{Gap: 12}, "", words, picture(0, core.Style{Width: core.Pt(112), Height: core.Pt(84), FlexShrink: 0}))
+			body = row(core.Style{Gap: 12}, "", words, picture(0, core.Style{Width: core.Pt(112), Height: core.Pt(84), FlexShrink: core.NoShrink}))
 		default:
 			images := make([]core.Node, count)
 			for i := range images {

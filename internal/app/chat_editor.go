@@ -99,6 +99,6 @@ func chatAttachmentAction(glyph *symbol, title, name string, open func()) core.V
 }
 
 func clippedChatThumbnail(image core.Node) core.Node {
-	return core.View{Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: 0,
+	return core.View{Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: core.NoShrink,
 		CornerRadius: 8, Overflow: core.Hidden}, Children: []core.Node{image}}
 }

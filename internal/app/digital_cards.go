@@ -40,7 +40,7 @@ func itemActivity(hot, discussions string) string {
 
 func (a *App) digitalPicture(cx *core.Scope, src func() string, w, h core.Points) core.Node {
 	return core.View{
-		Style:    core.Style{Width: core.Pt(w), Height: core.Pt(h), FlexShrink: 0, CornerRadius: 6, Overflow: core.Hidden},
+		Style:    core.Style{Width: core.Pt(w), Height: core.Pt(h), FlexShrink: core.NoShrink, CornerRadius: 6, Overflow: core.Hidden},
 		Children: []core.Node{a.pic(cx, src, core.Contain, "", fillAbs)},
 	}
 }
@@ -61,7 +61,7 @@ const topicThumbnailRadius = 12
 func (a *App) rankedPicture(cx *core.Scope, item func() backend.CardItem, size core.Points, rank func() int) core.Node {
 	isTopic := func() bool { return backend.ResolveLink(item().URL).Kind == backend.LinkTopic }
 	path := a.imageFile(cx, func() string { return item().Pic })
-	thumbnail := core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0, Overflow: core.Hidden},
+	thumbnail := core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink, Overflow: core.Hidden},
 		StyleFunc: func() core.Style {
 			if isTopic() {
 				return core.Style{CornerRadius: topicThumbnailRadius}
@@ -74,7 +74,7 @@ func (a *App) rankedPicture(cx *core.Scope, item func() backend.CardItem, size c
 			}
 			return cachedPicture(path, fit, "", fillAbs)
 		})}}
-	return core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0}, Children: []core.Node{
+	return core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink}, Children: []core.Node{
 		thumbnail, dynamicShape(cx, rank, func(_ *core.Scope, n int) core.Node {
 			if n <= 0 {
 				return core.Group{}
@@ -87,7 +87,7 @@ func (a *App) rankedPicture(cx *core.Scope, item func() backend.CardItem, size c
 }
 
 func itemScore(r backend.ItemRating) core.Node {
-	center := core.Style{Gap: 2, AlignItems: core.AlignCenter, FlexShrink: 0}
+	center := core.Style{Gap: 2, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}
 	switch {
 	case r.Label != "":
 		return column(center, "", label(r.Score, textTitle, 600, "text-star"),
@@ -113,7 +113,7 @@ func (a *App) ratedItemRow(cx *core.Scope, get func() backend.CardItem, rank fun
 			heatLine(func() string { return get().Hot }, func() string {
 				return itemActivity(get().Hot, get().Discussions)
 			}, "text-on-surface-variant")),
-		column(core.Style{Width: core.Pt(92), FlexShrink: 0, AlignItems: core.AlignCenter}, "",
+		column(core.Style{Width: core.Pt(92), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter}, "",
 			dynamicShape(cx, func() backend.ItemRating { return get().Rating }, func(cx *core.Scope, r backend.ItemRating) core.Node {
 				return itemScore(r)
 			})),
@@ -163,7 +163,7 @@ func (a *App) timelineRow(cx *core.Scope, get func() backend.CardItem, first, la
 	view := tap("", func() { a.openCardItem(get()) }, core.Style{
 		Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 12),
 	}, "bg-background",
-		column(core.Style{Width: core.Pt(48), AlignItems: core.AlignCenter, FlexShrink: 0}, "",
+		column(core.Style{Width: core.Pt(48), AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
 			core.Text{ContentFunc: date, MaxLines: 2, Style: textStyle(textSecondary, 500), Class: "text-on-surface"},
 			core.Text{ContentFunc: detail, Style: textStyle(textCaption, 400), Class: "text-on-surface-variant"}),
 		core.View{Style: core.Style{Width: core.Pt(8), AlignSelf: core.AlignStretch, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
@@ -227,7 +227,7 @@ func (a *App) productHighlights(cx *core.Scope, c *backend.Card) core.Node {
 		})
 		white := core.RGB(0xFFFFFF)
 		tile := tap(it.Title, func() { a.openCardItem(it) }, core.Style{
-			Width: core.Pt(130), Padding: core.All(10), FlexShrink: 0, Gap: 8, CornerRadius: 12,
+			Width: core.Pt(130), Padding: core.All(10), FlexShrink: core.NoShrink, Gap: 8, CornerRadius: 12,
 		}, "",
 			cachedPicture(path, core.Contain, "", core.Style{Height: core.Pt(92)}),
 			core.Text{Content: it.Title, MaxLines: 1, Style: textStyle(textSecondary, 600).Merge(core.Style{Color: white})},

@@ -248,7 +248,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		listPane := core.View{
 			StyleFunc: func() core.Style {
 				if size.Get() == expanded {
-					return core.Style{Width: core.Pt(listPaneWidth(env.Window().Width)), FlexShrink: 0}
+					return core.Style{Width: core.Pt(listPaneWidth(env.Window().Width)), FlexShrink: core.NoShrink}
 				}
 				return fill
 			},

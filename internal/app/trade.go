@@ -52,7 +52,7 @@ func (a *App) tradeBrandsPage(cx *core.Scope, title string) core.Node {
 				}}},
 			})
 		}
-		return core.Scroll{HideIndicator: true, Class: "bg-surface-container-low", Style: core.Style{Width: core.Pt(96), FlexGrow: 0, FlexShrink: 0},
+		return core.Scroll{HideIndicator: true, Class: "bg-surface-container-low", Style: core.Style{Width: core.Pt(96), FlexGrow: 0, FlexShrink: core.NoShrink},
 			Children: []core.Node{column(core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", items...)}}
 	})
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
