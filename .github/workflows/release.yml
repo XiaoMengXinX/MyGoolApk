@@ -132,6 +132,16 @@ jobs:
             fi
           fi
           sh scripts/build-release.sh android "${args[@]}"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not found}}"
+            tools="$sdk/build-tools/36.0.0"
+            if [ ! -x "$tools/apksigner" ]; then
+              "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0"
+            fi
+            python3 scripts/compress-apk.py --build-tools "$tools" \
+              --keystore "$RUNNER_TEMP/release.keystore" --key-alias "${ANDROID_KEY_ALIAS:-}" \
+              dist/releases/*-android-*.apk
+          fi
 
       - name: Upload Android release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -174,6 +184,7 @@ jobs:
             VERSION="${VERSION%-ios.*}"
           fi
           sh scripts/build-release.sh ios -version "$VERSION"
+          sh scripts/compress-ipa.sh dist/releases/*-ios.ipa
 
       - name: Generate SideStore source
         if: needs.prepare.outputs.prerelease == 'false'
@@ -198,6 +209,7 @@ jobs:
             VERSION="${VERSION%-macos.*}"
           fi
           sh scripts/build-release.sh macos_universal -version "$VERSION"
+          hdiutil verify dist/releases/*-macos-universal.dmg
 
       - name: Upload Apple release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
