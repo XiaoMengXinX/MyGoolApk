@@ -38,7 +38,7 @@ type searchPageState struct {
 	input     *core.Signal[string]
 	submitted *core.Signal[searchSubmission]
 	editing   *core.Signal[bool]
-	topic     *searchResultTab
+	board     *searchResultTab
 
 	hot         *core.Signal[backend.SearchPage]
 	hotTab      *core.Signal[int]
@@ -74,10 +74,13 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 	}
 	placeholder := a.searchPlaceholder
 	switch {
-	case scope.Topic != "":
+	case scope.Topic != "" || scope.ProductID != "":
 		placeholder = titled("搜索此话题的内容")
+		if scope.ProductID != "" {
+			placeholder = titled("搜索此板块的内容")
+		}
 		tab := s.resultTab(cx, "", backend.SearchFeeds)
-		s.topic = &tab
+		s.board = &tab
 	case scope.UserID != "":
 		placeholder = titled("搜索此用户的动态")
 	default:
@@ -113,10 +116,10 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 					return iconAction(&symbols.Close, "清除", s.clear)
 				}),
 				iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) }))))
-	if s.topic != nil {
-		hasQuery := core.NewMemo(cx, func() bool { return s.topic.query.Get().Keyword != "" })
+	if s.board != nil {
+		hasQuery := core.NewMemo(cx, func() bool { return s.board.query.Get().Keyword != "" })
 		return column(fill, "bg-background", bar, core.Show{When: hasQuery.Get, Then: func(cx *core.Scope) core.Node {
-			return a.searchResultView(cx, *s.topic, listSpec{pushed: true})
+			return a.searchResultView(cx, *s.board, listSpec{pushed: true})
 		}})
 	}
 	showSuggestions := core.NewMemo(cx, func() bool {
@@ -218,13 +221,13 @@ func (s *searchPageState) loadHot() {
 
 func (s *searchPageState) typed(text string) {
 	s.input.Set(text)
-	if s.topic != nil {
+	if s.board != nil {
 		s.stopTypingTimer()
 		keyword := strings.TrimSpace(text)
 		if keyword == "" {
-			s.searchTopic("")
+			s.searchBoard("")
 		} else {
-			s.stopTimer = s.cx.AfterFunc(searchTypingDelay, func() { s.searchTopic(keyword) })
+			s.stopTimer = s.cx.AfterFunc(searchTypingDelay, func() { s.searchBoard(keyword) })
 		}
 		return
 	}
@@ -232,7 +235,7 @@ func (s *searchPageState) typed(text string) {
 }
 
 func (s *searchPageState) suggest(text string) {
-	if s.scope.UserID != "" || s.topic != nil {
+	if s.scope.UserID != "" || s.board != nil {
 		return
 	}
 	query := strings.TrimSpace(text)
@@ -264,14 +267,14 @@ func (s *searchPageState) clear() {
 	s.input.Set("")
 	s.submitted.Set(searchSubmission{})
 	s.clearSuggestions()
-	if s.topic != nil {
-		s.searchTopic("")
+	if s.board != nil {
+		s.searchBoard("")
 	}
 }
 
 func (s *searchPageState) stopEditing() {
 	s.editing.Set(false)
-	if s.topic == nil {
+	if s.board == nil {
 		s.clearSuggestions()
 	}
 }
@@ -291,17 +294,17 @@ func (s *searchPageState) stopTypingTimer() {
 }
 
 func (s *searchPageState) submit(raw string) {
-	if s.topic != nil {
+	if s.board != nil {
 		s.stopTypingTimer()
-		s.searchTopic(strings.TrimSpace(raw))
+		s.searchBoard(strings.TrimSpace(raw))
 		s.cx.DismissKeyboard()
 		return
 	}
 	s.submitSearch(raw, true)
 }
 
-func (s *searchPageState) searchTopic(keyword string) {
-	s.topic.apply(func(q *backend.SearchQuery) { q.Keyword = keyword })
+func (s *searchPageState) searchBoard(keyword string) {
+	s.board.apply(func(q *backend.SearchQuery) { q.Keyword = keyword })
 }
 
 func (s *searchPageState) submitSearch(raw string, measure bool) {

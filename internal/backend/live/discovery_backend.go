@@ -33,9 +33,12 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 		Type: searchType, FeedType: q.FeedType, Sort: sort, SearchValue: q.Keyword,
 		Page: q.Page, CityCode: q.City, Strict: sort == "none",
 	}
-	if q.UserID != "" {
+	switch {
+	case q.UserID != "":
 		request.PageType, request.PageParam = "user", q.UserID
-	} else if q.Topic != "" {
+	case q.ProductID != "":
+		request.PageType, request.PageParam = "product_phone", q.ProductID
+	case q.Topic != "":
 		request.PageType, request.PageParam = "tag", q.Topic
 	}
 	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + request.PageType + ":" + strconv.Quote(request.PageParam) + ":" + q.Keyword

@@ -189,7 +189,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	case routeUserSearch:
 		return a.searchPage(cx, backend.SearchQuery{UserID: r.id})
 	case routeTopicSearch:
-		return a.searchPage(cx, backend.SearchQuery{Topic: r.id})
+		productID, name := topicIdentity(r.id)
+		return a.searchPage(cx, backend.SearchQuery{Topic: name, ProductID: productID})
 	case routeChat:
 		return a.chatPage(cx, r.id)
 	case routeMessages:

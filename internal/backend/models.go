@@ -532,16 +532,17 @@ const (
 	SearchChannels
 )
 
-// SearchQuery selects one page of search results, optionally within a user or topic.
+// SearchQuery selects one page of search results, optionally within a user, topic or product.
 type SearchQuery struct {
-	Keyword  string
-	Kind     SearchKind
-	Page     int
-	Sort     string
-	FeedType string
-	City     string
-	UserID   string
-	Topic    string
+	Keyword   string
+	Kind      SearchKind
+	Page      int
+	Sort      string
+	FeedType  string
+	City      string
+	UserID    string
+	Topic     string
+	ProductID string
 }
 
 const SearchTradeNegotiable = "negotiable"

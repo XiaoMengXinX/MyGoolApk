@@ -17,6 +17,12 @@ func topicParam(name, productID string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(productID + "\x00" + name))
 }
 
+func topicIdentity(param string) (productID, name string) {
+	raw, _ := base64.RawURLEncoding.DecodeString(param)
+	productID, name, _ = strings.Cut(string(raw), "\x00")
+	return productID, name
+}
+
 // openTopic shows a topic above the current page.
 func (a *App) openTopic(name string) {
 	if name = strings.Trim(strings.TrimSpace(name), "#"); name != "" {
@@ -33,8 +39,7 @@ func (a *App) openTarget(t *backend.Target) {
 // button over the lists the server names, which swipe as the home tabs do.
 // A topic whose page tells no lists shows its posts alone.
 func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
-	raw, _ := base64.RawURLEncoding.DecodeString(param)
-	productID, name, _ := strings.Cut(string(raw), "\x00")
+	productID, name := topicIdentity(param)
 	title := "#" + name + "#"
 	if productID != "" {
 		title = name
@@ -90,8 +95,12 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		return title
 	}
 	var search core.Node
-	if productID == "" && name != "" {
-		search = iconAction(&symbols.Search, "搜索此话题的内容", func() { a.push(routeTopicSearch, name) })
+	if productID != "" || name != "" {
+		action := "搜索此话题的内容"
+		if productID != "" {
+			action = "搜索此板块的内容"
+		}
+		search = iconAction(&symbols.Search, action, func() { a.push(routeTopicSearch, param) })
 	}
 	return a.screen(shown, search, core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
