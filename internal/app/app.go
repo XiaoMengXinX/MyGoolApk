@@ -62,6 +62,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.officialAIRawMode = core.NewSignal(cx, a.local.OfficialAIRawMode)
 		a.topics = a.newTopicHome(cx)
 		a.monetAvailable = core.NewSignal(cx, false)
+		a.textScale = core.NewSignal(cx, a.local.TextScale)
 		a.applyAppearance()
 		a.placeWindow(cx)
 		a.telemetry = startTelemetry(cx)
@@ -73,7 +74,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.newAccountState(cx)
 		a.messages = a.newMessageCenter(cx)
 		a.refreshSession()
-		return a.view(cx)
+		return a.textScaled(cx, a.view)
 	}
 }
 
@@ -106,6 +107,7 @@ type App struct {
 	loginOpening      bool
 	usesRealModel     bool
 	monetAvailable    *core.Signal[bool]
+	textScale         *core.Signal[float32]
 	monetPalette      []schemeRole
 	// lastPress is the bar's last press on a destination, which a second
 	// press soon after makes a double press.
@@ -119,7 +121,11 @@ type App struct {
 }
 
 func (a *App) view(cx *core.Scope) core.Node {
-	a.tab = core.NewSignal(cx, 0)
+	tab := 0
+	if a.tab != nil {
+		tab = a.tab.GetUntracked()
+	}
+	a.tab = core.NewSignal(cx, tab)
 	a.channels = newHomeChannelPicker(cx, a)
 	a.home = core.NewSignal(cx, a.newTabGroup(cx, a.channels.config.visible(a.local.HomeChannels), headlineTab))
 	a.digital = core.NewSignal(cx, a.newTabGroup(cx, digitalTabs, 1))

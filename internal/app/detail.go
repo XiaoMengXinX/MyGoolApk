@@ -551,7 +551,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		When: func() bool { return get().Title != "" },
 		Then: func(*core.Scope) core.Node {
 			st := textStyle(textTitle, 500)
-			st.LineHeight = 31
+			st.LineHeight = zoomed(31)
 			return core.Text{ContentFunc: func() string { return get().Title }, Class: "text-on-surface", Style: st}
 		},
 	}
@@ -662,7 +662,7 @@ func (d *detail) toggleAuthorFollow() {
 
 func (d *detail) summaryCard(cx *core.Scope) core.Node {
 	bodyStyle := textStyle(textSecondary, 400)
-	bodyStyle.LineHeight = 22
+	bodyStyle.LineHeight = zoomed(22)
 	action := d.summaryAction.GetUntracked()
 	isCustom := action == summaryTapCustom || action == summaryAutoCustom
 	failed := func() bool { return isCustom && d.summaryErrText.Get() != "" }

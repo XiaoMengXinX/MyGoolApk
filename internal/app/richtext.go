@@ -28,7 +28,7 @@ type richOptions struct {
 func (a *App) richText(cx *core.Scope, get func() ([]backend.RichSpan, string), o richOptions) core.Node {
 	style := textStyle(o.size, 400)
 	if o.lineHeight > 0 {
-		style.LineHeight = o.lineHeight
+		style.LineHeight = zoomed(o.lineHeight)
 	}
 	// The text takes touches only within its own box: it does not clip its
 	// content, and Android would hand it touches meant for what is before it.
@@ -79,7 +79,7 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 						Style: core.Style{VerticalAlign: core.VerticalAlignBaseline}})
 				case backend.SpanEmoji:
 					if sp.Name != "" {
-						size := o.size * 1.25
+						size := zoomed(o.size) * 1.25
 						// The picture is the same view each time the spans are made
 						// again, as it is the same pointer: new ones are laid out in
 						// the corner of the text until its next layout.

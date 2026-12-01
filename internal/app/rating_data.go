@@ -144,7 +144,7 @@ func ratingValue(score string, count int) core.Node {
 }
 
 func ratingMetric(value, class string) core.Node {
-	return core.Text{Content: value, Class: class, Style: core.Style{FontSize: 32, LineHeight: 40, FontWeight: 600}}
+	return core.Text{Content: value, Class: class, Style: core.Style{FontSize: zoomed(32), LineHeight: zoomed(40), FontWeight: 600}}
 }
 
 func ratingDistribution(r *backend.Rating) core.Node {

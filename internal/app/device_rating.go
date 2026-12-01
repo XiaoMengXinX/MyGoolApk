@@ -112,7 +112,7 @@ func (a *App) deviceRatingTile(cx *core.Scope, item func() backend.CardItem, tit
 		column(fill.Merge(core.Style{Gap: 2, MinWidth: core.Pt(0)}), "",
 			column(core.Style{Height: core.Pt(36), JustifyContent: core.JustifyCenter}, "",
 				core.Text{ContentFunc: func() string { return item().Title }, MaxLines: 2, Class: "text-on-surface",
-					Style: textStyle(textSecondary, 600).Merge(core.Style{LineHeight: 18})}),
+					Style: textStyle(textSecondary, 600).Merge(core.Style{LineHeight: zoomed(18)})}),
 			dynamicShape(cx, func() string { return item().Rating.Score }, func(_ *core.Scope, score string) core.Node {
 				if score == "" {
 					return label("暂无评分", textCaption, 400, "text-on-surface-variant")

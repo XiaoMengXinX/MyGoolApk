@@ -126,7 +126,7 @@ func TestPrivacySettingsShowDisabledStatisticsInDevelopment(t *testing.T) {
 	settle(app)
 	app.Press("role:button 外观")
 	app.Find("text:深色模式")
-	if !app.WaitFor("role:radio 系统", time.Second).Props.Checked {
+	if !app.WaitFor(`role:radio "系统"`, time.Second).Props.Checked {
 		t.Fatal("appearance should follow the system by default")
 	}
 	app.Press("role:radio 深色")
@@ -224,4 +224,34 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	app.Press("role:switch 关闭证书验证")
 	app.WaitUntil(time.Second, func() bool { return !app.Find("role:switch 关闭证书验证").Props.Checked })
 	applyNetwork(localState{}, false)
+}
+
+func TestTextSizeSettingScalesTextAndPersists(t *testing.T) {
+	var dir string
+	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
+		dir = dataDir
+		return newFakeBackend(), nil
+	}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 外观")
+	if !app.Find("role:radio 跟随系统").Props.Checked {
+		t.Fatal("text size should follow the system by default")
+	}
+	before := app.Find("text:深色模式").TextStyle.Font.Size
+	app.ScrollIntoView("role:radio 特大")
+	app.Press("role:radio 特大")
+	settle(app)
+	if got := app.Find("text:深色模式").TextStyle.Font.Size; got != before*1.3 {
+		t.Fatalf("font size = %v, want %v", got, before*1.3)
+	}
+	if loadLocalState(dir).TextScale != 1.3 || !app.Find("role:radio 特大").Props.Checked {
+		t.Fatal("the chosen size should be saved and shown as selected")
+	}
+	app.Press("role:radio 跟随系统")
+	settle(app)
+	if got := app.Find("text:深色模式").TextStyle.Font.Size; got != before {
+		t.Fatalf("font size after following the system = %v, want %v", got, before)
+	}
 }

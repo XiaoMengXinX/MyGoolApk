@@ -30,9 +30,17 @@ func lineHeight(size core.Points) core.Points {
 // airy as the official client's.
 const feedLineHeight core.Points = 27
 
+// textZoom is the in-app text size over the one the system sets. The tree
+// is built again when it changes (textScaled), so styles read it as they are
+// made.
+var textZoom float32 = 1
+
+// zoomed is a text length at the in-app text size.
+func zoomed(p core.Points) core.Points { return p * core.Points(textZoom) }
+
 // text styles a run of text of size and weight.
 func textStyle(size core.Points, weight core.FontWeight) core.Style {
-	return core.Style{FontSize: size, LineHeight: lineHeight(size), FontWeight: weight}
+	return core.Style{FontSize: zoomed(size), LineHeight: zoomed(lineHeight(size)), FontWeight: weight}
 }
 
 // inkShift is how far above the middle of its line the characters of Chinese
@@ -46,7 +54,7 @@ func textStyle(size core.Points, weight core.FontWeight) core.Style {
 func inkShift(cx *core.Scope, size core.Points) core.Points {
 	switch cx.Env().OS() {
 	case core.OSIOS, core.OSMacOS:
-		return 0.0875 * size
+		return 0.0875 * zoomed(size)
 	}
 	return 0
 }
@@ -89,4 +97,25 @@ func themeWith(overrides []schemeRole) *core.Theme {
 	t.Light.SetColor("star", core.RGB(0xF5A623))
 	t.Dark.SetColor("star", core.RGB(0xFFC94D))
 	return t
+}
+
+// textSizes are the in-app text sizes the appearance settings offer.
+var textSizes = []struct {
+	name  string
+	scale float32
+}{{"小", 0.9}, {"标准", 1}, {"大", 1.15}, {"特大", 1.3}}
+
+// textScaled builds view at the chosen text size. A chosen size replaces the
+// system's, which the framework applies on top, so the zoom divides it out.
+// Text styles are set as the tree is built: a new size builds it again, the
+// pages on the stack included.
+func (a *App) textScaled(cx *core.Scope, view func(*core.Scope) core.Node) core.Node {
+	env := cx.Env()
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		textZoom = 1
+		if s := a.textScale.Get(); s > 0 {
+			textZoom = s / env.FontScale()
+		}
+		return view(cx)
+	})
 }

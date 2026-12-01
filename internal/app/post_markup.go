@@ -254,16 +254,16 @@ func postDocumentStyles(cx *core.Scope) textview.Styles {
 	outline, _ := palette.Color("outline-variant")
 	primary, _ := palette.Color("primary")
 	body := textStyle(textBody, 400)
-	body.LineHeight = feedLineHeight
+	body.LineHeight = zoomed(feedLineHeight)
 	heading := textStyle(18, 600)
-	heading.LineHeight = 28
+	heading.LineHeight = zoomed(28)
 	code := textStyle(textSecondary, 400)
-	code.FontFamily, code.LineHeight = "monospace", 22
+	code.FontFamily, code.LineHeight = "monospace", zoomed(22)
 	strong := core.Style{FontWeight: 600}
 	return textview.Styles{
 		textview.PartRoot:            body.Merge(core.Style{Gap: 10, Overflow: core.Hidden}),
 		textview.PartHeading:         heading,
-		textview.PartHeading1:        {FontSize: 20, LineHeight: 30},
+		textview.PartHeading1:        {FontSize: zoomed(20), LineHeight: zoomed(30)},
 		textview.PartHeading4:        body.Merge(strong),
 		textview.PartHeading5:        body.Merge(strong),
 		textview.PartHeading6:        body.Merge(strong),
@@ -272,9 +272,9 @@ func postDocumentStyles(cx *core.Scope) textview.Styles {
 		textview.PartUnderline:       {TextDecoration: core.TextDecorationUnderline},
 		textview.PartStrikethrough:   {TextDecoration: core.TextDecorationLineThrough},
 		textview.PartMark:            {Background: palette.Selection},
-		textview.PartSmall:           {FontSize: textCaption},
-		textview.PartSuperscript:     {FontSize: textCaption, VerticalAlign: core.VerticalAlignTextTop},
-		textview.PartSubscript:       {FontSize: textCaption, VerticalAlign: core.VerticalAlignTextBottom},
+		textview.PartSmall:           {FontSize: zoomed(textCaption)},
+		textview.PartSuperscript:     {FontSize: zoomed(textCaption), VerticalAlign: core.VerticalAlignTextTop},
+		textview.PartSubscript:       {FontSize: zoomed(textCaption), VerticalAlign: core.VerticalAlignTextBottom},
 		textview.PartRule:            {Height: core.Pt(1), Margin: core.Symmetric(4, 0)},
 		textview.PartCode:            code,
 		textview.PartCodeBlock:       {CornerRadius: 12, Overflow: core.Hidden},
@@ -287,7 +287,7 @@ func postDocumentStyles(cx *core.Scope) textview.Styles {
 		textview.PartListItemContent: {Gap: 4, FlexGrow: 1, MinWidth: core.Pt(0)},
 		textview.PartTaskMarker: {Width: core.Pt(16), Height: core.Pt(16), Margin: core.Edges{Top: 5},
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, BorderWidth: 1, BorderColor: outline,
-			CornerRadius: 4, FontSize: textCaption, LineHeight: 14},
+			CornerRadius: 4, FontSize: zoomed(textCaption), LineHeight: zoomed(14)},
 		textview.PartTaskMarkerChecked: {BorderColor: primary},
 		textview.PartTable:             {CornerRadius: 12, Overflow: core.Hidden, BorderWidth: 1, BorderColor: outline},
 		textview.PartTableRow:          {Borders: core.Edges{Top: 1}, BorderColors: core.EdgeColors{Top: outline}},

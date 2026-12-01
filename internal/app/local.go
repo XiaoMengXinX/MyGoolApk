@@ -38,6 +38,7 @@ type localState struct {
 	MonetPalette         string                       `json:"monetPalette,omitempty"` // Android's system palette, as MonetView reports it
 	PredictiveBack       bool                         `json:"predictiveBack"`
 	ThemeMode            int                          `json:"themeMode"` // 0 follows the system, 1 light, 2 dark
+	TextScale            float32                      `json:"textScale,omitempty"` // 0 follows the system
 	FollowGroup          int                          `json:"followGroup,omitempty"`
 	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
 	AccountCards         map[string]accountCardLayout `json:"accountCards,omitempty"`

@@ -102,8 +102,30 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			}),
 			a.monetSetting(),
 			a.predictiveBackSetting(),
+			settingsLabel("字体大小"),
+			a.textSizeSetting(),
 			bottomSpace(24, true),
 		)}})
+}
+
+// textSizeSetting follows the system's text size, or sets the app's own.
+func (a *App) textSizeSetting() core.Node {
+	choose := func(scale float32) func() {
+		return func() {
+			if a.local.TextScale != scale {
+				a.local.TextScale = scale
+				a.saveLocalState()
+				a.textScale.Set(scale)
+			}
+		}
+	}
+	items := []core.Node{radioSetting("跟随系统", func() bool { return a.textScale.Get() == 0 }, choose(0))}
+	for _, size := range textSizes {
+		items = append(items, radioSetting(size.name, func() bool { return a.textScale.Get() == size.scale }, choose(size.scale)))
+	}
+	group := listGroup(items...).(core.View)
+	group.Role, group.Label = core.RoleRadioGroup, "字体大小"
+	return group
 }
 
 func (a *App) predictiveBackSetting() core.Node {
