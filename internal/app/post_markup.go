@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base/textview"
 	"github.com/nsgo-dev/nsgo/base/textview/highlight"
 	"github.com/nsgo-dev/nsgo/core"
+	cjkfriendly "github.com/tats-u/goldmark-cjk-friendly/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -33,7 +34,7 @@ var (
 	)
 	// Goldmark passes Coolapk HTML through to TextView's native parser.
 	postMarkdown = goldmark.New(
-		goldmark.WithExtensions(extension.Table, postStrikethrough{}, extension.TaskList, postLinkify, extension.Typographer),
+		goldmark.WithExtensions(cjkfriendly.CJKFriendlyEmphasis, extension.Table, postStrikethrough{}, extension.TaskList, postLinkify, extension.Typographer),
 		goldmark.WithRendererOptions(gmhtml.WithUnsafe(), gmhtml.WithHardWraps(), gmhtml.WithWriter(postMarkdownWriter{gmhtml.NewWriter()})),
 	)
 	postCodeLink   = regexp.MustCompile(`<a class="feed-link-(?:tag|uname)" href="[^"]*">([^<]*)</a>`)
