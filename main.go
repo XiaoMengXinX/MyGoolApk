@@ -17,5 +17,5 @@ func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 // hidden: the app shows it once it is where it was last time.
 func main() {
 	netconf.Install()
-	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), nsgo.StartHidden())
+	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), nsgo.StartHidden(), app.MonetComponent())
 }

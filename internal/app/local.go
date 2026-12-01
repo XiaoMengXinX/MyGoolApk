@@ -28,11 +28,13 @@ func (e historyEntry) postTitle() string {
 	return displayName(e.Author) + "的" + kind
 }
 
-// localState is what the app keeps on the device: the browsing history, the
-// recent searches, the appearance and the window.
+// localState is what the app keeps on the device.
 type localState struct {
 	History              []historyEntry               `json:"history,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
+	Monet                bool                         `json:"monet"`
+	MonetPalette         string                       `json:"monetPalette,omitempty"` // Android's system palette, as MonetView reports it
+	PredictiveBack       bool                         `json:"predictiveBack"`
 	ThemeMode            int                          `json:"themeMode"` // 0 follows the system, 1 light, 2 dark
 	FollowGroup          int                          `json:"followGroup,omitempty"`
 	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
@@ -55,7 +57,10 @@ type localState struct {
 }
 
 func loadLocalState(dir string) localState {
-	defaults := localState{HistoryEnabled: true, AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB}
+	defaults := localState{
+		HistoryEnabled: true, Monet: true, PredictiveBack: true,
+		AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB,
+	}
 	state := defaults
 	data, err := os.ReadFile(filepath.Join(dir, "local-state.json"))
 	if err != nil {

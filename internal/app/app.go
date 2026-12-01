@@ -14,9 +14,16 @@ import (
 // Root builds the app: its backend, from newBackend, and its pages.
 func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Backend, error)) func(cx *core.Scope) core.Node {
 	return func(cx *core.Scope) core.Node {
-		cx.SetTheme(newTheme())
 		hoverable = cx.Env().Desktop()
 		local := loadLocalState(cx.DataDir())
+		// The palette Android last reported themes the first frame; the
+		// native reader confirms or replaces it once it is attached.
+		monetPalette := monetRoles(local.MonetPalette)
+		if local.Monet && monetPalette != nil {
+			cx.SetTheme(themeWith(monetPalette))
+		} else {
+			cx.SetTheme(newTheme())
+		}
 		applyNetwork(local, false)
 		var profile backend.DeviceProfile
 		if cx.Env().OS() == core.OSIOS && !local.RandomDeviceModel {
@@ -40,6 +47,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 			local:         local,
 			toasts:        ui.NewToaster(cx),
 			usesRealModel: profile.HardwareID != "",
+			monetPalette:  monetPalette,
 		}
 		a.nav = a.newPageStack(cx)
 		a.size = a.newSize(cx)
@@ -53,6 +61,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.officialAISummary = core.NewSignal(cx, a.local.OfficialAISummary)
 		a.officialAIRawMode = core.NewSignal(cx, a.local.OfficialAIRawMode)
 		a.topics = a.newTopicHome(cx)
+		a.monetAvailable = core.NewSignal(cx, false)
 		a.applyAppearance()
 		a.placeWindow(cx)
 		a.telemetry = startTelemetry(cx)
@@ -96,6 +105,8 @@ type App struct {
 	topics            *topicHome
 	loginOpening      bool
 	usesRealModel     bool
+	monetAvailable    *core.Signal[bool]
+	monetPalette      []schemeRole
 	// lastPress is the bar's last press on a destination, which a second
 	// press soon after makes a double press.
 	lastPress struct {
@@ -135,7 +146,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{body, a.viewerLayer(), ui.Toasts{Toaster: a.toasts, Placement: ui.ToastBottom, Inset: 72}}
+	return core.Group{body, a.monetReader(), a.viewerLayer(), ui.Toasts{Toaster: a.toasts, Placement: ui.ToastBottom, Inset: 72}}
 }
 
 // page builds the page of a route pushed over the tabs.
@@ -174,6 +185,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.accountCardsPage()
 	case routeSettings:
 		return a.settingsPage(cx)
+	case routeAppearanceSettings:
+		return a.appearanceSettingsPage(cx)
 	case routeAbout:
 		return a.aboutPage(cx)
 	case routePrivacySettings:

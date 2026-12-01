@@ -163,7 +163,7 @@ func (s *pageStack) popCurrent() func() {
 // An expanded window leaves the empty pane under its first page, with nothing
 // to slide back.
 func (s *pageStack) preview() (moving, uncovered, scrim *core.Ref) {
-	if s.native() {
+	if !s.a.local.PredictiveBack || s.native() {
 		return nil, nil, nil
 	}
 	leaving := func(l *pageLayer) bool { return l.leaving.GetUntracked() }

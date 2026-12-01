@@ -406,7 +406,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 			},
 			Children: []core.Node{tap(it.Title, func() { a.openCardItem(it) },
 				fill.Merge(core.Style{CornerRadius: 12}), "bg-surface-container-high",
-				a.picOf(cx, it.Pic, core.Cover, "", fillAbs))},
+				a.bannerPicture(cx, it.Pic))},
 		}
 	}
 	pager := core.Scroll{

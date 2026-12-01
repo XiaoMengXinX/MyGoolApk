@@ -54,9 +54,15 @@ func inkShift(cx *core.Scope, size core.Points) core.Points {
 // newTheme is the Material 3 theme of the app: its color roles are named
 // colors of the palette, so classes such as "bg-surface-container-high" and
 // "text-on-surface-variant" follow the light and dark appearance.
-func newTheme() *core.Theme {
+func newTheme() *core.Theme { return themeWith(nil) }
+
+func themeWith(overrides []schemeRole) *core.Theme {
 	t := core.DefaultTheme().Clone()
 	for _, role := range schemeRoles {
+		t.Light.SetColor(role.name, role.light)
+		t.Dark.SetColor(role.name, role.dark)
+	}
+	for _, role := range overrides {
 		t.Light.SetColor(role.name, role.light)
 		t.Dark.SetColor(role.name, role.dark)
 	}
@@ -70,7 +76,12 @@ func newTheme() *core.Theme {
 		p.Text = role("on-surface")
 		p.TextMuted = role("on-surface-variant")
 		p.Accent = role("primary")
-		p.AccentText = role("on-secondary-container") // the navigation bar's selected label
+		p.AccentText = role("on-primary")
+		p.AccentHover = p.AccentText.Faded(0.08).Over(p.Accent)
+		p.AccentPressed = p.AccentText.Faded(0.12).Over(p.Accent)
+		p.Selection = role("secondary-container")
+		p.Focus = p.Accent
+		p.Scrollbar = role("outline")
 		p.SetColor("accent-container", role("secondary-container"))
 		p.Danger = role("error")
 	}

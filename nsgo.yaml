@@ -11,6 +11,7 @@ icon:
   android:
     foreground: assets/IconForeground.png
     background: "#16b36c"
+    monochrome: assets/IconForeground.png
 
 url_schemes: [coolmarket, coolapk, mygoolapk]
 
@@ -19,6 +20,7 @@ apple:
     NSPhotoLibraryAddUsageDescription: 保存图片到相册
 
 android:
+  classes: [android/monet.jar]
   permissions: [android.permission.WRITE_EXTERNAL_STORAGE]
 
 # Android and macOS read the latest GitHub release's appcast. The release

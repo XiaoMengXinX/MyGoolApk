@@ -11,7 +11,7 @@ trap 'rm -rf "$stage"' EXIT
 # NSGo's app_links also claims iOS signing entitlements. Stage the Android
 # manifest config inside the same Go module and keep the existing debug key.
 cp ./*.go "$stage/"
-cp -R assets resources "$stage/"
+cp -R android assets resources "$stage/"
 ln -s "$app_dir/.nsgo" "$stage/.nsgo"
 cat nsgo.yaml > "$stage/nsgo.yaml"
 printf '\napp_links: [coolapk.com, www.coolapk.com, m.coolapk.com]\n' >> "$stage/nsgo.yaml"

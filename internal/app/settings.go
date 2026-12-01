@@ -9,6 +9,7 @@ import (
 const routeCompose = "compose"
 const routeDevice = "device"
 const routeList = "list"
+const routeAppearanceSettings = "appearance-settings"
 const routeAISettings = "ai-settings"
 const routePrivacySettings = "privacy-settings"
 
@@ -33,7 +34,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 	return a.screen(titled("设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
-				a.appearanceSetting(cx),
+				entry(&symbols.Settings, "外观", routeAppearanceSettings),
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
@@ -67,7 +68,7 @@ func radioSetting(title string, selected func() bool, selectItem func()) core.No
 	return item
 }
 
-func (a *App) appearanceSetting(cx *core.Scope) core.Node {
+func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 	mode := core.NewSignal(cx, a.local.ThemeMode)
 	choice := func(name string, i int) core.Node {
 		chip := compactChip(name, func() bool { return mode.Get() == i }, func() {
@@ -80,16 +81,35 @@ func (a *App) appearanceSetting(cx *core.Scope) core.Node {
 		chip.Style.Padding = core.Symmetric(0, 8)
 		return chip
 	}
-	return core.View{Role: core.RoleRadioGroup, Label: "外观",
-		Style: core.Style{Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 4,
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
-		Children: []core.Node{
-			row(core.Style{Gap: 16, AlignItems: core.AlignCenter}, "",
-				icon(&symbols.Settings, 24, "text-on-surface-variant"), label("外观", textBody, 400, "text-on-surface")),
-			row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
-				choice("系统", 0), choice("浅色", 1), choice("深色", 2)),
-		},
-	}
+	return a.screen(titled("外观"), nil,
+		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+			listGroup(core.View{Role: core.RoleRadioGroup, Label: "深色模式",
+				Style: core.Style{Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 4,
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+				Children: []core.Node{
+					label("深色模式", textBody, 400, "text-on-surface"),
+					row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
+						choice("系统", 0), choice("浅色", 1), choice("深色", 2)),
+				},
+			}),
+			a.monetSetting(),
+			a.predictiveBackSetting(),
+			bottomSpace(24, true),
+		)}})
+}
+
+func (a *App) predictiveBackSetting() core.Node {
+	env := a.cx.Env()
+	return core.Show{When: func() bool {
+		return env.OS() == core.OSAndroid && env.OSVersion().AtLeast(34, 0)
+	}, Then: func(cx *core.Scope) core.Node {
+		enabled := core.NewSignal(cx, a.local.PredictiveBack)
+		return listGroup(toggleRow("预测式返回手势", enabled.Get, func(on bool) {
+			enabled.Set(on)
+			a.local.PredictiveBack = on
+			a.saveLocalState()
+		}))
+	}}
 }
 
 func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
