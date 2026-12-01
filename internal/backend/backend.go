@@ -158,10 +158,15 @@ const (
 	// SummaryOfficialRaw asks Coolapk's AI assistant for its first-turn full
 	// Markdown summary.
 	SummaryOfficialRaw
+	// SummaryCustom streams a summary from the configured chat completions endpoint.
+	SummaryCustom
 )
 
 // SummaryRequest configures a FeedSummary call.
 type SummaryRequest struct {
+	Provider    SummaryProvider
+	Title       string
+	Content     string
 	FeedID      string
 	Mode        SummaryMode
 	HasTitle    bool

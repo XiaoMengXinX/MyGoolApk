@@ -28,6 +28,8 @@ func (e historyEntry) postTitle() string {
 	return displayName(e.Author) + "的" + kind
 }
 
+const defaultCustomAIMinLength = 800
+
 // localState is what the app keeps on the device.
 type localState struct {
 	History              []historyEntry               `json:"history,omitempty"`
@@ -40,6 +42,10 @@ type localState struct {
 	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
 	AccountCards         map[string]accountCardLayout `json:"accountCards,omitempty"`
 	RandomDeviceModel    bool                         `json:"randomDeviceModel,omitempty"`
+	CustomAIEnabled      bool                         `json:"customAIEnabled,omitempty"`
+	CustomAIManual       bool                         `json:"customAIManual,omitempty"`
+	CustomAIMinLength    int                          `json:"customAIMinLength,omitempty"`
+	CustomAI             backend.SummaryProvider      `json:"customAI,omitzero"`
 	AISummaryEnabled     bool                         `json:"aiSummaryEnabled"`
 	OfficialAISummary    bool                         `json:"officialAISummary"`
 	OfficialAIRawMode    bool                         `json:"officialAIRawMode,omitempty"`
@@ -54,6 +60,13 @@ type localState struct {
 	DNS   string `json:"dns,omitempty"`
 	// Window is where a desktop's window was, to open there again.
 	Window core.WindowFrame `json:"window,omitzero"`
+}
+
+func (s localState) customAIMinLength() int {
+	if s.CustomAIMinLength > 0 {
+		return s.CustomAIMinLength
+	}
+	return defaultCustomAIMinLength
 }
 
 func loadLocalState(dir string) localState {

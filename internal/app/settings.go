@@ -1,9 +1,16 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/backend"
 )
 
 const routeCompose = "compose"
@@ -11,6 +18,7 @@ const routeDevice = "device"
 const routeList = "list"
 const routeAppearanceSettings = "appearance-settings"
 const routeAISettings = "ai-settings"
+const routeSummaryPrompt = "summary-prompt"
 const routePrivacySettings = "privacy-settings"
 
 func settingsLabel(text string) core.Node {
@@ -134,9 +142,12 @@ func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
 }
 
 func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
+	custom := core.NewSignal(cx, a.local.CustomAIEnabled)
+	manual := core.NewSignal(cx, a.local.CustomAIManual)
 	short := core.NewSignal(cx, a.local.OfficialAIShortPosts)
 	confirm := core.NewSignal(cx, !a.local.OfficialAIShortAuto)
-	officialEnabled := func() bool { return a.aiSummaryEnabled.Get() && a.officialAISummary.Get() }
+	officialAvailable := func() bool { return a.aiSummaryEnabled.Get() && !custom.Get() }
+	officialEnabled := func() bool { return officialAvailable() && a.officialAISummary.Get() }
 	return a.screen(titled("AI 总结"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(toggleRow("启用 AI 总结", a.aiSummaryEnabled.Get, func(on bool) {
@@ -147,7 +158,7 @@ func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
 			settingsLabel("酷安 AI 助手"),
 			listGroup(
 				toggleOptionRow("优先使用酷安 AI", "登录后可用",
-					a.officialAISummary.Get, a.aiSummaryEnabled.Get, func(on bool) {
+					a.officialAISummary.Get, officialAvailable, func(on bool) {
 						a.officialAISummary.Set(on)
 						a.local.OfficialAISummary = on
 						a.saveLocalState()
@@ -170,9 +181,246 @@ func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
 						a.local.OfficialAIRawMode = on
 						a.saveLocalState()
 					}),
+				toggleOptionRow("使用自定义服务", "开启后由自定义服务生成总结",
+					custom.Get, a.aiSummaryEnabled.Get, func(on bool) {
+						custom.Set(on)
+						a.local.CustomAIEnabled = on
+						a.saveLocalState()
+					}),
+				core.Show{When: custom.Get, Then: func(*core.Scope) core.Node {
+					return toggleOptionRow("手动触发总结", "关闭后自动总结达到字数阈值的帖子",
+						manual.Get, a.aiSummaryEnabled.Get, func(on bool) {
+							manual.Set(on)
+							a.local.CustomAIManual = on
+							a.saveLocalState()
+						})
+				}},
 			),
+			settingsLabel("自定义服务设置"),
+			a.customAISettings(cx, custom, manual),
 			bottomSpace(24, true),
 		)}})
+}
+
+func (a *App) customAISettings(cx *core.Scope, enabled, manual *core.Signal[bool]) core.Node {
+	config := a.local.CustomAI
+	baseURL := core.NewSignal(cx, config.BaseURL)
+	model := core.NewSignal(cx, config.Model)
+	apiKey := core.NewSignal(cx, config.APIKey)
+	thinking := core.NewSignal(cx, config.Thinking)
+	defaultMaxTokens := strconv.Itoa(backend.DefaultSummaryMaxTokens)
+	maxTokens := core.NewSignal(cx, strconv.Itoa(config.TokenLimit()))
+	showKey := core.NewSignal(cx, false)
+	minLength := core.NewSignal(cx, strconv.Itoa(a.local.customAIMinLength()))
+	status := core.NewSignal(cx, "")
+	testing := core.NewSignal(cx, false)
+	var cancelTest context.CancelFunc
+	stopTest := func() {
+		if cancelTest != nil {
+			cancelTest()
+			cancelTest = nil
+			testing.Set(false)
+		}
+	}
+	input := func(title, placeholder string, value *core.Signal[string], keyboard core.KeyboardType) core.Input {
+		return core.Input{
+			Label: title, Placeholder: placeholder, KeyboardType: keyboard, Value: value.Get,
+			OnChange: func(s string) {
+				stopTest()
+				value.Set(s)
+				status.Set("")
+			},
+			Class: "bg-surface-container-high text-on-surface",
+			Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(8, 12), CornerRadius: 12}),
+		}
+	}
+	field := func(title, placeholder string, value *core.Signal[string], keyboard core.KeyboardType) core.Node {
+		return column(core.Style{Gap: 4}, "",
+			label(title, textSecondary, 500, "text-on-surface"),
+			input(title, placeholder, value, keyboard))
+	}
+	keyField := column(core.Style{Gap: 4}, "",
+		label("API key", textSecondary, 500, "text-on-surface"),
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			visible := showKey.Get()
+			palette := cx.Palette()
+			// NSGo's Android input drops its password mask when a font scale
+			// change restyles it. Reading the scale here rebuilds the masked
+			// field on that change instead.
+			if !visible && cx.Env().OS() == core.OSAndroid {
+				_ = cx.Env().FontScale()
+			}
+			key := input("API key", "可选", apiKey, core.KeyboardDefault)
+			key.Masked = !visible
+			key.NoAutoCorrect = true
+			key.AutoCapitalize = core.AutoCapitalizeNone
+			key.AutoComplete = core.AutoCompleteOff
+			key.Style = fill.Merge(textStyle(textBody, 400)).Merge(core.Style{
+				Height: core.Pt(48), Padding: core.Symmetric(8, 12), Color: palette.Text, SelectionColor: palette.Accent,
+			})
+			key.Class = ""
+			glyph, action := &symbols.Visibility, "显示 API key"
+			if visible {
+				glyph, action = &symbols.VisibilityOff, "隐藏 API key"
+			}
+			return row(core.Style{Height: core.Pt(48), CornerRadius: 12, Overflow: core.Hidden, AlignItems: core.AlignCenter},
+				"bg-surface-container-high", key, iconAction(glyph, action, func() { showKey.Set(!visible) }))
+		}))
+	readProvider := func() (backend.SummaryProvider, bool) {
+		v := backend.SummaryProvider{
+			BaseURL:  strings.TrimRight(strings.TrimSpace(baseURL.GetUntracked()), "/"),
+			Model:    strings.TrimSpace(model.GetUntracked()),
+			APIKey:   strings.TrimSpace(apiKey.GetUntracked()),
+			Thinking: thinking.GetUntracked(),
+			Prompt:   a.local.CustomAI.Prompt,
+		}
+		u, err := url.Parse(v.BaseURL)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+			(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()))) {
+			status.Set("请输入有效的 HTTPS 服务地址，本机服务可用 HTTP")
+			return v, false
+		}
+		if v.Model == "" {
+			status.Set("请输入模型名称")
+			return v, false
+		}
+		if value := strings.TrimSpace(maxTokens.GetUntracked()); value != "" {
+			n, err := strconv.Atoi(value)
+			if err != nil || n <= 0 {
+				status.Set("Max Tokens 请输入正整数")
+				return v, false
+			}
+			v.MaxTokens = n
+		}
+		return v, true
+	}
+	save := func() {
+		v, ok := readProvider()
+		if !ok {
+			return
+		}
+		if enabled.GetUntracked() {
+			n, err := strconv.Atoi(strings.TrimSpace(minLength.GetUntracked()))
+			if err != nil || n <= 0 {
+				status.Set("字数阈值请输入正整数")
+				return
+			}
+			a.local.CustomAIMinLength = n
+		}
+		stopTest()
+		a.local.CustomAI = v
+		a.saveLocalState()
+		cx.DismissKeyboard()
+		status.Set("已保存")
+	}
+	clear := func() {
+		stopTest()
+		baseURL.Set("")
+		model.Set("")
+		apiKey.Set("")
+		thinking.Set(false)
+		maxTokens.Set(defaultMaxTokens)
+		showKey.Set(false)
+		minLength.Set(strconv.Itoa(defaultCustomAIMinLength))
+		enabled.Set(false)
+		manual.Set(false)
+		a.local.CustomAI = backend.SummaryProvider{}
+		a.local.CustomAIMinLength = 0
+		a.local.CustomAIEnabled = false
+		a.local.CustomAIManual = false
+		a.saveLocalState()
+		cx.DismissKeyboard()
+		status.Set("已清除")
+	}
+	test := func() {
+		v, ok := readProvider()
+		if !ok || testing.GetUntracked() {
+			return
+		}
+		cx.DismissKeyboard()
+		ctx, cancel := context.WithCancel(cx.Context())
+		cancelTest = cancel
+		testing.Set(true)
+		status.Set("正在测试…")
+		req := backend.SummaryRequest{Mode: backend.SummaryCustom, Provider: v,
+			Content: "这次更新为图片查看器增加了双向滑动关闭手势。放大图片后，可以继续拖动查看各个区域。"}
+		go func() {
+			_, err := a.backend.FeedSummary(ctx, req, nil)
+			cx.Post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				stopTest()
+				if err != nil {
+					status.Set("测试失败：" + err.Error())
+					return
+				}
+				status.Set("测试成功")
+			})
+		}()
+	}
+	return listGroup(column(core.Style{Padding: core.All(16), Gap: 12}, "",
+		label("生成总结时会向该服务发送帖子正文和图文标题。测试只发送示例文字。", textSecondary, 400, "text-on-surface-variant"),
+		field("Base URL (OpenAI Compatible API)", "https://api.openai.com/v1", baseURL, core.KeyboardURL),
+		field("Model", "模型名称", model, core.KeyboardDefault),
+		keyField,
+		row(core.Style{MinHeight: core.Pt(48), Gap: 16, AlignItems: core.AlignCenter}, "",
+			core.Text{Content: "开启思考", Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
+			m3Switch(thinking.Get, func(on bool) {
+				stopTest()
+				thinking.Set(on)
+				status.Set("")
+			}, "开启思考")),
+		field("Max Tokens", defaultMaxTokens, maxTokens, core.KeyboardNumber),
+		tap("自定义 Prompt", func() {
+			stopTest()
+			status.Set("")
+			cx.DismissKeyboard()
+			a.push(routeSummaryPrompt, "")
+		}, core.Style{Direction: core.Row, Height: core.Pt(48), Gap: 8, AlignItems: core.AlignCenter}, "",
+			core.Text{Content: "自定义 Prompt", Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
+			icon(&symbols.ChevronRight, 24, "text-on-surface-variant")),
+		core.Show{When: enabled.Get, Then: func(*core.Scope) core.Node {
+			return field("字数阈值", strconv.Itoa(defaultCustomAIMinLength), minLength, core.KeyboardNumber)
+		}},
+		core.Show{When: func() bool { return status.Get() != "" }, Then: func(*core.Scope) core.Node {
+			return labelFunc(status.Get, textSecondary, 400, "text-on-surface-variant")
+		}},
+		row(core.Style{JustifyContent: core.JustifyEnd, AlignItems: core.AlignCenter, Gap: 4, Wrap: core.Wrap}, "",
+			textButton("清除", clear), textButton("测试", test), filledButton("保存", func() bool { return true }, save)),
+	))
+}
+
+func (a *App) summaryPromptPage(cx *core.Scope) core.Node {
+	initial := a.local.CustomAI.Prompt
+	if initial == "" {
+		initial = backend.DefaultSummaryPrompt
+	}
+	draft := core.NewSignal(cx, initial)
+	save := func() {
+		prompt := strings.TrimSpace(draft.GetUntracked())
+		if prompt == backend.DefaultSummaryPrompt {
+			prompt = ""
+		}
+		a.local.CustomAI.Prompt = prompt
+		a.saveLocalState()
+		cx.DismissKeyboard()
+		a.nav.Pop()
+	}
+	return a.screen(titled("自定义 Prompt"), nil,
+		column(fill.Merge(core.Style{Padding: core.Symmetric(8, 16)}), "",
+			column(fill.Merge(core.Style{Overflow: core.Hidden, CornerRadius: 12}), "bg-surface-container-high",
+				core.Input{
+					Multiline: true, Label: "Prompt", Placeholder: "留空时使用默认 Prompt",
+					Value: draft.Get, OnChange: draft.Set,
+					Class: "text-on-surface",
+					Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{Padding: core.All(12)}),
+				})),
+		row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyEnd,
+			PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "",
+			textButton("恢复默认", func() { draft.Set(backend.DefaultSummaryPrompt) }),
+			filledButton("保存", func() bool { return true }, save)),
+	)
 }
 
 func (a *App) cacheSettings(cx *core.Scope) core.Node {

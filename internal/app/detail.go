@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf16"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -142,6 +143,8 @@ const (
 	summaryAutoOfficialConcise
 	summaryTapOfficialConcise
 	summaryTapOfficialRaw
+	summaryAutoCustom
+	summaryTapCustom
 )
 
 // summaryActionFor decides how a post's AI summary should be presented and
@@ -150,10 +153,20 @@ func (a *App) summaryActionFor(feed backend.Feed) summaryAction {
 	if !a.aiSummaryEnabled.GetUntracked() {
 		return summaryNone
 	}
+	length := summaryTextLength(feed)
+	if a.local.CustomAIEnabled {
+		if a.local.CustomAI.BaseURL != "" && length >= a.local.customAIMinLength() {
+			if a.local.CustomAIManual {
+				return summaryTapCustom
+			}
+			return summaryAutoCustom
+		}
+		return summaryNone
+	}
 	loggedIn := a.backend.SessionUID() != ""
 	useOfficial := loggedIn && a.officialAISummary.GetUntracked()
 	hasAssistant := feed.ShowAIAssistant && feed.AIAccessKey != ""
-	longEnough := summaryTextLength(feed) >= 800
+	longEnough := length >= 800
 
 	if !longEnough && !(useOfficial && hasAssistant && a.local.OfficialAIShortPosts) {
 		return summaryNone
@@ -186,12 +199,25 @@ func (d *detail) askSummary(feed backend.Feed) {
 		d.startSummary(feed, backend.SummaryCoolapk1s, true)
 	case summaryAutoOfficialConcise:
 		d.startSummary(feed, backend.SummaryOfficialConcise, true)
+	case summaryAutoCustom:
+		d.startSummary(feed, backend.SummaryCustom, true)
 	}
 }
 
 func (d *detail) tapSummaryCard() {
 	feed := d.feed.GetUntracked()
-	switch d.summaryAction.GetUntracked() {
+	action := d.summaryAction.GetUntracked()
+	if !d.asked.GetUntracked() && !d.summaryLoading && d.a.summaryActionFor(feed) != action {
+		d.summarySheetOpen.Set(false)
+		d.summaryAction.Set(summaryNone)
+		d.askSummary(feed)
+		return
+	}
+	switch action {
+	case summaryTapCustom, summaryAutoCustom:
+		if !d.asked.GetUntracked() && !d.summaryLoading {
+			d.startSummary(feed, backend.SummaryCustom, false)
+		}
 	case summaryTapOfficialConcise:
 		if d.asked.GetUntracked() || d.summaryLoading {
 			return
@@ -212,7 +238,7 @@ func (d *detail) retryRawSummary() {
 	d.summary.Set("")
 	d.summaryErrText.Set("")
 	d.asked.Set(false)
-	d.startSummary(d.feed.GetUntracked(), backend.SummaryOfficialRaw, false)
+	d.tapSummaryCard()
 }
 
 func (d *detail) startSummary(feed backend.Feed, mode backend.SummaryMode, auto bool) {
@@ -226,6 +252,22 @@ func (d *detail) startSummary(feed backend.Feed, mode backend.SummaryMode, auto 
 		HasTitle:    feed.Title != "",
 		AIAccessKey: feed.AIAccessKey,
 	}
+	if mode == backend.SummaryCustom {
+		req.Provider = d.a.local.CustomAI
+		req.Content = feed.Content
+		if feed.IsArticle || feed.Kind == backend.PostArticle {
+			req.Title = feed.Title
+			var parts []string
+			for _, block := range feed.Blocks {
+				if block.Kind == backend.BlockText {
+					parts = append(parts, block.Text)
+				}
+			}
+			if len(parts) > 0 {
+				req.Content = strings.Join(parts, "\n")
+			}
+		}
+	}
 	ctx := d.cx.Context()
 	go func() {
 		s, err := d.a.backend.FeedSummary(ctx, req, func(piece string) {
@@ -238,6 +280,12 @@ func (d *detail) startSummary(feed backend.Feed, mode backend.SummaryMode, auto 
 				d.summaryModel.Set(s.Model)
 				d.summaryErrText.Set("")
 				d.summaryError.Set(d.summary.GetUntracked() == "")
+				return
+			}
+			if mode == backend.SummaryCustom {
+				d.summary.Set("")
+				d.asked.Set(false)
+				d.summaryErrText.Set(err.Error())
 				return
 			}
 			if d.summary.GetUntracked() != "" {
@@ -612,17 +660,23 @@ func (d *detail) toggleAuthorFollow() {
 	})
 }
 
-func (d *detail) summaryCard(*core.Scope) core.Node {
+func (d *detail) summaryCard(cx *core.Scope) core.Node {
 	bodyStyle := textStyle(textSecondary, 400)
 	bodyStyle.LineHeight = 22
+	action := d.summaryAction.GetUntracked()
+	isCustom := action == summaryTapCustom || action == summaryAutoCustom
+	failed := func() bool { return isCustom && d.summaryErrText.Get() != "" }
 	bodyText := func() string {
+		if failed() {
+			return "总结失败：" + d.summaryErrText.Get() + "\n点击重试"
+		}
 		switch d.summaryAction.Get() {
 		case summaryTapOfficialRaw:
 			if d.summary.Get() != "" {
 				return "点击查看AI总结"
 			}
 			return "点击获取AI总结"
-		case summaryTapOfficialConcise:
+		case summaryTapOfficialConcise, summaryTapCustom:
 			if !d.asked.Get() {
 				return "点击获取AI总结"
 			}
@@ -633,10 +687,13 @@ func (d *detail) summaryCard(*core.Scope) core.Node {
 		return "生成中…"
 	}
 	bodyClass := func() string {
+		if failed() {
+			return "text-error"
+		}
 		switch d.summaryAction.Get() {
 		case summaryTapOfficialRaw:
 			return "text-primary"
-		case summaryTapOfficialConcise:
+		case summaryTapOfficialConcise, summaryTapCustom:
 			if !d.asked.Get() {
 				return "text-primary"
 			}
@@ -661,11 +718,23 @@ func (d *detail) summaryCard(*core.Scope) core.Node {
 		label("摘要由 AI 生成，仅供参考", textCaption, 400, "text-on-surface-variant"),
 	}
 	style := core.Style{Padding: core.Symmetric(12, 16), Gap: 6, CornerRadius: 16, Overflow: core.Hidden}
-	action := d.summaryAction.GetUntracked()
-	if action == summaryTapOfficialConcise || action == summaryTapOfficialRaw {
-		return tap("获取 AI 总结", d.tapSummaryCard, style, "bg-surface-container-high", content...)
+	card := func(clickable bool) core.Node {
+		if clickable {
+			v := tap("", d.tapSummaryCard, style, "bg-surface-container-high", content...)
+			v.LabelFunc = func() string {
+				if failed() {
+					return "重试 AI 总结"
+				}
+				return "获取 AI 总结"
+			}
+			return v
+		}
+		return column(style, "bg-surface-container-high", content...)
 	}
-	return column(style, "bg-surface-container-high", content...)
+	if action == summaryAutoCustom {
+		return dynamicShape(cx, failed, func(_ *core.Scope, retry bool) core.Node { return card(retry) })
+	}
+	return card(action == summaryTapOfficialConcise || action == summaryTapOfficialRaw || action == summaryTapCustom)
 }
 
 // summarySheet streams Coolapk's first-turn AI assistant summary as Markdown

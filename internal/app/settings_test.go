@@ -3,18 +3,138 @@ package app
 import (
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+
+	"app/internal/backend"
 )
+
+func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
+	var dir string
+	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
+		dir = dataDir
+		return newFakeBackend(), nil
+	}), nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 外观")
+
+	const option = "role:switch 预测式返回手势"
+	if !app.Find(option).Props.Checked {
+		t.Fatal("predictive back should be enabled by default")
+	}
+	app.Press(option)
+	if app.Find(option).Props.Checked || loadLocalState(dir).PredictiveBack {
+		t.Fatal("predictive back should stay off when disabled")
+	}
+	app.Back()
+	app.WaitFor("role:button 外观", time.Second)
+}
+
+func TestCustomSummaryAPIKeyVisibility(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	settle(app)
+	app.Press("role:button AI 总结")
+	settle(app)
+
+	const key = "role:textbox API key"
+	const show = "role:button 显示 API key"
+	const hide = "role:button 隐藏 API key"
+	const sample = "sample-key-A7"
+	app.ScrollIntoView(key)
+	if !app.Find(key).Input.Masked {
+		t.Fatal("API key should start masked")
+	}
+	app.Type(key, sample)
+	app.Press(show)
+	if field := app.Find(key); field.Input.Masked || field.Text != sample {
+		t.Fatal("displaying the key should reveal the current draft")
+	}
+	app.Press(hide)
+	if !app.Find(key).Input.Masked {
+		t.Fatal("API key should be masked again")
+	}
+	app.Press(show)
+	if app.Find(key).Text != sample {
+		t.Fatal("toggling the visibility should preserve the draft")
+	}
+	app.ScrollIntoView("role:button 清除")
+	app.Press("role:button 清除")
+	app.ScrollIntoView(key)
+	if field := app.Find(key); !field.Input.Masked || field.Text != "" {
+		t.Fatal("clearing custom settings should empty and mask the key")
+	}
+}
+
+func TestCustomSummaryPromptAndTokenSettings(t *testing.T) {
+	var dir string
+	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
+		dir = dataDir
+		return newFakeBackend(), nil
+	}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button AI 总结")
+	const (
+		promptLink = "role:button 自定义 Prompt"
+		promptBox  = "role:textbox Prompt"
+		promptSave = "role:button 保存 >> nth=1"
+		tokenBox   = "role:textbox Max Tokens"
+		prompt     = "请用三条要点总结。"
+	)
+	app.ScrollIntoView(tokenBox)
+	if got := app.Find(tokenBox).Text; got != "8192" {
+		t.Fatalf("default Max Tokens = %q", got)
+	}
+	app.Clear(tokenBox)
+	app.Type(tokenBox, "3072")
+	app.ScrollIntoView(promptLink)
+	app.Press(promptLink)
+	if app.Find(promptBox).Text != backend.DefaultSummaryPrompt {
+		t.Fatal("editor should start with the default prompt")
+	}
+	app.Clear(promptBox)
+	app.Type(promptBox, prompt)
+	app.Press(promptSave)
+	app.WaitForGone(promptBox, time.Second)
+	app.ScrollIntoView("role:textbox Base URL (OpenAI Compatible API)")
+	app.Type("role:textbox Base URL (OpenAI Compatible API)", "https://example.com/v1")
+	app.Type("role:textbox Model", "test-model")
+	app.ScrollIntoView("role:button 保存 >> nth=0")
+	app.Press("role:button 保存 >> nth=0")
+	if saved := loadLocalState(dir).CustomAI; saved.Prompt != prompt || saved.MaxTokens != 3072 {
+		t.Fatal("saving the service should persist both the custom prompt and token limit")
+	}
+	app.ScrollIntoView(promptLink)
+	app.Press(promptLink)
+	app.Press("role:button 恢复默认")
+	app.Press(promptSave)
+	if saved := loadLocalState(dir).CustomAI; saved.Prompt != "" || saved.MaxTokens != 3072 {
+		t.Fatal("resetting the prompt should restore its default and preserve the token limit")
+	}
+}
 
 func TestPrivacySettingsShowDisabledStatisticsInDevelopment(t *testing.T) {
 	app := start(t, newFakeBackend())
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
 	settle(app)
-	app.WaitFor("role:radio 系统", time.Second)
+	app.Press("role:button 外观")
+	app.Find("text:深色模式")
+	if !app.WaitFor("role:radio 系统", time.Second).Props.Checked {
+		t.Fatal("appearance should follow the system by default")
+	}
 	app.Press("role:radio 深色")
 	if !app.Find("role:radio 深色").Props.Checked {
 		t.Fatal("dark appearance should be selected")
 	}
+	app.Back()
+	app.WaitFor("role:button 外观", time.Second)
 	if shows(app, "role:switch 安装与活跃统计") {
 		t.Fatal("statistics switch is visible on the main settings page")
 	}

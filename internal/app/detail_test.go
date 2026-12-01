@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -217,6 +218,41 @@ func TestSummaryStreamsInTheSameCard(t *testing.T) {
 	if first.ID != body || last.ID != body || app.Find("text:AI 总结").ID != heading {
 		t.Error("streaming replaced the summary card's views")
 	}
+}
+
+type retrySummaryBackend struct {
+	*delayedDetailBackend
+	requests int
+}
+
+func (b *retrySummaryBackend) FeedSummary(_ context.Context, req backend.SummaryRequest, delta func(string)) (backend.FeedSummary, error) {
+	if req.Mode != backend.SummaryCustom {
+		return backend.FeedSummary{}, errors.New("unexpected summary provider")
+	}
+	b.requests++
+	if b.requests == 1 {
+		delta("未完成的摘要")
+		return backend.FeedSummary{}, errors.New("HTTP 429 Too Many Requests：Rate limit exceeded for this model")
+	}
+	return backend.FeedSummary{Text: "重试后的摘要"}, nil
+}
+
+func TestCustomSummaryFailureStaysVisibleAndAllowsRetry(t *testing.T) {
+	b := &retrySummaryBackend{delayedDetailBackend: newSummaryTestBackend("", true, false).delayedDetailBackend}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{dir: cx.DataDir(), local: loadLocalState(cx.DataDir())}
+		a.local.CustomAIEnabled = true
+		a.local.CustomAI.BaseURL = "https://example.test/v1"
+		a.saveLocalState()
+		return Root(func(string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(360, 760))
+	settle(app)
+	openCard(app)
+	app.WaitFor("role:button 重试 AI 总结 >> text:/HTTP 429.*Rate limit exceeded/", time.Second)
+	app.WaitForGone("text:未完成的摘要", time.Second)
+	app.Press("role:button 重试 AI 总结")
+	app.WaitFor("text:重试后的摘要", time.Second)
+	app.WaitForGone("role:button 重试 AI 总结", time.Second)
 }
 
 func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {

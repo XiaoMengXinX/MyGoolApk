@@ -99,17 +99,11 @@ func toggleRow(title string, on func() bool, set func(bool)) core.Node {
 }
 
 // toggleOptionRow is a switch row with supporting text and an optional enabled
-// predicate that dims and disables the control when false.
+// predicate that dims the row and disables the switch when false.
 func toggleOptionRow(title, subtitle string, on, enabled func() bool, set func(bool)) core.Node {
 	sw := m3Switch(on, set, title)
 	if enabled != nil {
 		sw.Disabled = func() bool { return !enabled() }
-		sw.StyleFunc = func() core.Style {
-			if enabled() {
-				return core.Style{}
-			}
-			return core.Style{Opacity: core.Alpha(0.38)}
-		}
 	}
 	style := core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(10, 16), Gap: 16, AlignItems: core.AlignCenter}
 	var text core.Node = core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))}
@@ -119,7 +113,16 @@ func toggleOptionRow(title, subtitle string, on, enabled func() bool, set func(b
 			label(title, textBody, 400, "text-on-surface"),
 			core.Text{Content: subtitle, Class: "text-on-surface-variant", MaxLines: 3, Style: textStyle(textSecondary, 400)})
 	}
-	return row(style, "", text, sw)
+	view := row(style, "", text, sw).(core.View)
+	if enabled != nil {
+		view.StyleFunc = func() core.Style {
+			if enabled() {
+				return core.Style{}
+			}
+			return core.Style{Opacity: core.Alpha(0.38)}
+		}
+	}
+	return view
 }
 
 // simpleTabs shares the available width when the tabs fit and scrolls on

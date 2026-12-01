@@ -31,6 +31,7 @@ ICONS = [
     ("ThumbUp", "thumb_up", True), ("Campaign", "campaign", True), ("MailFill", "mail", True), ("Link", "link", False), ("Star", "star", True), ("AutoAwesome", "auto_awesome", False),
     ("Flame", "local_fire_department", False),
     ("Mood", "mood", False), ("Photo", "image", False), ("Tune", "tune", False),
+    ("Visibility", "visibility", False), ("VisibilityOff", "visibility_off", False),
 ]
 
 

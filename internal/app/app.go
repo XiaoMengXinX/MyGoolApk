@@ -193,6 +193,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.privacySettingsPage(cx)
 	case routeAISettings:
 		return a.aiSettingsPage(cx)
+	case routeSummaryPrompt:
+		return a.summaryPromptPage(cx)
 	case routeAdvancedSettings:
 		return a.advancedSettingsPage(cx)
 	case routeDevice:
