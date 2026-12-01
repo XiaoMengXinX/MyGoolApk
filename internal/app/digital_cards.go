@@ -45,23 +45,44 @@ func (a *App) digitalPicture(cx *core.Scope, src func() string, w, h core.Points
 	}
 }
 
-func rankBadge(rank int) core.Node {
-	if rank <= 0 {
-		return core.Group{}
-	}
+func rankBadge(rank int) core.Text {
 	class := "bg-surface-container-highest text-on-surface-variant"
 	if rank <= 3 {
 		class = "bg-primary text-on-primary"
 	}
 	return core.Text{Content: strconv.Itoa(rank), MaxLines: 1, Class: class, Style: textStyle(textCaption, 600).Merge(core.Style{
-		Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), MinWidth: core.Pt(16),
-		Padding: core.Symmetric(0, 3), CornerRadius: 4, TextAlign: core.TextAlignCenter,
-	})}
+		MinWidth: core.Pt(16),
+		Padding:  core.Symmetric(0, 3), CornerRadius: 4, TextAlign: core.TextAlignCenter,
+	}), PointerEvents: core.PointerEventsNone}
 }
 
-func (a *App) rankedPicture(cx *core.Scope, src func() string, size core.Points, rank func() int) core.Node {
+const topicThumbnailRadius = 12
+
+func (a *App) rankedPicture(cx *core.Scope, item func() backend.CardItem, size core.Points, rank func() int) core.Node {
+	isTopic := func() bool { return backend.ResolveLink(item().URL).Kind == backend.LinkTopic }
+	path := a.imageFile(cx, func() string { return item().Pic })
+	thumbnail := core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0, Overflow: core.Hidden},
+		StyleFunc: func() core.Style {
+			if isTopic() {
+				return core.Style{CornerRadius: topicThumbnailRadius}
+			}
+			return core.Style{CornerRadius: 6}
+		}, Children: []core.Node{dynamicShape(cx, isTopic, func(_ *core.Scope, topic bool) core.Node {
+			fit := core.Contain
+			if topic {
+				fit = core.Cover
+			}
+			return cachedPicture(path, fit, "", fillAbs)
+		})}}
 	return core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0}, Children: []core.Node{
-		a.digitalPicture(cx, src, size, size), dynamicShape(cx, rank, func(_ *core.Scope, n int) core.Node { return rankBadge(n) }),
+		thumbnail, dynamicShape(cx, rank, func(_ *core.Scope, n int) core.Node {
+			if n <= 0 {
+				return core.Group{}
+			}
+			badge := rankBadge(n)
+			badge.Style.Position, badge.Style.Top, badge.Style.Left = core.Absolute, core.Pt(0), core.Pt(0)
+			return badge
+		}),
 	}}
 }
 
@@ -86,7 +107,7 @@ func (a *App) ratedItemRow(cx *core.Scope, get func() backend.CardItem, rank fun
 	view := tap("", func() { a.openCardItem(get()) }, core.Style{
 		Direction: core.Row, Padding: core.Symmetric(10, 12), Gap: 10, AlignItems: core.AlignCenter, MinHeight: core.Pt(76),
 	}, "bg-background",
-		a.rankedPicture(cx, func() string { return get().Pic }, 56, rank),
+		a.rankedPicture(cx, get, 56, rank),
 		column(fill.Merge(core.Style{MinWidth: core.Pt(0), Gap: 4}), "",
 			core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textBody, 500)},
 			heatLine(func() string { return get().Hot }, func() string {

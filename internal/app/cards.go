@@ -563,8 +563,9 @@ func (a *App) pairsCard(cx *core.Scope, c *backend.Card) core.Node {
 	return column(core.Style{Padding: core.Edges{Top: 4, Right: 8, Bottom: 8, Left: 8}}, "", rows...)
 }
 
-// rankingCard is products four to a row in the order of their rank, each
-// under its place.
+const topicGridThumbnailSize core.Points = 48
+
+// rankingCard shows topics or products in rank order, four to a row.
 func (a *App) rankingCard(cx *core.Scope, c *backend.Card) core.Node {
 	const cols, size = 4, 56
 	var rows []core.Node
@@ -577,9 +578,19 @@ func (a *App) rankingCard(cx *core.Scope, c *backend.Card) core.Node {
 				continue
 			}
 			it := c.Items[n]
+			var picture core.Node
+			if backend.ResolveLink(it.URL).Kind == backend.LinkTopic {
+				badge := rankBadge(n + 1)
+				badge.Style.AlignSelf = core.AlignStart
+				badge.Style.Margin = core.Edges{Left: 4}
+				picture = column(core.Style{AlignSelf: core.AlignStretch, AlignItems: core.AlignCenter, Gap: 2}, "",
+					badge, a.clippedPic(cx, it.Pic, topicGridThumbnailSize, topicGridThumbnailSize, topicThumbnailRadius))
+			} else {
+				picture = a.rankedPicture(cx, func() backend.CardItem { return it }, size, func() int { return n + 1 })
+			}
 			cells[j] = tap(it.Title, func() { a.openCardItem(it) },
 				fill.Merge(core.Style{AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 4), CornerRadius: 12}), "",
-				a.rankedPicture(cx, func() string { return it.Pic }, size, func() int { return n + 1 }),
+				picture,
 				column(core.Style{Width: core.Pct(100), AlignItems: core.AlignCenter, Gap: 3}, "",
 					core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})},
 					heatCount(func() string { return it.Hot })))
@@ -643,7 +654,7 @@ func (a *App) iconsCard(cx *core.Scope, c *backend.Card) core.Node {
 			cols = 5
 		}
 	}
-	size := core.Points(48)
+	size := topicGridThumbnailSize
 	if cols == 5 {
 		size = 40
 	}
