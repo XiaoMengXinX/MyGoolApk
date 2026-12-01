@@ -113,6 +113,16 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 			}}
 		if !isHome {
 			spec.bottom = 24
+		} else {
+			spec.footerClass = func() string {
+				items := p.items.Get()
+				if len(items) > 0 {
+					if last := items[len(items)-1].Card; last != nil && last.Kind == backend.CardFooterLink {
+						return "bg-surface-container-low"
+					}
+				}
+				return ""
+			}
 		}
 		return pagerList(cx, p, over.under(cx, i, spec, func() { p.items.Get(); p.loaded.Get() }),
 			func(cx *core.Scope, get func() backend.PageEntry, r core.ListRow) core.Node {

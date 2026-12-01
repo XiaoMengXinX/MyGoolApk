@@ -260,6 +260,8 @@ type listSpec struct {
 	header core.Node
 	// footer is shown below the rows.
 	footer core.Node
+	// footerClass also colors the bottom inset and shared-header spacing.
+	footerClass func() string
 	// singlePage is a complete set of rows and has no paging controls.
 	singlePage bool
 	// padding below the last row.
@@ -351,6 +353,10 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	if spec.footer != nil {
 		footer = append(footer, spec.footer)
 	}
+	var footerNode core.Node = core.Group(footer)
+	if spec.footerClass != nil {
+		footerNode = core.View{ClassFunc: spec.footerClass, Children: footer}
+	}
 	var loadMore func()
 	if !spec.singlePage {
 		loadMore = p.loadMore
@@ -378,7 +384,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		EstimatedSize: estimatedSize,
 		Inverted:      spec.inverted,
 		Header:        core.Group(header),
-		Footer:        core.Group(footer),
+		Footer:        footerNode,
 		Key: func(i int) any {
 			switch kind(i) {
 			case rowItem:
