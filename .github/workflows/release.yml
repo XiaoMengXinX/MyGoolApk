@@ -263,3 +263,26 @@ jobs:
             args+=(--prerelease)
           fi
           gh release create "$TAG" "${args[@]}" release-assets/*
+
+  telegram:
+    name: Announce on Telegram
+    if: needs.publish.result == 'success'
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Check out MyGoolApk
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ env.APP_DIR }}
+          persist-credentials: false
+
+      - name: Post release notes and installers
+        if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        run: python3 "$APP_DIR/scripts/telegram_release.py" "$TAG"
