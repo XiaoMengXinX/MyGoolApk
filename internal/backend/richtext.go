@@ -80,10 +80,11 @@ const (
 
 // LinkTarget is the destination of a topic, mention or link span.
 type LinkTarget struct {
-	Kind  LinkKind
-	Param string
-	Title string
-	URL   string
+	Kind    LinkKind
+	Param   string
+	ReplyID string
+	Title   string
+	URL     string
 }
 
 // ResolveLink normalizes a Coolapk href, as "/feed/1",
@@ -142,7 +143,12 @@ func ResolveLink(raw string) LinkTarget {
 	switch {
 	case strings.HasPrefix(path, "/feed/"):
 		if id := trimPathID(path, "/feed/"); id != "" {
-			return LinkTarget{Kind: LinkFeed, Param: id}
+			u, _ := url.Parse(s)
+			var replyID string
+			if u != nil {
+				replyID = trimPathID("/"+u.Query().Get("rid"), "/")
+			}
+			return LinkTarget{Kind: LinkFeed, Param: id, ReplyID: replyID}
 		}
 	case strings.HasPrefix(path, "/picture/"):
 		if id := trimPathID(path, "/picture/"); id != "" {

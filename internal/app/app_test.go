@@ -39,12 +39,12 @@ func (b *fakeBackend) BrowseHistory(context.Context, int) (backend.BrowseHistory
 	return backend.BrowseHistoryPage{}, nil
 }
 
-func (b *fakeBackend) FeedDetail(_ context.Context, id, _ string) (backend.Feed, error) {
+func (b *fakeBackend) FeedDetail(_ context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
 	b.mu.Lock()
-	b.details[id]++
+	b.details[query.ID]++
 	b.mu.Unlock()
 	f := b.feed
-	f.ID, f.Content = id, "帖子 "+id
+	f.ID, f.Content = query.ID, "帖子 "+query.ID
 	return f, nil
 }
 func (b *fakeBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {

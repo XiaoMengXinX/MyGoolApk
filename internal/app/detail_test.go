@@ -20,7 +20,7 @@ type delayedDetailBackend struct {
 	ready  chan struct{}
 }
 
-func (b *delayedDetailBackend) FeedDetail(context.Context, string, string) (backend.Feed, error) {
+func (b *delayedDetailBackend) FeedDetail(context.Context, backend.FeedDetailQuery) (backend.Feed, error) {
 	<-b.ready
 	return b.detail, nil
 }
@@ -270,8 +270,8 @@ func (b *collectionBackend) SetCollections(_ context.Context, _ string, addIDs, 
 	return backend.FavoriteStatus{Favorited: true, Count: 21}, nil
 }
 
-func (b *collectionBackend) FeedDetail(ctx context.Context, id, fromAPI string) (backend.Feed, error) {
-	f, err := b.fakeBackend.FeedDetail(ctx, id, fromAPI)
+func (b *collectionBackend) FeedDetail(ctx context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
+	f, err := b.fakeBackend.FeedDetail(ctx, query)
 	f.Favorited = true
 	f.Stats.Favorites = 23
 	return f, err

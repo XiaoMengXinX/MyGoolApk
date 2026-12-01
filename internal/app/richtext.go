@@ -155,7 +155,7 @@ func (a *App) openURL(raw string) {
 func (a *App) openInApp(target backend.LinkTarget) bool {
 	switch target.Kind {
 	case backend.LinkFeed:
-		a.openFeed(backend.Feed{ID: target.Param})
+		a.nav.Push(route{kind: routeFeed, id: target.Param, replyID: target.ReplyID})
 	case backend.LinkUser:
 		a.openUser(backend.Author{ID: target.Param})
 	case backend.LinkTopic:

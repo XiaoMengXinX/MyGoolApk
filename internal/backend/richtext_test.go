@@ -101,6 +101,14 @@ func TestRichTextPlainFallback(t *testing.T) {
 	}
 }
 
+func TestResolveLinkKeepsTheAddressedReply(t *testing.T) {
+	for _, in := range []string{"coolmarket://feed/123?rid=5", "https://www.coolapk.com/feed/123?shareKey=x&rid=5"} {
+		if got := ResolveLink(in); got.Kind != LinkFeed || got.Param != "123" || got.ReplyID != "5" {
+			t.Errorf("ResolveLink(%q) = %+v", in, got)
+		}
+	}
+}
+
 // Links route inside the app only where the native client has a page.
 func TestResolveRichLink(t *testing.T) {
 	cases := []struct {

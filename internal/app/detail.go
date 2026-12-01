@@ -22,6 +22,8 @@ type detail struct {
 	err            *core.Signal[string]
 	loading        *core.Signal[bool]
 	refreshReplies bool
+	replyTarget    string
+	threadTarget   string
 	documents      *core.Signal[*postDocuments]
 	markdown       *core.Signal[bool]
 
@@ -60,9 +62,9 @@ type detail struct {
 	favorites *favorites
 }
 
-func (a *App) newDetail(cx *core.Scope, id string, seed backend.Feed) *detail {
+func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *detail {
 	d := &detail{
-		a: a, cx: cx, id: id, fromAPI: seed.FromAPI, depth: a.nav.Depth(),
+		a: a, cx: cx, id: id, fromAPI: seed.FromAPI, depth: a.nav.Depth(), replyTarget: replyID,
 		feed:             core.NewSignalFunc(cx, seed, nil),
 		has:              core.NewSignal(cx, seed.Author.ID != "" && seed.Kind != backend.PostArticle && seed.Vote == nil),
 		err:              core.NewSignal(cx, ""),
@@ -82,24 +84,35 @@ func (a *App) newDetail(cx *core.Scope, id string, seed backend.Feed) *detail {
 		documents:        core.NewSignal(cx, new(postDocuments)),
 		markdown:         core.NewSignal(cx, true),
 	}
-	replyID := func(r backend.Reply) string { return r.ID }
+	keyOfReply := func(r backend.Reply) string { return r.ID }
 	d.replies = newQueryPager(cx, func() detailReplyQuery {
 		feed := d.feed.GetUntracked()
 		sort := backend.ReplySort(d.sort.GetUntracked())
 		query := detailReplyQuery{ReplyQuery: backend.ReplyQuery{FeedID: d.id, Sort: sort, Of: repliesOf(feed)}}
 		if sort == backend.RepliesRecent && query.Of != backend.RepliesOfVote {
 			query.pinned = feed.Pinned
+			if d.replyTarget != "" {
+				query.pinned = slices.Concat(feed.TargetReplies, query.pinned)
+			}
 		}
 		return query
-	}, d.fetchReplies, replyID)
-	d.nested = newQueryPager(cx, func() string {
+	}, d.fetchReplies, keyOfReply)
+	d.nested = newQueryPager(cx, func() backend.Reply {
 		if p := d.thread.GetUntracked(); p != nil {
-			return p.ID
+			parent := *p
+			if d.threadTarget == "" {
+				parent.Children = nil
+			}
+			return parent
 		}
-		return ""
-	}, d.fetchNested, replyID)
+		return backend.Reply{}
+	}, d.fetchNested, keyOfReply)
 	d.composer = newComposer(cx)
 	d.favorites = a.newFavorites(cx, d)
+	if replyID != "" {
+		cx.Effect(d.revealComment)
+		cx.Effect(d.revealThreadReply)
+	}
 	d.load()
 	return d
 }
@@ -258,6 +271,51 @@ func (d *detail) fetchReplies(ctx context.Context, query detailReplyQuery, page 
 	return result.Replies, result.HasMore, err
 }
 
+func (d *detail) revealComment() {
+	replies := d.replies.items.Get()
+	loaded := d.replies.loaded.Get()
+	if !loaded || d.replyTarget == "" {
+		return
+	}
+	for i, reply := range replies {
+		nested := slices.ContainsFunc(reply.Children, func(child backend.Reply) bool { return child.ID == d.replyTarget })
+		if reply.ID != d.replyTarget && !nested {
+			continue
+		}
+		id := d.replyTarget
+		d.replyTarget = ""
+		d.replies.list.Measure(func(_, _ core.Bounds, ok bool) {
+			if ok {
+				d.replies.list.ScrollToIndex(i, false)
+			}
+			if nested {
+				d.threadTarget = id
+				d.openThread(reply)
+			}
+		})
+		return
+	}
+	d.replyTarget = ""
+	d.a.notice("这条评论已删除或无法查看")
+}
+
+func (d *detail) revealThreadReply() {
+	replies := d.nested.items.Get()
+	if d.threadTarget == "" {
+		return
+	}
+	index := slices.IndexFunc(replies, func(reply backend.Reply) bool { return reply.ID == d.threadTarget })
+	if index < 0 {
+		return
+	}
+	d.threadTarget = ""
+	d.nested.list.Measure(func(_, _ core.Bounds, ok bool) {
+		if ok {
+			d.nested.list.ScrollToIndex(index, false)
+		}
+	})
+}
+
 func (d *detail) setSort(i int) {
 	if d.sort.GetUntracked() != i {
 		d.sort.Set(i)
@@ -274,8 +332,13 @@ func (d *detail) load() {
 	d.loading.Set(true)
 	var ctx context.Context
 	d.cx.Run(func() { ctx = d.cx.Context() })
+	query := backend.FeedDetailQuery{ID: d.id, FromAPI: d.fromAPI, ReplyID: d.replyTarget}
 	go func() {
-		feed, err := d.a.backend.FeedDetail(ctx, d.id, d.fromAPI)
+		feed, err := d.a.backend.FeedDetail(ctx, query)
+		if err != nil && query.ReplyID != "" && ctx.Err() == nil {
+			query.ReplyID = ""
+			feed, err = d.a.backend.FeedDetail(ctx, query)
+		}
 		var docs postDocuments
 		if err == nil {
 			docs = preparePostDocuments(feed)
@@ -357,8 +420,8 @@ func (d *detail) refresh() {
 	d.load()
 }
 
-func (a *App) detailPage(cx *core.Scope, id string) core.Node {
-	d := a.newDetail(cx, id, a.seeds[id])
+func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
+	d := a.newDetail(cx, id, replyID, a.seeds[id])
 	delete(a.seeds, id)
 	isVote := core.NewMemo(cx, func() bool { return d.feed.Get().Vote != nil })
 	content := core.Dynamic(func(cx *core.Scope) core.Node {

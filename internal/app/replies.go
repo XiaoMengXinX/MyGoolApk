@@ -363,11 +363,14 @@ func (d *detail) openThread(r backend.Reply) {
 }
 
 // fetchNested lists the replies under the comment parent names, none without one.
-func (d *detail) fetchNested(ctx context.Context, parent string, page int) ([]backend.Reply, bool, error) {
-	if parent == "" {
+func (d *detail) fetchNested(ctx context.Context, parent backend.Reply, page int) ([]backend.Reply, bool, error) {
+	if parent.ID == "" {
 		return nil, false, nil
 	}
-	r, err := d.a.backend.Replies(ctx, backend.ReplyQuery{FeedID: d.id, ParentID: parent, Page: page})
+	r, err := d.a.backend.Replies(ctx, backend.ReplyQuery{FeedID: d.id, ParentID: parent.ID, Page: page})
+	if page == 1 && len(parent.Children) > 0 {
+		r.Replies = slices.Concat(parent.Children, r.Replies)
+	}
 	return r.Replies, r.HasMore, err
 }
 

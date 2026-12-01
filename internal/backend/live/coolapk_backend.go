@@ -209,12 +209,13 @@ func (b *coolapkBackend) productTag(ctx context.Context, id, title string) (stri
 	return tag, nil
 }
 
-func (b *coolapkBackend) FeedDetail(ctx context.Context, id, fromAPI string) (backend.Feed, error) {
-	feedID, err := strconv.Atoi(id)
+func (b *coolapkBackend) FeedDetail(ctx context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
+	feedID, err := strconv.Atoi(query.ID)
 	if err != nil || feedID <= 0 {
 		return backend.Feed{}, fmt.Errorf("无效的帖子编号")
 	}
-	response, err := b.client.GetFeedDetailRawWithCtx(ctx, coolapk.FeedDetailRequest{ID: feedID, FromAPI: fromAPI})
+	replyID, _ := strconv.Atoi(query.ReplyID)
+	response, err := b.client.GetFeedDetailRawWithCtx(ctx, coolapk.FeedDetailRequest{ID: feedID, FromAPI: query.FromAPI, ReplyID: replyID})
 	if err != nil {
 		return backend.Feed{}, err
 	}
@@ -227,6 +228,14 @@ func (b *coolapkBackend) FeedDetail(ctx context.Context, id, fromAPI string) (ba
 		return backend.Feed{}, fmt.Errorf("帖子响应缺少编号")
 	}
 	feed.Markup = firstAPIString(object, "message")
+	if replyID != 0 {
+		for _, row := range apiObjects(object, "replyMeRows") {
+			reply := replyFromObject(row)
+			if reply.ID != "" {
+				feed.TargetReplies = append(feed.TargetReplies, reply)
+			}
+		}
+	}
 	b.mu.Lock()
 	b.feedTypes[feed.ID] = firstAPIString(object, "feedType")
 	b.mu.Unlock()

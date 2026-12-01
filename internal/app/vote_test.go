@@ -24,13 +24,13 @@ func (b votePageBackend) CastVote(_ context.Context, _ string, ids []string) err
 	return nil
 }
 
-func (b votePageBackend) FeedDetail(ctx context.Context, id, fromAPI string) (backend.Feed, error) {
+func (b votePageBackend) FeedDetail(ctx context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
 	for _, opinion := range b.opinions {
-		if opinion.ID == id {
+		if opinion.ID == query.ID {
 			return *opinion.Opinion, nil
 		}
 	}
-	f, err := b.fakeBackend.FeedDetail(ctx, id, fromAPI)
+	f, err := b.fakeBackend.FeedDetail(ctx, query)
 	f.Kind, f.Vote = backend.PostVote, b.poll
 	return f, err
 }
@@ -153,8 +153,8 @@ func (b *failingVoteBackend) CastVote(ctx context.Context, _ string, _ []string)
 	}
 }
 
-func (b *failingVoteBackend) FeedDetail(ctx context.Context, id, fromAPI string) (backend.Feed, error) {
-	f, err := b.votePageBackend.FeedDetail(ctx, id, fromAPI)
+func (b *failingVoteBackend) FeedDetail(ctx context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
+	f, err := b.votePageBackend.FeedDetail(ctx, query)
 	if b.loads.Add(1) > 1 {
 		f.Content, f.Rich = "投票已刷新", nil
 	}
@@ -185,8 +185,8 @@ func (b *voteOpinionBackend) CastVote(ctx context.Context, id string, ids []stri
 	return b.votePageBackend.CastVote(ctx, id, ids)
 }
 
-func (b *voteOpinionBackend) FeedDetail(ctx context.Context, id, fromAPI string) (backend.Feed, error) {
-	f, err := b.votePageBackend.FeedDetail(ctx, id, fromAPI)
+func (b *voteOpinionBackend) FeedDetail(ctx context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
+	f, err := b.votePageBackend.FeedDetail(ctx, query)
 	if f.Vote != nil && b.voted.Load() {
 		vote := *f.Vote
 		vote.Options = slices.Clone(vote.Options)

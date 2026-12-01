@@ -377,7 +377,7 @@ func TestFeedDetailNamesItsListAndLaterCommentPagesItsType(t *testing.T) {
 	feed := feedFromObject(map[string]any{"id": "7", "extra_fromApi": "/v6/main/indexV8?page=1"})
 	for page := 1; page <= 2; page++ {
 		if page == 2 {
-			if _, err := b.FeedDetail(t.Context(), "7", feed.FromAPI); err != nil {
+			if _, err := b.FeedDetail(t.Context(), backend.FeedDetailQuery{ID: "7", FromAPI: feed.FromAPI}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -388,5 +388,23 @@ func TestFeedDetailNamesItsListAndLaterCommentPagesItsType(t *testing.T) {
 	want := []string{"replies page=1 feedType=", "detail fromApi=/v6/main/indexV8?page=1", "replies page=2 feedType=feedArticle"}
 	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("requests:\n%s", strings.Join(requests, "\n"))
+	}
+}
+
+func TestFeedDetailReturnsTheAddressedReplyThread(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v6/feed/detail" || r.URL.Query().Get("rid") != "42" {
+			t.Errorf("unexpected detail request: %s", r.URL)
+		}
+		fmt.Fprint(w, `{"data":{"id":7,"replyMeRows":[{"entityType":"feed_reply","id":40,"replyRows":[{"entityType":"feed_reply","id":42}]}]}}`)
+	}))
+	defer server.Close()
+	c := coolapk.New()
+	c.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor), feedTypes: make(map[string]string)}
+	feed, err := b.FeedDetail(t.Context(), backend.FeedDetailQuery{ID: "7", ReplyID: "42"})
+	if err != nil || len(feed.TargetReplies) != 1 || feed.TargetReplies[0].ID != "40" ||
+		len(feed.TargetReplies[0].Children) != 1 || feed.TargetReplies[0].Children[0].ID != "42" {
+		t.Fatalf("target replies = %+v, %v", feed.TargetReplies, err)
 	}
 }

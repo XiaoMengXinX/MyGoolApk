@@ -50,7 +50,7 @@ func TestVoteOpinionPages(t *testing.T) {
 	if err != nil || next.HasMore || len(next.Replies) != 0 {
 		t.Fatalf("last opinion page = %+v, %v", next, err)
 	}
-	opinion, err := b.FeedDetail(t.Context(), "75285088", "")
+	opinion, err := b.FeedDetail(t.Context(), backend.FeedDetailQuery{ID: "75285088"})
 	want := backend.Stats{Likes: 3, Comments: 4, Favorites: 5, Forwards: 6}
 	if err != nil || opinion.HistoryLabel != "观点" || opinion.Kind != backend.PostText || opinion.Vote != nil || opinion.Stats != want {
 		t.Fatalf("opinion detail = %+v, %v", opinion, err)

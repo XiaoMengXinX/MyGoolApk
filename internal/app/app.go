@@ -143,7 +143,7 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	scrolledUnder.Provide(cx, core.NewSignal(cx, false))
 	switch r.kind {
 	case routeFeed:
-		return a.detailPage(cx, r.id)
+		return a.detailPage(cx, r.id, r.replyID)
 	case routeEvent:
 		return a.eventPage(cx, r.id)
 	case routeLogin:

@@ -31,6 +31,7 @@ var pageVisible = core.NewKey[func() bool]("page-visible", func() bool { return 
 
 type route struct {
 	kind, id string
+	replyID  string
 	title    string
 	topic    *backend.TopicDetail
 	profile  *backend.UserProfile

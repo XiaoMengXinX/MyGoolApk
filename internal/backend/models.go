@@ -414,9 +414,18 @@ type RatingSection struct {
 	Markup string
 }
 
+// FeedDetailQuery identifies a post, its source list and an optional comment.
+type FeedDetailQuery struct {
+	ID      string
+	FromAPI string
+	ReplyID string
+}
+
 // Feed is one card of a feed list or one post's detail.
 type Feed struct {
-	ID string
+	// TargetReplies are the comment threads returned for the reply addressed by a detail link.
+	TargetReplies []Reply
+	ID            string
 	// FromAPI is the list request the server says the post came from
 	// (extra_fromApi); the detail request names it back.
 	FromAPI string
