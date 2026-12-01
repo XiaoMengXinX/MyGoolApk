@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ func shapeOfFeed(f backend.Feed, lines int) feedShape {
 		kind: f.Kind, images: len(f.Images), cover: f.Cover != nil, video: f.Video != nil,
 		bigCover: f.BigCover,
 		link:     f.Link != nil, vote: f.Vote != nil, fw: f.Forward != nil,
-		title: f.Title != "", text: strings.TrimSpace(f.Content) != "" || len(f.Rich) > 0, more: feedTextNeedsMore(f.Content, lines),
+		title: f.Title != "", text: strings.TrimSpace(f.Content) != "" || len(f.Rich) > 0, more: feedPreviewNeedsMore(f, lines),
 	}
 }
 
@@ -302,12 +303,55 @@ func (a *App) feedContent(cx *core.Scope, get func() backend.Feed, s feedShape, 
 	if !s.text {
 		return core.Group{}
 	}
-	text := a.feedRich(cx, get, richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface", maxLines: lines, press: func() { a.openFeed(get()) }})
+	text := a.richText(cx, func() ([]backend.RichSpan, string) { return feedPreviewSpans(get()), "" },
+		richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface", maxLines: lines, press: func() { a.openFeed(get()) }})
 	if !s.more {
 		return text
 	}
 	return through(column(core.Style{Gap: 4}, "", text, link("查看更多", func() { a.openFeed(get()) }, core.Style{AlignSelf: core.AlignStart},
 		label("查看更多", textSecondary, 500, "text-primary"))))
+}
+
+var feedPreviewURL = regexp.MustCompile(`(?i)https?://` + postWebAddress)
+
+func feedPreviewSpans(f backend.Feed) []backend.RichSpan {
+	spans := f.Rich
+	if len(spans) == 0 {
+		spans = []backend.RichSpan{{Text: f.Content}}
+	}
+	var preview []backend.RichSpan
+	for _, sp := range spans {
+		switch sp.Kind {
+		case backend.SpanLink:
+			if u, err := url.Parse(sp.Text); err == nil && u.Host != "" && !backend.IsCoolapkHost(u.Hostname()) {
+				sp.Text = "查看链接"
+			}
+		case backend.SpanText:
+			start := 0
+			for _, m := range feedPreviewURL.FindAllStringIndex(sp.Text, -1) {
+				raw := strings.TrimRight(sp.Text[m[0]:m[1]], ".,;!?)")
+				if u, err := url.Parse(raw); err == nil && !backend.IsCoolapkHost(u.Hostname()) {
+					preview = append(preview, backend.RichSpan{Text: sp.Text[start:m[0]]}, backend.RichSpan{Kind: backend.SpanLink, Text: "查看链接", URL: raw})
+					start = m[0] + len(raw)
+				}
+			}
+			sp.Text = sp.Text[start:]
+		}
+		preview = append(preview, sp)
+	}
+	return preview
+}
+
+func feedPreviewNeedsMore(f backend.Feed, lines int) bool {
+	if lines <= 0 {
+		return false
+	}
+	var text strings.Builder
+	for _, sp := range feedPreviewSpans(f) {
+		text.WriteString(sp.Text)
+	}
+	s := strings.TrimSpace(text.String())
+	return feedTextNeedsMore(s, lines) || strings.Count(s, "\n") >= lines
 }
 
 const articleCoverRatio = 20.0 / 9
