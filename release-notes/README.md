@@ -2,6 +2,8 @@
 
 Each stable release reads its notes from `release-notes/<tag>.md`, such as `release-notes/v0.1.9.md`. Commit the file before pushing the tag; the Release workflow stops when a stable tag has no notes. A prerelease without a file gets GitHub's generated notes and is not announced on Telegram.
 
+Keep the next release's file current: a commit with a user-facing change updates its item in the same commit, so the notes are ready whenever the tag is pushed. A change that cannot name its own commit yet gets its link in the next commit.
+
 The same file becomes the GitHub Release text and the Telegram announcement. Notes keep the format used since v0.1.5:
 
 - Cover only user-facing changes; leave out CI, build scripts and documentation. Write a flat Markdown list with no headings, most important first. Closely related small changes may share an item.
