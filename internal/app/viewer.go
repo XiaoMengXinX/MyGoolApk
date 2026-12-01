@@ -101,16 +101,21 @@ func (a *App) viewerLayer() core.Node {
 		if v == nil {
 			return core.Group{}
 		}
-		cx.OnBackPress(func() bool { a.closeViewer(); return true })
-		return core.View{
-			Style: fillAbs.Merge(core.Style{Transition: core.Transition{Duration: viewerMotion, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}}),
-			StyleFunc: func() core.Style {
-				if a.viewerShown.Get() {
-					return core.Style{Opacity: core.Alpha(1)}
-				}
-				return core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}}
-			},
-			Children: []core.Node{a.viewerPage(cx, v)},
+		return core.Modal{
+			Animation:      core.ModalNone,
+			Android:        core.AndroidModalProps{StatusBarTranslucent: true},
+			OnRequestClose: func(string) { a.closeViewer() },
+			StatusBar:      core.StatusBarSetting{Foreground: core.StatusBarLight},
+			Children: []core.Node{core.View{
+				Style: fillAbs.Merge(core.Style{Transition: core.Transition{Duration: viewerMotion, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}}),
+				StyleFunc: func() core.Style {
+					if a.viewerShown.Get() {
+						return core.Style{Opacity: core.Alpha(1)}
+					}
+					return core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}}
+				},
+				Children: []core.Node{a.viewerPage(cx, v)},
+			}},
 		}
 	})
 }
@@ -375,6 +380,8 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	var panning *zoomPage
 	var panFrom core.Point
 	android := cx.Env().OS() == core.OSAndroid
+	ios := cx.Env().OS() == core.OSIOS
+	var panStartY, touchStartY core.Points
 	// On Android a pan follows its first finger alone, and a pinch shows only
 	// once the picture's zoom changes: a pan begun by a pinch's first finger
 	// stops as the zoom changes. (A pinch handler of the viewer's own would
@@ -430,17 +437,24 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				}
 				return
 			}
+			panStartY = touchStartY
 			dragging.Set(true)
 		case core.GestureChanged:
 			if dragging.GetUntracked() {
-				dragY.Set(e.Translation.Y)
+				y := e.Translation.Y
+				if ios {
+					// The native handoff clamps upward translation at zero.
+					y = e.PagePosition.Y - panStartY
+				}
+				dragY.Set(y)
 			}
 		case core.GestureEnded, core.GestureCancelled:
 			if !dragging.GetUntracked() {
 				return
 			}
 			dragging.Set(false)
-			if y := dragY.GetUntracked(); y >= dismissDistance || y <= -dismissDistance || y > 0 && e.Velocity.Y > 900 || y < 0 && e.Velocity.Y < -900 {
+			if y := dragY.GetUntracked(); e.Phase == core.GestureEnded &&
+				(y >= dismissDistance || y <= -dismissDistance || y > 0 && e.Velocity.Y > 900 || y < 0 && e.Velocity.Y < -900) {
 				a.closeViewer()
 				return
 			}
@@ -472,6 +486,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		}
 		p := e.Touches[0].Position
 		if e.Phase == core.TouchStart {
+			touchStartY = e.Touches[0].PagePosition.Y
 			tapAt = p
 			backdropTap = false
 			viewport := core.Size{Width: width.GetUntracked(), Height: height.GetUntracked()}
@@ -536,13 +551,6 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			saving.Set(false)
 			a.saveImage(v.images[held.GetUntracked()])
 		}))
-	cx.SetStatusBar(core.StatusBarSetting{Foreground: core.StatusBarLight})
-	cx.Cleanup(func() {
-		if cx.Dark() {
-			return
-		}
-		cx.SetStatusBar(core.StatusBarSetting{Foreground: core.StatusBarDark})
-	})
 	return column(fill, "", black, content, counter, save)
 }
 
