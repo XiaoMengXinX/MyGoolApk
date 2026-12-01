@@ -32,6 +32,7 @@ jobs:
       prerelease: ${{ steps.ver.outputs.prerelease }}
       ios_only: ${{ steps.ver.outputs.ios_only }}
       macos_only: ${{ steps.ver.outputs.macos_only }}
+      has_notes: ${{ steps.notes.outputs.has_notes }}
     steps:
       - name: Parse version
         id: ver
@@ -67,6 +68,31 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           echo "ios_only=$ios_only" >> "$GITHUB_OUTPUT"
           echo "macos_only=$macos_only" >> "$GITHUB_OUTPUT"
+
+      - name: Check out release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ver.outputs.tag }}
+          sparse-checkout: release-notes
+          persist-credentials: false
+
+      # A stable release needs its notes in release-notes/<tag>.md before it is
+      # tagged; a prerelease without them uses GitHub's generated notes.
+      - name: Find release notes
+        id: notes
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ -s "release-notes/$TAG.md" ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PRERELEASE" = "true" ]; then
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Missing release-notes/$TAG.md for a stable release."
+            exit 1
+          fi
 
   test:
     name: Test
@@ -240,7 +266,16 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.prepare.outputs.tag }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      HAS_NOTES: ${{ needs.prepare.outputs.has_notes }}
     steps:
+      - name: Check out release notes
+        if: needs.prepare.outputs.has_notes == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          sparse-checkout: release-notes
+          persist-credentials: false
+
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -252,10 +287,15 @@ jobs:
         run: |
           set -euo pipefail
           args=(--verify-tag --title "MyGoolApk $TAG")
-          tag_sha=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')
-          if [ -n "$tag_sha" ]; then
-            gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .message > "$RUNNER_TEMP/release-notes.md"
-            args+=(--notes-file "$RUNNER_TEMP/release-notes.md")
+          if [ "$HAS_NOTES" = "true" ]; then
+            notes="$RUNNER_TEMP/release-notes.md"
+            cp "release-notes/$TAG.md" "$notes"
+            # The previous stable release, read before this one is created.
+            previous=$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+            if [ -n "$previous" ]; then
+              printf '\n[完整commit记录](https://github.com/%s/compare/%s...%s)\n' "$GH_REPO" "$previous" "$TAG" >> "$notes"
+            fi
+            args+=(--notes-file "$notes")
           else
             args+=(--generate-notes)
           fi
@@ -266,7 +306,7 @@ jobs:
 
   telegram:
     name: Announce on Telegram
-    if: needs.publish.result == 'success'
+    if: needs.publish.result == 'success' && needs.prepare.outputs.has_notes == 'true'
     needs: [prepare, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
