@@ -14,8 +14,7 @@ import (
 )
 
 type replyShape struct {
-	images   int
-	children bool
+	images int
 }
 
 func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
@@ -61,7 +60,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 			}),
 			dynamicShape(cx, func() replyShape {
 				r := get()
-				return replyShape{len(r.Images), !r.Post && len(r.Children) > 0}
+				return replyShape{images: len(r.Images)}
 			},
 				func(cx *core.Scope, s replyShape) core.Node {
 					var kids []core.Node
@@ -71,10 +70,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 					case s.images > 1:
 						kids = append(kids, a.imageGrid(cx, func() []backend.Image { return get().Images }, s.images, 3))
 					}
-					if s.children {
-						kids = append(kids, d.threadBox(cx, get))
-					}
-					return column(core.Style{Gap: 6}, "", kids...)
+					return core.Group(kids)
 				}),
 			row(core.Style{AlignItems: core.AlignCenter}, "",
 				core.Text{ContentFunc: func() string { return formatTimeNow(get().CreatedAt) }, Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textCaption, 400))},
@@ -94,6 +90,10 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 						compactAction(&symbols.More, "text-on-surface-variant", nil, "更多", func() { d.menu.Set(new(get())) }))
 				}),
 			),
+			core.Show{
+				When: func() bool { r := get(); return !r.Post && len(r.Children) > 0 },
+				Then: func(cx *core.Scope) core.Node { return d.threadBox(cx, get) },
+			},
 		),
 	).(core.View)
 	// A secondary click opens the actions of the ⋮ as the desktop's menu.
@@ -313,6 +313,9 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 		for _, child := range r.Children {
 			child := child
 			spans := []backend.RichSpan{mentionSpan(child.Author)}
+			if child.IsAuthor {
+				spans = append(spans, backend.RichSpan{Kind: backend.SpanAuthor, Text: "楼主"})
+			}
 			if child.ReplyToName != "" {
 				spans = append(spans, backend.RichSpan{Kind: backend.SpanText, Text: " 回复 "})
 				if child.ReplyToID != "" {

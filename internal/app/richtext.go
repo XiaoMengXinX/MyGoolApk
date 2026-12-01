@@ -37,6 +37,7 @@ func (a *App) richText(cx *core.Scope, get func() ([]backend.RichSpan, string), 
 
 func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, string), o richOptions, style core.Style) core.Node {
 	emoji := map[string][]*core.Image{}
+	var authorBadge *core.Text
 	// Only a text with something to do on a long press hears one: a text
 	// that listens takes the drags over it from the pages that swipe.
 	// A hold is a touch's way to a menu; a desktop's is a secondary click.
@@ -65,6 +66,17 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 			for _, sp := range spans {
 				sp := sp
 				switch sp.Kind {
+				case backend.SpanAuthor:
+					if authorBadge == nil {
+						badge := tonalPill(func() string { return sp.Text }).(core.Text)
+						badge.Style.FontSize = style.FontSize
+						badge.Style.LineHeight = style.LineHeight
+						badge.Style.Padding = core.Symmetric(1, 5)
+						badge.Style.CornerRadius = 6
+						authorBadge = &badge
+					}
+					out = append(out, core.Span{Content: "\u202f"}, core.Span{Content: sp.Text, Attachment: authorBadge,
+						Style: core.Style{VerticalAlign: core.VerticalAlignBaseline}})
 				case backend.SpanEmoji:
 					if sp.Name != "" {
 						size := o.size * 1.25

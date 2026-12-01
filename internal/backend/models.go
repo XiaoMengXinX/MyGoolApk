@@ -108,6 +108,8 @@ const (
 	SpanLink
 	// SpanEmoji is one Coolapk emoji, named by its asset.
 	SpanEmoji
+	// SpanAuthor marks the post author in a reply preview.
+	SpanAuthor
 )
 
 // RichSpan is one inline piece of a message. Text is always the visible
