@@ -99,6 +99,10 @@ func (a *App) networkFieldSheet(cx *core.Scope, title, placeholder, hint string,
 	check func(string) error, store func(string), close func()) core.Node {
 	text := core.NewSignal(cx, value.GetUntracked())
 	errText := core.NewSignal(cx, "")
+	edit := func(v string) {
+		text.Set(v)
+		errText.Set("")
+	}
 	// The field's keyboard would stay up over the page after the sheet goes.
 	dismiss := func() {
 		cx.DismissKeyboard()
@@ -119,7 +123,7 @@ func (a *App) networkFieldSheet(cx *core.Scope, title, placeholder, hint string,
 	return a.bottomSheet(func() bool { return true }, dismiss,
 		label(title, textTitle, 500, "text-on-surface"),
 		core.Input{
-			Label: title, Placeholder: placeholder, Value: text.Get, OnChange: func(v string) { text.Set(v); errText.Set("") },
+			Label: title, Placeholder: placeholder, Value: text.Get, OnChange: edit,
 			OnSubmit: func(string) { save() },
 			Class:    "bg-surface-container-high text-on-surface",
 			Style:    textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(8, 12), CornerRadius: 12}),
@@ -130,7 +134,8 @@ func (a *App) networkFieldSheet(cx *core.Scope, title, placeholder, hint string,
 			}
 			return core.Text{Content: hint, Style: textStyle(textSecondary, 400), Class: "text-on-surface-variant"}
 		}),
-		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", spacer,
+		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "",
+			textButton("恢复默认", func() { edit("") }), spacer,
 			textButton("取消", dismiss), filledButton("保存", func() bool { return true }, save)),
 	)
 }

@@ -70,6 +70,26 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	app.Type("role:textbox 代理", "127.0.0.1:9000")
 	app.Press("role:button 保存")
 	app.WaitFor("text:127.0.0.1:9000", time.Second)
+	app.Press("role:button 代理")
+	app.Press("role:button 恢复默认")
+	if app.Find("role:textbox 代理").Text != "" {
+		t.Fatal("resetting the proxy should clear its draft")
+	}
+	app.Press("role:button 取消")
+	app.WaitFor("text:127.0.0.1:9000", time.Second)
+	app.Press("role:button 代理")
+	app.Press("role:button 恢复默认")
+	app.Press("role:button 保存")
+	app.WaitFor("text:不使用代理", time.Second)
+
+	app.Press("role:button DNS")
+	app.Type("role:textbox DNS", "1.1.1.1")
+	app.Press("role:button 保存")
+	app.WaitFor("text:1.1.1.1", time.Second)
+	app.Press("role:button DNS")
+	app.Press("role:button 恢复默认")
+	app.Press("role:button 保存")
+	app.WaitFor("text:系统 DNS", time.Second)
 
 	app.Press("role:switch 关闭证书验证")
 	app.WaitFor("role:button 关闭验证（3）", time.Second)
