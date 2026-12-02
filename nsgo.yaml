@@ -19,6 +19,9 @@ url_schemes: [coolmarket, coolapk, mygoolapk]
 apple:
   info:
     NSPhotoLibraryAddUsageDescription: 保存图片到相册
+    # System UI, such as the edit menu, shows in a language the app declares.
+    CFBundleDevelopmentRegion: zh-Hans
+    CFBundleLocalizations: [zh-Hans]
 
 android:
   classes: [android/monet.jar]

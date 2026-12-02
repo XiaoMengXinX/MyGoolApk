@@ -64,6 +64,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.monetAvailable = core.NewSignal(cx, false)
 		a.textScale = core.NewSignal(cx, a.local.TextScale)
 		a.applyAppearance()
+		a.holdAppearanceAway(cx)
 		a.placeWindow(cx)
 		a.telemetry = startTelemetry(cx)
 		a.handleIncomingLinks(cx)

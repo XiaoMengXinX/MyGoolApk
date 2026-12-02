@@ -519,3 +519,29 @@ func (a *App) applyAppearance() {
 		a.cx.SetAppearance(core.AppearanceSystem)
 	}
 }
+
+// holdAppearanceAway keeps the appearance an iPhone shows while the app is
+// out of the foreground. Leaving for the app switcher, iOS draws the app in
+// the other appearance as well to snapshot both, and an app following the
+// system shows that on screen for a moment; a forced appearance stays.
+func (a *App) holdAppearanceAway(cx *core.Scope) {
+	env := cx.Env()
+	if env.OS() != core.OSIOS {
+		return
+	}
+	cx.Effect(func() {
+		active := env.Lifecycle() == core.LifecycleActive
+		core.Untracked(cx, func() struct{} {
+			switch {
+			case a.local.ThemeMode != 0:
+			case active:
+				a.cx.SetAppearance(core.AppearanceSystem)
+			case env.Dark():
+				a.cx.SetAppearance(core.AppearanceDark)
+			default:
+				a.cx.SetAppearance(core.AppearanceLight)
+			}
+			return struct{}{}
+		})
+	})
+}
