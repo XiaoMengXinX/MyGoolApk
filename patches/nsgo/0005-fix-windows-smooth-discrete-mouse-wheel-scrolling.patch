@@ -1,0 +1,544 @@
+From 790a8d265829f1e473e486884293c29d7025e729 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Thu, 3 Dec 2026 02:06:03 +0800
+Subject: [PATCH] fix(windows): smooth discrete mouse-wheel scrolling
+
+---
+ changelog.d/windows-wheel-smoothing.md        |   3 +
+ docs/architecture/interaction.md              |   2 +
+ docs/roadmap.md                               |   1 +
+ internal/platform/windows/animate.go          |  13 ++-
+ internal/platform/windows/logic_test.go       |   5 +-
+ internal/platform/windows/scroll.go           |  41 +++++--
+ internal/platform/windows/scroll_logic.go     |  17 +--
+ .../platform/windows/wheel_scroll_logic.go    |  49 ++++++++
+ .../windows/wheel_scroll_logic_test.go        | 108 ++++++++++++++++++
+ .../windows/wheel_scroll_windows_test.go      |  47 ++++++++
+ internal/platform/windows/windows.go          |  52 +++++++--
+ 11 files changed, 310 insertions(+), 28 deletions(-)
+ create mode 100644 changelog.d/windows-wheel-smoothing.md
+ create mode 100644 internal/platform/windows/wheel_scroll_logic.go
+ create mode 100644 internal/platform/windows/wheel_scroll_logic_test.go
+ create mode 100644 internal/platform/windows/wheel_scroll_windows_test.go
+
+diff --git a/changelog.d/windows-wheel-smoothing.md b/changelog.d/windows-wheel-smoothing.md
+new file mode 100644
+index 000000000..cf08fda18
+--- /dev/null
++++ b/changelog.d/windows-wheel-smoothing.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Smooth discrete mouse-wheel scrolling in Windows scroll views.
+diff --git a/docs/architecture/interaction.md b/docs/architecture/interaction.md
+index bc1db52f1..55f8627c6 100644
+--- a/docs/architecture/interaction.md
++++ b/docs/architecture/interaction.md
+@@ -152,6 +152,8 @@ Apps opt into gamepad focus navigation explicitly with `gamepad.EnableFocusNavig
+ 
+ Windows shows the overlay scroll indicator for user scrolling and its momentum, not app-owned offset changes.
+ 
++Windows eases whole-notch mouse-wheel turns on its frame clock, accumulating their destination and starting a reversal from the displayed offset. Nested views pass the next turn on when the pending destination reaches an edge. Snapping waits until the eased movement finishes. Sub-notch messages and precise scroll gestures keep their direct offsets and system momentum, and reduced motion keeps whole notches immediate. Hosted web views, multiline editors, `OnWheel` and Ctrl+wheel zoom retain their own handling.
++
+ `View.OnWheel`, which NSH lacks, takes the wheel and touchpad scrolls over a view before the scroll views around it, for what pans and zooms itself, such as a flow diagram; a scroll view inside the view takes its own first. `WheelEvent.Delta` is how far the content moves, a notch about 100 points as browsers scroll, and `Touchpad` tells a touch surface's scroll from a wheel's turns. The engine adds queued turns of one view up rather than replacing them.
+ 
+ | Target | Takes | Touchpad | Glide after the fingers |
+diff --git a/docs/roadmap.md b/docs/roadmap.md
+index 1a74d6db9..f25854a81 100644
+--- a/docs/roadmap.md
++++ b/docs/roadmap.md
+@@ -10,6 +10,7 @@ NSH records what its hot paths cost (`data-table.md` (Performance), `performance
+ 
+ | Item | NSH reference | Done when |
+ | --- | --- | --- |
++| Discrete wheel smoothing on Linux | [Interaction](architecture/interaction.md#gestures) | Ease GTK's discrete wheel turns on the frame clock while retaining direct touchpad deltas, nested scroll chaining and snap settlement; Windows now eases whole-notch turns, while Apple and web scroll views use their platform's wheel handling |
+ | Animated layers on macOS | `performance.md` (The performance monitor), [#1327](https://github.com/nsgo-dev/nsgo/issues/1327) | The gallery's Animations page costs on macOS what NSH's does, measured at 120 Hz on a Mac whose screen is unlocked and nothing else runs: against 0.5.0, with another workspace's simulator busy, the monitors read 6–15% of a core and 0.3–0.8 ms a frame against 10–14% and 0.6 ms (2026-11-12), against 0.4.0 13–15% and 1.1–1.5 ms against 8% and 0.5 ms (2026-11-09); on a busy Mac, 6–9% and 0.28–0.55 ms against 5–6% and 0.17–0.25 ms (2026-11-24). AppKit's window layout pass has left NSGo's samples, and animated layers now take cached Go bounds/anchor geometry and zero-alloc `setTransform:` dispatch (`apple.TransformGeometry`, taking `TestPerfAnimations` from 0.23–0.35 ms to 0.18–0.19 ms); a quiet-machine 120 Hz comparison against NSH 0.5.0 remains |
+ | GTK frames | `performance.md` (Linux), [#1328](https://github.com/nsgo-dev/nsgo/issues/1328) | The DataTable's scroll costs on Linux what NSH's does (5.5 ms a frame and 51% of a core against NSH 0.5.0's 1.6 ms and 22–23%), and its ticks and the stack's slides too (16% and 10% against 9% and 7%, 2026-11-12; 5.5–6.2 ms and 59–61%, ticks 17–21%, slides 10%, against NSH's 8–10% ticking, 2026-11-24); most of a scrolling frame is GTK's own snapshot and rendering under its main loop, which needs a native profile |
+ | Windows and Android | `data-table.md` (Performance), [#1329](https://github.com/nsgo-dev/nsgo/issues/1329) | The DataTable's scroll and the stack's slides on Windows (41–44% and 28–29% against NSH 0.4.0's 30–32% and 20–22%, 2026-11-09; 0.5.0's waits for a signed-in session) and the DataTable's scroll on Android (118–126% against NSH 0.5.0's 110% on the emulator, its ticks 69–70% against 68%, 2026-11-12; with the Go process counted, 223% against 114–128% and 137–142% against 78–80%, 2026-11-24) cost what NSH's do; and on a Pixel 10 Pro the table holds about NSH's ~870 views, commits at 3 and 7 ms at the median and 90th percentile, and slides on whole pixels |
+diff --git a/internal/platform/windows/animate.go b/internal/platform/windows/animate.go
+index 404bb9dc3..cf2d76ab4 100644
+--- a/internal/platform/windows/animate.go
++++ b/internal/platform/windows/animate.go
+@@ -605,6 +605,17 @@ func (w *window) tick() {
+ 				w.restScroll(v)
+ 			}
+ 		}
++		if sc := v.wheeling; sc != nil && !v.deleted {
++			at, done := wheelScrollOffset(sc, now)
++			if v.scroll.Behavior.NoScroll {
++				w.interruptScroll(v)
++			} else {
++				w.scrollTo(v, at)
++				if done {
++					v.wheeling = nil
++				}
++			}
++		}
+ 		if zm := v.zooming; zm != nil && !v.deleted {
+ 			x := min(float64(now.Sub(zm.start))/float64(scrollbar.Animation), 1)
+ 			at, z := zm.ease.Step(&v.scroll, v.frame.Size, v.size, scrollbar.EaseOut(x))
+@@ -619,7 +630,7 @@ func (w *window) tick() {
+ 		if keyframed {
+ 			_, keyframed = v.style.Animation.At(now.Sub(v.keyframeStart))
+ 		}
+-		if v.transition != nil || v.scrolling != nil || v.zooming != nil || v.moving != nil || v.fading != nil || keyframed {
++		if v.transition != nil || v.scrolling != nil || v.wheeling != nil || v.zooming != nil || v.moving != nil || v.fading != nil || keyframed {
+ 			live = append(live, v)
+ 		}
+ 	}
+diff --git a/internal/platform/windows/logic_test.go b/internal/platform/windows/logic_test.go
+index 6d3f1badf..c211b439b 100644
+--- a/internal/platform/windows/logic_test.go
++++ b/internal/platform/windows/logic_test.go
+@@ -1542,13 +1542,14 @@ func TestSelectionItemsKeepTheirPatternWhenUnselected(t *testing.T) {
+ 	}
+ }
+ 
+-func TestScrollMoveIndicatorOnlyContinuesUserMomentum(t *testing.T) {
++func TestScrollMoveIndicatorOnlyContinuesUserScrolling(t *testing.T) {
+ 	for name, v := range map[string]*view{
+ 		"app move":      {},
+ 		"animated move": {scrolling: &scrollbar.OffsetAnimation{}},
+ 		"user momentum": {scrolling: &scrollbar.OffsetAnimation{Momentum: true}},
++		"mouse wheel":   {wheeling: &scrollbar.OffsetAnimation{}},
+ 	} {
+-		if got := scrollMoveShowsIndicator(v); got != (name == "user momentum") {
++		if got := scrollMoveShowsIndicator(v); got != (name == "user momentum" || name == "mouse wheel") {
+ 			t.Errorf("%s: scrollMoveShowsIndicator = %v", name, got)
+ 		}
+ 	}
+diff --git a/internal/platform/windows/scroll.go b/internal/platform/windows/scroll.go
+index 681a4914d..2424e20f9 100644
+--- a/internal/platform/windows/scroll.go
++++ b/internal/platform/windows/scroll.go
+@@ -152,8 +152,24 @@ func (w *window) scrollEvent(v *view, kind driver.EventKind) {
+ 	}
+ }
+ 
+-// interruptScroll stops v's snap, zoom animation or the glide a finger let go of, which ends its momentum: the app's ScrollTo, the wheel or the bar takes over, as a finger on the view does (touchDown).
++// interruptScroll stops user scrolling before an app command, touch or scrollbar drag takes over.
+ func (w *window) interruptScroll(v *view) {
++	v.wheeling, v.wheel = nil, nil
++	w.interruptScrollAnimation(v)
++}
++
++// stopWheelScrolls gives precise input the displayed offsets, even at an edge
++// where its first delta cannot select a scroll view.
++func (w *window) stopWheelScrolls(under []*view) {
++	for _, v := range under {
++		if v.wheeling != nil {
++			w.interruptScroll(v)
++		}
++	}
++}
++
++// interruptScrollAnimation lets a new wheel turn stop a snap, zoom or touch glide while retaining the wheel's pending settlement.
++func (w *window) interruptScrollAnimation(v *view) {
+ 	host := scrollbar.InterruptHost{
+ 		Momentum:       v.scrolling != nil && v.scrolling.Momentum,
+ 		ClearAnimation: func() { v.scrolling, v.zooming = nil, nil },
+@@ -168,17 +184,23 @@ func (w *window) interruptScroll(v *view) {
+ // wheelTurned follows a wheel turn that moved snapping view v by d, to
+ // settle it once the wheel rests.
+ func (w *window) wheelTurned(v *view, d driver.Points) {
+-	turning := v.wheel.Turning()
+-	v.wheel.Turn(time.Now(), d)
+-	if turning {
++	if v.wheel != nil {
++		v.wheel.Turn(time.Now(), d)
+ 		return
+ 	}
++	turns := &scrollbar.Wheel{}
++	v.wheel = turns
++	turns.Turn(time.Now(), d)
+ 	w.onFrame(func(now time.Time) bool {
+-		if v.deleted {
++		if v.deleted || v.wheel != turns {
+ 			return false
+ 		}
+-		velocity, ok := v.wheel.Settled(now)
++		if v.wheeling != nil {
++			return true
++		}
++		velocity, ok := turns.Settled(now)
+ 		if ok {
++			v.wheel = nil
+ 			w.settle(v, velocity)
+ 		}
+ 		return !ok
+@@ -264,12 +286,15 @@ func (w *window) scrollBy(v *view, d driver.Point) {
+ 	if b := w.barDrag; b != nil && b.v == v {
+ 		drag = &b.drag
+ 	}
++	if v.wheeling != nil {
++		scrollbar.RebaseOffset(&v.scroll, v.offset, d, v.wheeling, nil)
++	}
+ 	w.moveOffset(v, scrollbar.RebaseOffset(&v.scroll, v.offset, d, v.scrolling, drag))
+ }
+ 
+-// scrollMoveShowsIndicator reports whether an offset move is the momentum or snap continuation of user scrolling. App-owned ScrollTo, ScrollBy, reveal, inset and animated moves leave the indicator alone.
++// scrollMoveShowsIndicator reports whether an offset move continues a wheel turn, momentum or snap. App-owned ScrollTo, ScrollBy, reveal, inset and animated moves leave the indicator alone.
+ func scrollMoveShowsIndicator(v *view) bool {
+-	return v.scrolling != nil && v.scrolling.Momentum
++	return v.wheeling != nil || v.scrolling != nil && v.scrolling.Momentum
+ }
+ 
+ // setSticky replaces scroll view v's sticky cells; cells no longer
+diff --git a/internal/platform/windows/scroll_logic.go b/internal/platform/windows/scroll_logic.go
+index f6e0ca395..4e69c3aed 100644
+--- a/internal/platform/windows/scroll_logic.go
++++ b/internal/platform/windows/scroll_logic.go
+@@ -128,19 +128,22 @@ func scrollCandidateOffset(c scrollCandidate, delta driver.Point, horizontalFall
+ 	return to, to != c.offset
+ }
+ 
++func hasScrollOnAxis(under []scrollCandidate, horizontal bool) bool {
++	for _, c := range under {
++		if c.scroll.Zooms() || c.scroll.Horizontal == horizontal {
++			return true
++		}
++	}
++	return false
++}
++
+ // pickScrollCandidate returns the index of the innermost scroll candidate in under (outermost first) that can move by delta, its next clamped offset, and whether a lone horizontal view fell back to delta.Y. Views along the dominant scroll axis take the scroll first; horizontal views take a vertical scroll only where no vertical view is in under.
+ func pickScrollCandidate(under []scrollCandidate, delta driver.Point) (index int, to driver.Point, fallback bool) {
+ 	if delta.X == 0 && delta.Y == 0 {
+ 		return -1, driver.Point{}, false
+ 	}
+ 	horizontal := absPoints(delta.X) > absPoints(delta.Y)
+-	along := false
+-	for _, c := range under {
+-		if c.scroll.Zooms() || c.scroll.Horizontal == horizontal {
+-			along = true
+-			break
+-		}
+-	}
++	along := hasScrollOnAxis(under, horizontal)
+ 	for i := len(under) - 1; i >= 0; i-- {
+ 		c := under[i]
+ 		if c.scroll.Behavior.NoScroll || !c.scroll.Zooms() && along && c.scroll.Horizontal != horizontal {
+diff --git a/internal/platform/windows/wheel_scroll_logic.go b/internal/platform/windows/wheel_scroll_logic.go
+new file mode 100644
+index 000000000..a48748ca4
+--- /dev/null
++++ b/internal/platform/windows/wheel_scroll_logic.go
+@@ -0,0 +1,49 @@
++package windows
++
++import (
++	"time"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
++)
++
++// wheelScrollCandidate accumulates notches against the pending destination so
++// fast turns keep their distance and chain once that destination reaches an edge.
++// A reversal starts at the displayed offset and cancels the pending movement,
++// including when the reversed turn cannot move this view at all.
++func wheelScrollCandidate(c scrollCandidate, motion *scrollbar.OffsetAnimation, delta driver.Point, horizontalFallback bool) (candidate scrollCandidate, reversed bool) {
++	if motion == nil {
++		return c, false
++	}
++	dx, dy := delta.X, delta.Y
++	if !c.scroll.Zooms() {
++		if c.scroll.Horizontal {
++			if dx == 0 && horizontalFallback {
++				dx = dy
++			}
++			dy = 0
++		} else {
++			dx = 0
++		}
++	}
++	if (motion.To.X-c.offset.X)*dx < 0 || (motion.To.Y-c.offset.Y)*dy < 0 {
++		return c, true
++	}
++	if c.scroll.Zooms() {
++		c.offset = scrollbar.ClampZoomOffset(&c.scroll, c.frame, c.content, motion.To, c.zoom)
++	} else {
++		c.offset = scrollbar.Clamp(&c.scroll, c.frame, c.content, motion.To)
++	}
++	return c, false
++}
++
++// wheelScrollOffset uses the existing scroll duration with an ease-out curve:
++// a notch responds on the first frame without adding inertia to precise input.
++func wheelScrollOffset(motion *scrollbar.OffsetAnimation, now time.Time) (driver.Point, bool) {
++	x := min(max(float64(now.Sub(motion.Start))/float64(scrollbar.Animation), 0), 1)
++	e := driver.Points(scrollbar.EaseOut(x))
++	return driver.Point{
++		X: motion.From.X + (motion.To.X-motion.From.X)*e,
++		Y: motion.From.Y + (motion.To.Y-motion.From.Y)*e,
++	}, x >= 1
++}
+diff --git a/internal/platform/windows/wheel_scroll_logic_test.go b/internal/platform/windows/wheel_scroll_logic_test.go
+new file mode 100644
+index 000000000..6f80ef5d4
+--- /dev/null
++++ b/internal/platform/windows/wheel_scroll_logic_test.go
+@@ -0,0 +1,108 @@
++package windows
++
++import (
++	"testing"
++	"time"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
++)
++
++func TestWheelScrollAccumulatesAndReverses(t *testing.T) {
++	c := scrollCandidate{frame: driver.Size{Height: 100}, content: driver.Size{Height: 500}}
++	motion := &scrollbar.OffsetAnimation{To: driver.Point{Y: 48}, Start: time.Unix(0, 0)}
++	c.offset, _ = wheelScrollOffset(motion, motion.Start.Add(16*time.Millisecond))
++	if c.offset.Y <= 0 || c.offset.Y >= 48 {
++		t.Fatalf("first frame offset = %v, want an intermediate offset", c.offset)
++	}
++	next, reversed := wheelScrollCandidate(c, motion, driver.Point{Y: 48}, false)
++	to, moved := scrollCandidateOffset(next, driver.Point{Y: 48}, false)
++	if reversed || !moved || to.Y != 96 {
++		t.Fatalf("second notch = (%v, %v, reversed %v), want 96", to, moved, reversed)
++	}
++	next, reversed = wheelScrollCandidate(c, motion, driver.Point{Y: -48}, false)
++	to, moved = scrollCandidateOffset(next, driver.Point{Y: -48}, false)
++	if !reversed || !moved || to.Y != 0 {
++		t.Fatalf("reverse = (%v, %v, reversed %v), want movement toward zero", to, moved, reversed)
++	}
++	// Reversing before the first frame still cancels the forward destination.
++	c.offset = driver.Point{}
++	next, reversed = wheelScrollCandidate(c, motion, driver.Point{Y: -48}, false)
++	if !reversed || next.offset != c.offset {
++		t.Fatalf("reverse at start = (%v, %v)", next.offset, reversed)
++	}
++}
++
++func TestWheelScrollChainsAtPendingEdge(t *testing.T) {
++	outer := scrollCandidate{frame: driver.Size{Height: 100}, content: driver.Size{Height: 500}}
++	inner := scrollCandidate{frame: driver.Size{Height: 100}, content: driver.Size{Height: 150}, offset: driver.Point{Y: 10}}
++	inner, _ = wheelScrollCandidate(inner, &scrollbar.OffsetAnimation{To: driver.Point{Y: 50}}, driver.Point{Y: 48}, false)
++	i, to, _ := pickScrollCandidate([]scrollCandidate{outer, inner}, driver.Point{Y: 48})
++	if i != 0 || to.Y != 48 {
++		t.Fatalf("pending inner edge = (%d, %v), want outer at 48", i, to)
++	}
++	inner.content.Height = 120
++	inner, _ = wheelScrollCandidate(inner, &scrollbar.OffsetAnimation{To: driver.Point{Y: 100}}, driver.Point{Y: 48}, false)
++	if inner.offset.Y != 20 {
++		t.Fatalf("resized pending offset = %v, want 20", inner.offset)
++	}
++}
++
++func TestWheelScrollHorizontalAndZoom(t *testing.T) {
++	horizontal := scrollCandidate{
++		scroll: driver.ScrollConfig{Horizontal: true}, frame: driver.Size{Width: 100},
++		content: driver.Size{Width: 500}, offset: driver.Point{X: 20},
++	}
++	motion := &scrollbar.OffsetAnimation{To: driver.Point{X: 48}}
++	for _, delta := range []driver.Point{{X: -48}, {Y: -48}} {
++		c, reversed := wheelScrollCandidate(horizontal, motion, delta, true)
++		if !reversed || c.offset != horizontal.offset {
++			t.Fatalf("horizontal reverse %v = (%v, %v)", delta, c.offset, reversed)
++		}
++	}
++	c, _ := wheelScrollCandidate(horizontal, motion, driver.Point{Y: 48}, true)
++	i, to, fallback := pickScrollCandidate([]scrollCandidate{c}, driver.Point{Y: 48})
++	if i != 0 || to.X != 96 || !fallback {
++		t.Fatalf("horizontal fallback = (%d, %v, %v)", i, to, fallback)
++	}
++	vertical := scrollCandidate{frame: driver.Size{Height: 100}, content: driver.Size{Height: 500}, offset: driver.Point{Y: 48}}
++	delta := driver.Point{Y: -48}
++	fallback = !hasScrollOnAxis([]scrollCandidate{vertical, horizontal}, false)
++	c, reversed := wheelScrollCandidate(horizontal, motion, delta, fallback)
++	i, to, _ = pickScrollCandidate([]scrollCandidate{vertical, c}, delta)
++	if reversed || c.offset != motion.To || i != 0 || to.Y != 0 {
++		t.Fatalf("vertical wheel disturbed horizontal motion: horizontal=%v reversed=%v target=(%d, %v)", c.offset, reversed, i, to)
++	}
++	zoom := scrollCandidate{
++		scroll: driver.ScrollConfig{MinZoomScale: 1, MaxZoomScale: 4}, zoom: 2,
++		frame: driver.Size{Width: 100, Height: 100}, content: driver.Size{Width: 100, Height: 100},
++		offset: driver.Point{X: 10, Y: 15},
++	}
++	c, reversed = wheelScrollCandidate(zoom, &scrollbar.OffsetAnimation{To: driver.Point{X: 30, Y: 200}}, driver.Point{X: 48}, false)
++	i, to, fallback = pickScrollCandidate([]scrollCandidate{c}, driver.Point{X: 48})
++	if reversed || i != 0 || to != (driver.Point{X: 78, Y: 100}) || fallback {
++		t.Fatalf("zoom pending pan = (%d, %v, %v, reversed %v)", i, to, fallback, reversed)
++	}
++}
++
++func TestWheelScrollFramesAndRebase(t *testing.T) {
++	motion := &scrollbar.OffsetAnimation{From: driver.Point{X: 10, Y: 20}, To: driver.Point{X: 58, Y: 116}, Start: time.Unix(0, 0)}
++	last := motion.From
++	for elapsed := time.Duration(0); elapsed < scrollbar.Animation; elapsed += 16 * time.Millisecond {
++		at, done := wheelScrollOffset(motion, motion.Start.Add(elapsed))
++		if done || at.X < last.X || at.Y < last.Y || at.X >= motion.To.X || at.Y >= motion.To.Y {
++			t.Fatalf("frame at %v = (%v, %v), previous %v", elapsed, at, done, last)
++		}
++		last = at
++	}
++	at, done := wheelScrollOffset(motion, motion.Start.Add(scrollbar.Animation))
++	if !done || at != motion.To {
++		t.Fatalf("final frame = (%v, %v), want %v", at, done, motion.To)
++	}
++	before, _ := wheelScrollOffset(motion, motion.Start.Add(100*time.Millisecond))
++	scrollbar.RebaseOffset(&driver.ScrollConfig{}, before, driver.Point{Y: 30}, motion, nil)
++	after, _ := wheelScrollOffset(motion, motion.Start.Add(100*time.Millisecond))
++	if after.X != before.X || absPoints(after.Y-before.Y-30) > 1e-4 {
++		t.Fatalf("rebase moved %v to %v, want +30 Y", before, after)
++	}
++}
+diff --git a/internal/platform/windows/wheel_scroll_windows_test.go b/internal/platform/windows/wheel_scroll_windows_test.go
+new file mode 100644
+index 000000000..c7c622173
+--- /dev/null
++++ b/internal/platform/windows/wheel_scroll_windows_test.go
+@@ -0,0 +1,47 @@
++package windows
++
++import (
++	"testing"
++	"time"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
++)
++
++func TestWheelScrollWaitsBeforeSnapAndCancels(t *testing.T) {
++	w := &window{ticking: true}
++	v := &view{wheeling: &scrollbar.OffsetAnimation{To: driver.Point{Y: 48}}}
++	w.wheelTurned(v, 48)
++	if len(w.frames) != 1 {
++		t.Fatalf("wheel registered %d frame clients", len(w.frames))
++	}
++	w.wheelTurned(v, 48)
++	if len(w.frames) != 1 {
++		t.Fatal("repeated notch registered another settlement")
++	}
++	callback := w.frames[0]
++	if !callback(time.Now().Add(time.Second)) {
++		t.Fatal("wheel settled before its displayed motion finished")
++	}
++	w.interruptScroll(v)
++	if v.wheeling != nil || v.wheel != nil || callback(time.Now().Add(time.Second)) {
++		t.Fatal("interrupted scroll retained motion or pending settlement")
++	}
++	w.wheelTurned(v, -48)
++	if callback(time.Now().Add(time.Second)) {
++		t.Fatal("new wheel sequence revived the old settlement")
++	}
++}
++
++func TestPreciseScrollCancelsPendingWheelAtEdge(t *testing.T) {
++	w := &window{ticking: true}
++	v := &view{wheeling: &scrollbar.OffsetAnimation{To: driver.Point{Y: 48}}}
++	w.wheelTurned(v, 48)
++	w.stopWheelScrolls([]*view{v})
++	if v.wheeling != nil || v.wheel != nil || v.offset != (driver.Point{}) {
++		t.Fatal("precise input retained pending motion at the displayed edge")
++	}
++	if w.frames[0](time.Now().Add(time.Second)) {
++		t.Fatal("precise input left the previous wheel's settlement active")
++	}
++}
+diff --git a/internal/platform/windows/windows.go b/internal/platform/windows/windows.go
+index c7d6d35bf..8b4a14e7d 100644
+--- a/internal/platform/windows/windows.go
++++ b/internal/platform/windows/windows.go
+@@ -290,11 +290,12 @@ type view struct {
+ 	// reported with each offset; sticky are a scroll view's sticky cells,
+ 	// and laid and shift a sticky cell's frame from the core and how far
+ 	// it is moved from it.
+-	applied uint32
+-	sticky  scrollbar.StickyCells
+-	laid    driver.Bounds
+-	shift   driver.Point
+-	wheel   scrollbar.Wheel // a snapping view's wheel turns
++	applied  uint32
++	sticky   scrollbar.StickyCells
++	laid     driver.Bounds
++	shift    driver.Point
++	wheel    *scrollbar.Wheel // a snapping view's wheel turns
++	wheeling *scrollbar.OffsetAnimation
+ 	// glide is how a scroll view a finger let go comes to rest,
+ 	// refreshing whether it keeps the refresh room and spinning whether
+ 	// its spinner turns (touchscroll.go).
+@@ -2174,6 +2175,7 @@ func (w *window) retire(v *view) {
+ 	w.release(v)
+ 	v.retired, v.deleted = true, true
+ 	v.scrolling = nil
++	v.wheeling, v.wheel = nil, nil
+ 	if w.views[v.id] == v {
+ 		w.views[v.id] = nil
+ 	}
+@@ -2282,7 +2284,7 @@ func (w *window) wheelTaken(p driver.Point, delta int16, tilt bool, wParam uintp
+ // under it is vertical. Tilting scrolls horizontal views only.
+ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
+ 	root := w.view(w.root)
+-	if root == nil {
++	if root == nil || notches == 0 {
+ 		return
+ 	}
+ 	if !tilt {
+@@ -2295,16 +2297,45 @@ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
+ 			}
+ 		}
+ 	}
+-	v, to := wheelTurn(scrollsAt(root, at, nil), notches, tilt)
+-	if v == nil {
++	smooth := notches == driver.Points(math.Trunc(float64(notches))) && !w.motionReduced()
++	under := scrollsAt(root, at, nil)
++	if !smooth {
++		w.stopWheelScrolls(under)
++		if v, to := wheelTurn(under, notches, tilt); v != nil {
++			w.applyWheelScroll(v, to)
++		}
+ 		return
+ 	}
+-	w.applyWheelScroll(v, to)
++	delta := wheelNotchDelta(notches, tilt)
++	candidates := make([]scrollCandidate, len(under))
++	for i, v := range under {
++		candidates[i] = v.scrollCandidate()
++	}
++	horizontalFallback := !tilt && !hasScrollOnAxis(candidates, false)
++	for i, v := range under {
++		var reversed bool
++		candidates[i], reversed = wheelScrollCandidate(candidates[i], v.wheeling, delta, horizontalFallback)
++		if reversed {
++			w.interruptScroll(v)
++		}
++	}
++	i, to, _ := pickScrollCandidate(candidates, delta)
++	if i < 0 {
++		return
++	}
++	v := under[i]
++	w.interruptScrollAnimation(v)
++	v.wheeling = &scrollbar.OffsetAnimation{From: v.offset, To: to, Start: time.Now()}
++	w.showBar(v)
++	from := candidates[i].offset
++	w.wheelTurned(v, to.X-from.X+to.Y-from.Y)
++	w.animate(v)
+ }
+ 
+ func (w *window) applyWheelScroll(v *view, to driver.Point) {
+ 	from := v.offset
+-	w.interruptScroll(v) // the wheel takes over
++	w.interruptScrollAnimation(v)
++	v.wheeling = nil
+ 	if w.scrollTo(v, to) {
+ 		w.showBar(v)
+ 		w.wheelTurned(v, v.offset.X-from.X+v.offset.Y-from.Y)
+@@ -2369,6 +2400,7 @@ func (w *window) beginPreciseScroll(at driver.Point) preciseScroll {
+ 		w.engine.Dispatch(preciseWheelEvent(v.id, driver.GestureBegan, v.surfacePoint(at), at, driver.Point{}, modifiers()))
+ 		return preciseScroll{wheel: v}
+ 	}
++	w.stopWheelScrolls(scrollsAt(root, at, nil))
+ 	return preciseScroll{}
+ }
+ 
+
+base-commit: 4d0041aa8fae4610ead441cb0e21dcd343cb01e7
+-- 
+2.54.0 (Apple Git-157)
+
