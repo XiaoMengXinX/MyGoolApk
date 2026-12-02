@@ -38,7 +38,7 @@ func TestCustomSummaryUsesSDKForReasoningStream(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		fmt.Fprint(w, ": keep-alive\r\n\r\n",
 			"data: {\"choices\":[\r\ndata: {\"delta\":{\"reasoning_content\":\"推理内容\",\"content\":null}}]}\r\n\r\n",
-			"data: {\"choices\":[{\"delta\":{\"content\":\"最终\"}}]}\r\n\r\n",
+			"data: {\"choices\":[\r\ndata: {\"delta\":{\"content\":\"最终\"}}]}\r\n\r\n",
 			"data: {\"choices\":[{\"delta\":{\"content\":\"摘要\"},\"finish_reason\":\"stop\"}]}\r\n\r\n",
 			"data: [DONE]\r\n\r\n")
 	}))
@@ -135,7 +135,7 @@ func TestCustomSummaryExplainsFailures(t *testing.T) {
 	}{
 		{"invalid key", "application/json", `{"error":{"message":"Invalid API key sample-key","code":"invalid_api_key"}}`,
 			"HTTP 401 Unauthorized：Invalid API key ••••", http.StatusUnauthorized},
-		{"stream error", "text/event-stream", "data: {\"error\":{\"message\":\"Model is temporarily overloaded\"}}\n\n",
+		{"stream error", "text/event-stream", "data: {\ndata: \"error\":{\"message\":\"Model is temporarily overloaded\"}}\n\n",
 			"Model is temporarily overloaded", http.StatusOK},
 		{"reasoning reaches limit", "text/event-stream", "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
 			"用完了 8192 token", http.StatusOK},
@@ -154,5 +154,27 @@ func TestCustomSummaryExplainsFailures(t *testing.T) {
 				t.Fatalf("error = %v, want %q and no API key", err, tc.message)
 			}
 		})
+	}
+}
+
+func TestCustomSummarySendsCompletionTokensForReasoningModelNames(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			MaxTokens           int `json:"max_tokens"`
+			MaxCompletionTokens int `json:"max_completion_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		if request.MaxTokens != 0 || request.MaxCompletionTokens != 8192 {
+			t.Errorf("token fields = %d, %d", request.MaxTokens, request.MaxCompletionTokens)
+		}
+		sseSummary(w, "摘要")
+	}))
+	defer server.Close()
+	summary, err := customFeedSummary(t.Context(), backend.SummaryRequest{Content: "原文",
+		Provider: backend.SummaryProvider{BaseURL: server.URL, Model: "gpt-5-mini"}}, nil)
+	if err != nil || summary.Text != "摘要" {
+		t.Fatalf("summary = %+v, error = %v", summary, err)
 	}
 }

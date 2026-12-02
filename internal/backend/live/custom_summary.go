@@ -1,19 +1,20 @@
 package live
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf16"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/ssestream"
+	openai "github.com/sashabaranov/go-openai"
 
 	"app/internal/backend"
 )
@@ -52,33 +53,43 @@ func customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta fu
 	if err != nil {
 		return backend.FeedSummary{}, errors.New("Base URL 无效")
 	}
-	// The service is built from explicit options so OPENAI_* environment
-	// variables on a desktop never reach the user's endpoint.
-	chat := openai.NewChatCompletionService(option.WithBaseURL(baseURL), option.WithAPIKey(provider.APIKey))
-	params := openai.ChatCompletionNewParams{
-		Model:           provider.Model,
-		Messages:        []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(prompt), openai.UserMessage(input)},
-		ReasoningEffort: openai.ReasoningEffortNone,
+	config := openai.DefaultConfig(provider.APIKey)
+	config.BaseURL = baseURL
+	config.HTTPClient = summaryStreamClient{config.HTTPClient}
+	client := openai.NewClientWithConfig(config)
+	request := openai.ChatCompletionRequest{
+		Model: provider.Model,
+		Messages: []openai.ChatCompletionMessage{
+			{Role: openai.ChatMessageRoleSystem, Content: prompt},
+			{Role: openai.ChatMessageRoleUser, Content: input},
+		},
+		ReasoningEffort: "none",
 	}
 	if provider.Thinking {
-		params.ReasoningEffort = openai.ReasoningEffortLow
+		request.ReasoningEffort = "low"
 	}
-	maxTokens := int64(provider.TokenLimit())
+	maxTokens := provider.TokenLimit()
 	// OpenAI rejects max_tokens for its reasoning models; compatible services
 	// generally accept only max_tokens.
 	if strings.EqualFold(endpoint.Hostname(), "api.openai.com") {
-		params.MaxCompletionTokens = openai.Int(maxTokens)
+		request.MaxCompletionTokens = maxTokens
 	} else {
-		params.MaxTokens = openai.Int(maxTokens)
+		request.MaxTokens = maxTokens
 	}
 	ctx, cancel := context.WithTimeout(ctx, customSummaryTimeout)
 	defer cancel()
-	summary, err := streamCustomSummary(ctx, chat, params, maxTokens, delta)
+	summary, err := streamCustomSummary(ctx, client, request, maxTokens, delta)
+	// The SDK refuses max_tokens for models named like OpenAI's reasoning
+	// models before sending anything; a gateway serving them takes the newer field.
+	if errors.Is(err, openai.ErrReasoningModelMaxTokensDeprecated) {
+		request.MaxTokens, request.MaxCompletionTokens = 0, maxTokens
+		summary, err = streamCustomSummary(ctx, client, request, maxTokens, delta)
+	}
 	// OpenAI's non-reasoning models reject reasoning_effort as an unsupported
 	// parameter before generating anything, so the request can go again without it.
-	if params.ReasoningEffort == openai.ReasoningEffortNone && rejectsParam(err, "reasoning_effort") {
-		params.ReasoningEffort = ""
-		summary, err = streamCustomSummary(ctx, chat, params, maxTokens, delta)
+	if request.ReasoningEffort == "none" && rejectsParam(err, "reasoning_effort") {
+		request.ReasoningEffort = ""
+		summary, err = streamCustomSummary(ctx, client, request, maxTokens, delta)
 	}
 	if err != nil {
 		return backend.FeedSummary{}, customSummaryError(err, provider.APIKey)
@@ -87,18 +98,78 @@ func customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta fu
 }
 
 func rejectsParam(err error, param string) bool {
-	var apiErr *openai.Error
-	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.Param == param
+	var apiErr *openai.APIError
+	return errors.As(err, &apiErr) && apiErr.HTTPStatusCode == http.StatusBadRequest && apiErr.Param != nil && *apiErr.Param == param
 }
 
-func streamCustomSummary(ctx context.Context, chat openai.ChatCompletionService, params openai.ChatCompletionNewParams,
-	maxTokens int64, delta func(string)) (string, error) {
-	stream := chat.NewStreaming(ctx, params)
+// summaryStreamClient frames SSE for the SDK, which expects one JSON value
+// per data line. It leaves HTTP errors to the SDK's normal decoder.
+type summaryStreamClient struct{ openai.HTTPDoer }
+
+func (c summaryStreamClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.HTTPDoer.Do(req)
+	if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		resp.Body = &summaryEventBody{ReadCloser: resp.Body, reader: bufio.NewReader(resp.Body)}
+	}
+	return resp, err
+}
+
+type summaryEventBody struct {
+	io.ReadCloser
+	reader *bufio.Reader
+	output bytes.Buffer
+}
+
+func (b *summaryEventBody) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if b.output.Len() == 0 {
+		var data []string
+		for {
+			line, err := b.reader.ReadString('\n')
+			if err != nil && !errors.Is(err, io.EOF) {
+				return 0, err
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if value, ok := strings.CutPrefix(line, "data:"); ok {
+				data = append(data, strings.TrimPrefix(value, " "))
+			}
+			if (line == "" || err != nil) && len(data) > 0 {
+				break
+			}
+			if err != nil {
+				return 0, err
+			}
+		}
+		b.output.WriteString("data: ")
+		if len(data) == 1 {
+			b.output.WriteString(data[0])
+		} else if err := json.Compact(&b.output, []byte(strings.Join(data, "\n"))); err != nil {
+			return 0, err
+		}
+		b.output.WriteString("\n\n")
+	}
+	return b.output.Read(p)
+}
+
+func streamCustomSummary(ctx context.Context, client *openai.Client, request openai.ChatCompletionRequest,
+	maxTokens int, delta func(string)) (string, error) {
+	stream, err := client.CreateChatCompletionStream(ctx, request)
+	if err != nil {
+		return "", err
+	}
 	defer stream.Close()
 	var text strings.Builder
-	var finishReason string
-	for stream.Next() {
-		chunk := stream.Current()
+	var finishReason openai.FinishReason
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
 		if len(chunk.Choices) == 0 {
 			continue
 		}
@@ -115,14 +186,11 @@ func streamCustomSummary(ctx context.Context, chat openai.ChatCompletionService,
 			finishReason = choice.FinishReason
 		}
 	}
-	if err := stream.Err(); err != nil {
-		return "", err
-	}
 	switch finishReason {
-	case "", "stop":
-	case "length":
+	case "", openai.FinishReasonStop:
+	case openai.FinishReasonLength:
 		return "", fmt.Errorf("模型用完了 %d token 的生成预算，未完成总结", maxTokens)
-	case "content_filter":
+	case openai.FinishReasonContentFilter:
 		return "", errors.New("服务的内容过滤阻止了总结")
 	default:
 		return "", fmt.Errorf("服务中断了生成（%s）", finishReason)
@@ -138,26 +206,23 @@ func customSummaryError(err error, apiKey string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("生成总结超时（2分钟），请重试或选择响应更快的模型")
 	}
-	var apiErr *openai.Error
-	var streamErr *ssestream.StreamError
+	var apiErr *openai.APIError
+	var reqErr *openai.RequestError
 	var urlErr *url.Error
 	var message string
 	switch {
+	// An error the service sends inside the stream comes without a status.
+	case errors.As(err, &apiErr) && apiErr.HTTPStatusCode == 0:
+		message = apiErr.Message
 	case errors.As(err, &apiErr):
-		message = fmt.Sprintf("HTTP %d %s", apiErr.StatusCode, http.StatusText(apiErr.StatusCode))
+		message = fmt.Sprintf("HTTP %d %s", apiErr.HTTPStatusCode, http.StatusText(apiErr.HTTPStatusCode))
 		if apiErr.Message != "" {
 			message += "：" + apiErr.Message
-		} else if apiErr.Code != "" {
-			message += "：" + apiErr.Code
+		} else if apiErr.Code != nil {
+			message += fmt.Sprintf("：%v", apiErr.Code)
 		}
-	case errors.As(err, &streamErr):
-		var event struct {
-			Error struct{ Message string } `json:"error"`
-		}
-		message = streamErr.Error()
-		if json.Unmarshal(streamErr.Event.Data, &event) == nil && event.Error.Message != "" {
-			message = event.Error.Message
-		}
+	case errors.As(err, &reqErr):
+		message = fmt.Sprintf("HTTP %d %s", reqErr.HTTPStatusCode, http.StatusText(reqErr.HTTPStatusCode))
 	case errors.As(err, &urlErr):
 		message = "无法连接自定义服务：" + urlErr.Err.Error()
 	default:
