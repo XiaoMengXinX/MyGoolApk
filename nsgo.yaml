@@ -39,7 +39,7 @@ updates:
 
 build:
   output: dist
-  targets: [android_arm64, android_x64, ios, macos_universal]
+  targets: [android_arm64, android_x64, ios, macos_universal, windows_x64, windows_arm64]
 
 licenses:
   allow: [github.com/XiaoMengXinX/CoolapkApi-Go]

@@ -27,6 +27,6 @@ fi
 
 case "$target" in
     android) exec sh scripts/build-android.sh "$@" ;;
-    ios|macos_universal) exec sh scripts/build.sh -target "$target" "$@" . ;;
+    ios|macos_universal|windows) exec sh scripts/build.sh -target "$target" "$@" . ;;
     *) echo "Unknown release target: $target" >&2; exit 1 ;;
 esac

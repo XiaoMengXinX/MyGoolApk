@@ -20,6 +20,8 @@ Android和macOS支持在应用内检查更新。Android请选择对应架构的A
 | Android AMD64 | `mygoolapk-<version>-android-x64.apk` | 适用于`x86_64`设备和模拟器。 |
 | iOS | `mygoolapk-<version>-ios.ipa` | 未签名IPA，请使用设备支持的侧载工具安装，例如TrollStore、AltStore、SideStore或Sideloadly。 |
 | macOS | `mygoolapk-<version>-macos-universal.dmg` | 支持Apple Silicon和Intel。使用ad-hoc签名，首次打开可能需要在系统设置中允许运行。 |
+| Windows x64 | `mygoolapk-<version>-windows-x64-setup.exe` | 适用于Intel和AMD的64位Windows。 |
+| Windows ARM64 | `mygoolapk-<version>-windows-arm64-setup.exe` | 适用于ARM64 Windows。 |
 
 iOS用户可在SideStore的「浏览 → Sources → +」添加下方源地址，用来安装和更新MyGoolApk正式版。
 
@@ -40,7 +42,7 @@ Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`ww
 
 ### 准备依赖目录
 
-`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo（上游`main`的`f24443e09530`）。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
+`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo `v0.4.1-nightly.20261201`。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
 
 ```sh
 # 从存放项目的父目录开始
@@ -51,7 +53,7 @@ git clone https://github.com/XiaoMengXinX/MyGoolApk.git app-nsgo
 
 # 应用NSGo补丁
 git clone --filter=blob:none https://github.com/nsgo-dev/nsgo.git nsgo
-git -C nsgo checkout f24443e09530
+git -C nsgo checkout v0.4.1-nightly.20261201
 git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ```
 
@@ -73,6 +75,7 @@ go tool nsgo test ./...
 sh scripts/build-android.sh
 sh scripts/build.sh -target ios .
 sh scripts/build.sh -target macos_universal .
+sh scripts/build-release.sh windows
 ```
 
 Android构建脚本接收NSGo的build选项；覆盖输出目录或签名文件时，请传绝对路径。

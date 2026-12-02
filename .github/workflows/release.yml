@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
+      commit: ${{ steps.source.outputs.commit }}
       version: ${{ steps.ver.outputs.version }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
       ios_only: ${{ steps.ver.outputs.ios_only }}
@@ -70,9 +71,10 @@ jobs:
           echo "macos_only=$macos_only" >> "$GITHUB_OUTPUT"
 
       - name: Check out release notes
+        id: source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.ver.outputs.tag }}
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', steps.ver.outputs.tag) }}
           sparse-checkout: release-notes
           persist-credentials: false
 
@@ -103,6 +105,7 @@ jobs:
       - name: Check out MyGoolApk
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
           path: ${{ env.APP_DIR }}
           persist-credentials: false
 
@@ -126,6 +129,7 @@ jobs:
       - name: Check out MyGoolApk
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
           path: ${{ env.APP_DIR }}
           persist-credentials: false
 
@@ -180,6 +184,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-windows:
+    name: Build Windows installers
+    needs: [prepare, test]
+    if: needs.prepare.outputs.ios_only != 'true' && needs.prepare.outputs.macos_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out MyGoolApk
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: ${{ env.APP_DIR }}
+          persist-credentials: false
+
+      - name: Set up workspace
+        uses: ./coolapk-mygo/app-nsgo/.github/actions/setup-workspace
+        with:
+          app-dir: ${{ env.APP_DIR }}
+          coolapk-api-deploy-key: ${{ secrets.COOLAPK_API_DEPLOY_KEY }}
+
+      - name: Build Windows x64 and ARM64 installers
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
+        run: sh scripts/build-release.sh windows -version "$VERSION"
+
+      - name: Upload Windows release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: |
+            ${{ env.APP_DIR }}/dist/releases/*-windows-x64-setup.exe
+            ${{ env.APP_DIR }}/dist/releases/*-windows-arm64-setup.exe
+            ${{ env.APP_DIR }}/dist/releases/*-windows-*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
+
   build-apple:
     name: Build iOS & macOS
     needs: [prepare, test]
@@ -189,6 +231,7 @@ jobs:
       - name: Check out MyGoolApk
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
           path: ${{ env.APP_DIR }}
           persist-credentials: false
 
@@ -255,8 +298,9 @@ jobs:
     name: Publish GitHub Release
     if: >-
       !cancelled() && github.event_name == 'push' && needs.build-apple.result == 'success' &&
-      (needs.build-android.result == 'success' || needs.prepare.outputs.ios_only == 'true' || needs.prepare.outputs.macos_only == 'true')
-    needs: [prepare, build-android, build-apple]
+      (needs.prepare.outputs.ios_only == 'true' || needs.prepare.outputs.macos_only == 'true' ||
+      (needs.build-android.result == 'success' && needs.build-windows.result == 'success'))
+    needs: [prepare, build-android, build-apple, build-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -272,7 +316,7 @@ jobs:
         if: needs.prepare.outputs.has_notes == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.commit }}
           sparse-checkout: release-notes
           persist-credentials: false
 
@@ -320,6 +364,7 @@ jobs:
       - name: Check out MyGoolApk
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
           path: ${{ env.APP_DIR }}
           persist-credentials: false
 
