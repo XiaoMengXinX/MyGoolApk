@@ -23,7 +23,14 @@ MESSAGE_LIMIT = 4096
 # The Bot API takes at most 50 MB in one upload request, an album's files
 # together; the rest is left for the form's other fields.
 UPLOAD_LIMIT = 49 * 1024 * 1024
-INSTALLERS = ("*-android-arm64.apk", "*-android-x64.apk", "*-ios.ipa", "*-macos-universal.dmg")
+INSTALLERS = (
+    "*-android-arm64.apk",
+    "*-android-x64.apk",
+    "*-ios.ipa",
+    "*-macos-universal.dmg",
+    "*-windows-x64-setup.exe",
+    "*-windows-arm64-setup.exe",
+)
 
 
 def gh_release(tag):
