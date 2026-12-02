@@ -56,12 +56,11 @@ func (a *App) aboutPage(cx *core.Scope) core.Node {
 		)}})
 }
 
-// updateItem checks for a newer release on Android and macOS, whose builds
-// update themselves from the release's appcast: the framework's updater
-// asks before it downloads, verifies and installs it. While a download runs
-// the item tells how far it has got. Elsewhere it is empty.
+// updateItem exposes the framework's updater on platforms that use our appcasts.
 func (a *App) updateItem(cx *core.Scope) core.Node {
-	if os := cx.Env().OS(); os != core.OSAndroid && os != core.OSMacOS {
+	switch cx.Env().OS() {
+	case core.OSAndroid, core.OSMacOS, core.OSWindows:
+	default:
 		return core.Group{}
 	}
 	progress := core.Dynamic(func(cx *core.Scope) core.Node {

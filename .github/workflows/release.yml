@@ -209,7 +209,12 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
-        run: sh scripts/build-release.sh windows -version "$VERSION"
+          NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            : "${NSGO_UPDATES_KEY:?Required to sign Windows updates}"
+          fi
+          sh scripts/build-release.sh windows -version "$VERSION"
 
       - name: Upload Windows release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -219,6 +224,7 @@ jobs:
             ${{ env.APP_DIR }}/dist/releases/*-windows-x64-setup.exe
             ${{ env.APP_DIR }}/dist/releases/*-windows-arm64-setup.exe
             ${{ env.APP_DIR }}/dist/releases/*-windows-*-setup.exe.sha256
+            ${{ env.APP_DIR }}/dist/releases/appcast-windows_*.xml
           if-no-files-found: error
           retention-days: 7
 

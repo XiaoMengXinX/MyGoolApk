@@ -173,6 +173,27 @@ func TestAboutSettingsOpensGitHubRepository(t *testing.T) {
 	}
 }
 
+func TestAboutSettingsChecksForUpdatesOnWindows(t *testing.T) {
+	app := nsgotest.Start(t, Root(func(string, backend.DeviceProfile) (backend.Backend, error) {
+		return newFakeBackend(), nil
+	}), nsgotest.Environment(core.Environment{OS: core.OSWindows}),
+		nsgotest.UpdaterState(core.UpdaterState{Managed: core.UpdaterSelf, AutomaticChecks: true, NativePreferences: true}))
+	app.Update = func(bool) core.UpdateCheck { return core.UpdateCheck{Shown: true} }
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	settle(app)
+	app.Press("role:button 关于")
+	if !app.Find("role:switch 自动检查更新").Props.Checked {
+		t.Fatal("automatic checks should be on")
+	}
+	before := len(app.UpdateChecks)
+	app.Press("role:button 检查更新")
+	if len(app.UpdateChecks) != before+1 || app.UpdateChecks[before] {
+		t.Fatalf("expected a manual update check, got %v", app.UpdateChecks[before:])
+	}
+}
+
 func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	app := start(t, newFakeBackend())
 	app.Press("role:tab 我的")

@@ -12,7 +12,7 @@ MyGoolApk是一款独立开发的第三方酷安客户端。页面结构、交�
 
 ## 下载与安装
 
-Android和macOS支持在应用内检查更新。Android请选择对应架构的APK。
+Android、macOS和Windows支持在应用内检查更新。请按设备架构选择Android或Windows安装包。
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
