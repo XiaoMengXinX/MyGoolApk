@@ -8,7 +8,7 @@ MyGoolApk是一款独立开发的第三方酷安客户端。页面结构、交�
 - **跨平台特性：** 各端共用一套Go代码，使用原生控件。窄屏使用底部导航，宽屏使用侧边导航，窗口足够宽时可并排显示列表和详情。
 - **平台：** Android（ARM64和AMD64）、iOS、macOS（Apple Silicon和Intel）。
 
-[下载最新版](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest)
+[下载最新版](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest) | [更新频道](https://t.me/MyGoolApk) | [反馈群组](https://t.me/fuck_coolapk_chat)
 
 ## 下载与安装
 
