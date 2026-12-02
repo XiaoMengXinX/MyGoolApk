@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -226,32 +227,38 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	applyNetwork(localState{}, false)
 }
 
-func TestTextSizeSettingScalesTextAndPersists(t *testing.T) {
+func TestTextSizeSliderScalesTextAndPersists(t *testing.T) {
 	var dir string
 	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
 		dir = dataDir
 		return newFakeBackend(), nil
-	}))
+	}), nsgotest.Environment(core.Environment{OS: core.OSMacOS}))
 	settle(app)
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
 	app.Press("role:button 外观")
-	if !app.Find("role:radio 跟随系统").Props.Checked {
+	const follow, slider = `role:switch "跟随系统"`, "id:text-size"
+	app.ScrollIntoView(slider)
+	if !app.Find(follow).Props.Checked {
 		t.Fatal("text size should follow the system by default")
 	}
 	before := app.Find("text:深色模式").TextStyle.Font.Size
-	app.ScrollIntoView("role:radio 特大")
-	app.Press("role:radio 特大")
+	app.Press(follow)
 	settle(app)
-	if got := app.Find("text:深色模式").TextStyle.Font.Size; got != before*1.3 {
-		t.Fatalf("font size = %v, want %v", got, before*1.3)
-	}
-	if loadLocalState(dir).TextScale != 1.3 || !app.Find("role:radio 特大").Props.Checked {
-		t.Fatal("the chosen size should be saved and shown as selected")
-	}
-	app.Press("role:radio 跟随系统")
+	app.ScrollIntoView(slider)
+	app.Focus("role:adjustable 字体大小")
+	app.Key("End")
 	settle(app)
-	if got := app.Find("text:深色模式").TextStyle.Font.Size; got != before {
+	if got, want := app.Find("text:深色模式").TextStyle.Font.Size, before*textScaleMax; math.Abs(float64(got-want)) > 0.01 {
+		t.Fatalf("font size = %v, want %v", got, want)
+	}
+	if got := loadLocalState(dir).TextScale; math.Abs(float64(got-textScaleMax)) > 1e-4 {
+		t.Fatalf("saved scale = %v", got)
+	}
+	app.ScrollIntoView(follow)
+	app.Press(follow)
+	settle(app)
+	if got := app.Find("text:深色模式").TextStyle.Font.Size; got != before || loadLocalState(dir).TextScale != 0 {
 		t.Fatalf("font size after following the system = %v, want %v", got, before)
 	}
 }
