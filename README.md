@@ -1,5 +1,7 @@
 # MyGoolApk
 
+[![Listed on Awesome NSGo](https://awesomensgo.dev/badge.svg)](https://awesomensgo.dev/apps/mygoolapk)
+
 MyGoolApk是一款独立开发的第三方酷安客户端。页面结构、交互和API以官方酷安iOS 16.7.4为基准。
 
 - **技术栈：** 使用Go和[NSGo](https://github.com/nsgo-dev/nsgo)开发，界面采用Material Design 3，通过自有API库[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)连接酷安。
