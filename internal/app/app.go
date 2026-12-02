@@ -141,7 +141,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 			return column(fill, "bg-background", a.rootTopBar("发现"), core.Dynamic(func(cx *core.Scope) core.Node { return a.discovery.Get().view(cx, topics) }))
 		}},
 		{title: "我的", outline: &symbols.Person, filled: &symbols.PersonFill, content: a.mePage,
-			unread: func() int { return a.account.unread.Get().Total() }},
+			unread: func() int { return a.account.unread.Get().Total() }, eager: true},
 	}
 	stack := a.nav.view(cx, func(cx *core.Scope) core.Node {
 		return core.Group{a.rootBack(), a.shell(cx, dests)}

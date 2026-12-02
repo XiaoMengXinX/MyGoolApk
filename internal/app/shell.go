@@ -35,21 +35,25 @@ type destination struct {
 	content         func(cx *core.Scope) core.Node
 	// unread counts what waits behind the destination, nil for none.
 	unread func() int
+	// eager builds the destination at launch, so that its content has
+	// loaded by the time it is first selected.
+	eager bool
 }
 
 // shell is the app's four top-level destinations over a navigation bar.
-// A destination is built when first selected, and kept while others show.
+// A destination is built when first selected, or at launch when eager, and
+// kept while others show.
 func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	sections := make([]core.Node, len(dests))
 	for i, d := range dests {
 		i, d := i, d
-		seen := false
+		seen := d.eager
 		on := func() bool { return a.tab.Get() == i }
 		// away is set once a destination has faded out: it then waits a
 		// screen to the right, where no touch reaches it. Faded out in place,
 		// Android still gave the sideways drags over the shown destination to
 		// the tabs of a later one (the discovery's over the home's).
-		away := core.NewSignal(cx, false)
+		away := core.NewSignal(cx, a.tab.GetUntracked() != i)
 		sections[i] = core.View{
 			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Transition: fadeThrough},
 			StyleFunc: func() core.Style {

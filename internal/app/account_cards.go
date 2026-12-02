@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"reflect"
 	"slices"
 	"time"
 
@@ -30,7 +31,8 @@ func (a *App) loadAccountCards() {
 			return
 		}
 		s.cardsLoading = false
-		if err == nil {
+		// Unchanged cards stay as built, their pictures with them.
+		if err == nil && !reflect.DeepEqual(cards, s.cards.GetUntracked()) {
 			s.cards.Set(cards)
 		}
 	})

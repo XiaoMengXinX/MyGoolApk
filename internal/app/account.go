@@ -183,8 +183,9 @@ const meCardGap core.Points = 16
 func (a *App) mePage(cx *core.Scope) core.Node {
 	s := &a.account
 	signedIn := func() bool { return s.uid.Get() != "" }
+	// The cards load at launch and again each time the page is selected.
 	cx.Effect(func() {
-		if a.tab.Get() == 3 && signedIn() {
+		if signedIn() && (a.tab.Get() == 3 || s.cards.GetUntracked() == nil) {
 			a.loadAccountCards()
 		}
 	})
