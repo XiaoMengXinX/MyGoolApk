@@ -45,7 +45,13 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 				Role: core.RoleButton, Label: fmt.Sprintf("查看第 %d 张图片", i+1),
 				OnPress: func(core.PressEvent) { a.openImages(get(), i) },
 				Style:   fillAbs.Merge(core.Style{Overflow: core.Hidden}), Class: "bg-background",
-				Children: []core.Node{a.pic(cx, func() string { return thumbURL(get()[i], thumbMedium) }, core.Contain, "", fillAbs)},
+				Children: []core.Node{a.pic(cx, func() string {
+					im := get()[i]
+					if at.Get() == i {
+						return inlineImageURL(im, thumbMedium)
+					}
+					return thumbURL(im, thumbMedium)
+				}, core.Contain, "", fillAbs)},
 			}},
 		}
 	}

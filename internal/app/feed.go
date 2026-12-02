@@ -363,7 +363,7 @@ func (a *App) coverImage(cx *core.Scope, get func() backend.Feed, s feedShape) c
 	}
 	image := a.pic(cx, func() string {
 		if c := get().Cover; c != nil {
-			return thumbURL(*c, thumbSmall)
+			return inlineImageURL(*c, thumbSmall)
 		}
 		return ""
 	}, fit, "", fillAbs)
@@ -430,7 +430,7 @@ func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, n, cols int)
 				insetAbs(gap/2).Merge(core.Style{CornerRadius: 8}), "",
 				a.pic(cx, func() string {
 					if im := get(); i < len(im) {
-						return thumbURL(im[i], thumbSquare)
+						return inlineImageURL(im[i], thumbSquare)
 					}
 					return ""
 				}, core.Cover, "bg-surface-container-highest", fillAbs),
@@ -486,9 +486,9 @@ func (a *App) pictureButton(cx *core.Scope, get func() backend.Image, size strin
 	return thumbnailButton("查看图片", open, fillAbs.Merge(core.Style{CornerRadius: 12}), "bg-surface-container-highest",
 		a.pic(cx, func() string {
 			if long() {
-				return thumbURL(get(), thumbSmall)
+				return inlineImageURL(get(), thumbSmall)
 			}
-			return thumbURL(get(), size)
+			return inlineImageURL(get(), size)
 		}, core.Cover, "", fillAbs),
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if !long() {

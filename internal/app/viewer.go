@@ -3,10 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
-	"mime"
-	"net/http"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -60,7 +57,7 @@ func (a *App) openViewer(images []viewerImage, index int) {
 	if a.viewing.GetUntracked() != nil {
 		return
 	}
-	if im := images[index]; im.data == nil {
+	if im := images[index]; im.data == nil && !viewerUsesOriginal(im.URL) {
 		go a.images.fetch(context.Background(), thumbURL(im.Image, thumbSmall))
 	}
 	a.viewerShown.Set(false)
@@ -560,16 +557,17 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		return []core.Node{core.Image{Source: core.ImageSource{Data: item.data,
 			Size: core.Size{Width: core.Points(im.Width), Height: core.Points(im.Height)}}, ResizeMode: core.Contain, Style: fillAbs}}
 	}
+	// A long picture cannot use the CDN's previews, which crop to the top.
+	long := im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
+	if !long && viewerUsesOriginal(im.URL) {
+		return []core.Node{a.viewerOriginalPicture(cx, im, current)}
+	}
 	// Over the small copy, the page that is current gets the
 	// screen-wide copy, and a zoomed one the original: originals
 	// run to 2494x3326 and more, which cost frames to decode and
 	// draw at a size the screen does not show unzoomed. Each stays
 	// once loaded.
 	sharp, full := false, false
-	// The CDN crops its copies of a long picture to the top, which
-	// under the whole of it showed a slice of it a second time: a
-	// long picture shows its original alone.
-	long := im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
 	medium := func() string {
 		if long {
 			return ""
@@ -615,29 +613,50 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 	}
 }
 
+// When the CDN supplies a separate preview, show it while paging and until
+// the selected page's original decodes.
+func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current func() bool) core.Node {
+	thumb := thumbURL(im, thumbSmall)
+	if thumb == im.URL {
+		return a.picOf(cx, im.URL, core.Contain, "", fillAbs)
+	}
+	preview := a.picOf(cx, thumb, core.Contain, "", fillAbs)
+	return core.Show{
+		When: current,
+		Then: func(cx *core.Scope) core.Node {
+			full := cachedPicture(a.imageFile(cx, func() string { return im.URL }), core.Contain, "", fillAbs)
+			loaded := core.NewSignal(cx, false)
+			full.OnLoad = func(core.Size) { loaded.Set(true) }
+			return core.Group{
+				core.Show{When: func() bool { return !loaded.Get() }, Then: func(*core.Scope) core.Node { return preview }},
+				full,
+			}
+		},
+		Else: func(*core.Scope) core.Node { return preview },
+	}
+}
+
 // saveImage keeps the original in the mobile photo library or a desktop file.
 func (a *App) saveImage(im viewerImage) {
 	if im.data != nil {
-		media := http.DetectContentType(im.data)
-		ext := ".jpg"
-		if extensions, _ := mime.ExtensionsByType(media); len(extensions) > 0 && media != "image/jpeg" {
-			ext = extensions[0]
-		}
-		a.saveViewerFile(core.SaveOptions{Name: "私信图片" + ext, Data: im.data, MIME: media})
+		name, media := imageSaveInfo("私信图片", im.data)
+		a.saveViewerFile(core.SaveOptions{Name: name, Data: im.data, MIME: media})
 		return
-	}
-	name := path.Base(strings.SplitN(im.URL, "?", 2)[0])
-	if !strings.Contains(name, ".") {
-		name += ".jpg"
 	}
 	go func() {
 		p, err := a.images.fetch(context.Background(), im.URL)
+		var options core.SaveOptions
+		if err == nil {
+			name, media, readErr := imageFileSaveInfo(p, path.Base(imageURLPath(im.URL)))
+			options = core.SaveOptions{Name: name, Path: p, MIME: media}
+			err = readErr
+		}
 		a.cx.Post(func() {
 			if err != nil {
 				a.notice("保存失败：" + err.Error())
 				return
 			}
-			a.saveViewerFile(core.SaveOptions{Name: name, Path: p})
+			a.saveViewerFile(options)
 		})
 	}()
 }

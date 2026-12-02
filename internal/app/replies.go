@@ -232,7 +232,7 @@ func dynamicShape[S comparable](cx *core.Scope, shape func() S, body func(cx *co
 
 func (a *App) replyImage(cx *core.Scope, get func() backend.Image, open func()) core.Node {
 	return row(core.Style{}, "", thumbnailButton("查看图片", open, core.Style{Width: core.Pct(60), CornerRadius: 8}, "bg-surface-container-highest",
-		a.pic(cx, func() string { return thumbURL(get(), thumbSmall) }, core.Cover, "", core.Style{Width: core.Pct(100), AspectRatio: 4.0 / 3})))
+		a.pic(cx, func() string { return inlineImageURL(get(), thumbSmall) }, core.Cover, "", core.Style{Width: core.Pct(100), AspectRatio: 4.0 / 3})))
 }
 
 // compactAction is a 32dp icon action with an optional count, for rows
@@ -756,7 +756,7 @@ func (a *App) threadPictures(cx *core.Scope, images []backend.Image) core.Node {
 	for i, im := range images {
 		cells = append(cells, thumbnailButton("查看图片", func() { a.openImages(images, i) },
 			core.Style{Width: core.Pt(72), Height: core.Pt(72), CornerRadius: 8}, "bg-surface-container-highest",
-			a.picOf(cx, thumbURL(im, thumbSmall), core.Cover, "", fillAbs)))
+			a.picOf(cx, inlineImageURL(im, thumbSmall), core.Cover, "", fillAbs)))
 	}
 	return row(core.Style{Gap: 6, Wrap: core.Wrap}, "", cells...)
 }

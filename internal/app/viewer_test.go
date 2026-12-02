@@ -36,10 +36,88 @@ func TestViewerBackdropTapCloses(t *testing.T) {
 	}
 }
 
+func TestViewerMountsOnlyTheSelectedAnimation(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	im := backend.Image{URL: "https://image.coolapk.com/feed/animation@496x200.gif", Width: 496, Height: 200}
+	preview, original := store.pathOf(thumbURL(im, thumbSmall)), store.pathOf(im.URL)
+	for _, file := range []string{preview, original} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		current := core.NewSignal(cx, false)
+		a := &App{images: store}
+		return core.View{TestID: "media", Style: fill, Children: append(a.viewerPictures(cx, viewerImage{Image: im}, current.Get, nil, nil),
+			core.View{TestID: "select", Role: core.RoleButton, Style: core.Style{Height: core.Pt(48)}, OnPress: func(core.PressEvent) { current.Set(!current.Get()) }})}
+	})
+	var countImages func(*nsgotest.View, string) int
+	countImages = func(view *nsgotest.View, path string) int {
+		count := 0
+		if view.Image.Source.URI == path {
+			count++
+		}
+		for _, child := range view.Children {
+			count += countImages(child, path)
+		}
+		return count
+	}
+	for step, want := range []int{0, 1, 0} {
+		if got := countImages(app.Find("media"), original); got != want {
+			t.Fatalf("viewer has %d original images, want %d:\n%s", got, want, app.Dump())
+		}
+		if want == 0 && countImages(app.Find("media"), preview) != 1 {
+			t.Fatalf("adjacent page has no static preview:\n%s", app.Dump())
+		}
+		if step < 2 {
+			app.Press("id:select")
+		}
+	}
+}
+
+func TestViewerShowsAdjacentWebPWithoutASeparateThumbnail(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	im := backend.Image{URL: "https://image.coolapk.com/feed/photo.webp", Width: 496, Height: 200}
+	original := store.pathOf(im.URL)
+	if err := os.WriteFile(original, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{images: store}
+		inactive := func() bool { return false }
+		return core.View{TestID: "adjacent", Style: fill, Children: a.viewerPictures(cx, viewerImage{Image: im}, inactive, inactive, nil)}
+	})
+	for _, child := range app.Find("adjacent").Children {
+		if child.Image.Source.URI == original {
+			return
+		}
+	}
+	t.Fatalf("adjacent WebP has no image source:\n%s", app.Dump())
+}
+
+func TestImageSaveUsesEncodedFormat(t *testing.T) {
+	for _, test := range []struct{ name, content, wantName, wantMIME string }{
+		{"animation.jpg", "GIF89a", "animation.gif", "image/gif"},
+		{"私信图片", "RIFF\x08\x00\x00\x00WEBPVP8X", "私信图片.webp", "image/webp"},
+		{"image.APNG", "\x89PNG\r\n\x1a\n", "image.APNG", "image/png"},
+		{"image", "\x00\x00\x00\x14ftypmif1\x00\x00\x00\x00avif", "image.avif", "image/avif"},
+		{"image", "\x00\x00\x00\x14ftypmif1\x00\x00\x00\x00heic", "image.heic", "image/heic"},
+	} {
+		name, media := imageSaveInfo(test.name, []byte(test.content))
+		if name != test.wantName || media != test.wantMIME {
+			t.Errorf("imageSaveInfo(%q) = %q, %q, want %q, %q", test.name, name, media, test.wantName, test.wantMIME)
+		}
+	}
+}
+
 func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
-	for _, width := range []int{798, 1088, 1206} {
-		t.Run(strconv.Itoa(width), func(t *testing.T) {
-			im := backend.Image{URL: "https://image.coolapk.com/feed/long.jpg", Width: width, Height: 7621}
+	for _, sample := range []struct {
+		width int
+		ext   string
+	}{{798, ".jpg"}, {1088, ".jpg"}, {1206, ".jpg"}, {798, ".webp"}} {
+		width := sample.width
+		t.Run(strconv.Itoa(width)+sample.ext, func(t *testing.T) {
+			im := backend.Image{URL: "https://image.coolapk.com/feed/long" + sample.ext, Width: width, Height: 7621}
 			store := newImageStore(t.TempDir(), "")
 			path := store.pathOf(im.URL)
 			if err := os.WriteFile(path, nil, 0o600); err != nil {

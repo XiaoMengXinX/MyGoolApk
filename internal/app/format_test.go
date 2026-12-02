@@ -55,6 +55,22 @@ func TestThumbURLPicksTheVariant(t *testing.T) {
 	if got := thumbURL(other, thumbMedium); got != other.URL {
 		t.Errorf("a picture off the CDN should be used as it is, got %q", got)
 	}
+	gif := backend.Image{URL: "https://image.coolapk.com/feed/animation.GIF", Width: 496}
+	if got, want := thumbURL(gif, thumbSmall), gif.URL+".s.jpg"; got != want {
+		t.Errorf("preview for GIF = %q, want %q", got, want)
+	}
+	if got := inlineImageURL(gif, thumbSquare); got != gif.URL {
+		t.Errorf("inline GIF = %q, want %q", got, gif.URL)
+	}
+	if got, want := inlineImageURL(cdn, thumbSquare), cdn.URL+".xs.jpg"; got != want {
+		t.Errorf("inline JPEG = %q, want %q", got, want)
+	}
+	for _, suffix := range []string{".webp", ".apng", ".avif", ".heic", ".heif"} {
+		im := backend.Image{URL: "https://image.coolapk.com/feed/image" + suffix, Width: 2000}
+		if got := thumbURL(im, thumbSmall); got != im.URL {
+			t.Errorf("preview for %s = %q, want %q", suffix, got, im.URL)
+		}
+	}
 }
 
 func TestMergeByIDDropsRepeats(t *testing.T) {

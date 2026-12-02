@@ -538,7 +538,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		cover := *core.Untracked(cx, get).Cover
 		return tap("查看封面", func() { a.openImages([]backend.Image{cover}, 0) },
 			core.Style{Margin: core.Symmetric(0, -16), AspectRatio: cs.ratio}, "bg-surface-container-highest",
-			a.pic(cx, func() string { return thumbURL(cover, thumbMedium) }, core.Cover, "", fillAbs))
+			a.picOf(cx, inlineImageURL(cover, thumbMedium), core.Cover, "", fillAbs))
 	})
 	title := core.Show{
 		When: func() bool { return get().Title != "" },

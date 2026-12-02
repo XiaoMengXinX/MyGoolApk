@@ -107,10 +107,24 @@ func thumbURL(im backend.Image, size string) string {
 			return im.URL
 		}
 	}
-	if size != thumbSquare && im.Width > 0 && im.Width <= thumbWidths[size] {
+	ext := imageURLExt(im.URL)
+	switch ext {
+	case ".webp", ".apng", ".avif", ".heic", ".heif":
+		return im.URL
+	}
+	// Coolapk's GIF variants are still frames even when the GIF is narrower.
+	if ext != ".gif" && size != thumbSquare && im.Width > 0 && im.Width <= thumbWidths[size] {
 		return im.URL
 	}
 	return im.URL + "." + size + ".jpg"
+}
+
+// Inline GIFs need the original because the CDN variants contain one frame.
+func inlineImageURL(im backend.Image, size string) string {
+	if imageURLExt(im.URL) == ".gif" {
+		return im.URL
+	}
+	return thumbURL(im, size)
 }
 
 // formatTimeNow is formatTime relative to the present.

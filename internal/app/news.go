@@ -55,7 +55,7 @@ func (a *App) newsRow(cx *core.Scope, get func() backend.PageEntry, compact bool
 		var body core.Node = words
 		picture := func(i int, style core.Style) core.Node {
 			return core.View{Style: style.Merge(core.Style{CornerRadius: 8, Overflow: core.Hidden}), Children: []core.Node{
-				a.pic(cx, func() string { return thumbURL(feed().Images[i], thumbSmall) }, core.Cover, "bg-surface-container-high", fillAbs)}}
+				a.pic(cx, func() string { return inlineImageURL(feed().Images[i], thumbSmall) }, core.Cover, "bg-surface-container-high", fillAbs)}}
 		}
 		switch count {
 		case 0:
