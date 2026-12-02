@@ -13,24 +13,40 @@ type option struct {
 }
 
 // optionMenu is a Material 3 menu of options behind an outlined button that
-// shows the selected one: a 32dp button in a 48dp press area.
-func optionMenu(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) core.Node {
+// shows the selected one: a 32dp button in a 48dp press area. The menu opens
+// against the button, as Material 3's dropdown menus do: a 4dp-round
+// surface-container panel at level 2, 48dp items with a 24dp leading check.
+// It scales up from the button's corner as it fades in, and fades out
+// faster, with Compose Material 3's timings.
+func optionMenu(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) base.Menu {
+	const press, button = 48, 32
 	items := make([]core.Node, len(options))
 	for i, opt := range options {
 		active := func() bool { return selected() == opt.value }
 		items[i] = base.MenuItem{Label: opt.label, Role: core.RoleMenuItemRadio, Checked: active,
 			OnSelect: func() { apply(opt.value) },
-			Style:    core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter, MinWidth: core.Pt(168)},
+			Style: core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter,
+				MinWidth: core.Pt(168), MaxWidth: core.Pt(280)},
 			Children: []core.Node{
-				core.View{Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, Children: []core.Node{
-					core.Show{When: active, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 20, "text-primary") }},
+				core.View{Style: core.Style{Width: core.Pt(24), Height: core.Pt(24)}, Children: []core.Node{
+					core.Show{When: active, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 24, "text-on-surface-variant") }},
 				}},
 				label(opt.label, textBody, 400, "text-on-surface"),
 			}}
 	}
 	value := func() string { return optionLabel(options, selected()) }
-	popup := core.Style{CornerRadius: 8, Padding: core.Symmetric(8, 0),
-		Transition: core.Transition{Duration: 200 * time.Millisecond, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}}
+	open := core.NewSignal(cx, false)
+	// The panel grows from the corner by the button: its top, at the end the
+	// menu lines up with.
+	origin := core.ObjectPosition{Y: core.PositionAxis{Offset: core.Pct(0)}}
+	if align == core.AlignEnd {
+		origin.X = core.PositionAxis{Offset: core.Pct(100)}
+	} else {
+		origin.X = core.PositionAxis{Offset: core.Pct(0)}
+	}
+	popup := core.Style{CornerRadius: 4, Padding: core.Symmetric(8, 0), TransformOrigin: origin,
+		Transition: core.Transition{Duration: 120 * time.Millisecond, Easing: core.Curve{X1: 0, Y1: 0, X2: 0.2, Y2: 1},
+			Properties: core.TransitionOpacity | core.TransitionTransform}}
 	if cx.Env().OS() == core.OSAndroid {
 		// Android maps ShadowRadius to native elevation and composites it with the popup.
 		popup.ShadowRadius, popup.ShadowColor = 3, core.RGB(0)
@@ -40,18 +56,31 @@ func optionMenu(cx *core.Scope, name string, align core.Align, options []option,
 			{Offset: core.Point{Y: 2}, Blur: 6, Spread: 2, Color: core.RGBA(0, 0.15)},
 		}
 	}
-	rest := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{TranslateY: -4}}
-	return base.Menu{Placement: core.PlaceBottom, Align: align, Offset: 8, Margin: 8,
+	starting := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.8}}
+	ending := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.8},
+		Transition: core.Transition{Duration: 75 * time.Millisecond, Easing: core.Linear, Properties: core.TransitionOpacity | core.TransitionTransform}}
+	return base.Menu{Placement: core.PlaceBottom, Align: align, Margin: 8,
+		// The anchor is the press area; the panel meets the button's bottom.
+		Offset:        -(press - button) / 2,
+		Open:          open.Get,
+		OnOpenChange:  func(v bool, _ base.Reason) { open.Set(v) },
 		LabelFunc:     func() string { return name + "，" + value() },
-		Style:         core.Style{FlexShrink: core.NoShrink, Height: core.Pt(48)},
+		Style:         core.Style{FlexShrink: core.NoShrink, Height: core.Pt(press)},
 		PopupClass:    "bg-surface-container",
 		PopupStyle:    popup,
-		StartingStyle: rest, EndingStyle: rest,
+		StartingStyle: starting, EndingStyle: ending,
 		// Menu uses the bounds of its trigger content. Give the content the full touch height.
-		Trigger: core.View{Style: core.Style{Height: core.Pt(48), JustifyContent: core.JustifyCenter},
-			Children: []core.Node{row(core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 8), Gap: 4, AlignItems: core.AlignCenter, BorderWidth: 1, CornerRadius: 8}, "border-outline-variant",
+		Trigger: core.View{Style: core.Style{Height: core.Pt(press), JustifyContent: core.JustifyCenter},
+			Children: []core.Node{row(core.Style{Height: core.Pt(button), Padding: core.Symmetric(0, 8), Gap: 4, AlignItems: core.AlignCenter, BorderWidth: 1, CornerRadius: 8}, "border-outline-variant",
 				core.Text{ContentFunc: value, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 500)},
-				core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Transform: core.Transform{Rotate: 90}},
+				core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18),
+					Transition: core.Transition{Duration: 120 * time.Millisecond, Easing: emphasized, Properties: core.TransitionTransform}},
+					StyleFunc: func() core.Style {
+						if open.Get() {
+							return core.Style{Transform: core.Transform{Rotate: 270}}
+						}
+						return core.Style{Transform: core.Transform{Rotate: 90}}
+					},
 					Children: []core.Node{icon(&symbols.ChevronRight, 18, "text-on-surface-variant")}})}},
 		Children: items}
 }

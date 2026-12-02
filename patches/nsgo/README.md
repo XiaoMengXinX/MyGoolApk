@@ -5,8 +5,9 @@ These patches apply, in order, to the NSGo release named in `go.mod` (`github.co
 1. `0001`: `core.View.ScrollTarget` hands the scrolls that start on a view to a scroll view it names: on macOS the wheel and touchpad over it, on Android a drag along the scroll view's axis, natively and with the platform's glide. A head laid over lists, as on the topic and event pages, scrolls the list shown through it. Windows, Linux and the web hand nothing yet.
 2. `0002`: iOS's `ScrollTarget`. A vertical drag on the view moves the target's content natively, stretching past its edges and gliding on at UIKit's normal deceleration, at the screen's full rate.
 3. `0003`: `updates.mirrors` gives Android and macOS ordered sources for appcasts and update packages. The original GitHub URL is tried last. Android verifies each downloaded package before handing it to the system installer. On macOS a loopback relay serves the appcast and streams the package to Sparkle, which verifies it and performs the update.
+4. `0004` reads animated anchor translations from the platform when opening an overlay. Placement and outside-press detection use the same translation, so a second press on a translated menu trigger closes it. Both animators resolve derived values such as `Resist` and `Interpolate` on read.
 
-`0001` changes the Android runtime's Java, so after applying the patches rebuild `classes.dex` and `classes.jar` with a JDK 17+ and an Android SDK with platform 36 (CI does this through `rebuild-android-runtime`):
+`0001` and `0004` change the Android runtime's Java. After applying the patches, rebuild `classes.dex` and `classes.jar` with a JDK 17+ and an Android SDK with platform 36. CI does this through `rebuild-android-runtime`.
 
 ```sh
 git clone --filter=blob:none https://github.com/nsgo-dev/nsgo.git nsgo

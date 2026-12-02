@@ -31,7 +31,7 @@ var feedSearchOrders = []option{
 }
 
 var feedSearchTypes = []option{
-	{"全部类型", ""}, {"动态", "feed"}, {"图文", "feedArticle"}, {"点评", "rating"},
+	{"全部", ""}, {"动态", "feed"}, {"图文", "feedArticle"}, {"点评", "rating"},
 	{"好物推荐", "goods"}, {"酷图", "picture"}, {"提问", "question"}, {"回答", "answer"}, {"评论", "comment"},
 	{"视频", "video"}, {"二手", "ershou"}, {"投票", "vote"},
 }
