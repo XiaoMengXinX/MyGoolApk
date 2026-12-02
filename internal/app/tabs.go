@@ -246,6 +246,13 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			return nil
 		})
 	}
+	var sorts []tabSort
+	if over != nil && g.trailing == nil {
+		sorts = make([]tabSort, len(g.tabs))
+		for i := range sorts {
+			sorts[i] = tabSort{card: core.NewSignal[*backend.Card](cx, nil), height: core.NewSignal(cx, core.Points(0))}
+		}
+	}
 	pages := make([]core.Node, len(g.tabs))
 	for i := range g.tabs {
 		i := i
@@ -296,6 +303,9 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					}
 					if g.listView != nil {
 						return g.listView(cx, i, spec)
+					}
+					if sorts != nil {
+						return g.a.sortedEntryList(cx, l, spec, over, i, sorts[i])
 					}
 					return g.a.entryList(cx, l, spec)
 				},
@@ -393,16 +403,21 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 		},
 		Children: []core.Node{row},
 	}
-	if over != nil {
-		return over.view(g.head, g.strip(cx), pager)
+	trailing := g.trailing
+	if sorts != nil {
+		trailing = g.foldedChips(cx, over, sorts)
 	}
-	return column(fill, "", g.strip(cx), pager)
+	strip := g.strip(cx, trailing)
+	if over != nil {
+		return over.view(g.head, strip, pager)
+	}
+	return column(fill, "", strip, pager)
 }
 
 // strip is MD3 primary tabs: each as wide as its label, the selected one in
 // primary, over an outline-variant rule. The 3dp indicator slides between
 // the tabs as the pages do. The strip scrolls when the tabs do not fit.
-func (g *tabGroup) strip(cx *core.Scope) core.Node {
+func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 	// centers are the middles of the tabs in the strip, known once laid out.
 	centers := make([]core.Points, len(g.tabs))
 	laid := core.NewSignal(cx, 0)
@@ -411,7 +426,8 @@ func (g *tabGroup) strip(cx *core.Scope) core.Node {
 		i := i
 		tabs[i] = pressable(core.View{
 			Ref: g.tabRefs[i], Role: core.RoleTab, Label: tab.Title,
-			Style: core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 16), JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden},
+			Style: core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 16),
+				JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden},
 			OnLayout: func(b core.Bounds) {
 				if c := b.Origin.X + b.Size.Width/2; c != centers[i] {
 					centers[i] = c
@@ -464,9 +480,13 @@ func (g *tabGroup) strip(cx *core.Scope) core.Node {
 	scroll := sideScroll{Style: core.Style{Height: core.Pt(48)},
 		Children: []core.Node{row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 8)}, "", tabs...)}}
 	var strip core.Node = scroll
-	if g.trailing != nil {
-		scroll.Style = fill.Merge(scroll.Style)
-		strip = row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", scroll, g.trailing)
+	if trailing != nil {
+		viewport := core.View{Style: fill, Children: []core.Node{scroll}, OnLayout: func(b core.Bounds) {
+			if b.Size.Width > 0 {
+				g.tabRefs[g.selected.GetUntracked()].Reveal(core.RevealOptions{})
+			}
+		}}
+		strip = row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", viewport, trailing)
 	}
 	return column(core.Style{FlexShrink: core.NoShrink}, "bg-background", strip,
 		core.View{Style: core.Style{Height: core.Pt(1)}, Class: "bg-outline-variant"},
@@ -483,19 +503,23 @@ func abs32(x float32) float32 {
 // entryList lists the rows of a server page.
 // spec tells where the list is and what is around it.
 func (a *App) entryList(cx *core.Scope, l *pageList, spec listSpec) core.Node {
+	return a.entryRows(cx, l, spec, func(items []backend.PageEntry) []backend.PageEntry { return items })
+}
+
+func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]backend.PageEntry) []backend.PageEntry) core.Node {
 	if l.deviceEnvironment != nil && spec.header == nil {
 		spec.header = a.currentDeviceRating(cx, l, func() bool { return true })
 	}
 	spec.empty, spec.emptyHint, spec.bottom, spec.skeleton = "暂无内容", "这里还没有可显示的内容。", 24, skeletonCard
 	firstRank := core.NewMemo(cx, func() int {
-		return slices.IndexFunc(l.p.items.Get(), func(e backend.PageEntry) bool { return e.Ranked })
+		return slices.IndexFunc(rows(l.p.items.Get()), func(e backend.PageEntry) bool { return e.Ranked })
 	})
-	return pagerList(cx, l.p, spec,
+	return pagerRows(cx, l.p, rows, entryKey, spec,
 		func(cx *core.Scope, get func() backend.PageEntry, r core.ListRow) core.Node {
 			return a.entryView(cx, get, l, func(cx *core.Scope) core.Node {
 				item := func() backend.CardItem { return catalogItem(get()) }
 				if get().Timeline {
-					return a.timelineRow(cx, item, r.First, func() bool { return r.Index() == len(l.p.items.Get())-1 })
+					return a.timelineRow(cx, item, r.First, func() bool { return r.Index() == len(rows(l.p.items.Get()))-1 })
 				}
 				return a.ratedItemRow(cx, item, func() int {
 					if !get().Ranked {
@@ -583,4 +607,117 @@ func skeletonCard() core.Node {
 		core.View{Class: "bg-surface-container-high", Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), CornerRadius: 18, FlexShrink: core.NoShrink}},
 		column(fill.Merge(core.Style{Gap: 8}), "", bar(40), bar(100), bar(70)),
 	)
+}
+
+// selectorHeight is a selector card's: 32dp chips, 12dp above and 8dp below.
+const selectorHeight core.Points = 52
+
+type tabSort struct {
+	card   *core.Signal[*backend.Card]
+	height *core.Signal[core.Points]
+}
+
+// The cards through the selector form the list header so its fold distance
+// comes from layout, even after the cards scroll out of sight.
+func (a *App) sortedEntryList(cx *core.Scope, l *pageList, spec listSpec, over *headed, i int, sort tabSort) core.Node {
+	prefix := core.NewMemoFunc(cx, func() []backend.PageEntry {
+		items := l.p.items.Get()
+		if len(l.head) == 0 {
+			return nil
+		}
+		selector := l.head[len(l.head)-1].Card
+		if selector.Kind != backend.CardSelector {
+			return nil
+		}
+		n := slices.IndexFunc(items, func(e backend.PageEntry) bool { return e.Card == selector })
+		return items[:n+1]
+	}, slices.Equal[[]backend.PageEntry])
+	spec.header = core.Group{spec.header, core.View{
+		OnLayout: func(b core.Bounds) {
+			if b.Size.Height != sort.height.GetUntracked() {
+				sort.height.Set(b.Size.Height)
+				over.rowsChanged(i)
+			}
+		},
+		Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+			entries := prefix.Get()
+			var selector *backend.Card
+			if len(entries) > 0 {
+				selector = entries[len(entries)-1].Card
+			}
+			sort.card.Set(selector)
+			cards := make(core.Group, len(entries))
+			for j, entry := range entries {
+				cards[j] = a.entryView(cx, func() backend.PageEntry { return entry }, l, nil)
+			}
+			return cards
+		})},
+	}}
+	return a.entryRows(cx, l, spec, func(items []backend.PageEntry) []backend.PageEntry {
+		return items[len(prefix.Get()):]
+	})
+}
+
+// foldedChips folds the selector chips that lead the shown list, as they
+// scroll under the strip, into a menu that takes space at its end while visible.
+func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) core.Node {
+	over.collapseExtra = func(i int) core.Points { return sorts[i].height.GetUntracked() }
+	folded := core.NewSignal(cx, false)
+	fold := func(i int, y core.Points) {
+		if i == g.selected.GetUntracked() {
+			height := sorts[i].height.GetUntracked()
+			folded.Set(height > 0 && y >= over.head.GetUntracked()+height-selectorHeight/2)
+		}
+	}
+	over.onScroll = fold
+	cx.Effect(func() {
+		i := g.selected.Get()
+		over.head.Get()
+		sorts[i].height.Get()
+		fold(i, over.offsets[i])
+	})
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if !folded.Get() {
+			return nil
+		}
+		i := g.selected.Get()
+		c := sorts[i].card.Get()
+		if c == nil {
+			return nil
+		}
+		end := float64(over.head.Get() + sorts[i].height.Get())
+		l := g.lists[i]
+		options := make([]option, len(c.Items))
+		for k, it := range c.Items {
+			options[k] = option{it.Title, strconv.Itoa(k)}
+		}
+		menu := optionMenu(cx, "排序", core.AlignEnd, options, func() string { return strconv.Itoa(l.chosen.Get()) }, func(v string) {
+			if k, err := strconv.Atoi(v); err == nil {
+				l.choose(c, k)
+			}
+		})
+		in := []float64{end - float64(selectorHeight), end}
+		at := func(from, to float64) core.AnimatedNode {
+			return core.Interpolate(over.ys[i], core.Interpolation{Input: in, Output: []float64{from, to}, Extrapolate: core.ExtrapolateClamp})
+		}
+		motion := &core.AnimatedStyle{Opacity: at(0, 1), Scale: at(0.85, 1)}
+		const fadeWidth = 16
+		return core.View{
+			PointerEvents: core.PointerEventsBoxNone,
+			Style: core.Style{FlexShrink: core.NoShrink, Animated: motion,
+				Margin: core.Edges{Left: -fadeWidth}, Padding: core.Edges{Left: fadeWidth}},
+			StyleFunc: func() core.Style {
+				palette := cx.Palette()
+				background, _ := palette.Color("background")
+				return core.Style{Gradients: []core.Gradient{{
+					Kind: core.GradientLinear, Angle: 90,
+					Stops: []core.ColorStop{
+						{Color: background.Faded(0), At: core.Pt(0)},
+						{Color: background, At: core.Pt(fadeWidth)},
+					},
+				}}}
+			},
+			Children: []core.Node{menu},
+		}
+	})
 }

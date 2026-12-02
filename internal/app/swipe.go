@@ -78,13 +78,16 @@ type headed struct {
 	// where it was sent since, which it may not tell (a report from before
 	// it got there is stale, and some platforms send no other).
 	offsets map[int]core.Points
-	// rests are the room under the lists' rows, which lets a short list
-	// scroll the head away.
+	// rests let short lists scroll past their collapsible header and controls.
 	rests []*core.Signal[core.Points]
+	// collapseExtra is the distance after the head for controls that fold into the bar.
+	collapseExtra func(i int) core.Points
 	// ends are the room over the rows of each list and the room under them.
 	ends [][2]core.Ref
 	// held are the lists whose rows changed and are not laid out yet.
 	held map[int]bool
+	// onScroll, when set, hears where list i scrolled to.
+	onScroll func(i int, y core.Points)
 }
 
 // newHeaded is a head over count lists that list returns the refs of, nil for
@@ -146,8 +149,15 @@ func (h *headed) follow(i int) {
 	}
 }
 
-// fit leaves under the rows of list i the room it lacks to scroll the head
-// away, and reports whether that changed.
+func (h *headed) collapseDistance(i int) core.Points {
+	at := h.head.GetUntracked()
+	if h.collapseExtra != nil {
+		at += h.collapseExtra(i)
+	}
+	return at
+}
+
+// fit leaves enough space to reach the collapsed position in a short list.
 func (h *headed) fit(i int, ref *core.Ref) bool {
 	frame, ok := ref.Frame()
 	above, hasHeader := h.ends[i][0].Bounds()
@@ -156,7 +166,7 @@ func (h *headed) fit(i int, ref *core.Ref) bool {
 		return false
 	}
 	rest := h.rests[i].GetUntracked()
-	want := max(0, frame.Size.Height+h.head.GetUntracked()-(below.Origin.Y-above.Origin.Y))
+	want := max(0, frame.Size.Height+h.collapseDistance(i)-(below.Origin.Y-above.Origin.Y))
 	if d := want - rest; d > -0.5 && d < 0.5 {
 		return false
 	}
@@ -232,7 +242,7 @@ func (h *headed) rowsChanged(i int) {
 	if ref == nil || h.held[i] {
 		return
 	}
-	at := min(h.offsets[i], h.head.GetUntracked())
+	at := min(h.offsets[i], h.collapseDistance(i))
 	if at > 0 {
 		h.held[i] = true
 	}
@@ -247,6 +257,9 @@ func (h *headed) rowsChanged(i int) {
 				h.offsets[i] = at
 				h.scrollTo(i, ref, at)
 			}
+			if h.onScroll != nil {
+				h.onScroll(i, h.offsets[i])
+			}
 		})
 	})
 }
@@ -258,7 +271,13 @@ func (h *headed) scrolled(i int) func(core.ScrollEvent) {
 			return
 		}
 		h.offsets[i] = max(0, e.Offset.Y)
-		if i == h.shown.GetUntracked() && !h.held[i] {
+		if h.held[i] {
+			return
+		}
+		if h.onScroll != nil {
+			h.onScroll(i, h.offsets[i])
+		}
+		if i == h.shown.GetUntracked() {
 			h.shift = min(h.offsets[i], h.head.GetUntracked())
 			h.follow(i - 1)
 			h.follow(i + 1)
