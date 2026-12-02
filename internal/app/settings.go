@@ -42,7 +42,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 	return a.screen(titled("设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
-				entry(&symbols.Settings, "外观", routeAppearanceSettings),
+				entry(&symbols.Palette, "外观", routeAppearanceSettings),
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
@@ -114,7 +114,7 @@ func (a *App) predictiveBackSetting() core.Node {
 		return env.OS() == core.OSAndroid && env.OSVersion().AtLeast(34, 0)
 	}, Then: func(cx *core.Scope) core.Node {
 		enabled := core.NewSignal(cx, a.local.PredictiveBack)
-		return listGroup(toggleRow("预测式返回手势", enabled.Get, func(on bool) {
+		return listGroup(toggleRow(nil, "预测式返回手势", enabled.Get, func(on bool) {
 			enabled.Set(on)
 			a.local.PredictiveBack = on
 			a.saveLocalState()
@@ -123,11 +123,17 @@ func (a *App) predictiveBackSetting() core.Node {
 }
 
 func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
+	clipboardLink := core.NewSignal(cx, a.local.OpenClipboardLink)
 	history := core.NewSignal(cx, a.local.HistoryEnabled)
 	return a.screen(titled("隐私与存储"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
-				toggleRow("保存本机浏览历史", history.Get, func(on bool) {
+				toggleRow(&symbols.Link, "自动识别剪贴板链接", clipboardLink.Get, func(on bool) {
+					clipboardLink.Set(on)
+					a.local.OpenClipboardLink = on
+					a.saveLocalState()
+				}),
+				toggleRow(&symbols.History, "保存本机浏览历史", history.Get, func(on bool) {
 					history.Set(on)
 					a.local.HistoryEnabled = on
 					if on {
@@ -152,7 +158,7 @@ func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
 	officialEnabled := func() bool { return officialAvailable() && a.officialAISummary.Get() }
 	return a.screen(titled("AI 总结"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
-			listGroup(toggleRow("启用 AI 总结", a.aiSummaryEnabled.Get, func(on bool) {
+			listGroup(toggleRow(nil, "启用 AI 总结", a.aiSummaryEnabled.Get, func(on bool) {
 				a.aiSummaryEnabled.Set(on)
 				a.local.AISummaryEnabled = on
 				a.saveLocalState()

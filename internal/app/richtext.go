@@ -133,10 +133,21 @@ func mentionSpan(u backend.Author) backend.RichSpan {
 	return backend.RichSpan{Kind: backend.SpanUser, Text: displayName(u.Name), URL: "/u/" + u.ID}
 }
 
-// openLink opens a system link in its native page or the Coolapk WebView.
-func (a *App) openLink(raw string) {
-	if !a.openInApp(backend.ResolveLink(raw)) && showsInApp(raw) {
-		a.openWebPage("", raw)
+// resolveAppLink accepts native routes and pages on the Coolapk website.
+func resolveAppLink(raw string) backend.LinkTarget {
+	target := backend.ResolveLink(raw)
+	if target.Kind != backend.LinkExternal {
+		return target
+	}
+	if showsInApp(raw) {
+		return backend.LinkTarget{URL: raw}
+	}
+	return backend.LinkTarget{}
+}
+
+func (a *App) openAppLink(target backend.LinkTarget) {
+	if !a.openInApp(target) && target.URL != "" {
+		a.openWebPage("", target.URL)
 	}
 }
 

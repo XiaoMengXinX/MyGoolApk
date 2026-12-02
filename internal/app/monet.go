@@ -60,7 +60,7 @@ func (a *App) monetReader() core.Node {
 func (a *App) monetSetting() core.Node {
 	return core.Show{When: a.monetAvailable.Get, Then: func(cx *core.Scope) core.Node {
 		enabled := core.NewSignal(cx, a.local.Monet)
-		return listGroup(toggleRow("跟随系统主题色", enabled.Get, func(on bool) {
+		return listGroup(toggleRow(nil, "跟随系统主题色", enabled.Get, func(on bool) {
 			enabled.Set(on)
 			a.local.Monet = on
 			if on {

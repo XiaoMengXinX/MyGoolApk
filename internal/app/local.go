@@ -34,10 +34,11 @@ const defaultCustomAIMinLength = 800
 type localState struct {
 	History              []historyEntry               `json:"history,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
+	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`
 	MonetPalette         string                       `json:"monetPalette,omitempty"` // Android's system palette, as MonetView reports it
 	PredictiveBack       bool                         `json:"predictiveBack"`
-	ThemeMode            int                          `json:"themeMode"` // 0 follows the system, 1 light, 2 dark
+	ThemeMode            int                          `json:"themeMode"`           // 0 follows the system, 1 light, 2 dark
 	TextScale            float32                      `json:"textScale,omitempty"` // 0 follows the system
 	FollowGroup          int                          `json:"followGroup,omitempty"`
 	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
@@ -72,7 +73,7 @@ func (s localState) customAIMinLength() int {
 
 func loadLocalState(dir string) localState {
 	defaults := localState{
-		HistoryEnabled: true, Monet: true, PredictiveBack: true,
+		HistoryEnabled: true, OpenClipboardLink: true, Monet: true, PredictiveBack: true,
 		AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB,
 	}
 	state := defaults

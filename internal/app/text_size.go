@@ -70,7 +70,7 @@ func (a *App) textSizeSetting(cx *core.Scope) core.Node {
 		return core.Text{Content: "A", Class: "text-on-surface-variant", Style: textStyle(size, 500)}
 	}
 	return listGroup(
-		toggleRow("跟随系统", follows, func(on bool) {
+		toggleRow(nil, "跟随系统", follows, func(on bool) {
 			if on {
 				apply(0)
 				return

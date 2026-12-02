@@ -79,7 +79,7 @@ func (a *App) updateItem(cx *core.Scope) core.Node {
 		if capability.Managed != updater.ManagedSelf && capability.Managed != updater.ManagedPage {
 			return core.Group{}
 		}
-		return toggleRow("自动检查更新", func() bool { return updater.Status(cx).AutomaticChecks }, func(on bool) {
+		return toggleRow(nil, "自动检查更新", func() bool { return updater.Status(cx).AutomaticChecks }, func(on bool) {
 			updater.SetAutomaticChecks(cx, on)
 		})
 	})

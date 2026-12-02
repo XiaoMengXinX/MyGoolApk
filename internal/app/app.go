@@ -66,11 +66,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.applyAppearance()
 		a.placeWindow(cx)
 		a.telemetry = startTelemetry(cx)
-		cx.OnOpenLinks(func(links []string) {
-			for _, l := range links {
-				a.openLink(l)
-			}
-		})
+		a.handleIncomingLinks(cx)
 		a.newAccountState(cx)
 		a.messages = a.newMessageCenter(cx)
 		a.refreshSession()

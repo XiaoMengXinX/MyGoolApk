@@ -90,12 +90,17 @@ func badge(n func() int) core.Node {
 	})
 }
 
-// toggleRow is a row with a Material 3 switch.
-func toggleRow(title string, on func() bool, set func(bool)) core.Node {
-	return row(core.Style{Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "",
+// toggleRow is a row with a Material 3 switch and an optional leading icon.
+func toggleRow(glyph *symbol, title string, on func() bool, set func(bool)) core.Node {
+	var children []core.Node
+	if glyph != nil {
+		children = append(children, icon(glyph, 24, "text-on-surface-variant"))
+	}
+	children = append(children,
 		core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
 		m3Switch(on, set, title),
 	)
+	return row(core.Style{Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "", children...)
 }
 
 // toggleOptionRow is a switch row with supporting text and an optional enabled
