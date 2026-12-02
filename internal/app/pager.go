@@ -286,13 +286,13 @@ type listSpec struct {
 // pagerList shows a pager as a virtual list with its loading, empty, error
 // and paging states. item builds the content of a row: get reads the item
 // the row shows now, so the content updates as the list reuses the row.
-func pagerList[T any](cx *core.Scope, p *pager[T], spec listSpec, item func(cx *core.Scope, get func() T, row core.ListRow) core.Node) core.Node {
+func pagerList[T any](cx *core.Scope, p *pager[T], spec listSpec, item func(cx *core.Scope, get func() T, row core.ListRow) core.Node) core.List {
 	return pagerRows(cx, p, func(items []T) []T { return items }, p.id, spec, item)
 }
 
 // pagerRows is pagerList over the rows rows makes of the pager's items, as
 // several items side by side; key names a row.
-func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key func(R) string, spec listSpec, item func(cx *core.Scope, get func() R, row core.ListRow) core.Node) core.Node {
+func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key func(R) string, spec listSpec, item func(cx *core.Scope, get func() R, row core.ListRow) core.Node) core.List {
 	if !spec.manualStart {
 		p.ensure()
 	}

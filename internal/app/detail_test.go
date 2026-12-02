@@ -33,7 +33,7 @@ func TestSeededPostShowsPinnedCommentsWithoutMovingThePost(t *testing.T) {
 	b.detail.Pinned = []backend.Reply{{ID: "pinned", Content: "置顶评论内容", Pinned: true}}
 	app := start(t, b)
 	openCard(app)
-	list := detailList(t, app.Find("text:默认"))
+	list := detailList(t, app.Find("id:comments-start"))
 	selector := fmt.Sprintf("view:%d", list.ID)
 	app.Find(selector + " >> text:第一条")
 	if shows(app, selector+" >> text:热评内容") {

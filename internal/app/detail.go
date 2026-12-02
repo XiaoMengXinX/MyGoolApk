@@ -334,7 +334,7 @@ func (d *detail) revealComment() {
 		d.replyTarget = ""
 		d.replies.list.Measure(func(_, _ core.Bounds, ok bool) {
 			if ok {
-				d.replies.list.ScrollToIndex(i, false)
+				d.replies.list.ScrollToIndexAt(i, 0, commentsHeaderHeight, false)
 			}
 			if nested {
 				d.threadTarget = id
@@ -485,14 +485,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		if isVote.Get() {
 			return column(fill, "", banner, d.votePage(cx))
 		}
-		return column(fill, "", banner,
-			pagerList(cx, d.replies, listSpec{pushed: true,
-				empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
-				header:    column(core.Style{}, "", d.postBody(cx), d.commentsHeader()),
-				onRefresh: d.refresh, manualStart: true,
-			}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) }),
-			d.actionBar(cx),
-		)
+		return column(fill, "", banner, d.commentList(cx), d.actionBar(cx))
 	})
 	markdown := core.Show{
 		When: func() bool { return d.documents.Get().hasMarkdown },
@@ -835,10 +828,48 @@ func (a *App) articleImage(cx *core.Scope, im backend.Image, open func()) core.N
 		a.pictureButton(cx, func() backend.Image { return im }, thumbMedium, open))
 }
 
+const commentsHeaderHeight = 64
+
+func (d *detail) commentList(cx *core.Scope) core.Node {
+	y := core.NewAnimatedValue(cx, 0)
+	postHeight := core.NewSignal(cx, core.Points(0))
+	list := pagerList(cx, d.replies, listSpec{pushed: true,
+		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
+		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
+	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) })
+	list.Header = column(core.Style{}, "",
+		core.View{OnLayout: func(b core.Bounds) { postHeight.Set(b.Size.Height) }, Children: []core.Node{list.Header}},
+		core.View{Ref: &d.comments, TestID: "comments-start", Style: core.Style{Height: core.Pt(commentsHeaderHeight)}},
+	)
+	// Keep the bar outside the scroller so the menu can anchor to its visible position.
+	position := core.NewMemoFunc(cx, func() core.AnimatedNode {
+		h := float64(postHeight.Get())
+		if h <= 0 {
+			return nil
+		}
+		return core.Interpolate(y, core.Interpolation{Input: []float64{0, h}, Output: []float64{h, 0},
+			ExtrapolateLeft: core.ExtrapolateExtend, ExtrapolateRight: core.ExtrapolateClamp})
+	}, nil)
+	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
+		list,
+		core.View{
+			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+			StyleFunc: func() core.Style {
+				if p := position.Get(); p != nil {
+					return core.Style{Animated: &core.AnimatedStyle{TranslateY: p}}
+				}
+				return core.Style{Display: core.DisplayNone}
+			},
+			ScrollTarget: func() *core.Ref { return &d.replies.list },
+			Children:     []core.Node{d.commentsHeader()},
+		},
+	}}
+}
+
 func (d *detail) commentsHeader() core.Node {
-	return core.View{Ref: &d.comments, Class: "bg-background", Children: []core.Node{
+	return core.View{Class: "bg-background", Children: []core.Node{
 		core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}},
-		row(core.Style{Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "",
+		row(core.Style{Height: core.Pt(commentsHeaderHeight - 8), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "",
 			core.Text{ContentFunc: func() string {
 				switch repliesOf(d.feed.Get()) {
 				case backend.RepliesOfQuestion:
