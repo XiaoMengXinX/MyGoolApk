@@ -712,7 +712,17 @@ func (a *App) listCard(cx *core.Scope, c *backend.Card, grouped bool) core.Node 
 	rows := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		var thumbnail core.Node = core.Group{}
-		if grouped && it.Pic != "" && !it.Round {
+		if grouped && it.Pic != "" && it.Ratio > 1 {
+			// A wide picture is a label, such as the answers' 96×48 badge:
+			// near its own size, centered where an icon would be.
+			const width = 32
+			thumbnail = core.View{
+				Style: core.Style{Width: core.Pt(40), Height: core.Pt(40), FlexShrink: core.NoShrink,
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+				Children: []core.Node{core.View{Style: core.Style{Width: core.Pt(width), Height: core.Pt(core.Points(width / it.Ratio))},
+					Children: []core.Node{a.picOf(cx, it.Pic, core.Contain, "", fillAbs)}}},
+			}
+		} else if grouped && it.Pic != "" && !it.Round {
 			thumbnail = core.View{
 				Style:    core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 				Children: []core.Node{a.picOf(cx, it.Pic, core.Contain, "", fillAbs)},
