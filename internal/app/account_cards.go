@@ -64,7 +64,8 @@ func (l accountCardLayout) partition(cards []backend.AccountCard) (shown, hidden
 }
 
 func (a *App) accountCardSection() core.Node {
-	const headingGap = 8
+	// The heading sits midway between the shortcuts and the cards.
+	const headingTop, headingGap = 12, 12
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		cards := a.account.cards.Get()
 		shown, hidden := a.account.cardLayout.Get().partition(cards)
@@ -78,7 +79,7 @@ func (a *App) accountCardSection() core.Node {
 					manage.Style.Height = core.Pt(28)
 					manage.Style.CornerRadius = 14
 					manage.HitSlop = core.Symmetric(headingGap, 0)
-					rows = append(rows, row(core.Style{Margin: core.Edges{Top: headingGap},
+					rows = append(rows, row(core.Style{Margin: core.Edges{Top: headingTop},
 						Padding: core.Edges{Left: 16, Right: 4}, AlignItems: core.AlignCenter}, "",
 						core.Text{Content: entry.Card.Title, Style: fill.Merge(textStyle(textBody, 600)), Class: "text-on-surface"},
 						manage))
