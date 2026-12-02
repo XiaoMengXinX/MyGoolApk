@@ -828,22 +828,28 @@ func (a *App) articleImage(cx *core.Scope, im backend.Image, open func()) core.N
 		a.pictureButton(cx, func() backend.Image { return im }, thumbMedium, open))
 }
 
-const commentsHeaderHeight = 64
+const commentsHeaderHeight = 56
 
 func (d *detail) commentList(cx *core.Scope) core.Node {
 	y := core.NewAnimatedValue(cx, 0)
-	postHeight := core.NewSignal(cx, core.Points(0))
+	headerOffset := core.NewSignal(cx, core.Points(0))
 	list := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) })
 	list.Header = column(core.Style{}, "",
-		core.View{OnLayout: func(b core.Bounds) { postHeight.Set(b.Size.Height) }, Children: []core.Node{list.Header}},
+		core.View{
+			OnLayout: func(b core.Bounds) { headerOffset.Set(b.Size.Height) },
+			Children: []core.Node{
+				list.Header,
+				core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}},
+			},
+		},
 		core.View{Ref: &d.comments, TestID: "comments-start", Style: core.Style{Height: core.Pt(commentsHeaderHeight)}},
 	)
 	// Keep the bar outside the scroller so the menu can anchor to its visible position.
 	position := core.NewMemoFunc(cx, func() core.AnimatedNode {
-		h := float64(postHeight.Get())
+		h := float64(headerOffset.Get())
 		if h <= 0 {
 			return nil
 		}
@@ -867,43 +873,40 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 }
 
 func (d *detail) commentsHeader() core.Node {
-	return core.View{Class: "bg-background", Children: []core.Node{
-		core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}},
-		row(core.Style{Height: core.Pt(commentsHeaderHeight - 8), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "",
-			core.Text{ContentFunc: func() string {
-				switch repliesOf(d.feed.Get()) {
-				case backend.RepliesOfQuestion:
-					return "回答"
+	return row(core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background",
+		core.Text{ContentFunc: func() string {
+			switch repliesOf(d.feed.Get()) {
+			case backend.RepliesOfQuestion:
+				return "回答"
+			}
+			return "评论"
+		}, Class: "text-on-surface", Style: textStyle(textBody, 500)},
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			return core.Text{ContentFunc: func() string {
+				f := d.feed.Get()
+				n := f.Stats.Comments
+				if f.Kind == backend.PostQuestion {
+					n = f.Answers
 				}
-				return "评论"
-			}, Class: "text-on-surface", Style: textStyle(textBody, 500)},
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				return core.Text{ContentFunc: func() string {
-					f := d.feed.Get()
-					n := f.Stats.Comments
-					if f.Kind == backend.PostQuestion {
-						n = f.Answers
-					}
-					if n > 0 {
-						return formatCount(n)
-					}
-					return ""
-				}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
-			}),
-			spacer,
-			dynamicShape(d.cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
-				// The values are backend.ReplySort's; only a post's replies can be its author's.
-				sorts := []option{{"默认", "0"}, {"最新", "1"}, {"热门", "2"}}
-				if of == backend.RepliesOfPost {
-					sorts = append(sorts, option{"楼主", "3"})
+				if n > 0 {
+					return formatCount(n)
 				}
-				return optionMenu(cx, "评论排序", core.AlignEnd, sorts, func() string { return strconv.Itoa(d.sort.Get()) }, func(v string) {
-					i, _ := strconv.Atoi(v)
-					d.setSort(i)
-				})
-			}),
-		),
-	}}
+				return ""
+			}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
+		}),
+		spacer,
+		dynamicShape(d.cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
+			// The values are backend.ReplySort's; only a post's replies can be its author's.
+			sorts := []option{{"默认", "0"}, {"最新", "1"}, {"热门", "2"}}
+			if of == backend.RepliesOfPost {
+				sorts = append(sorts, option{"楼主", "3"})
+			}
+			return optionMenu(cx, "评论排序", core.AlignEnd, sorts, func() string { return strconv.Itoa(d.sort.Get()) }, func(v string) {
+				i, _ := strconv.Atoi(v)
+				d.setSort(i)
+			})
+		}),
+	)
 }
 
 // actionBar is the bottom bar of a post: a comment field that opens the
