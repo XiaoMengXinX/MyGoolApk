@@ -13,9 +13,8 @@ import (
 // its updater's, follow it rather than English.
 func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 
-// A desktop's window opens wide enough for the pages beside the lists, and
-// hidden: the app shows it once it is where it was last time.
+// A desktop's window opens wide enough for the pages beside the lists.
 func main() {
 	netconf.Install()
-	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), nsgo.StartHidden(), app.MonetComponent())
+	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), app.MonetComponent())
 }

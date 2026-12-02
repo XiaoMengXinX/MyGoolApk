@@ -11,9 +11,8 @@ import (
 // room for a list under the bars.
 var minWindow = core.Size{Width: 360, Height: 560}
 
-// placeWindow opens a desktop's main window where it was when the app last
-// ran, and keeps where it goes. main.go starts the window hidden, so it shows
-// once placed.
+// placeWindow restores the saved frame in the initial mount batch, before
+// the desktop backend presents the window.
 func (a *App) placeWindow(cx *core.Scope) {
 	if !cx.Env().Desktop() {
 		return
@@ -24,7 +23,6 @@ func (a *App) placeWindow(cx *core.Scope) {
 		desktop.SetWindowFrame(cx, f)
 	}
 	a.setMenu(cx)
-	desktop.MainWindow(cx).Show()
 	// A frame is kept once the window has rested a moment, not on each step
 	// of a drag.
 	var stop func() bool
