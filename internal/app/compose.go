@@ -305,7 +305,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			return false
 		}
 		if article != nil {
-			return strings.TrimSpace(article.title.Get()) != "" && (article.cover.Get() != nil || editing) &&
+			return strings.TrimSpace(article.title.Get()) != "" &&
 				(strings.TrimSpace(text.Get()) != "" || article.count.Get() > 0)
 		}
 		if review != nil {

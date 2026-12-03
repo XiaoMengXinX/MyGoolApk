@@ -362,9 +362,10 @@ func (a *articleComposer) header(blur func(), disabled func() bool, showError fu
 	cover.Disabled = func() bool { return disabled() || a.cropLoading.Get() }
 	return column(core.Style{Padding: core.Symmetric(0, 16), Gap: 8}, "", cover,
 		core.Show{When: func() bool { return a.cover.Get() != nil }, Then: func(*core.Scope) core.Node {
-			button := compactChip("裁剪封面", func() bool { return false }, func() { blur(); a.prepareCrop(showError) })
-			button.Disabled = cover.Disabled
-			return button
+			crop := compactChip("裁剪封面", func() bool { return false }, func() { blur(); a.prepareCrop(showError) })
+			remove := compactChip("移除封面", func() bool { return false }, func() { a.cover.Set(nil) })
+			crop.Disabled, remove.Disabled = cover.Disabled, cover.Disabled
+			return row(core.Style{Gap: 8}, "", crop, remove)
 		}},
 		core.Input{Label: "标题", Placeholder: "图文标题", Value: a.title.Get, OnChange: a.title.Set,
 			Disabled: disabled, Style: textStyle(textTitle, 500).Merge(core.Style{Height: core.Pt(48)})})

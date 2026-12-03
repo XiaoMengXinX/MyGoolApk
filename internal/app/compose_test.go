@@ -263,6 +263,24 @@ func TestComposeArticleUsesCoverAndInlineImage(t *testing.T) {
 	}
 }
 
+func TestComposePublishesArticleWithoutCover(t *testing.T) {
+	app, b := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Type("role:textbox 标题", "纯文字图文")
+	app.Type("role:textbox 图文正文", "只需要标题和正文")
+	app.Press("id:compose-publish")
+	select {
+	case draft := <-b.posts:
+		if draft.Article == nil || draft.Article.Title != "纯文字图文" ||
+			draft.Article.Cover.URL != "" || len(draft.Article.Cover.Data) != 0 || len(draft.Article.Body) != 1 {
+			t.Fatalf("unexpected coverless article: %+v", draft.Article)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("coverless article did not publish")
+	}
+}
+
 func TestArticleMarkdownToolsKeepDraftWhenHidden(t *testing.T) {
 	app, _ := newEditorTestApp(t)
 	openOptions := func() { app.Press("role:button 编辑选项") }
