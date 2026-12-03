@@ -92,9 +92,20 @@ func readComposeDraft(root, id string) (*composeDraft, error) {
 	if err != nil {
 		return nil, err
 	}
-	var draft composeDraft
-	if json.Unmarshal(data, &draft) != nil || draft.ID != id {
+	draft, err := decodeComposeDraft(data)
+	if err != nil {
+		return nil, err
+	}
+	if draft.ID != id {
 		return nil, errors.New("草稿索引无效")
+	}
+	return draft, nil
+}
+
+func decodeComposeDraft(data []byte) (*composeDraft, error) {
+	var draft composeDraft
+	if err := json.Unmarshal(data, &draft); err != nil {
+		return nil, errors.New("草稿格式无效")
 	}
 	switch draft.Kind {
 	case routeCompose:
@@ -217,7 +228,11 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 		a.draftsChanged.Get()
 		return listComposeDrafts(root)
 	}, nil)
-	pending := func() bool { return a.draftWritesPending.Get() > 0 }
+	importing := core.NewSignal(cx, false)
+	scanning := core.NewSignal(cx, false)
+	pending := func() bool { return importing.Get() || a.draftWritesPending.Get() > 0 }
+	desktop := cx.Env().Desktop()
+	exportID := core.NewSignal(cx, "")
 	clear := iconAction(&symbols.Delete, "清空草稿箱", func() {
 		cx.ShowAlert(core.AlertConfig{Title: "清空草稿箱？", Message: "将删除这个账号在本机的所有草稿。", Actions: []core.AlertAction{
 			{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive},
@@ -228,7 +243,13 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 		})
 	})
 	clear.Disabled = func() bool { return len(drafts.Get()) == 0 || pending() || len(a.publishingDrafts.Get()) > 0 }
-	return a.screen(titled("我的草稿箱"), clear, core.Dynamic(func(cx *core.Scope) core.Node {
+	var actions core.Node = clear
+	if !desktop {
+		importAction := textButton("从桌面端导入", func() { scanning.Set(true) })
+		importAction.Disabled = pending
+		actions = row(core.Style{AlignItems: core.AlignCenter}, "", importAction, clear)
+	}
+	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		drafts := drafts.Get()
 		if len(drafts) == 0 {
 			return statusBlock("还没有草稿", "", "", nil)
@@ -248,10 +269,14 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 			if title == "" {
 				title = "图片" + kind
 			}
+			right := core.Points(60)
+			if desktop {
+				right += 48
+			}
 			open := tap(title, func() {
 				a.nav.Push(route{kind: draft.Kind, id: draft.Topic, board: draft.Board, draft: &draft})
 			}, core.Style{Width: core.Pct(100), Direction: core.Row, AlignItems: core.AlignCenter,
-				MinHeight: core.Pt(72), Padding: core.Edges{Left: 16, Right: 60, Top: 8, Bottom: 8}, Gap: 16, CornerRadius: 12}, "bg-surface-container-low",
+				MinHeight: core.Pt(72), Padding: core.Edges{Left: 16, Right: right, Top: 8, Bottom: 8}, Gap: 16, CornerRadius: 12}, "bg-surface-container-low",
 				icon(&symbols.Article, 24, "text-on-surface-variant"),
 				column(fill.Merge(core.Style{Gap: 2}), "",
 					core.Text{Content: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 400)},
@@ -269,11 +294,36 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 				})
 			})
 			remove.Disabled = disabled
+			var export core.Node
+			if desktop {
+				button := iconAction(&symbols.Devices, "导出到手机", func() { exportID.Set(draft.ID) })
+				button.Disabled = disabled
+				button.Style.Position, button.Style.Right = core.Absolute, core.Pt(52)
+				export = button
+			}
 			remove.Style.Position, remove.Style.Right = core.Absolute, core.Pt(4)
-			items = append(items, row(core.Style{AlignItems: core.AlignCenter}, "", open, remove))
+			items = append(items, row(core.Style{AlignItems: core.AlignCenter}, "", open, export, remove))
 		}
 		return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(12), Gap: 8}, "", items...)}}
-	}))
+	})
+	return a.screen(titled("我的草稿箱"), actions,
+		core.Show{When: importing.Get, Then: func(*core.Scope) core.Node {
+			return row(core.Style{Padding: core.Symmetric(8, 16), Gap: 12, AlignItems: core.AlignCenter}, "",
+				spinner(), label("正在导入草稿和图片…", textSecondary, 400, "text-on-surface-variant"))
+		}}, list, core.Show{When: scanning.Get, Then: func(scannerScope *core.Scope) core.Node {
+			return a.draftScanner(scannerScope, func() { scanning.Set(false) }, func(pair draftPair) {
+				// The scan callback runs under the camera or picker owner.
+				cx.Post(func() {
+					scanning.Set(false)
+					a.importPairedDraft(cx, root, pair, importing)
+				})
+			})
+		}}, core.Dynamic(func(cx *core.Scope) core.Node {
+			if id := exportID.Get(); id != "" {
+				return a.draftExportDialog(cx, root, id, func() { exportID.Set("") })
+			}
+			return nil
+		}))
 }
 
 func (a *App) queueDraftWrite(write func() error, failure string) {

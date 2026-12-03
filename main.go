@@ -16,5 +16,5 @@ func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 // A desktop's window opens wide enough for the pages beside the lists.
 func main() {
 	netconf.Install()
-	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), app.MonetComponent(), app.HDRPhotoComponent(), app.SplitVideoComponent(), app.VideoBrowserComponent())
+	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), app.MonetComponent(), app.HDRPhotoComponent(), app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent())
 }

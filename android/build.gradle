@@ -19,6 +19,7 @@ configurations {
 
 dependencies {
     player 'androidx.media3:media3-exoplayer:1.10.0'
+    player 'com.google.zxing:core:3.5.3'
 }
 
 tasks.register('playerJars') {

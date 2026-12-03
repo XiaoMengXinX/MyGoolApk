@@ -35,6 +35,7 @@ ICONS = [
     ("MotionPhotosOn", "motion_photos_on", False), ("MotionPhotosOff", "motion_photos_off", False),
     ("Undo", "undo", False), ("Redo", "redo", False), ("Fullscreen", "fullscreen", False),
     ("Replay", "replay", False), ("KeyboardHide", "keyboard_hide", False),
+    ("Flashlight", "flashlight_on", False),
 ]
 
 

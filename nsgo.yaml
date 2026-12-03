@@ -18,6 +18,8 @@ url_schemes: [coolmarket, coolapk, mygoolapk]
 
 apple:
   info:
+    NSCameraUsageDescription: 扫描桌面端草稿导入二维码
+    NSLocalNetworkUsageDescription: 从同一内网的桌面端导入草稿及图片
     NSPhotoLibraryAddUsageDescription: 保存图片到相册
     # System UI, such as the edit menu, shows in a language the app declares.
     CFBundleDevelopmentRegion: zh-Hans
@@ -25,7 +27,7 @@ apple:
 
 android:
   classes: [android/native-views.jar]
-  permissions: [android.permission.WRITE_EXTERNAL_STORAGE]
+  permissions: [android.permission.WRITE_EXTERNAL_STORAGE, android.permission.CAMERA]
 
 # Android, macOS and Windows read the latest GitHub release's appcast. The release
 # build signs the packages with NSGO_UPDATES_KEY.
