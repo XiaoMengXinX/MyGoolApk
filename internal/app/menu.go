@@ -12,15 +12,36 @@ type option struct {
 	label, value string
 }
 
-func actionPopup(placement core.Placement, align core.Align, name string, trigger core.Node, items ...core.Node) base.Menu {
+// actionPopup is a menu opened by trigger. The menu takes the press; the
+// trigger shows a button's state layer and pointing hand.
+func actionPopup(placement core.Placement, align core.Align, name string, trigger core.View, items ...core.Node) base.Menu {
+	trigger.Style.Overflow = core.Hidden
+	style := core.Style{FlexShrink: core.NoShrink}
+	if hoverable {
+		style.Group, style.Cursor = "menu", core.CursorPointer
+	}
 	return withMenuMotion(base.Menu{
 		Placement: placement, Align: align, Offset: 4, Margin: 8, Label: name,
-		Style:      core.Style{FlexShrink: core.NoShrink},
+		Style:      style,
 		PopupClass: "bg-surface-container-high",
 		PopupStyle: core.Style{CornerRadius: 12, Padding: core.Symmetric(4, 0),
 			ShadowRadius: 3, ShadowColor: core.RGBA(0, 0.25)},
-		Trigger: trigger, Children: items,
+		Trigger: menuFace(trigger), Children: items,
 	})
+}
+
+// menuFace lays the state layer over a menu's trigger. The layer follows
+// the menu's own button, the group, which takes the pointer.
+func menuFace(trigger core.View) core.View {
+	face := hoverGroup(trigger, "menu", fillAbs)
+	face.Style.Group = ""
+	return face
+}
+
+// menuIcon is the 48dp round face of an icon that opens a menu.
+func menuIcon(glyph *symbol, class string) core.View {
+	return core.View{Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{icon(glyph, 24, class)}}
 }
 
 func withMenuMotion(menu base.Menu) base.Menu {

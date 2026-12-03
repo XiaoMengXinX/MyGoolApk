@@ -57,9 +57,7 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 			Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
 			icon(&symbols.Search, 24, "text-on-surface-variant"),
 			core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)}),
-		actionPopup(core.PlaceBottom, core.AlignEnd, "发帖",
-			row(core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-				"", icon(&symbols.Add, 24, "text-on-surface")),
+		actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
 			popupAction(&symbols.Comment, "发动态", a.openCompose),
 			popupAction(&symbols.Article, "写图文", func() {
 				if a.requireLogin() {

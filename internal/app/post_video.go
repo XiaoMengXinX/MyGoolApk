@@ -58,7 +58,7 @@ func (a *App) videoCardPreview(cx *core.Scope, get func() backend.Feed, openPost
 			return nil
 		}
 		button := row(core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20,
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-black/60", icon(&symbols.More, 22, "text-white"))
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-black/60", icon(&symbols.More, 22, "text-white")).(core.View)
 		return actionPopup(core.PlaceBottom, core.AlignEnd, "视频操作", button, a.videoActions(cx, feed.ID, *feed.Video)...)
 	})
 	return core.View{Style: postVideoFrame, Children: []core.Node{cover,

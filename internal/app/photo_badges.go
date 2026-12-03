@@ -10,10 +10,10 @@ func isLongPhoto(im backend.Image) bool {
 	return im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
 }
 
-func photoBadge(name string, leading, trailing core.Node) core.Node {
+func photoBadge(name string, leading, trailing core.Node) core.View {
 	return row(core.Style{Padding: core.Symmetric(2, 6), Gap: 3, MinHeight: core.Pt(24),
 		AlignItems: core.AlignCenter, CornerRadius: 8}, "bg-black/60",
-		leading, core.Text{Content: name, MaxLines: 1, Class: "text-white", Style: textStyle(textCaption, 500)}, trailing)
+		leading, core.Text{Content: name, MaxLines: 1, Class: "text-white", Style: textStyle(textCaption, 500)}, trailing).(core.View)
 }
 
 func (a *App) photoBadges(get func() backend.Image, live core.Node) []core.Node {

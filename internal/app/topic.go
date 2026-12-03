@@ -115,8 +115,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 				}
 			}
 		}
-		trigger := row(core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-			"", icon(&symbols.Add, 24, "text-on-surface"))
+		trigger := menuIcon(&symbols.Add, "text-on-surface")
 		actions := []core.Node{popupAction(&symbols.Article, "发布动态", open(routeCompose)),
 			popupAction(&symbols.Article, "发布图文", open(routeComposeArticle))}
 		if productID != "" && len(d.RatingItems) != 0 {

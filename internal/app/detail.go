@@ -545,10 +545,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 			items = append(items, popupAction(&symbols.Flag, "举报帖子", func() { a.reportPostContent("feed", d.id) }))
 		}
 		if len(items) != 0 {
-			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作",
-				row(core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-					"", icon(&symbols.More, 24, "text-on-surface")),
-				items...)
+			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作", menuIcon(&symbols.More, "text-on-surface"), items...)
 			return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", action, more)
 		}
 		return action
