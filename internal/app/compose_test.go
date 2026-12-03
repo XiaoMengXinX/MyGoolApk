@@ -749,7 +749,7 @@ func TestComposeFieldFollowsWrappedText(t *testing.T) {
 
 func TestArticleKeyboardRevealsCurrentLine(t *testing.T) {
 	app, _ := newEditorTestApp(t)
-	env := core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}
+	env := core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}
 	app.SetEnvironment(env)
 	app.Resize(390, 760)
 	app.Press("role:button 发帖")
@@ -764,11 +764,20 @@ func TestArticleKeyboardRevealsCurrentLine(t *testing.T) {
 		app.Type(input, "正在编辑的段落")
 		env.KeyboardHeight = 310
 		app.SetEnvironment(env)
-		form := app.FindMounted("id:compose-form").Bounds()
-		caret := app.FindMounted("id:rich-editor-caret").Bounds()
-		if caret.Size.Height == 0 || caret.Origin.Y < form.Origin.Y || caret.Origin.Y+caret.Size.Height > form.Origin.Y+form.Size.Height {
-			t.Fatalf("%s caret %v outside visible form %v", field, caret, form)
+		checkCaret := func() {
+			form := app.FindMounted("id:compose-form").Bounds()
+			caret := app.FindMounted("id:rich-editor-caret").Bounds()
+			if caret.Size.Height == 0 || caret.Origin.Y < form.Origin.Y || caret.Origin.Y+caret.Size.Height > form.Origin.Y+form.Size.Height {
+				t.Fatalf("%s caret %v outside visible form %v", field, caret, form)
+			}
 		}
+		checkCaret()
+		app.Type(input, strings.Repeat("\n新增一段正文", 15))
+		checkCaret()
+		app.Key("enter")
+		checkCaret()
+		app.Type(input, strings.Repeat("连续输入并自动折行", 12))
+		checkCaret()
 		env.KeyboardHeight = 0
 		app.SetEnvironment(env)
 	}

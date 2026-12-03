@@ -314,25 +314,33 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		hasPictures := len(pictures.items.Get()) > 0
 		return hasPictures || video.Get().URL != "" || strings.TrimSpace(text.Get()) != ""
 	}
-	field := emojiEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
-	if article == nil {
-		growPostEditor(cx, &field, 144)
-	}
-	// The native input follows the rich editor's selection head. Reveal that
-	// line in the form after the keyboard changes the space above the toolbar.
-	var bodyInput *core.Ref
-	revealBody := func() {
-		if bodyInput.HoldsFocus() && cx.Env().KeyboardHeight() > 0 {
-			bodyInput.Reveal(core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: core.Symmetric(12, 0)})
+	viewportHeight := core.NewSignal(cx, core.Points(0))
+	resizeViewport := func(b core.Bounds) { viewportHeight.Set(b.Size.Height) }
+	bodyFocused := core.NewSignal(cx, false)
+	wrapBody := func(cx *core.Scope, body richeditor.View) core.Node {
+		body.OnFocus = func() {
+			emojiOpen.Set(false)
+			moreOpen.Set(false)
+			bodyFocused.Set(true)
 		}
+		body.OnBlur = func() { bodyFocused.Set(false) }
+		frame := new(core.Ref)
+		cx.Effect(func() {
+			if !bodyFocused.Get() || cx.Env().KeyboardHeight() == 0 {
+				return
+			}
+			viewportHeight.Get()
+			// Follow the laid-out caret after wrapping or inserting a new line.
+			// The native input can still be at the previous position here.
+			caret := body.Ref.PageBounds(body.Editor.State().Selection.Head())
+			if bounds, ok := frame.Bounds(); ok && caret.Size.Height > 0 {
+				caret.Origin.X -= bounds.Origin.X
+				caret.Origin.Y -= bounds.Origin.Y
+				frame.RevealBox(caret, core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: core.Symmetric(12, 0)})
+			}
+		})
+		return core.View{Ref: frame, Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{body}}
 	}
-	field.OnFocus = func() {
-		emojiOpen.Set(false)
-		moreOpen.Set(false)
-		bodyInput = core.FocusedRef(cx)
-		revealBody()
-	}
-	field.OnSelectionChange = func(richeditor.Selection) { revealBody() }
 	emoji := iconAction(&symbols.Mood, "表情", func() {
 		moreOpen.Set(false)
 		activeEditor().Blur()
@@ -429,7 +437,6 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		})
 	} else if review != nil {
 		center = label("发表点评", textTitle, 500, "text-on-surface")
-		field.Placeholder = "补充使用体验…"
 
 	}
 	action, busy := "发布", "发布中…"
@@ -495,18 +502,25 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	chooseVisibility := func(on bool) func() {
 		return func() { private.Set(on); visibility.Set(false) }
 	}
-	editorBody := core.NewHolder(cx, func(*core.Scope) core.Node {
+	// UIKit also shows the rich editor's own scroll indicator while it reflows.
+	hideFormIndicator := a.cx.Env().OS() == core.OSIOS
+	editorBody := core.NewHolder(cx, func(cx *core.Scope) core.Node {
 		if article == nil {
-			return field
+			field := emojiEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
+			if review != nil {
+				field.Placeholder = "补充使用体验…"
+			}
+			growPostEditor(cx, &field, 144)
+			return wrapBody(cx, field)
 		}
 
-		var focusNext, bodyFocused bool
+		var focusNext bool
 		modeButton := func(name string, markdown bool) core.View {
 			chip := compactChip(name, func() bool { return article.markdown.Get() == markdown }, func() {
 				if article.markdown.GetUntracked() == markdown {
 					return
 				}
-				focusNext = bodyFocused && (cx.Env().KeyboardHeight() > 0 || cx.Env().Desktop())
+				focusNext = bodyFocused.GetUntracked() && (cx.Env().KeyboardHeight() > 0 || cx.Env().Desktop())
 				if err := article.changeMode(markdown); err != nil {
 					focusNext = false
 					errText.Set(err.Error())
@@ -517,24 +531,21 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			chip.Role, chip.Checked, chip.Disabled = core.RoleRadio, chip.Selected, publishing.Get
 			return chip
 		}
-		viewport := core.NewSignal(cx, core.Points(0))
 		bodyField := core.NewHolder(cx, func(cx *core.Scope) core.Node {
-			return core.Dynamic(func(*core.Scope) core.Node {
+			return core.Dynamic(func(cx *core.Scope) core.Node {
 				article.markdown.Get()
-				body := article.field(activeEditor(), func() { bodyFocused = true; field.OnFocus() })
-				body.OnSelectionChange = field.OnSelectionChange
-				body.OnBlur = func() { bodyFocused = false }
+				body := article.field(activeEditor())
 				body.AutoFocus = focusNext
 				focusNext = false
 				size := body.StyleFunc
 				body.StyleFunc = func() core.Style {
 					s := size()
 					if full() {
-						s.MinHeight = core.Pt(viewport.Get())
+						s.MinHeight = core.Pt(viewportHeight.Get())
 					}
 					return s
 				}
-				return body
+				return wrapBody(cx, body)
 			})
 		})
 		return core.View{StyleFunc: func() core.Style {
@@ -551,8 +562,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 					core.Show{When: func() bool { return !full() }, Then: func(*core.Scope) core.Node { return articleActions(false) }})
 			}},
 			core.Show{When: full, Then: func(*core.Scope) core.Node {
-				return core.Scroll{TestID: "fullscreen-body", Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
-					OnLayout: func(b core.Bounds) { viewport.Set(b.Size.Height); revealBody() }, Children: []core.Node{bodyField.Place()}}
+				return core.Scroll{TestID: "fullscreen-body", Style: fill, HideIndicator: hideFormIndicator, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+					OnLayout: resizeViewport, Children: []core.Node{bodyField.Place()}}
 			}, Else: func(*core.Scope) core.Node { return bodyField.Place() }},
 		}}
 	})
@@ -572,8 +583,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	actions := []core.Node{emoji, addImages, mention, tags, moreButton, keyboard}
 	toolbar := row(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 8), AlignItems: core.AlignCenter,
 		JustifyContent: core.JustifySpaceAround, FlexShrink: core.NoShrink}, "", actions...)
-	form := core.Scroll{TestID: "compose-form", Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
-		OnLayout: func(core.Bounds) { revealBody() }, Children: []core.Node{column(core.Style{Gap: 8}, "",
+	form := core.Scroll{TestID: "compose-form", Style: fill, HideIndicator: hideFormIndicator, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+		OnLayout: resizeViewport, Children: []core.Node{column(core.Style{Gap: 8}, "",
 			destination, access,
 			ratingFields,
 			core.Dynamic(func(*core.Scope) core.Node {

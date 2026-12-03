@@ -314,14 +314,13 @@ func (a *articleComposer) draft() (*backend.ArticleDraft, error) {
 	return draft, nil
 }
 
-func (a *articleComposer) field(editor *richeditor.Session, onFocus func()) richeditor.View {
+func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 	name, placeholder := "图文正文", "输入图文正文…"
 	if editor == a.source {
 		name, placeholder = "Markdown正文", "输入 Markdown…"
 	}
 	field := emojiEditorView(editor, name, placeholder, core.All(16))
 	growPostEditor(a.cx, &field, 144)
-	field.OnFocus = onFocus
 	if editor == a.source {
 		field.Styles.Nodes = map[string]core.Style{"paragraph": {FontFamily: core.FontMonospace}}
 		return field
