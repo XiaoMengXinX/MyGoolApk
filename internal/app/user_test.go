@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,6 +13,28 @@ import (
 )
 
 type followListBackend struct{ *fakeBackend }
+
+func TestProfileTagsFollowPublicFields(t *testing.T) {
+	profile := func(p backend.UserProfile) *nsgotest.App {
+		return nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			cx.SetTheme(newTheme())
+			return core.View{Children: []core.Node{profileTags(p)}}
+		})
+	}
+	app := profile(backend.UserProfile{Gender: -1, BirthYear: 2003, Region: "河北 唐山", Astro: "处女座", LastActive: time.Now().Add(-6*time.Hour - time.Minute)})
+	var last core.Points = -1
+	for _, tag := range []string{"00后", "河北 唐山", "处女座", "6小时前活跃"} {
+		x := app.Find("text:" + tag).Bounds().Origin.X
+		if x <= last {
+			t.Fatalf("%s at %v after %v", tag, x, last)
+		}
+		last = x
+	}
+	profile(backend.UserProfile{Gender: 1, BirthYear: 2005}).Find("text:♂05后")
+	if app := profile(backend.UserProfile{Gender: -1}); len(app.QueryMounted("role:text")) != 0 {
+		t.Fatal("empty profile has visible tags")
+	}
+}
 
 func (followListBackend) UserConnections(_ context.Context, _ string, _ backend.UserConnectionKind, page int) (backend.UserConnectionPage, error) {
 	if page > 1 {
@@ -133,5 +156,59 @@ func TestOtherProfileShowsCollectionsAndHidesReplies(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:长文清单") {
 		t.Fatal("the profile collection did not open its detail")
+	}
+}
+
+type profilePinBackend struct {
+	*fakeBackend
+	pinned bool
+}
+
+func (b *profilePinBackend) UserEntries(ctx context.Context, uid string, kind backend.UserFeedKind, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	page, err := b.fakeBackend.UserEntries(ctx, uid, kind, q)
+	if kind == backend.UserFeedAll {
+		b.mu.Lock()
+		page.Entries[0].Pinned = b.pinned
+		b.mu.Unlock()
+	}
+	return page, err
+}
+
+func (b *profilePinBackend) ProfilePinnedFeeds(context.Context, string) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pinned {
+		return []string{b.feed.ID}, nil
+	}
+	return nil, nil
+}
+
+func (b *profilePinBackend) SetProfileFeedPinned(_ context.Context, _, _ string, pinned bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pinned = pinned
+	return nil
+}
+
+func TestProfileUnpinRefreshesTheBadge(t *testing.T) {
+	b := &profilePinBackend{fakeBackend: newFakeBackend(), pinned: true}
+	b.uid = b.feed.Author.ID
+	app := start(t, b)
+	app.OpenLinks("https://www.coolapk.com/u/" + b.uid)
+	badge := app.WaitFor("text:/^置顶$/", time.Second)
+	list := detailList(t, badge)
+	app.Press(fmt.Sprintf("view:%d >> role:button 查看帖子 >> nth=0", list.ID))
+	app.FastForward(time.Second)
+	app.Press("label:帖子操作")
+	app.Press("role:menuitem 个人主页置顶")
+	settle(app)
+	app.Answer(1)
+	settle(app)
+	app.FastForward(time.Second)
+	app.Back()
+	app.FastForward(time.Second)
+	settle(app)
+	if len(app.QueryMounted("text:/^置顶$/")) != 0 {
+		t.Fatal("the profile kept the pin badge after removing the pin")
 	}
 }

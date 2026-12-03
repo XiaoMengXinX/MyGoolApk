@@ -39,11 +39,11 @@ func dynamicOnShape(cx *core.Scope, shape func() feedShape, body func(cx *core.S
 
 // feedCard is a post in a list: author, text and media, then the topic and
 // counts. A divider separates it from the next row when requested.
-func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool) core.Node {
+func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, badge core.Node) core.Node {
 	open := func() { a.openFeed(get()) }
 	card := core.View{Class: "bg-background", Children: []core.Node{
 		through(column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "",
-			a.feedHeader(cx, get, 40),
+			a.feedHeader(cx, get, 40, badge),
 			dynamicShape(cx, func() *backend.PurchasePrice { return get().PurchasePrice }, func(_ *core.Scope, price *backend.PurchasePrice) core.Node {
 				if price == nil {
 					return core.Group{}
@@ -69,7 +69,9 @@ func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divide
 			return *f
 		}
 		return backend.Feed{}
-	}, divider)
+	}, divider, core.Show{When: func() bool { return get().Pinned }, Then: func(*core.Scope) core.Node {
+		return pill(func() string { return "置顶" }, "bg-primary-container text-on-primary-container")
+	}})
 }
 
 func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) core.View {
@@ -162,7 +164,7 @@ func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), b
 	return chip
 }
 
-func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Points) core.Node {
+func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Points, badge core.Node) core.Node {
 	author := func() backend.Author { return get().Author }
 	meta := func() string {
 		f := get()
@@ -178,6 +180,7 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 				core.Text{ContentFunc: meta, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)},
 			)),
 		core.View{Style: core.Style{FlexGrow: 1}, PointerEvents: core.PointerEventsNone},
+		badge,
 		// A rating heads its text with its own tags.
 		dynamicShape(cx, func() backend.PostKind { return get().Kind }, func(cx *core.Scope, kind backend.PostKind) core.Node {
 			switch kind {

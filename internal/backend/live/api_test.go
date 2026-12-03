@@ -430,3 +430,25 @@ func TestTopicRatingAggregates(t *testing.T) {
 		t.Fatalf("topic rating = %+v", r)
 	}
 }
+
+func TestReplyPreservesThreadTargetAndAuthorReplyFlag(t *testing.T) {
+	obj, err := decodeAPIObject(json.RawMessage(`{"id":10,"isFeedAuthorReply":1,"replyRows":[{"id":16,"rid":14,"rrid":10,"ruid":77,"rusername":"层主"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := replyFromObject(obj)
+	if !r.AuthorReplied || len(r.Children) != 1 || r.Children[0].ParentReplyID != "14" || r.Children[0].ReplyToID != "77" {
+		t.Fatalf("thread relations: %+v", r)
+	}
+}
+
+func TestPinnedProfileEntry(t *testing.T) {
+	objects, err := decodeAPIObjects(json.RawMessage(`[{"entityType":"feed","id":1},{"entityType":"feed","id":2,"isStickTop":1},{"entityType":"feed","id":3,"isStickTop":"0"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	if len(entries) != 3 || entries[0].Pinned || !entries[1].Pinned || entries[2].Pinned {
+		t.Fatalf("incorrect pin badges: %+v", entries)
+	}
+}

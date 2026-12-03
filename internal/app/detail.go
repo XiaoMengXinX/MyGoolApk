@@ -20,6 +20,7 @@ type detail struct {
 	fromAPI        string // the seed's list, which the loaded detail would replace with its own
 	feed           *core.Signal[backend.Feed]
 	has            *core.Signal[bool] // seeded from a card or loaded
+	loadedDetail   *core.Signal[bool]
 	err            *core.Signal[string]
 	loading        *core.Signal[bool]
 	refreshReplies bool
@@ -72,6 +73,7 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		a: a, cx: cx, id: id, fromAPI: seed.FromAPI, depth: a.nav.Depth(), replyTarget: replyID,
 		feed:             core.NewSignalFunc(cx, seed, nil),
 		has:              core.NewSignal(cx, seed.Author.ID != "" && seed.Kind != backend.PostArticle && seed.Vote == nil),
+		loadedDetail:     core.NewSignal(cx, false),
 		err:              core.NewSignal(cx, ""),
 		loading:          core.NewSignal(cx, false),
 		sort:             core.NewSignal(cx, 0),
@@ -411,6 +413,7 @@ func (d *detail) load() {
 				}
 				d.documents.Set(&docs)
 				d.has.Set(true)
+				d.loadedDetail.Set(true)
 				d.err.Set("")
 				d.a.recordHistory(feed)
 				d.askSummary(feed)
@@ -536,6 +539,8 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		}
 		if own {
 			items = append(items, popupAction(&symbols.Delete, "删除帖子", d.deletePost))
+		} else if feed.ID != "" {
+			items = append(items, popupAction(&symbols.Flag, "举报帖子", func() { a.reportPostContent("feed", d.id) }))
 		}
 		if len(items) != 0 {
 			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作",
@@ -686,7 +691,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 func (d *detail) authorHeader(cx *core.Scope) core.Node {
 	type followState struct{ visible, followed bool }
 	return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
-		core.View{Style: fill, Children: []core.Node{d.a.feedHeader(cx, d.feed.Get, 40)}},
+		core.View{Style: fill, Children: []core.Node{d.a.feedHeader(cx, d.feed.Get, 40, nil)}},
 		dynamicShape(cx, func() followState {
 			f := d.feed.Get()
 			uid := d.a.account.uid.Get()

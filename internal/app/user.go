@@ -95,7 +95,21 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 			continue
 		}
 		titles = append(titles, tab.title)
-		lists = append(lists, u.a.userEntriesPager(cx, u.uid, tab.title, tab.kind))
+		p := u.a.userEntriesPager(cx, u.uid, tab.title, tab.kind)
+		lists = append(lists, p)
+		if tab.kind == backend.UserFeedAll && sessionUID == u.uid {
+			revision := u.a.account.profilePins.GetUntracked()
+			cx.Effect(func() {
+				next := u.a.account.profilePins.Get()
+				if revision != next {
+					revision = next
+					u.load()
+					if p.started {
+						p.restart()
+					}
+				}
+			})
+		}
 	}
 	tab := core.NewSignal(cx, selected)
 	// The profile is over the tabs' lists and scrolls away with the shown one.
@@ -246,15 +260,6 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 		}
 		return tap(name, open, s, "", kids...)
 	}
-	chip := func(text func() string) core.Node {
-		return core.Dynamic(func(cx *core.Scope) core.Node {
-			if text() == "" {
-				return core.Group{}
-			}
-			return core.View{Style: core.Style{Background: core.RGBA(0xFFFFFF, 0.2), CornerRadius: 8, Padding: core.Symmetric(2, 8)},
-				Children: []core.Node{coverText(text, textCaption, 400, onCover, 1)}}
-		})
-	}
 	line := func(glyph *symbol, text func() string, lines int) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			if text() == "" {
@@ -321,26 +326,57 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 						stat(func() int { return p().FansCount }, "粉丝", func() {
 							a.nav.Push(route{kind: routeFans, id: u.uid, title: p().Author.Name + "的粉丝"})
 						})),
-					row(core.Style{Gap: 8, Wrap: core.Wrap}, "",
-						chip(func() string {
-							switch p().Gender {
-							case 1:
-								return "♂"
-							case 0:
-								return "♀"
-							}
-							return ""
-						}),
-						chip(func() string { return p().Region }),
-						chip(func() string {
-							if t := p().LastActive; !t.IsZero() {
-								return formatTimeNow(t) + "活跃"
-							}
-							return ""
-						})))
+					profileTags(p()))
 			}),
 		),
 	)
+}
+
+func profileTags(p backend.UserProfile) core.Node {
+	neutral := core.RGBA(0xFFFFFF, 0.24)
+	color := neutral
+	var age string
+	switch p.Gender {
+	case 1:
+		age, color = "♂", core.RGBA(0x176996, 0.90)
+	case 0:
+		age, color = "♀", core.RGBA(0xA03B6B, 0.90)
+	}
+	if p.BirthYear > 0 {
+		age += fmt.Sprintf("%02d后", p.BirthYear%100/5*5)
+	}
+	var tags []core.Node
+	add := func(text string, bg core.Color) {
+		if text != "" {
+			tags = append(tags, core.View{Style: core.Style{Background: bg, CornerRadius: 12, Padding: core.Symmetric(2, 6)},
+				Children: []core.Node{label(text, textCaption, 400, "text-white")}})
+		}
+	}
+	add(age, color)
+	add(p.Region, neutral)
+	add(p.Astro, neutral)
+	add(activeTime(p.LastActive), neutral)
+	if len(tags) == 0 {
+		return nil
+	}
+	return row(core.Style{Gap: 6, Wrap: core.Wrap}, "", tags...)
+}
+
+func activeTime(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	d := time.Since(at)
+	switch {
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("%d天前活跃", d/(24*time.Hour))
+	case d >= time.Hour:
+		return fmt.Sprintf("%d小时前活跃", d/time.Hour)
+	case d >= time.Minute:
+		return fmt.Sprintf("%d分钟前活跃", d/time.Minute)
+	default:
+		return "刚刚活跃"
+	}
 }
 
 func (u *userPageState) followButton(cx *core.Scope) core.Node {
@@ -397,18 +433,8 @@ func (a *App) personRow(cx *core.Scope, get func() backend.UserConnection) core.
 		if p.FansCount != nil {
 			parts = append(parts, fmt.Sprintf("%d粉丝", *p.FansCount))
 		}
-		if !p.LastActive.IsZero() {
-			d := max(0, time.Since(p.LastActive))
-			switch {
-			case d >= 24*time.Hour:
-				parts = append(parts, fmt.Sprintf("%d天前活跃", d/(24*time.Hour)))
-			case d >= time.Hour:
-				parts = append(parts, fmt.Sprintf("%d小时前活跃", d/time.Hour))
-			case d >= time.Minute:
-				parts = append(parts, fmt.Sprintf("%d分钟前活跃", d/time.Minute))
-			default:
-				parts = append(parts, "刚刚活跃")
-			}
+		if active := activeTime(p.LastActive); active != "" {
+			parts = append(parts, active)
 		}
 		return strings.Join(parts, " ")
 	}

@@ -143,7 +143,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 			}, func(f backend.Feed) string { return f.ID })
 			return pagerList(cx, feeds, listSpec{pushed: true, header: head, empty: "暂无内容", emptyHint: "这里还没有帖子。", bottom: 24, skeleton: skeletonCard},
 				func(cx *core.Scope, get func() backend.Feed, r core.ListRow) core.Node {
-					return a.feedCard(cx, get, true)
+					return a.feedCard(cx, get, true, nil)
 				})
 		}
 		return a.topicTabs(cx, d, detail.Get, follow)

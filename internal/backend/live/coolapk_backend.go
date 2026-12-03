@@ -667,6 +667,8 @@ func replyFromObject(object map[string]any) backend.Reply {
 		Content:       content,
 		Rich:          rich,
 		CreatedAt:     apiTime(object, "dateline"),
+		AuthorReplied: apiInt(object, "isFeedAuthorReply") == 1,
+		ParentReplyID: firstAPIString(object, "rid"),
 		ReplyToName:   firstAPIString(object, "rusername"),
 		ReplyToID:     firstAPIString(object, "ruid"),
 		Images:        imagesFromObject(object),

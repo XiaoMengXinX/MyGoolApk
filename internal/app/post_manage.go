@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"slices"
 
@@ -14,6 +15,32 @@ import (
 type postEdit struct {
 	draft   backend.FeedDraft
 	onSaved func()
+}
+
+func (a *App) reportPostContent(kind, id string) {
+	if a.requireLogin() {
+		form := url.Values{"c": {"feed"}, "m": {"report"}, "type": {kind}, "id": {id}}
+		a.openWeb("https://m.coolapk.com/mp/do?" + form.Encode())
+	}
+}
+
+func (d *detail) changeReplyPin(reply backend.Reply) {
+	if d.managing || d.deleting {
+		return
+	}
+	pin := !reply.Pinned
+	d.updatePost("更新评论置顶失败", func(ctx context.Context) error {
+		return d.a.backend.SetFeedReplyPinned(ctx, d.id, reply.ID, pin)
+	}, func() {
+		if !d.cx.Disposed() {
+			d.refresh()
+		}
+		if pin {
+			d.a.notice("已置顶评论")
+		} else {
+			d.a.notice("已取消置顶")
+		}
+	})
 }
 
 func (d *detail) editPost() {
@@ -121,7 +148,11 @@ func (d *detail) chooseProfilePin() {
 			if choice == 1 {
 				d.updatePost("更新置顶失败", func(ctx context.Context) error {
 					return d.a.backend.SetProfileFeedPinned(ctx, uid, d.id, !pinned)
-				}, func() { d.a.notice(success) })
+				}, func() {
+					pins := d.a.account.profilePins
+					pins.Set(pins.GetUntracked() + 1)
+					d.a.notice(success)
+				})
 			}
 		})
 	})

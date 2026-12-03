@@ -26,6 +26,7 @@ type accountState struct {
 	loading      bool
 	gen          int
 	unreadGen    int
+	profilePins  *core.Signal[int]
 	collections  *core.Signal[int]
 	cards        *core.Signal[[]backend.AccountCard]
 	cardLayout   *core.Signal[accountCardLayout]
@@ -41,6 +42,7 @@ func (a *App) newAccountState(cx *core.Scope) {
 		loaded:      core.NewSignal(cx, false),
 		err:         core.NewSignal(cx, ""),
 		unread:      core.NewSignal(cx, backend.UnreadCounts{}),
+		profilePins: core.NewSignal(cx, 0),
 		collections: core.NewSignal(cx, 0),
 		cards:       core.NewSignalFunc(cx, []backend.AccountCard(nil), nil),
 		cardLayout:  core.NewSignalFunc(cx, a.local.AccountCards[uid], nil),

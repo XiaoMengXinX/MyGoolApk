@@ -292,6 +292,7 @@ type ItemRating struct {
 // PageEntry is one row of a server page: a post, a product, a category, a
 // link, or a card.
 type PageEntry struct {
+	Pinned   bool // The server pinned this post in this list.
 	Kind     EntryKind
 	ID       string
 	Feed     *Feed
@@ -514,6 +515,8 @@ type Reply struct {
 	Content         string
 	Rich            []RichSpan
 	CreatedAt       time.Time
+	AuthorReplied   bool
+	ParentReplyID   string
 	ReplyToName     string
 	ReplyToID       string
 	Images          []Image
@@ -589,7 +592,9 @@ type UserProfile struct {
 	// LikeCount is the likes the account's posts have got.
 	LikeCount int
 	// Gender is 1 for male and 0 for female, -1 when not given.
-	Gender int
+	Gender    int
+	BirthYear int
+	Astro     string
 	// Region is the province and city of the profile.
 	Region     string
 	LastActive time.Time

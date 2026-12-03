@@ -73,6 +73,11 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 					return core.Group(kids)
 				}),
 			row(core.Style{AlignItems: core.AlignCenter}, "",
+				core.Show{When: func() bool {
+					return get().AuthorReplied
+				}, Then: func(*core.Scope) core.Node {
+					return core.View{Style: core.Style{Margin: core.Edges{Right: 6}}, Children: []core.Node{pill(func() string { return "楼主回复了" }, "bg-surface-container text-on-surface-variant")}}
+				}},
 				core.Text{ContentFunc: func() string { return formatTimeNow(get().CreatedAt) }, Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textCaption, 400))},
 				dynamicShape(cx, func() bool { return get().Post }, func(cx *core.Scope, post bool) core.Node {
 					if post {
@@ -136,8 +141,19 @@ func (d *detail) replyActions(r backend.Reply) []replyAction {
 		actions = append(actions, replyAction{&symbols.Delete, "删除", d.deleteReply})
 	} else {
 		actions = append(actions, replyAction{&symbols.Flag, "举报", func(r backend.Reply) {
-			a.openWeb("https://m.coolapk.com/mp/do?c=feed&m=report&type=feed_reply&id=" + r.ID)
+			a.reportPostContent("feed_reply", r.ID)
 		}})
+	}
+	feed := d.feed.GetUntracked()
+	if d.loadedDetail.GetUntracked() && feed.Author.ID != "" && feed.Author.ID == a.backend.SessionUID() && !r.Post && r.Opinion == nil {
+		if top, ok := d.replies.find(r.ID); ok {
+			top.Pinned = slices.ContainsFunc(feed.Pinned, func(p backend.Reply) bool { return p.ID == top.ID })
+			title := "置顶评论"
+			if top.Pinned {
+				title = "取消置顶"
+			}
+			actions = append(actions, replyAction{&symbols.Star, title, func(backend.Reply) { d.changeReplyPin(top) }})
+		}
 	}
 	return actions
 }
@@ -303,6 +319,26 @@ func (d *detail) updateReply(id string, fn func(*backend.Reply)) {
 	}
 }
 
+func threadReplyLead(rootID, postAuthorID string, reply backend.Reply) []backend.RichSpan {
+	spans := []backend.RichSpan{mentionSpan(reply.Author)}
+	badge := backend.RichSpan{Kind: backend.SpanAuthor, Text: "楼主"}
+	if reply.IsAuthor {
+		spans = append(spans, badge)
+	}
+	if reply.ParentReplyID != rootID && reply.ReplyToName != "" {
+		spans = append(spans, backend.RichSpan{Kind: backend.SpanText, Text: " 回复 "})
+		to := backend.RichSpan{Kind: backend.SpanText, Text: reply.ReplyToName}
+		if reply.ReplyToID != "" {
+			to.Kind, to.URL = backend.SpanUser, "/u/"+reply.ReplyToID
+		}
+		spans = append(spans, to)
+		if postAuthorID != "" && reply.ReplyToID == postAuthorID {
+			spans = append(spans, badge)
+		}
+	}
+	return append(spans, backend.RichSpan{Kind: backend.SpanText, Text: "："})
+}
+
 // threadBox shows the nested replies a comment came with, and opens the
 // sheet of all of them.
 func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
@@ -312,19 +348,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 		var kids []core.Node
 		for _, child := range r.Children {
 			child := child
-			spans := []backend.RichSpan{mentionSpan(child.Author)}
-			if child.IsAuthor {
-				spans = append(spans, backend.RichSpan{Kind: backend.SpanAuthor, Text: "楼主"})
-			}
-			if child.ReplyToName != "" {
-				spans = append(spans, backend.RichSpan{Kind: backend.SpanText, Text: " 回复 "})
-				if child.ReplyToID != "" {
-					spans = append(spans, backend.RichSpan{Kind: backend.SpanUser, Text: child.ReplyToName, URL: "/u/" + child.ReplyToID})
-				} else {
-					spans = append(spans, backend.RichSpan{Kind: backend.SpanText, Text: child.ReplyToName})
-				}
-			}
-			spans = append(spans, backend.RichSpan{Kind: backend.SpanText, Text: "："})
+			spans := threadReplyLead(r.ID, d.feed.Get().Author.ID, child)
 			body := child.Rich
 			if len(body) == 0 && child.Content != "" {
 				body = []backend.RichSpan{{Kind: backend.SpanText, Text: child.Content}}
@@ -650,7 +674,8 @@ func (d *detail) submitReply() {
 	c.submitting.Set(true)
 	draft := backend.ReplyDraft{FeedID: d.id, ParentID: c.parentID, Message: strings.TrimSpace(c.text.GetUntracked()),
 		Images: c.pictures.draft(), Forward: c.forward.GetUntracked()}
-	ctx := d.a.cx.Context()
+	var ctx context.Context
+	d.a.cx.Run(func() { ctx = d.a.cx.Context() })
 	go func() {
 		reply, err := d.a.backend.CreateReply(ctx, draft)
 		d.a.cx.Post(func() {

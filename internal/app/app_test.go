@@ -115,6 +115,7 @@ func (b *fakeBackend) ProfilePinnedFeeds(context.Context, string) ([]string, err
 func (b *fakeBackend) SetProfileFeedPinned(context.Context, string, string, bool) error {
 	return nil
 }
+func (b *fakeBackend) SetFeedReplyPinned(context.Context, string, string, bool) error { return nil }
 func (b *fakeBackend) UserEntries(context.Context, string, backend.UserFeedKind, backend.PageQuery) (backend.PageEntriesResult, error) {
 	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: b.feed.ID, Feed: &b.feed}}}, nil
 }

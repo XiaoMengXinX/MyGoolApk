@@ -629,3 +629,24 @@ func TestDeletingAnOwnCommentAsksFirst(t *testing.T) {
 	default:
 	}
 }
+
+func TestThreadPreviewNamesTheReplyTarget(t *testing.T) {
+	root := backend.Author{ID: "u1", Name: "层主"}
+	author := backend.Author{ID: "u2", Name: "发帖人"}
+	for _, tc := range []struct {
+		reply backend.Reply
+		want  string
+	}{
+		{backend.Reply{Author: author, IsAuthor: true, ParentReplyID: "root", ReplyToID: root.ID, ReplyToName: root.Name}, "发帖人楼主："},
+		{backend.Reply{Author: author, IsAuthor: true, ParentReplyID: "nested", ReplyToID: root.ID, ReplyToName: root.Name}, "发帖人楼主 回复 层主："},
+		{backend.Reply{Author: root, ParentReplyID: "nested", ReplyToID: author.ID, ReplyToName: author.Name}, "层主 回复 发帖人楼主："},
+	} {
+		var text strings.Builder
+		for _, span := range threadReplyLead("root", author.ID, tc.reply) {
+			text.WriteString(span.Text)
+		}
+		if text.String() != tc.want {
+			t.Errorf("parent %s: got %q, want %q", tc.reply.ParentReplyID, text.String(), tc.want)
+		}
+	}
+}

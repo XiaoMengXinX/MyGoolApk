@@ -224,6 +224,8 @@ func (b *coolapkBackend) User(ctx context.Context, uid string) (backend.UserProf
 		VerifyTitle:  firstAPIString(object, "verify_title"),
 		LikeCount:    apiInt(object, "be_like_num"),
 		Gender:       gender,
+		BirthYear:    apiInt(object, "birthyear"),
+		Astro:        firstAPIString(object, "astro"),
 		Region:       joinNonEmpty(" ", firstAPIString(object, "province"), firstAPIString(object, "city")),
 		LastActive:   apiTime(object, "logintime"),
 		Home:         home,
@@ -612,7 +614,7 @@ func entriesFromObjects(objects []map[string]any) []backend.PageEntry {
 		case "feed":
 			if f := feedFromObject(o); f.ID != "" && !seen["feed:"+f.ID] {
 				seen["feed:"+f.ID] = true
-				e := backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID, Feed: &f}
+				e := backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID, Feed: &f, Pinned: apiInt(o, "isStickTop") == 1}
 				if firstAPIString(o, "entityTemplate") == "articleNews" {
 					e.Kind, e.Title = backend.EntryNews, firstAPIString(o, "editor_title", "message_title")
 					if e.Title == "" {

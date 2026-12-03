@@ -135,3 +135,8 @@ func (b *coolapkBackend) SetProfileFeedPinned(ctx context.Context, uid, id strin
 	_, err := b.client.SetProfileFeedPinnedWithCtx(ctx, uid, id, pinned)
 	return err
 }
+
+func (b *coolapkBackend) SetFeedReplyPinned(ctx context.Context, feedID, replyID string, pinned bool) error {
+	_, err := b.client.SetFeedReplyPinnedWithCtx(ctx, feedID, replyID, pinned)
+	return err
+}

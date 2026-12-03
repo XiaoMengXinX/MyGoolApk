@@ -127,6 +127,7 @@ type Backend interface {
 	SetFeedPrivate(ctx context.Context, id string, private bool) error
 	ProfilePinnedFeeds(ctx context.Context, uid string) ([]string, error)
 	SetProfileFeedPinned(ctx context.Context, uid, id string, pinned bool) error
+	SetFeedReplyPinned(ctx context.Context, feedID, replyID string, pinned bool) error
 	// SetReplyLike likes or unlikes a reply and returns its like count.
 	SetReplyLike(ctx context.Context, id string, liked bool) (int, error)
 	// SetUserFollow follows or unfollows a user.
