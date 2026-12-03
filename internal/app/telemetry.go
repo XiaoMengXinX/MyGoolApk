@@ -53,12 +53,20 @@ func startTelemetry(cx *core.Scope) *telemetryControl {
 	return t
 }
 
+// telemetryOn reports whether the user allows sending anything: the
+// telemetry master switch, which a build without statistics leaves off.
+// Tests replace it, as their builds have no statistics.
+var telemetryOn = func(a *App) bool {
+	return a.telemetry != nil && a.telemetry.client.Enabled(telemetry.All)
+}
+
 func (a *App) telemetryOptions(cx *core.Scope) core.Node {
 	t := a.telemetry
 	enabled := func(category telemetry.Category) bool {
 		return t != nil && t.client.Enabled(category)
 	}
-	master := core.NewSignal(cx, enabled(telemetry.All))
+	master := core.NewSignal(cx, telemetryOn(a))
+	crashes := core.NewSignal(cx, a.local.AutoCrashReports)
 	installation := core.NewSignal(cx, enabled(telemetry.Installation))
 	experience := core.NewSignal(cx, enabled(telemetry.Experience))
 	toggle := func(title, subtitle string, category telemetry.Category, selected, available func() bool) core.Node {
@@ -66,16 +74,22 @@ func (a *App) telemetryOptions(cx *core.Scope) core.Node {
 			if err := t.client.SetEnabled(category, on); err != nil {
 				a.notice("无法保存统计设置")
 			}
-			master.Set(enabled(telemetry.All))
+			master.Set(telemetryOn(a))
 			installation.Set(enabled(telemetry.Installation))
 			experience.Set(enabled(telemetry.Experience))
 		})
 	}
 	children := core.Group{
 		listGroup(
-			toggle("遥测数据", "匿名统计数据发送至 PostHog EU", telemetry.All, master.Get, func() bool { return t != nil }),
+			toggle("遥测数据", "匿名统计和诊断日志发送至 PostHog EU", telemetry.All, master.Get, func() bool { return t != nil }),
 			toggle("安装与活跃统计", "", telemetry.Installation, installation.Get, master.Get),
 			toggle("使用体验统计", "", telemetry.Experience, experience.Get, master.Get),
+			toggleOptionRow("自动上传崩溃日志", "",
+				func() bool { return master.Get() && crashes.Get() }, master.Get, func(on bool) {
+					crashes.Set(on)
+					a.local.AutoCrashReports = on
+					a.saveLocalState()
+				}),
 		),
 	}
 	if t == nil {

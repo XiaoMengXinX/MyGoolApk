@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 type livePhotoStage uint8
@@ -54,6 +56,9 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 					p, err := a.images.fetchLivePhoto(ctx, cover, a.backend.LivePhotoVideoURL)
 					cx.Post(func() {
 						if err != nil {
+							if ctx.Err() == nil {
+								diaglog.Warnf("live photo %s: %v", diaglog.URL(cover), err)
+							}
 							stage.Set(livePhotoFailed)
 						} else {
 							file.Set(p)
@@ -78,8 +83,11 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 										stage.Set(livePhotoPlaying)
 									}
 								},
-								OnEnd:   stop,
-								OnError: func(error) { stage.Set(livePhotoFailed) },
+								OnEnd: stop,
+								OnError: func(err error) {
+									diaglog.Warnf("live photo playback: %v", err)
+									stage.Set(livePhotoFailed)
+								},
 							}
 						},
 					}},

@@ -205,7 +205,7 @@ func TestPrivacySettingsShowDisabledStatisticsInDevelopment(t *testing.T) {
 	}
 	app.Press("role:button 隐私与存储")
 	app.WaitFor("text:当前版本未启用统计。", time.Second)
-	for _, name := range []string{"遥测数据", "安装与活跃统计", "使用体验统计"} {
+	for _, name := range []string{"遥测数据", "安装与活跃统计", "使用体验统计", "自动上传崩溃日志"} {
 		props := app.Find("role:switch " + name).Props
 		if !props.Disabled || props.Checked {
 			t.Fatalf("%s should be off and disabled in this build", name)

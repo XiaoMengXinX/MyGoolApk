@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"log"
 	"path/filepath"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // Root builds the app: its backend, from newBackend, and its pages.
@@ -17,6 +17,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 	return func(cx *core.Scope) core.Node {
 		hoverable = cx.Env().Desktop()
 		local := loadLocalState(cx.DataDir())
+		startDiagnostics(cx, local)
 		// The palette Android last reported themes the first frame; the
 		// native reader confirms or replaces it once it is attached.
 		monetPalette := monetRoles(local.MonetPalette)
@@ -36,14 +37,14 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 		}
 		if !local.CustomAICache {
 			if err := b.SetSummaryCacheEnabled(false); err != nil {
-				log.Printf("summary cache: %v", err)
+				diaglog.Warnf("summary cache: %v", err)
 			}
 		}
 		images := newImageStore(filepath.Join(cx.CacheDir(), "img"), b.UserAgent())
 		images.cacheLimitMB.Store(local.ImageCacheLimitMB)
 		go func() {
 			if err := images.trimCache(); err != nil {
-				log.Printf("image cache: %v", err)
+				diaglog.Warnf("image cache: %v", err)
 			}
 		}()
 		a := &App{
@@ -83,6 +84,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 		a.holdAppearanceAway(cx)
 		a.placeWindow(cx)
 		a.telemetry = startTelemetry(cx)
+		a.diagnostics = a.newDiagnostics(cx)
 		a.handleIncomingLinks(cx)
 		a.newAccountState(cx)
 		a.messages = a.newMessageCenter(cx)
@@ -118,6 +120,7 @@ type App struct {
 	hdrDisplay        *core.Signal[bool]
 	summaryCacheBusy  *core.Signal[bool]
 	telemetry         *telemetryControl
+	diagnostics       *diagnostics
 	insecureTLS       *core.Signal[bool] // certificate checks are off until the next launch
 	topics            *topicHome
 	loginOpening      bool
@@ -146,6 +149,13 @@ func (a *App) view(cx *core.Scope) core.Node {
 		tab = a.tab.GetUntracked()
 	}
 	a.tab = core.NewSignal(cx, tab)
+	shown := tab
+	cx.Effect(func() {
+		if i := a.tab.Get(); i != shown {
+			shown = i
+			diaglog.Infof("nav: destination %s", pick(i, "首页", "数码", "发现", "我的"))
+		}
+	})
 	a.channels = newHomeChannelPicker(cx, a)
 	a.home = core.NewSignal(cx, a.newTabGroup(cx, a.channels.config.visible(a.local.HomeChannels), headlineTab))
 	a.digital = core.NewSignal(cx, a.newTabGroup(cx, digitalTabs, 1))
@@ -231,6 +241,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.summaryPromptPage(cx)
 	case routeAdvancedSettings:
 		return a.advancedSettingsPage(cx)
+	case routeDiagnostics:
+		return a.diagnosticsPage(cx)
 	case routeDevice:
 		return a.devicePage(cx)
 	case routeSearch:

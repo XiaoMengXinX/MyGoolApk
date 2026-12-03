@@ -105,6 +105,7 @@ func New(dir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, 
 	client := coolapk.New()
 	// Spaced like a person's taps; see MinRequestInterval.
 	client.MinRequestInterval = 80 * time.Millisecond
+	client.OnResponse = logResponse
 	client.Device = identity.Device
 	client.SetSession(identity.Session)
 	summaries := filepath.Join(cacheDir, "ai-summaries")

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 
+	"app/internal/diaglog"
 	"app/internal/netconf"
 )
 
@@ -22,6 +23,11 @@ const insecureConfirmDelay = 3 * time.Second
 func applyNetwork(local localState, insecureTLS bool) {
 	proxy, _ := netconf.ParseProxy(local.Proxy)
 	dns, _ := netconf.ParseDNS(local.DNS)
+	scheme := "none"
+	if proxy != nil {
+		scheme = proxy.Scheme
+	}
+	diaglog.Infof("network: proxy=%s custom_dns=%t insecure_tls=%t", scheme, len(dns) > 0, insecureTLS)
 	netconf.Apply(netconf.Settings{Proxy: proxy, DNS: dns, InsecureTLS: insecureTLS})
 }
 

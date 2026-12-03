@@ -10,6 +10,7 @@ import (
 
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 
+	"app/internal/diaglog"
 	"app/internal/telemetry"
 )
 
@@ -28,6 +29,7 @@ func (a *App) openLogin() {
 	a.cx.ClearWebsiteData(func(err error) {
 		a.loginOpening = false
 		if err != nil {
+			diaglog.Warnf("login: clear website data: %v", err)
 			a.notice("无法打开登录页：" + err.Error())
 			return
 		}
@@ -74,6 +76,7 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 					attempt.Finish(operationResult(err))
 					importing.Set(false)
 					if err != nil {
+						diaglog.Warnf("login: import session: %v", err)
 						checking, failed = false, true
 						errText.Set("登录失败：" + err.Error())
 						return
@@ -123,8 +126,12 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 			Source:          core.WebSource{Src: coolapk.LoginURL},
 			UserAgent:       ua,
 			UserAgentSuffix: suffix,
-			OnLoad:          func(core.WebNavigation) { check() },
-			Style:           fill,
+			OnLoad: func(n core.WebNavigation) {
+				diaglog.Debugf("login: loaded %s", diaglog.URL(n.URL))
+				check()
+			},
+			OnError: func(err error) { diaglog.Warnf("login: web view: %v", err) },
+			Style:   fill,
 		}, progress))
 }
 

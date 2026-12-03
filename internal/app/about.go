@@ -22,10 +22,7 @@ var (
 
 func (a *App) aboutPage(cx *core.Scope) core.Node {
 	info := core.App()
-	build := info.Build
-	if cx.Env().OS() == core.OSAndroid && build != "" && build == info.Version {
-		build = strconv.Itoa(apk.VersionCode(info.Version))
-	}
+	build := displayBuild(cx)
 	compiledAt := ""
 	if t, err := time.Parse(time.RFC3339, buildTimestamp); err == nil {
 		compiledAt = t.Local().Format("2006-01-02 15:04:05 -0700")
@@ -52,8 +49,20 @@ func (a *App) aboutPage(cx *core.Scope) core.Node {
 				a.openWeb(projectURL)
 			})),
 			a.updateItem(cx),
+			listGroup(listItem(&symbols.BugReport, "诊断与反馈", icon(&symbols.ChevronRight, 24, "text-on-surface-variant"), func() {
+				a.push(routeDiagnostics, "")
+			})),
 			bottomSpace(24, true),
 		)}})
+}
+
+// displayBuild is the build number the platform shows for this install.
+func displayBuild(cx *core.Scope) string {
+	info := core.App()
+	if cx.Env().OS() == core.OSAndroid && info.Build != "" && info.Build == info.Version {
+		return strconv.Itoa(apk.VersionCode(info.Version))
+	}
+	return info.Build
 }
 
 // updateItem exposes the framework's updater on platforms that use our appcasts.

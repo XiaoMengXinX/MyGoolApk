@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/ui"
+
+	"app/internal/diaglog"
 )
 
 // background runs work off the graph, then done on it with what work
@@ -24,5 +26,6 @@ func backgroundErr(a *App, work func(context.Context) error, done func(error)) {
 
 // notice shows a transient message, such as a failed write.
 func (a *App) notice(text string) {
+	diaglog.Infof("notice: %s", text)
 	a.toasts.Show(ui.ToastContent{Title: text, Duration: 3 * time.Second})
 }

@@ -2,9 +2,14 @@ package app
 
 import (
 	"context"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 // pager loads one paginated list into signals. Pages are 1-based. A failed
@@ -22,6 +27,9 @@ type pager[T any] struct {
 	err        *core.Signal[string]
 	moreErr    *core.Signal[string]
 
+	// name says which list a log line is about: a server list's title and
+	// route, else where in the source the list was made.
+	name    string
 	page    int
 	loading bool
 	gen     int
@@ -62,6 +70,7 @@ func newQueryPager[T, Q any](cx *core.Scope, query func() Q, fetch func(context.
 func newBatchPager[T any](cx *core.Scope, start func(int) func(context.Context) (pageBatch[T], error), id func(T) string) *pager[T] {
 	return &pager[T]{
 		cx:         cx,
+		name:       madeAt(),
 		items:      core.NewSignalFunc(cx, []T(nil), nil),
 		loaded:     core.NewSignal(cx, false),
 		hasMore:    core.NewSignal(cx, false),
@@ -138,8 +147,21 @@ func (p *pager[T]) load(more bool) {
 	p.gen++
 	gen := p.gen
 	fetch := p.start(page)
+	name := p.name
+	diaglog.Debugf("list %s: load page %d", name, page)
 	go func() {
+		started := time.Now()
 		batch, err := fetch(context.Background())
+		elapsed := time.Since(started)
+		diaglog.ObserveNamed("list", name, elapsed, err == nil)
+		switch {
+		case err != nil:
+			diaglog.Warnf("list %s: page %d failed after %dms: %v", name, page, elapsed.Milliseconds(), err)
+		case batch.unchanged:
+			diaglog.Debugf("list %s: page %d unchanged in %dms", name, page, elapsed.Milliseconds())
+		default:
+			diaglog.Debugf("list %s: page %d brought %d items, more=%t, in %dms", name, page, len(batch.items), batch.hasMore, elapsed.Milliseconds())
+		}
 		p.cx.Post(func() {
 			if gen != p.gen {
 				return
@@ -467,6 +489,19 @@ func scrollReport(cx *core.Scope, spec listSpec) func(core.ScrollEvent) {
 		}
 		if spec.onScroll != nil {
 			spec.onScroll(e)
+		}
+	}
+}
+
+// madeAt names the code that made a pager: the first caller outside this
+// file, as file:line.
+func madeAt() string {
+	pcs := make([]uintptr, 8)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		if file := filepath.Base(f.File); file != "pager.go" || !more {
+			return file + ":" + strconv.Itoa(f.Line)
 		}
 	}
 }

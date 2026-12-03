@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"mime"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 const (
@@ -168,13 +170,29 @@ func (s *imageStore) fetchMedia(ctx context.Context, path string, downloadFile f
 	}
 }
 
-func (s *imageStore) download(ctx context.Context, url, path, media string) error {
+func (s *imageStore) download(ctx context.Context, url, path, media string) (err error) {
 	select {
 	case s.slots <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-s.slots }()
+	started := time.Now()
+	var size int64
+	defer func() {
+		if ctx.Err() != nil {
+			return
+		}
+		elapsed := time.Since(started)
+		label := imageLabel(url)
+		diaglog.ObserveNamed("image", label, elapsed, err == nil)
+		if err != nil {
+			diaglog.Warnf("image %s failed after %dms: %v", label, elapsed.Milliseconds(), err)
+			return
+		}
+		diaglog.Count("image_bytes", size)
+		diaglog.Debugf("image %s %dKB in %dms", label, size>>10, elapsed.Milliseconds())
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -206,7 +224,7 @@ func (s *imageStore) download(ctx context.Context, url, path, media string) erro
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
+	if size, err = io.Copy(tmp, resp.Body); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -215,10 +233,23 @@ func (s *imageStore) download(ctx context.Context, url, path, media string) erro
 	}
 	if media == "" && !isHDRPhoto(url) {
 		if err := orientJPEG(tmp.Name()); err != nil {
-			log.Printf("image %s: orientation: %v", url, err)
+			diaglog.Warnf("image %s: orientation: %v", diaglog.URL(url), err)
 		}
 	}
 	return s.storeDownload(tmp.Name(), path)
+}
+
+// imageLabel names an image in the log by its host and path, or by its
+// host alone for a private message's picture.
+func imageLabel(raw string) string {
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return "invalid URL"
+	}
+	if strings.HasPrefix(u.Host, "message-pic") {
+		return u.Host
+	}
+	return diaglog.URLOf(u)
 }
 
 func (s *imageStore) storeDownload(temp, path string) error {
@@ -239,7 +270,7 @@ func (s *imageStore) storeDownload(temp, path string) error {
 		s.cacheBytes += info.Size()
 	}
 	if err := s.trimCacheLocked(limitMB*imageCacheMB, path); err != nil {
-		log.Printf("image cache: %v", err)
+		diaglog.Warnf("image cache: %v", err)
 	}
 	return nil
 }
@@ -367,9 +398,6 @@ func (a *App) loadImageFile(cx *core.Scope, url func() string, original bool) fu
 		go func() {
 			p, err := load(ctx, u)
 			if err != nil {
-				if ctx.Err() == nil {
-					log.Printf("image: %v", err)
-				}
 				return
 			}
 			cx.Post(func() {

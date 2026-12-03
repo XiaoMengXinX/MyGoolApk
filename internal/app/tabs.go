@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // tabKind is where the posts of a tab come from.
@@ -174,6 +175,13 @@ func (a *App) newTabGroup(cx *core.Scope, tabs []pageTab, selected int) *tabGrou
 	for i := range g.tabRefs {
 		g.tabRefs[i] = new(core.Ref)
 	}
+	shown := selected
+	cx.Effect(func() {
+		if i := g.selected.Get(); i != shown {
+			shown = i
+			diaglog.Infof("nav: tab %s", g.tabs[i].Title)
+		}
+	})
 	return g
 }
 
@@ -194,6 +202,7 @@ func (g *tabGroup) list(cx *core.Scope, i int) *pageList {
 		l = a.newPageList(cx, backend.HeadlineURL, tab.Title, nil, 0, "")
 		if g == a.home.GetUntracked() {
 			a.telemetry.watchHome(cx, l)
+			logFirstContent(cx, l)
 		}
 	case tabFollow:
 		// The follow tab leads with the server's own cards: the followed

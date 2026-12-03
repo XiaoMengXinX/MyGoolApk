@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // Pages pushed over the shell are NSGo's native screen stack on an iPhone,
@@ -106,7 +107,22 @@ func (s *pageStack) Depth() int {
 
 // Push shows a page over the others. In an expanded window a page opened
 // from the destinations takes the place of the pages shown beside them.
+// loggedTargets are the routes whose ID the debug log names: public posts,
+// users, topics and events. Searches, web pages and chats, whose IDs hold
+// what the user typed or who they talk to, stay out.
+var loggedTargets = map[string]bool{
+	routeFeed: true, routeEvent: true, routeUser: true, routeUserInfo: true, routeFollows: true, routeFans: true,
+	routeTopic: true, routeTopicRatings: true, routeRatingData: true,
+}
+
 func (s *pageStack) Push(r route) {
+	diaglog.Infof("nav: open %s", r.kind)
+	if loggedTargets[r.kind] {
+		diaglog.Debugf("nav: %s target %s", r.kind, r.id)
+	}
+	// How long until the frame after the push: the page's build and layout.
+	pushed := time.Now()
+	s.cx.RequestAnimationFrame(func(time.Time) { diaglog.ObserveNamed("page_open", r.kind, time.Since(pushed), true) })
 	if s.native() {
 		s.nav.Push(r)
 		return
@@ -128,6 +144,7 @@ func (s *pageStack) Push(r route) {
 // Pop takes the top page away. iOS animates a pop itself; the app's own
 // page slides out first.
 func (s *pageStack) Pop() bool {
+	diaglog.Infof("nav: back")
 	if s.native() {
 		if s.nav.Depth() == 0 {
 			return false

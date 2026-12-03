@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 type videoViewport struct {
@@ -178,6 +179,7 @@ func (a *App) inlinePlayer(cx *core.Scope, id string, original backend.Video) co
 		cx.Post(func() {
 			switch {
 			case err != nil:
+				diaglog.Warnf("video %s: resolve: %v", id, err)
 				failure.Set(err.Error())
 			case v.AudioURL != "" && platform != core.OSAndroid && platform != core.OSIOS && platform != core.OSMacOS:
 				failure.Set("此视频的音频和画面分开提供")
@@ -207,14 +209,21 @@ func (a *App) inlinePlayer(cx *core.Scope, id string, original backend.Video) co
 					Props: map[string]any{"source": string(source)},
 					OnEvent: func(name string, payload any) {
 						if name == "onPlaybackError" {
+							diaglog.Warnf("video %s: split playback: %s", id, payload.([]any)[0])
 							failure.Set(payload.([]any)[0].(string))
 						}
 					},
-					OnError: func(err error) { failure.Set(err.Error()) }}
+					OnError: func(err error) {
+						diaglog.Warnf("video %s: split player: %v", id, err)
+						failure.Set(err.Error())
+					}}
 			}
 			return core.Video{TestID: "inline-video", Source: v.StreamURL, AudioSource: v.AudioURL, Headers: v.Headers,
 				Style: fillAbs, Controls: true, ResizeMode: core.Contain,
-				OnError: func(err error) { failure.Set(err.Error()) }}
+				OnError: func(err error) {
+					diaglog.Warnf("video %s: playback: %v", id, err)
+					failure.Set(err.Error())
+				}}
 		}
 		return column(fillAbs.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 	})

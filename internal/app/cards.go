@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -119,6 +120,7 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 		}
 	}, entryKey)
 	a.trackPageList(cx, l)
+	l.p.name = strings.TrimSpace(title + " " + url)
 	return l
 }
 

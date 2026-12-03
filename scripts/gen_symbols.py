@@ -36,6 +36,7 @@ ICONS = [
     ("Undo", "undo", False), ("Redo", "redo", False), ("Fullscreen", "fullscreen", False),
     ("Replay", "replay", False), ("KeyboardHide", "keyboard_hide", False),
     ("Flashlight", "flashlight_on", False),
+    ("BugReport", "bug_report", False), ("Upload", "upload", False),
 ]
 
 

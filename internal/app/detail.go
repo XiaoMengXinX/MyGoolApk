@@ -106,6 +106,7 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		}
 		return query
 	}, d.fetchReplies, keyOfReply)
+	d.replies.name = "comments"
 	d.nested = newQueryPager(cx, func() backend.Reply {
 		if p := d.thread.GetUntracked(); p != nil {
 			parent := *p
@@ -116,6 +117,7 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		}
 		return backend.Reply{}
 	}, d.fetchNested, keyOfReply)
+	d.nested.name = "thread replies"
 	d.composer = newComposer(a, cx)
 	d.favorites = a.newFavorites(cx, d)
 	if replyID != "" {

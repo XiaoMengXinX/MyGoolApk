@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/mobile"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // tapWindow is how long a tap waits for a second one before it closes the
@@ -62,6 +63,7 @@ func (a *App) openViewer(images []viewerImage, index int) {
 	if im := images[index]; im.data == nil && !viewerUsesOriginal(im.URL) {
 		go a.images.fetch(context.Background(), thumbURL(im.Image, thumbSmall))
 	}
+	diaglog.Infof("nav: open viewer at picture %d of %d", index+1, len(images))
 	a.viewerShown.Set(false)
 	v := &viewer{images: images, index: index}
 	a.viewing.Set(v)
@@ -83,6 +85,7 @@ func (a *App) closeViewer() {
 		return
 	}
 	v.closing = true
+	diaglog.Infof("nav: close viewer")
 	a.viewerShown.Set(false)
 	a.cx.Run(func() {
 		a.cx.AfterFunc(viewerMotion, func() {

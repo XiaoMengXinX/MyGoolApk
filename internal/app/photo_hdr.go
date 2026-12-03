@@ -3,6 +3,8 @@ package app
 import (
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 const hdrPhotoComponent = "hdr-photo"
@@ -30,6 +32,9 @@ func nativeHDRPhoto(file func() string, done func(bool)) core.Node {
 				done(payload.([]any)[0].(bool))
 			}
 		},
-		OnError: func(error) { done(false) },
+		OnError: func(err error) {
+			diaglog.Warnf("hdr photo: %v", err)
+			done(false)
+		},
 	}
 }

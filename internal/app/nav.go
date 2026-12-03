@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // Routes are pages pushed over the tabs: kind names the page and id what it
@@ -186,6 +187,7 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 				}
 			},
 			OnLoadStart: leave, OnLoad: func(n core.WebNavigation) {
+				diaglog.Debugf("web view: loaded %s", diaglog.URL(n.URL))
 				settle(n)
 				if _, opensNative := native(n); loaded != nil && !opensNative && showsInApp(n.URL) {
 					loaded(n.URL, &web)
@@ -193,6 +195,7 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 			}, OnNavigationStateChange: settle,
 			OnOpenWindow: func(req core.WebWindowRequest) { a.openURL(req.URL) },
 			OnError: func(err error) {
+				diaglog.Warnf("web view: %v", err)
 				loading.Set(false)
 				// A script can assign location directly, bypassing the click handler.
 				if e, ok := err.(*core.WebError); ok {

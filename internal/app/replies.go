@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/desktop"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 type replyShape struct {
@@ -381,6 +382,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 
 // openThread lists all the replies under comment r in the thread sheet.
 func (d *detail) openThread(r backend.Reply) {
+	diaglog.Infof("nav: open replies sheet")
 	d.threadY = 0
 	d.thread.Set(&r)
 	d.nested.reset()
@@ -425,6 +427,7 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 	// as it was, scrolled where it was.
 	return a.sheet(func() bool { return d.thread.Get() != nil && !d.covered() }, func() {
 		if !d.covered() {
+			diaglog.Infof("nav: close replies sheet")
 			d.thread.Set(nil)
 			d.threadY = 0
 		}

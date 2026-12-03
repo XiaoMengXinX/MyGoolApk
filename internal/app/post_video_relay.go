@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // AVFoundation can load Coolapk's separate MP4 tracks using its standard
@@ -39,11 +40,15 @@ func relaySplitVideo(ctx context.Context, video backend.Video) (backend.Video, e
 			req.Header.Set("Accept-Encoding", "identity")
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
+				if r.Context().Err() == nil {
+					diaglog.Warnf("video relay %s: %v", diaglog.URL(track.source), err)
+				}
 				http.Error(w, "Media request failed", http.StatusBadGateway)
 				return
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+				diaglog.Warnf("video relay %s: HTTP %d", diaglog.URL(track.source), resp.StatusCode)
 				http.Error(w, "Media source unavailable", http.StatusBadGateway)
 				return
 			}

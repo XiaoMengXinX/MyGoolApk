@@ -66,6 +66,12 @@ type localState struct {
 	// (netconf.ParseProxy, netconf.ParseDNS).
 	Proxy string `json:"proxy,omitempty"`
 	DNS   string `json:"dns,omitempty"`
+	// DebugLogUntil is when the debug log level turns itself off.
+	DebugLogUntil time.Time `json:"debugLogUntil,omitzero"`
+	// AutoCrashReports sends crash reports by themselves while telemetry is on.
+	AutoCrashReports bool `json:"autoCrashReports"`
+	// PerfLogUntil is when the performance log turns itself off.
+	PerfLogUntil time.Time `json:"perfLogUntil,omitzero"`
 	// Window is where a desktop's window was, to open there again.
 	Window core.WindowFrame `json:"window,omitzero"`
 }
@@ -81,7 +87,7 @@ func loadLocalState(dir string) localState {
 	defaults := localState{
 		HistoryEnabled: true, OpenClipboardLink: true, Monet: true, PredictiveBack: true,
 		AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB,
-		HDRDisplay: true, CustomAICache: true, ArticleMarkdownTools: true,
+		HDRDisplay: true, CustomAICache: true, ArticleMarkdownTools: true, AutoCrashReports: true,
 	}
 	state := defaults
 	data, err := os.ReadFile(filepath.Join(dir, "local-state.json"))
