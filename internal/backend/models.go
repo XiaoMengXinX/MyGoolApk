@@ -32,15 +32,17 @@ type Image struct {
 	Height int
 }
 
-// Video is the cover of a video feed. The native client shows its cover
-// and title; it does not play the stream.
+// Video describes a video post and its delivery information.
 type Video struct {
-	CoverURL string
-	Title    string
-	Duration time.Duration
-	// URL is the page the video plays on, as the poster linked it: the
-	// client has no player for these sources, so it opens the page.
-	URL string
+	CoverURL        string
+	Title           string
+	Duration        time.Duration
+	URL             string // The page on the original source.
+	StreamURL       string
+	AudioURL        string
+	StreamParams    string
+	AVCStreamParams string
+	Headers         map[string]string
 }
 
 // Link is a page a feed links to.

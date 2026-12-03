@@ -19,7 +19,7 @@ inputs:
     required: false
     default: "false"
   setup-android-ndk:
-    description: Install the Android NDK required for x86_64 builds.
+    description: Install the Android SDK tools and NDK required for APK builds.
     required: false
     default: "false"
 
@@ -122,7 +122,7 @@ runs:
         fi
         sh "$NSGO_DIR/internal/platform/android/runtime/build.sh"
 
-    - name: Set up Android NDK
+    - name: Set up Android build dependencies
       if: inputs.setup-android-ndk == 'true'
       shell: bash
       run: |
@@ -130,8 +130,18 @@ runs:
         sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not found}}"
         version=27.2.12479018
         ndk="$sdk/ndk/$version"
+        packages=()
         if [ ! -d "$ndk/toolchains/llvm/prebuilt" ]; then
-          (yes || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" > /dev/null
+          packages+=("ndk;$version")
+        fi
+        if [ ! -f "$sdk/platforms/android-35/android.jar" ]; then
+          packages+=("platforms;android-35")
+        fi
+        if [ ! -x "$sdk/build-tools/35.0.0/d8" ]; then
+          packages+=("build-tools;35.0.0")
+        fi
+        if [ "${#packages[@]}" -gt 0 ]; then
+          (yes || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "${packages[@]}" > /dev/null
         fi
         echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -587,15 +588,24 @@ func postKindFromAPI(feedType string) backend.PostKind {
 }
 
 // videoFromObject reads a video post: media_info is JSON of the cover, the
-// length in milliseconds and the name, and media_url the page it plays on.
+// duration in milliseconds and the name; media_url can be a page or an asset.
 func videoFromObject(object map[string]any) *backend.Video {
-	v := &backend.Video{URL: firstAPIString(object, "media_url"), CoverURL: normalizeCoolapkImage(firstAPIString(object, "media_pic"))}
+	v := &backend.Video{URL: videoStreamURL(firstAPIString(object, "media_url")), CoverURL: normalizeCoolapkImage(firstAPIString(object, "media_pic"))}
 	var info struct {
-		Name     string      `json:"name"`
-		Cover    string      `json:"cover"`
-		Duration json.Number `json:"duration"`
+		Name     string          `json:"name"`
+		Cover    string          `json:"cover"`
+		Duration json.Number     `json:"duration"`
+		Request  json.RawMessage `json:"requestParams"`
+		Headers  json.RawMessage `json:"playHeaders"`
 	}
-	if raw := firstAPIString(object, "media_info"); raw != "" && json.Unmarshal([]byte(raw), &info) == nil {
+	var raw []byte
+	switch value := object["media_info"].(type) {
+	case string:
+		raw = []byte(value)
+	case map[string]any:
+		raw, _ = json.Marshal(value)
+	}
+	if len(raw) != 0 && json.Unmarshal(raw, &info) == nil {
 		if v.CoverURL == "" {
 			v.CoverURL = normalizeCoolapkImage(info.Cover)
 		}
@@ -603,6 +613,20 @@ func videoFromObject(object map[string]any) *backend.Video {
 			v.Duration = time.Duration(ms) * time.Millisecond
 		}
 		v.Title = info.Name
+		readVideoStreams(v, info.Request, info.Headers)
+	}
+	if v.StreamURL == "" && v.StreamParams == "" {
+		v.StreamURL = videoStreamURL(firstAPIString(object, "video_url", "videoUrl"))
+	}
+	if u, err := url.Parse(v.URL); err == nil {
+		switch strings.ToLower(filepath.Ext(u.Path)) {
+		case ".mp4", ".m3u8", ".m4v":
+			if v.StreamURL == "" && v.StreamParams == "" {
+				v.StreamURL = v.URL
+			}
+			// A media_url can be an unsigned CDN asset instead of a public source page.
+			v.URL = ""
+		}
 	}
 	if v.CoverURL == "" {
 		v.CoverURL = normalizeCoolapkImage(firstAPIString(object, "pic"))

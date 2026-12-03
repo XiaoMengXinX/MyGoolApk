@@ -1,0 +1,42 @@
+plugins {
+    id 'java-base'
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+configurations {
+    player {
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment, TargetJvmEnvironment.ANDROID))
+        }
+    }
+}
+
+dependencies {
+    player 'androidx.media3:media3-exoplayer:1.10.0'
+}
+
+tasks.register('playerJars') {
+    inputs.files configurations.player
+    outputs.dir layout.buildDirectory.dir('player-jars')
+    doLast {
+        def output = layout.buildDirectory.dir('player-jars').get().asFile
+        delete output
+        configurations.player.files.each { artifact ->
+            copy {
+                if (artifact.name.endsWith('.aar')) {
+                    from(zipTree(artifact)) { include 'classes.jar' }
+                    rename { artifact.name.replaceFirst(/\.aar$/, '.jar') }
+                } else if (artifact.name.endsWith('.jar')) {
+                    from artifact
+                }
+                into output
+            }
+        }
+    }
+}

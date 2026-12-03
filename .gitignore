@@ -1,4 +1,7 @@
 /dist/
+/android/.gradle/
+/android/build/
+/android/native-views.jar
 /.work/
 .nsgo/
 /AGENTS.md

@@ -52,6 +52,9 @@ func (b *fakeBackend) FeedDetail(_ context.Context, query backend.FeedDetailQuer
 func (b *fakeBackend) LivePhotoVideoURL(context.Context, string) (string, error) {
 	return "", errors.ErrUnsupported
 }
+func (*fakeBackend) ResolveFeedVideo(_ context.Context, v backend.Video) (backend.Video, error) {
+	return v, nil
+}
 func (b *fakeBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
 	b.mu.Lock()
 	b.sorts = append(b.sorts, q.Sort)

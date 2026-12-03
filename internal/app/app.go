@@ -101,6 +101,7 @@ type App struct {
 	account           accountState
 	messages          *messageCenter
 	viewing           *core.Signal[*viewer] // the open viewer's pictures, nil when it is closed
+	browser           core.Ref
 	viewerShown       *core.Signal[bool]
 	searchHistory     *core.Signal[[]string]
 	searchKeyword     *core.Signal[string]
@@ -165,7 +166,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{body, a.monetReader(), a.viewerLayer(), ui.Toasts{Toaster: a.toasts, Placement: ui.ToastBottom, Inset: 72}}
+	return core.Group{body, a.monetReader(), a.videoBrowser(), a.viewerLayer(), ui.Toasts{Toaster: a.toasts, Placement: ui.ToastBottom, Inset: 72}}
 }
 
 // page builds the page of a route pushed over the tabs.

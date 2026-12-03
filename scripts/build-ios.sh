@@ -12,7 +12,7 @@ trap 'rm -rf "$stage"' EXIT
 # Associated Domains entitlement that app_links adds. Stage the config without
 # them inside the same Go module and keep the existing build cache.
 cp ./*.go "$stage/"
-cp -R android assets resources "$stage/"
+cp -R assets resources "$stage/"
 ln -s "$app_dir/.nsgo" "$stage/.nsgo"
 grep -v '^app_links:' nsgo.yaml > "$stage/nsgo.yaml"
 

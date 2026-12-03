@@ -383,8 +383,12 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, de
 		open = func() { a.openFeed(get()) }
 	}
 	switch {
+	case s.video && !detail:
+		kids = append(kids, a.videoCardPreview(cx, get, open))
 	case s.video:
-		kids = append(kids, a.videoCover(cx, func() *backend.Video { return get().Video }, detail, open))
+		kids = append(kids, dynamicShape(cx, func() string { return get().ID }, func(cx *core.Scope, id string) core.Node {
+			return a.inlineVideo(cx, id, func() *backend.Video { return get().Video })
+		}))
 	case s.images > 0:
 		if detail && s.bigCover {
 			kids = append(kids, dynamicShape(cx, func() string { return get().ID }, func(cx *core.Scope, _ string) core.Node {
@@ -497,27 +501,14 @@ func (a *App) pictureButton(cx *core.Scope, get func() backend.Image, size strin
 	)
 }
 
-// videoCover shows a video's cover with a play mark and its length. The
-// sources are other sites' players, so a tap on the post page opens the page.
-func (a *App) videoCover(cx *core.Scope, get func() *backend.Video, detail bool, card func()) core.Node {
+func (a *App) videoCover(cx *core.Scope, get func() *backend.Video, action string, onPress func()) core.Node {
 	cover := func() string {
 		if v := get(); v != nil && v.CoverURL != "" {
 			return thumbURL(backend.Image{URL: v.CoverURL}, thumbSmall)
 		}
 		return ""
 	}
-	onPress := func() {
-		if !detail {
-			if card != nil {
-				card()
-			}
-			return
-		}
-		if v := get(); v != nil && v.URL != "" {
-			a.openWeb(v.URL)
-		}
-	}
-	return tap("播放视频", onPress, core.Style{Width: core.Pct(100), AspectRatio: 16.0 / 9, CornerRadius: 12, Overflow: core.Hidden}, "bg-surface-container-highest",
+	return tap(action, onPress, fillAbs, "bg-surface-container-highest",
 		a.pic(cx, cover, core.Cover, "", fillAbs),
 		core.View{Class: "bg-black/50", Style: core.Style{Position: core.Absolute, Width: core.Pt(56), Height: core.Pt(56), CornerRadius: 28,
 			Top: core.Pct(50), Left: core.Pct(50), Margin: core.Edges{Top: -28, Left: -28}, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},

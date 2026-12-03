@@ -65,6 +65,8 @@ sh nsgo/internal/platform/android/runtime/build.sh
 
 ### 运行测试与构建
 
+Android构建通过 `scripts/build-android.sh` 生成原生组件，需安装JDK、Gradle和Android SDK 35。
+
 ```sh
 cd app-nsgo
 

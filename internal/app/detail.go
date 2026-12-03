@@ -505,7 +505,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 			return button
 		},
 	}
-	trailing := core.Dynamic(func(*core.Scope) core.Node {
+	trailing := core.Dynamic(func(cx *core.Scope) core.Node {
 		if d.deleted.Get() {
 			return nil
 		}
@@ -515,6 +515,9 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		}
 		var items []core.Node
 		feed := d.feed.Get()
+		if feed.Video != nil {
+			items = append(items, a.videoActions(cx, feed.ID, *feed.Video)...)
+		}
 		uid := a.account.uid.Get()
 		own := uid != "" && feed.Author.ID == uid
 		if own {
@@ -903,10 +906,13 @@ const commentsHeaderHeight = 56
 func (d *detail) commentList(cx *core.Scope) core.Node {
 	y := core.NewAnimatedValue(cx, 0)
 	headerOffset := core.NewSignal(cx, core.Points(0))
+	var video videoViewport
+	listVideoViewport.Provide(cx, &video)
 	list := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) })
+	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
 	list.Header = column(core.Style{}, "",
 		core.View{
 			OnLayout: func(b core.Bounds) { headerOffset.Set(b.Size.Height) },
