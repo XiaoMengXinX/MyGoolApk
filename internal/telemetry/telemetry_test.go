@@ -326,6 +326,7 @@ func TestProductionGate(t *testing.T) {
 		{"Android release", "phc_example", "com.lemonfish.mycoolapkgo", "android", false, true},
 		{"iOS release", "phc_example", "com.lemonfish.mycoolapkgo", "ios", false, true},
 		{"macOS release", "phc_example", "com.lemonfish.mycoolapkgo", "macos", false, true},
+		{"Windows release", "phc_example", "com.lemonfish.mycoolapkgo", "windows", false, true},
 		{"unconfigured nsgo build", "", "com.lemonfish.mycoolapkgo", "android", false, false},
 		{"development id", "phc_example", "com.lemonfish.mycoolapkgo.nsgo", "android", false, false},
 		{"development runtime", "phc_example", "com.lemonfish.mycoolapkgo", "macos", true, false},

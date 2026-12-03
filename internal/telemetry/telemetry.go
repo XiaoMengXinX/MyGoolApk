@@ -47,7 +47,7 @@ const (
 // Production permits only the supported, explicitly configured release builds.
 func Production(token, appID, platform string, development bool) bool {
 	return !development && appID == "com.lemonfish.mycoolapkgo" &&
-		(platform == "android" || platform == "ios" || platform == "macos") && validProjectToken(token)
+		(platform == "android" || platform == "ios" || platform == "macos" || platform == "windows") && validProjectToken(token)
 }
 
 // Open loads the small local journal. resolveOS, if supplied, runs on the
