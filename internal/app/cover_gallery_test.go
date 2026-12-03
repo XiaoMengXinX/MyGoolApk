@@ -181,7 +181,13 @@ func TestGalleryHoverPreservesBackground(t *testing.T) {
 	if button.Style.Background != app.Find("gallery").Style.Background {
 		t.Error("gallery margins have a different background from the page")
 	}
-	if len(button.Children) != 1 || button.Children[0].Kind != nsgotest.KindImage {
-		t.Fatalf("gallery contains a visual state layer:\n%s", app.Dump())
+	// The photo's badges may sit over it; a state layer is a tinted view.
+	if len(button.Children) == 0 || button.Children[0].Kind != nsgotest.KindImage {
+		t.Fatalf("gallery button does not start with its image:\n%s", app.Dump())
+	}
+	for _, child := range button.Children[1:] {
+		if child.Style.Background != 0 {
+			t.Fatalf("gallery contains a visual state layer:\n%s", app.Dump())
+		}
 	}
 }
