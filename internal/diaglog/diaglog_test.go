@@ -1,0 +1,439 @@
+package diaglog
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testLogger(t *testing.T, now *time.Time) *Logger {
+	t.Helper()
+	l := New(nil)
+	l.now = func() time.Time { return *now }
+	return l
+}
+
+func TestRotationKeepsTwoFiles(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	l := testLogger(t, &now)
+	dir := t.TempDir()
+	if err := l.Attach(dir); err != nil {
+		t.Fatal(err)
+	}
+	msg := strings.Repeat("x", 1000)
+	for i := range 5000 {
+		l.Logf(LevelInfo, "%d %s", i, msg)
+	}
+	current, err := os.Stat(filepath.Join(dir, currentName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := os.Stat(filepath.Join(dir, previousName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Size() > FileLimit || previous.Size() > FileLimit {
+		t.Fatalf("files exceed the limit: %d, %d", current.Size(), previous.Size())
+	}
+	if got := l.Size(); got != current.Size()+previous.Size() || got > 2*FileLimit {
+		t.Fatalf("Size = %d", got)
+	}
+	contents, err := l.Contents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(contents, []byte(" 4999 ")) || bytes.Contains(contents, []byte(" 0 x")) {
+		t.Fatal("contents do not hold the newest lines only")
+	}
+	if err := l.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if l.Size() != 0 {
+		t.Fatalf("Size after Clear = %d", l.Size())
+	}
+	l.Logf(LevelInfo, "after clear")
+	contents, _ = l.Contents()
+	if !bytes.HasSuffix(contents, []byte("INFO  after clear\n")) || bytes.Count(contents, []byte("\n")) != 1 {
+		t.Fatalf("contents after Clear = %q", contents)
+	}
+}
+
+func TestAttachAppendsEarlyLines(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	l := testLogger(t, &now)
+	var stderr bytes.Buffer
+	l.stderr = &stderr
+	l.Write([]byte("core: first frame\n"))
+	l.Logf(LevelWarn, "early warning")
+	for range earlyLimit / 32 {
+		l.Logf(LevelInfo, "filler")
+	}
+	l.Logf(LevelInfo, "last early")
+	if len(l.early) > earlyLimit {
+		t.Fatalf("early buffer holds %d bytes", len(l.early))
+	}
+	dir := t.TempDir()
+	if err := l.Attach(dir); err != nil {
+		t.Fatal(err)
+	}
+	l.Logf(LevelInfo, "attached")
+	b, err := os.ReadFile(filepath.Join(dir, currentName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte("INFO  last early\n")) || !bytes.HasSuffix(b, []byte("INFO  attached\n")) {
+		t.Fatalf("file does not hold the early lines then the new one")
+	}
+	if !bytes.HasPrefix(b, []byte("2026-12-04 10:00:00.000 +0000 INFO  filler\n")) {
+		t.Fatalf("file starts mid-line: %q", b[:60])
+	}
+	if !strings.Contains(stderr.String(), "INFO  core: first frame\n") {
+		t.Fatal("stderr did not get the standard log line")
+	}
+}
+
+func TestDebugWindowCloses(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	l := testLogger(t, &now)
+	if err := l.Attach(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	l.Logf(LevelDebug, "hidden before")
+	l.SetDebugUntil(now.Add(DebugWindow))
+	if !l.DebugEnabled() {
+		t.Fatal("debug is off after turning it on")
+	}
+	l.Logf(LevelDebug, "shown")
+	now = now.Add(DebugWindow - time.Second)
+	l.Logf(LevelDebug, "shown at the end")
+	now = now.Add(time.Second)
+	if l.DebugEnabled() || !l.DebugUntil().IsZero() {
+		t.Fatal("debug is still on after its window")
+	}
+	l.Logf(LevelDebug, "hidden after")
+	b, _ := l.Contents()
+	s := string(b)
+	if strings.Contains(s, "hidden") || !strings.Contains(s, "DEBUG shown\n") || !strings.Contains(s, "DEBUG shown at the end\n") {
+		t.Fatalf("contents = %q", s)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	for _, tc := range []struct{ in, leak string }{
+		{"Cookie: uid=123; username=abc; token=secret-token", "secret-token"},
+		{"set-cookie=SESSID=abcdef", "abcdef"},
+		{"Authorization: Bearer phc_projecttoken", "projecttoken"},
+		{"X-App-Token: v2abcdef0123", "v2abcdef0123"},
+		{`{"token":"tk-123","refreshToken":"rt-456"}`, "tk-123"},
+		{`{"refreshToken":"rt-456"}`, "rt-456"},
+		{"refresh with token=abc123&uid=42 failed", "abc123"},
+		{"refresh with token=abc123&uid=42 failed", "uid=42"},
+		{"custom summary key sk-abcdefghijklmnop rejected", "abcdefghijklmnop"},
+		{"proxy socks5://alice:hunter2@10.0.0.1:1080 failed", "hunter2"},
+		{"proxy http://alice@10.0.0.1:8080", "alice"},
+		{"GET https://api.coolapk.com/v6/feed/detail?id=1&token=abc failed", "id=1"},
+		{"image https://image.coolapk.com/feed/a.jpg?auth_key=xyz", "xyz"},
+		{"api key: phc_AbC123_x", "AbC123"},
+	} {
+		if got := Redact(tc.in); strings.Contains(got, tc.leak) {
+			t.Errorf("Redact(%q) = %q, still has %q", tc.in, got, tc.leak)
+		}
+	}
+	if got := Redact("GET https://api.coolapk.com/v6/feed/detail?id=1"); got != "GET https://api.coolapk.com/v6/feed/detail" {
+		t.Errorf("URL kept as %q", got)
+	}
+	if got := URL("https://user:pw@api.coolapk.com/v6/main/init?token=1#x"); got != "https://api.coolapk.com/v6/main/init" {
+		t.Errorf("URL = %q", got)
+	}
+	if got := Redact("image decode failed: unexpected EOF"); got != "image decode failed: unexpected EOF" {
+		t.Errorf("plain text changed to %q", got)
+	}
+}
+
+func TestLinesAreRedactedAtTheSource(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	l := testLogger(t, &now)
+	l.Write([]byte("http: GET https://api.coolapk.com/v6/user/space?uid=1&token=abc\n"))
+	if b, _ := l.Contents(); bytes.Contains(b, []byte("token")) || bytes.Contains(b, []byte("uid=1")) {
+		t.Fatalf("line kept %q", b)
+	}
+}
+
+func testBundle(lines int) Bundle {
+	var log bytes.Buffer
+	start := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	for i := range lines {
+		log.WriteString(start.Add(time.Duration(i) * time.Second).Format(timeLayout))
+		log.WriteString(" WARN  line ")
+		log.WriteString(strings.Repeat("y", 100))
+		log.WriteString(" #")
+		log.WriteString(string(rune('a' + i%26)))
+		log.WriteString("\n    continued\n")
+	}
+	return Bundle{
+		ReportID: "MGA-ABCDEF", Created: start.Add(time.Hour),
+		Environment: []Field{{"version", "0.1.11"}, {"proxy", "true"}},
+		Note:        "列表加载失败 token=leak",
+		Crashes:     []Crash{{Time: start, Kind: "go", Version: "0.1.11", Build: "113", Platform: "android", Text: "panic: boom\nCookie: uid=1"}},
+		Log:         log.Bytes(),
+	}
+}
+
+func TestBundleText(t *testing.T) {
+	b := testBundle(50)
+	text := b.Text()
+	for _, want := range []string{"report_id: MGA-ABCDEF", "version: 0.1.11", "panic: boom", "== log ==",
+		"2026-12-04 09:00:00.000 +0000 WARN", "2026-12-04 09:00:49.000 +0000 WARN"} {
+		if !bytes.Contains(text, []byte(want)) {
+			t.Errorf("text lacks %q", want)
+		}
+	}
+	if bytes.Contains(text, []byte("leak")) || bytes.Contains(text, []byte("uid=1")) {
+		t.Error("text is not redacted")
+	}
+}
+
+func TestBundleZip(t *testing.T) {
+	b := testBundle(2000)
+	var out bytes.Buffer
+	if err := b.WriteZip(&out, "diagnostic.log"); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != "diagnostic.log" {
+		t.Fatalf("archive holds %v", zr.File)
+	}
+	f, _ := zr.File[0].Open()
+	text, _ := io.ReadAll(f)
+	if !bytes.Equal(text, b.Text()) {
+		t.Fatal("archived text differs")
+	}
+	if out.Len()*5 > len(text) {
+		t.Fatalf("archive is %d bytes for %d of text", out.Len(), len(text))
+	}
+}
+
+// intake is a test OTLP endpoint that keeps the records of each request it
+// accepts and refuses those over tooLarge bytes with HTTP 413.
+type intake struct {
+	t        *testing.T
+	tooLarge int
+	sizes    []int
+	docs     []otlpLogs
+}
+
+func (in *intake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	zr, err := gzip.NewReader(r.Body)
+	if err != nil {
+		in.t.Error(err)
+		return
+	}
+	body, _ := io.ReadAll(zr)
+	if in.tooLarge > 0 && len(body) > in.tooLarge {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	var doc otlpLogs
+	if err := json.Unmarshal(body, &doc); err != nil {
+		in.t.Error(err)
+	}
+	in.sizes = append(in.sizes, len(body))
+	in.docs = append(in.docs, doc)
+}
+
+func (in *intake) records() []logRecord {
+	var all []logRecord
+	for _, d := range in.docs {
+		all = append(all, d.ResourceLogs[0].ScopeLogs[0].LogRecords...)
+	}
+	return all
+}
+
+func TestSendUploadsTheWholeBundle(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		tooLarge int
+	}{{"in parts", 0}, {"halving what is too large", MinUploadLimit}} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := testBundle(30000)
+			b.Crashes[0].Text += strings.Repeat("goroutine 1 [running]:\n", 4000)
+			in := &intake{t: t, tooLarge: tc.tooLarge}
+			server := httptest.NewServer(in)
+			defer server.Close()
+			sent, err := b.Send(context.Background(), server.Client(), server.URL, "phc_test",
+				Resource{Version: "0.1.11", Build: "113", Platform: "android", OSVersion: "17", DebugEnabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sent != len(in.docs) || sent < 2 {
+				t.Fatalf("%d requests sent, %d received", sent, len(in.docs))
+			}
+			limit := UploadLimit
+			if tc.tooLarge > 0 {
+				limit = tc.tooLarge
+			}
+			for _, size := range in.sizes {
+				if size > limit {
+					t.Fatalf("request sizes %v over %d", in.sizes, limit)
+				}
+			}
+			records := in.records()
+			if records[0].SeverityText != "INFO" || records[1].SeverityText != "FATAL" || len(records) != 2+30000 {
+				t.Fatalf("%d records starting with %s %s", len(records), records[0].SeverityText, records[1].SeverityText)
+			}
+			if crash := *records[1].Body.String; len(crash) > crashLimit+200 || strings.Contains(crash, "uid=1") {
+				t.Fatalf("crash record of %d bytes, redacted: %t", len(crash), !strings.Contains(crash, "uid=1"))
+			}
+			first, last := records[2], records[len(records)-1]
+			if *first.Body.String != "line "+strings.Repeat("y", 100)+" #a\ncontinued" || first.SeverityNumber != 13 {
+				t.Fatalf("first log record = %q", *first.Body.String)
+			}
+			if want := nanos(time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC).Add(29999 * time.Second)); last.Time != want {
+				t.Fatalf("last record time = %s, want %s", last.Time, want)
+			}
+			for _, rec := range records {
+				if rec.Attributes[0].Key != "report_id" || *rec.Attributes[0].Value.String != "MGA-ABCDEF" {
+					t.Fatalf("record without report_id: %+v", rec)
+				}
+			}
+			summary := map[string]anyValue{}
+			for _, kv := range records[0].Attributes {
+				summary[kv.Key] = kv.Value
+			}
+			if *summary["app.platform"].String != "android" || !*summary["has_crash_report"].Bool || *summary["auto_report"].Bool ||
+				strings.Contains(*summary["user_note"].String, "leak") {
+				t.Fatalf("summary attributes = %+v", records[0].Attributes)
+			}
+		})
+	}
+}
+
+func TestAutomaticTail(t *testing.T) {
+	var log strings.Builder
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC).Format(timeLayout)
+	for i := range 100 {
+		fmt.Fprintf(&log, "%s INFO  kept %d\n    detail %d\n%s DEBUG dropped %d\n    dropped detail\n", at, i, i, at, i)
+	}
+	tail := string(DefaultLevelTail([]byte(log.String()), 600))
+	if strings.Contains(tail, "DEBUG") || strings.Contains(tail, "dropped") || len(tail) > 600 {
+		t.Fatalf("tail = %q", tail)
+	}
+	if !strings.HasSuffix(tail, "kept 99\n    detail 99\n") || !strings.HasPrefix(tail, at) {
+		t.Fatalf("tail = %q", tail)
+	}
+}
+
+func TestReportID(t *testing.T) {
+	seen := map[string]bool{}
+	for range 200 {
+		id := NewReportID()
+		if len(id) != 10 || !strings.HasPrefix(id, "MGA-") || strings.ContainsAny(id[4:], "0O1I") {
+			t.Fatalf("report ID %q", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) < 190 {
+		t.Fatalf("only %d distinct IDs", len(seen))
+	}
+}
+
+func TestUpload(t *testing.T) {
+	var got struct {
+		auth, contentType string
+		body              []byte
+	}
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.auth, got.contentType = r.Header.Get("Authorization"), r.Header.Get("Content-Type")
+		if r.Header.Get("Content-Encoding") != "gzip" {
+			t.Errorf("Content-Encoding = %q", r.Header.Get("Content-Encoding"))
+		}
+		zr, err := gzip.NewReader(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		got.body, _ = io.ReadAll(zr)
+		w.WriteHeader(status)
+	}))
+	defer server.Close()
+	ctx := context.Background()
+
+	if err := upload(ctx, server.Client(), server.URL, "phc_test", []byte(`{"resourceLogs":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got.auth != "Bearer phc_test" || got.contentType != "application/json" || string(got.body) != `{"resourceLogs":[]}` {
+		t.Fatalf("request = %+v", got)
+	}
+
+	status = http.StatusUnauthorized
+	var uploadErr *UploadError
+	if err := upload(ctx, server.Client(), server.URL, "phc_test", nil); !errors.As(err, &uploadErr) || uploadErr.StatusCode != 401 {
+		t.Fatalf("error = %v", err)
+	}
+
+	got.body = nil
+	for _, token := range []string{"", "phc_", "phx_personal"} {
+		if err := upload(ctx, server.Client(), server.URL, token, nil); !errors.Is(err, ErrNoToken) {
+			t.Fatalf("token %q: error = %v", token, err)
+		}
+	}
+	if got.body != nil {
+		t.Fatal("a request went out without a token")
+	}
+
+	server.Close()
+	if err := upload(ctx, server.Client(), server.URL, "phc_test", nil); err == nil {
+		t.Fatal("an unreachable intake reported success")
+	}
+}
+
+func TestTimings(t *testing.T) {
+	SetPerf(false)
+	Observe("api", time.Second, true)
+	if got := TakeTimings(); got != "" {
+		t.Fatalf("timings kept while off: %q", got)
+	}
+	SetPerf(true)
+	t.Cleanup(func() { SetPerf(false) })
+	for i := 1; i <= 100; i++ {
+		Observe("api", time.Duration(i)*time.Millisecond, i%10 != 0)
+	}
+	Observe("image", 7*time.Millisecond, true)
+	ObserveNamed("page", "feed", 30*time.Millisecond, true)
+	ObserveNamed("page", "user", 50*time.Millisecond, true)
+	ObserveNamed("page", "topic", 10*time.Millisecond, true)
+	ObserveNamed("page", "search", 40*time.Millisecond, true)
+	Count("image_bytes", 3<<19)
+	if got, want := TakeTimings(), "api[n=100 fail=10 p50=51ms p95=95ms max=100ms] image[n=1 fail=0 p50=7ms p95=7ms max=7ms] "+
+		"page[n=4 fail=0 p50=40ms p95=50ms max=50ms slowest=user:50ms,search:40ms,feed:30ms] image_bytes=1.5MB"; got != want {
+		t.Fatalf("TakeTimings = %q, want %q", got, want)
+	}
+	if got := TakeTimings(); got != "" {
+		t.Fatalf("timings not reset: %q", got)
+	}
+	for range 2 * timingCap {
+		Observe("list", time.Millisecond, true)
+	}
+	if got := TakeTimings(); !strings.HasPrefix(got, "list[n=1024 ") {
+		t.Fatalf("timings beyond the cap: %q", got)
+	}
+	if stats := RuntimeStats(); !strings.Contains(stats, "heap=") || !strings.Contains(stats, "goroutines=") {
+		t.Fatalf("RuntimeStats = %q", stats)
+	}
+}
