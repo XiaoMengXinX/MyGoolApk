@@ -146,6 +146,8 @@ func resolveAppLink(raw string) backend.LinkTarget {
 }
 
 func (a *App) openAppLink(target backend.LinkTarget) {
+	// The viewer is over the pages, and would hide the one the link opens.
+	a.closeViewer()
 	if !a.openInApp(target) && target.URL != "" {
 		a.openWebPage("", target.URL)
 	}
