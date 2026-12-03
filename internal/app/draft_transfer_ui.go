@@ -2,8 +2,11 @@ package app
 
 import (
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 func (a *App) draftExportDialog(cx *core.Scope, root, id string, closeDialog func()) core.Node {
@@ -11,16 +14,20 @@ func (a *App) draftExportDialog(cx *core.Scope, root, id string, closeDialog fun
 	status := core.NewSignal(cx, "")
 	receipt := core.NewSignal(cx, draftTransferReceipt{})
 	ctx := cx.Context()
+	diaglog.Infof("nav: open draft export")
+	cx.Cleanup(func() { diaglog.Infof("nav: close draft export") })
 	go func() {
 		pair, err := serveDraftTransfer(ctx, root, id, func(sent draftTransferReceipt) {
 			cx.Post(func() { receipt.Set(sent) })
 		})
 		if err != nil {
+			diaglog.Warnf("draft transfer: cannot serve: %v", err)
 			cx.Post(func() { status.Set("无法开始传输：" + err.Error()) })
 			return
 		}
 		png, err := draftCodePNG(pair)
 		if err != nil {
+			diaglog.Warnf("draft transfer: pairing code image: %v", err)
 			cx.Post(func() { status.Set("无法生成二维码") })
 			return
 		}
@@ -68,7 +75,13 @@ func (a *App) importPairedDraft(cx *core.Scope, root string, pair draftPair, imp
 	ctx := cx.Context()
 	start := func() {
 		go func() {
+			started := time.Now()
 			err := fetchDraftTransfer(ctx, pair, root, device)
+			if err != nil {
+				diaglog.Warnf("draft transfer: import failed after %dms: %v", time.Since(started).Milliseconds(), err)
+			} else {
+				diaglog.Infof("draft transfer: imported in %dms", time.Since(started).Milliseconds())
+			}
 			cx.Post(func() {
 				importing.Set(false)
 				if err != nil {
@@ -82,6 +95,7 @@ func (a *App) importPairedDraft(cx *core.Scope, root string, pair draftPair, imp
 	}
 	if cx.Env().OS() == core.OSIOS {
 		cx.RequestPermission(core.PermissionLocalNetwork, func(status core.PermissionStatus) {
+			diaglog.Infof("draft transfer: local network permission %v", status)
 			if status == core.PermissionDenied {
 				importing.Set(false)
 				a.notice("请在系统设置中允许MyGoolApk访问本地网络")

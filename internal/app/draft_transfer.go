@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"app/internal/diaglog"
 )
 
 const (
@@ -162,12 +164,19 @@ func serveDraftTransfer(ctx context.Context, root, id string, sent func(draftTra
 	pair := draftPair{addresses: addresses, token: base64.RawURLEncoding.EncodeToString(token[:]),
 		fingerprint: sha256.Sum256(cert.Certificate[0])}
 	server := newDraftTransferServer(pair, cert, filepath.Join(root, id), *draft, media, sent)
-	timer := time.AfterFunc(draftPairLifetime, func() { _ = server.Close() })
+	timer := time.AfterFunc(draftPairLifetime, func() {
+		diaglog.Infof("draft transfer: pairing code expired")
+		_ = server.Close()
+	})
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
+	diaglog.Infof("draft transfer: serving a draft with %d attachments on %d LAN addresses", len(media), len(addresses))
 	go func() {
 		defer timer.Stop()
 		defer stop()
-		_ = server.ServeTLS(listener, "", "")
+		if err := server.ServeTLS(listener, "", ""); !errors.Is(err, http.ErrServerClosed) {
+			diaglog.Warnf("draft transfer: server: %v", err)
+		}
+		diaglog.Infof("draft transfer: server stopped")
 	}()
 	return pair.code(), nil
 }
@@ -178,25 +187,31 @@ func newDraftTransferServer(pair draftPair, cert tls.Certificate, dir string, dr
 		ReadHeaderTimeout: 5 * time.Second, WriteTimeout: draftPairLifetime,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started := time.Now()
 			remote, err := netip.ParseAddrPort(r.RemoteAddr)
 			if err != nil || !isDraftLANAddress(remote.Addr().Unmap()) || r.Method != http.MethodGet || r.URL.Path != draftTransferPath ||
 				subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+pair.token)) != 1 {
+				diaglog.Warnf("draft transfer: refused %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
 				http.NotFound(w, r)
 				return
 			}
 			if !inUse.CompareAndSwap(false, true) {
+				diaglog.Warnf("draft transfer: refused a second download from %s", r.RemoteAddr)
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
 			w.Header().Set("Content-Type", "application/x-tar")
 			if err := writeDraftArchive(w, dir, draft, media); err != nil {
+				diaglog.Warnf("draft transfer: sending to %s failed: %v", r.RemoteAddr, err)
 				inUse.Store(false)
 				panic(http.ErrAbortHandler)
 			}
 			if err := http.NewResponseController(w).Flush(); err != nil {
+				diaglog.Warnf("draft transfer: sending to %s failed: %v", r.RemoteAddr, err)
 				inUse.Store(false)
 				return
 			}
+			diaglog.Infof("draft transfer: sent a draft with %d attachments to %s in %dms", len(media), r.RemoteAddr, time.Since(started).Milliseconds())
 			name, _ := base64.RawURLEncoding.DecodeString(r.Header.Get(draftDeviceHeader))
 			receipt := draftTransferReceipt{Device: strings.Join(strings.Fields(string(name)), " "), Receiver: remote.Addr().Unmap()}
 			if local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok {
@@ -310,12 +325,15 @@ func fetchDraftTransfer(ctx context.Context, pair draftPair, root, device string
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			diaglog.Warnf("draft transfer: %s unreachable: %v", address, err)
 			continue
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			diaglog.Warnf("draft transfer: %s answered HTTP %d", address, resp.StatusCode)
 			return errors.New("二维码已失效，请在桌面端重新生成")
 		}
+		diaglog.Infof("draft transfer: receiving from %s", address)
 		return importDraftArchive(ctx, root, resp.Body)
 	}
 	return errors.New("无法连接桌面端，请确认两台设备在同一内网，并保持二维码打开")

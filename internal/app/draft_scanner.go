@@ -10,6 +10,8 @@ import (
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPair)) core.Node {
@@ -26,14 +28,24 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 		}
 		pair, err := parseDraftPair(text)
 		if err != nil {
+			// The camera reports a code it keeps seeing on every frame.
+			if hint.GetUntracked() != err.Error() {
+				diaglog.Infof("draft scan: not a pairing code: %v", err)
+			}
 			hint.Set(err.Error())
 			return
 		}
+		diaglog.Infof("draft scan: pairing code with %d addresses", len(pair.addresses))
 		accepted = true
 		receive(pair)
 	}
+	diaglog.Infof("nav: open draft scanner")
+	cx.Cleanup(func() { diaglog.Infof("nav: close draft scanner") })
 	cx.Post(func() {
-		cx.RequestPermission(core.PermissionCamera, permission.Set)
+		cx.RequestPermission(core.PermissionCamera, func(status core.PermissionStatus) {
+			diaglog.Infof("draft scan: camera permission %v", status)
+			permission.Set(status)
+		})
 	})
 	wasBackground := false
 	cx.Effect(func() {
@@ -56,6 +68,7 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 				cx.Post(func() {
 					picking.Set(false)
 					if err != nil {
+						diaglog.Infof("draft scan: no code in the picked image: %v", err)
 						hint.Set("这张图片里没有识别到二维码")
 						return
 					}
@@ -101,11 +114,16 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 						on, _ := payload.(bool)
 						hasTorch.Set(on)
 					case "cameraError", "onCameraError":
+						diaglog.Warnf("draft scan: camera error %v", payload)
 						cameraError.Set(true)
 						hasTorch.Set(false)
 					}
 				},
-				OnError: func(error) { cameraError.Set(true); hasTorch.Set(false) },
+				OnError: func(err error) {
+					diaglog.Warnf("draft scan: camera: %v", err)
+					cameraError.Set(true)
+					hasTorch.Set(false)
+				},
 			}
 		}}
 	header := row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(0, 8)}, "",
