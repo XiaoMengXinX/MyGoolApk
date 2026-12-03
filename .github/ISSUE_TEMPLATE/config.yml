@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Telegram 反馈群组
+    url: https://t.me/fuck_coolapk_chat
+    about: 日常交流、使用咨询，或不确定是否为 Bug 的问题请先到群组讨论。
+  - name: Telegram 更新频道
+    url: https://t.me/MyGoolApk
+    about: 查看最新正式版与测试版更新说明。

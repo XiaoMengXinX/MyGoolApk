@@ -1,0 +1,57 @@
+name: 功能建议
+description: 提出新的社区功能、交互改进或界面优化建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出功能与体验建议！提交前请先了解项目范围：
+        - 本项目专注**酷安社区功能**（动态、评论、话题、数码、搜索、私信、收藏单、发帖等），信息结构与交互尽量对齐官方酷安，视觉采用 Material Design 3。
+        - **以下方向不在项目范围内**：应用市场（应用/游戏/APK 下载与榜单）。
+        - 一个 Issue 请只聚焦一个明确的需求或优化点，避免过于笼统的描述。
+
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: 适用平台（可选）
+      options:
+        - label: 全平台
+        - label: Android
+        - label: iOS
+        - label: macOS
+        - label: Windows
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 期望解决的问题或使用场景
+      description: 请说明当前缺少什么功能，或现有界面/交互在什么场景下不够好用。
+      placeholder: 例如：在浏览长图文帖子时，希望能快速跳转到评论区或查看图片原图...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的方案或交互方式
+      description: 描述你期望的入口位置、交互流程或界面效果。
+      placeholder: 例如：在详情页顶栏或底栏增加...
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考来源或截图（可选）
+      description: 如有官方酷安对应页面截图、路径说明或其他客户端的交互参考，可直接粘贴或上传。
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索已有 Issue，确认没有重复建议
+          required: true
+        - label: 我已确认该建议属于社区功能范围（不含应用市场）
+          required: true

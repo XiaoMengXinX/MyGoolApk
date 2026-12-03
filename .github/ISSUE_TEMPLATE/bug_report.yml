@@ -1,0 +1,94 @@
+name: 问题反馈
+description: 报告应用崩溃、界面异常、功能失效或与预期不符的问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先注意：
+        - 请先搜索已有 Issue，确认没有重复反馈，并尽量在[最新版本](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest)复现。
+        - **请勿在截图或日志中暴露账号 Cookie、Token、代理账号密码等敏感信息。**
+        - 项目专注酷安社区功能，不包含应用市场（应用/游戏/APK 页面）。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 影响平台
+      description: 问题发生在哪个平台？
+      options:
+        - 所有平台 (All)
+        - Android (ARM64)
+        - Android (x86_64 / 模拟器)
+        - iOS
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows (x64)
+        - Windows (ARM64)
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本
+      description: 请从「设置 → 关于」查看并填写版本号与构建号
+      placeholder: 例如：0.1.10 (112)
+    validations:
+      required: true
+
+  - type: input
+    id: device_os
+    attributes:
+      label: 设备型号与系统版本
+      placeholder: 例如：Pixel 7 Pro / Android 16、iPhone 17 / iOS 18.4、macOS 15.3、Windows 11 24H2
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: environment
+    attributes:
+      label: 运行环境（可选，勾选符合项）
+      options:
+        - label: 已登录酷安账号
+        - label: 在「设置 → 高级」中配置了自定义代理或 DNS
+        - label: 使用了分屏 / 平板 / 桌面宽屏双栏布局
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题现象与预期结果
+      description: 请简明描述实际发生了什么，以及你预期应该怎样。
+      placeholder: |
+        实际表现：...
+        预期表现：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      description: 请列出能稳定复现的操作路径；如由特定帖子、话题、用户或数码页触发，请附带酷安 / coolapk1s 链接或 ID。
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 出现 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 截图、录屏或日志（可选）
+      description: 可直接拖拽上传截图或录屏；如涉及崩溃或网络报错，请粘贴关键报错信息（注意隐藏敏感信息）。
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认该问题在最新正式版或测试版上仍可复现，且未找到重复 Issue
+          required: true
+        - label: 我已隐藏截图和日志中的账号凭据、Token 等敏感信息
+          required: true
