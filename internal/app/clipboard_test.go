@@ -17,6 +17,7 @@ func TestForegroundClipboardLink(t *testing.T) {
 		shared        = "看这个 https://coolapk.com.example/feed/456，再看《https://www.coolapk1s.com/feed/123?s=share》。"
 		post123       = "https://www.coolapk1s.com/feed/123?s=share"
 		post456       = "https://www.coolapk.com/feed/456"
+		video         = "https://video-qc.coolapk.com/sample.mp4?t=1&sign=fixture"
 		disabledState = `{"openClipboardLink":false}`
 	)
 	for _, tc := range []struct {
@@ -25,7 +26,10 @@ func TestForegroundClipboardLink(t *testing.T) {
 	}{
 		{name: "explicitly disabled", text: shared, savedState: disabledState},
 		{name: "first supported link on a fresh install", text: shared, prompt: post123},
-		{name: "old settings without clipboard preference", text: "（coolmarket://feed/123）", prompt: "coolmarket://feed/123", savedState: `{"historyEnabled":true}`},
+		{name: "old settings without clipboard preference", text: "（" + post123 + "）", prompt: post123, savedState: `{"historyEnabled":true}`},
+		{name: "signed media URL", text: video},
+		{name: "share text with media first", text: video + " 原帖 " + post123, prompt: post123},
+		{name: "other official hosts and app schemes", text: "https://coolapk.com/feed/123 https://m.coolapk.com/feed/123 https://coolapk1s.com/feed/123 coolmarket://feed/123 mygoolapk://www.coolapk.com/feed/123"},
 		{name: "unrelated links", text: "custom://feed/123 https://coolapk.com.example/feed/123"},
 		{name: "system link takes precedence", text: shared, systemLink: "https://www.coolapk.com/feed/789"},
 	} {

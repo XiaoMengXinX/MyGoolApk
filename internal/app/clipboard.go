@@ -19,11 +19,15 @@ func firstClipboardLink(text string) (string, backend.LinkTarget) {
 		if err != nil || u.User != nil {
 			continue
 		}
-		web := (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
-		if web || backend.IsAppLinkScheme(u.Scheme) {
-			if target := resolveAppLink(raw); target != (backend.LinkTarget{}) {
-				return raw, target
-			}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			continue
+		}
+		host := u.Hostname()
+		if !strings.EqualFold(host, "www.coolapk.com") && !strings.EqualFold(host, "www.coolapk1s.com") {
+			continue
+		}
+		if target := resolveAppLink(raw); target != (backend.LinkTarget{}) {
+			return raw, target
 		}
 	}
 	return "", backend.LinkTarget{}
