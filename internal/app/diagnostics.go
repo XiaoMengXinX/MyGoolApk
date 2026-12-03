@@ -81,7 +81,9 @@ func fieldLine(fields []diaglog.Field) string {
 		if i > 0 {
 			s.WriteString(" ")
 		}
-		s.WriteString(f.Key + "=" + strings.ReplaceAll(f.Value, " ", "_"))
+		s.WriteString(f.Key)
+		s.WriteString("=")
+		s.WriteString(strings.ReplaceAll(f.Value, " ", "_"))
 	}
 	return s.String()
 }
