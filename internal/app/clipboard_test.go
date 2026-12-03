@@ -30,7 +30,7 @@ func TestForegroundClipboardLink(t *testing.T) {
 		{name: "system link takes precedence", text: shared, systemLink: "https://www.coolapk.com/feed/789"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := Root(func(string, backend.DeviceProfile) (backend.Backend, error) { return newFakeBackend(), nil })
+			root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return newFakeBackend(), nil })
 			env := core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone, Lifecycle: core.LifecycleInactive}
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				if tc.savedState != "" {

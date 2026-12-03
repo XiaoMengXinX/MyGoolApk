@@ -152,6 +152,22 @@ func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
 func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
 	custom := core.NewSignal(cx, a.local.CustomAIEnabled)
 	manual := core.NewSignal(cx, a.local.CustomAIManual)
+	cache := core.NewSignal(cx, a.local.CustomAICache)
+	setCache := func(on bool) {
+		a.local.CustomAICache = on
+		cache.Set(on)
+		a.saveLocalState()
+		a.summaryCacheBusy.Set(true)
+		go func() {
+			err := a.backend.SetSummaryCacheEnabled(on)
+			a.cx.Post(func() {
+				a.summaryCacheBusy.Set(false)
+				if err != nil {
+					a.notice("未能清理全部AI总结缓存")
+				}
+			})
+		}()
+	}
 	short := core.NewSignal(cx, a.local.OfficialAIShortPosts)
 	confirm := core.NewSignal(cx, !a.local.OfficialAIShortAuto)
 	officialAvailable := func() bool { return a.aiSummaryEnabled.Get() && !custom.Get() }
@@ -196,12 +212,16 @@ func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
 						a.saveLocalState()
 					}),
 				core.Show{When: custom.Get, Then: func(*core.Scope) core.Node {
-					return toggleOptionRow("手动触发总结", "关闭后自动总结达到字数阈值的帖子",
-						manual.Get, a.aiSummaryEnabled.Get, func(on bool) {
-							manual.Set(on)
-							a.local.CustomAIManual = on
-							a.saveLocalState()
-						})
+					return core.Group{
+						toggleOptionRow("缓存AI总结", "关闭时清空本机总结缓存", cache.Get,
+							func() bool { return !a.summaryCacheBusy.Get() }, setCache),
+						toggleOptionRow("手动触发总结", "关闭后自动总结达到字数阈值的帖子",
+							manual.Get, a.aiSummaryEnabled.Get, func(on bool) {
+								manual.Set(on)
+								a.local.CustomAIManual = on
+								a.saveLocalState()
+							}),
+					}
 				}},
 			),
 			settingsLabel("自定义服务设置"),

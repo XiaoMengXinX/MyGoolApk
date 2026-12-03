@@ -46,6 +46,7 @@ type localState struct {
 	RandomDeviceModel    bool                         `json:"randomDeviceModel,omitempty"`
 	CustomAIEnabled      bool                         `json:"customAIEnabled,omitempty"`
 	CustomAIManual       bool                         `json:"customAIManual,omitempty"`
+	CustomAICache        bool                         `json:"customAICache"`
 	CustomAIMinLength    int                          `json:"customAIMinLength,omitempty"`
 	CustomAI             backend.SummaryProvider      `json:"customAI,omitzero"`
 	AISummaryEnabled     bool                         `json:"aiSummaryEnabled"`
@@ -75,6 +76,7 @@ func loadLocalState(dir string) localState {
 	defaults := localState{
 		HistoryEnabled: true, OpenClipboardLink: true, Monet: true, PredictiveBack: true,
 		AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB,
+		CustomAICache: true,
 	}
 	state := defaults
 	data, err := os.ReadFile(filepath.Join(dir, "local-state.json"))

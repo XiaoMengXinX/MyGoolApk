@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ type coolapkBackend struct {
 	dir           string // where identity.json lives
 	installTime   int64
 	systemProfile bool
+	summaryCache  summaryCache
 
 	mu          sync.Mutex
 	cursors     map[string]apiCursor
@@ -93,9 +95,8 @@ type apiCursor struct {
 	last  string
 }
 
-// New returns the backend that talks to the Coolapk API with the device and
-// account saved in dir.
-func New(dir string, profile backend.DeviceProfile) (backend.Backend, error) {
+// New stores the device and account in dir and generated summaries in cacheDir.
+func New(dir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, error) {
 	identity, err := loadCoolapkIdentity(dir, profile)
 	if err != nil {
 		return nil, fmt.Errorf("初始化设备身份失败: %w", err)
@@ -105,9 +106,11 @@ func New(dir string, profile backend.DeviceProfile) (backend.Backend, error) {
 	client.MinRequestInterval = 80 * time.Millisecond
 	client.Device = identity.Device
 	client.SetSession(identity.Session)
+	summaries := filepath.Join(cacheDir, "ai-summaries")
 	return &coolapkBackend{
 		client:        client,
 		dir:           dir,
+		summaryCache:  summaryCache{dir: summaries},
 		installTime:   identity.InstallTime,
 		systemProfile: identity.SystemProfile,
 		cursors:       make(map[string]apiCursor),

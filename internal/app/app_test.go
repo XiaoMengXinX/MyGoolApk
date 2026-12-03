@@ -214,11 +214,13 @@ func (b *fakeBackend) FeedSummary(context.Context, backend.SummaryRequest, func(
 	return backend.FeedSummary{}, backend.ErrNoSummary
 }
 
+func (*fakeBackend) SetSummaryCacheEnabled(bool) error { return nil }
+
 // start opens the app on b, in a phone-sized window, once what it asked the
 // backend for has arrived.
 func start(t *testing.T, b backend.Backend) *nsgotest.App {
 	t.Helper()
-	app := nsgotest.Start(t, Root(func(string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }))
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }))
 	settle(app)
 	return app
 }

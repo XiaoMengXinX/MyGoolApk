@@ -12,7 +12,7 @@ import (
 )
 
 // Root builds the app: its backend, from newBackend, and its pages.
-func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Backend, error)) func(cx *core.Scope) core.Node {
+func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, error)) func(cx *core.Scope) core.Node {
 	return func(cx *core.Scope) core.Node {
 		hoverable = cx.Env().Desktop()
 		local := loadLocalState(cx.DataDir())
@@ -29,9 +29,14 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		if cx.Env().OS() == core.OSIOS && !local.RandomDeviceModel {
 			profile = physicalDevice(cx.Env())
 		}
-		b, err := newBackend(cx.DataDir(), profile)
+		b, err := newBackend(cx.DataDir(), cx.CacheDir(), profile)
 		if err != nil {
 			panic(err)
+		}
+		if !local.CustomAICache {
+			if err := b.SetSummaryCacheEnabled(false); err != nil {
+				log.Printf("summary cache: %v", err)
+			}
 		}
 		images := newImageStore(filepath.Join(cx.CacheDir(), "img"), b.UserAgent())
 		images.cacheLimitMB.Store(local.ImageCacheLimitMB)
@@ -63,6 +68,7 @@ func Root(newBackend func(dir string, profile backend.DeviceProfile) (backend.Ba
 		a.topics = a.newTopicHome(cx)
 		a.monetAvailable = core.NewSignal(cx, false)
 		a.textScale = core.NewSignal(cx, a.local.TextScale)
+		a.summaryCacheBusy = core.NewSignal(cx, false)
 		a.applyAppearance()
 		a.holdAppearanceAway(cx)
 		a.placeWindow(cx)
@@ -98,6 +104,7 @@ type App struct {
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]
 	officialAIRawMode *core.Signal[bool]
+	summaryCacheBusy  *core.Signal[bool]
 	telemetry         *telemetryControl
 	insecureTLS       *core.Signal[bool] // certificate checks are off until the next launch
 	topics            *topicHome

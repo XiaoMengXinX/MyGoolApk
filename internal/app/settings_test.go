@@ -11,9 +11,46 @@ import (
 	"app/internal/backend"
 )
 
+type summaryCacheTestBackend struct {
+	*fakeBackend
+	settings chan bool
+}
+
+func (b summaryCacheTestBackend) SetSummaryCacheEnabled(enabled bool) error {
+	b.settings <- enabled
+	return nil
+}
+
+func TestCustomSummaryCacheSettingDisablesCache(t *testing.T) {
+	b := summaryCacheTestBackend{newFakeBackend(), make(chan bool, 2)}
+	var dir string
+	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
+		dir = dataDir
+		return b, nil
+	}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button AI 总结")
+	app.Press("role:switch 使用自定义服务")
+	const toggle = "role:switch 缓存AI总结"
+	if !app.Find(toggle).Props.Checked {
+		t.Fatal("the custom summary cache should start enabled")
+	}
+	app.Press(toggle)
+	select {
+	case enabled := <-b.settings:
+		if enabled || loadLocalState(dir).CustomAICache {
+			t.Fatal("disabling the cache should take effect and persist")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the backend did not receive the cache setting")
+	}
+}
+
 func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
 	var dir string
-	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
+	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
 		dir = dataDir
 		return newFakeBackend(), nil
 	}), nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}}))
@@ -73,7 +110,7 @@ func TestCustomSummaryAPIKeyVisibility(t *testing.T) {
 
 func TestCustomSummaryPromptAndTokenSettings(t *testing.T) {
 	var dir string
-	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
+	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
 		dir = dataDir
 		return newFakeBackend(), nil
 	}))
@@ -174,7 +211,7 @@ func TestAboutSettingsOpensGitHubRepository(t *testing.T) {
 }
 
 func TestAboutSettingsChecksForUpdatesOnWindows(t *testing.T) {
-	app := nsgotest.Start(t, Root(func(string, backend.DeviceProfile) (backend.Backend, error) {
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
 		return newFakeBackend(), nil
 	}), nsgotest.Environment(core.Environment{OS: core.OSWindows}),
 		nsgotest.UpdaterState(core.UpdaterState{Managed: core.UpdaterSelf, AutomaticChecks: true, NativePreferences: true}))
@@ -250,7 +287,7 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 
 func TestTextSizeSliderScalesTextAndPersists(t *testing.T) {
 	var dir string
-	app := nsgotest.Start(t, Root(func(dataDir string, _ backend.DeviceProfile) (backend.Backend, error) {
+	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
 		dir = dataDir
 		return newFakeBackend(), nil
 	}), nsgotest.Environment(core.Environment{OS: core.OSMacOS}))

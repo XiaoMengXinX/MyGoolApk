@@ -85,7 +85,7 @@ func TestBatchDeleteOnlyRemovesSelectedConversationsAfterConfirmation(t *testing
 		{Ukey: "a", Title: "测试会话甲"}, {Ukey: "b", Title: "测试会话乙"}, {Ukey: "c", Title: "测试会话丙"},
 	}}
 	b.uid = "10"
-	app := nsgotest.Start(t, Root(func(string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }), nsgotest.PendingAlerts())
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }), nsgotest.PendingAlerts())
 	settle(app)
 	app.Press("role:tab 我的")
 	settle(app)

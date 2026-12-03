@@ -41,7 +41,7 @@ var summaryHTTP = &http.Client{Timeout: officialSummaryTimeout}
 func (b *coolapkBackend) FeedSummary(ctx context.Context, req backend.SummaryRequest, delta func(string)) (backend.FeedSummary, error) {
 	switch req.Mode {
 	case backend.SummaryCustom:
-		return customFeedSummary(ctx, req, delta)
+		return b.customFeedSummary(ctx, req, delta)
 	case backend.SummaryOfficialConcise:
 		return b.officialFeedSummary(ctx, req, false, delta)
 	case backend.SummaryOfficialRaw:

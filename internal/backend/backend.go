@@ -24,6 +24,7 @@ type Backend interface {
 	// as they arrive. ErrNoSummary means the post has none, or the service
 	// cannot write one now.
 	FeedSummary(ctx context.Context, req SummaryRequest, delta func(string)) (FeedSummary, error)
+	SetSummaryCacheEnabled(enabled bool) error
 	// Replies returns comments of a post, or of one comment when
 	// ReplyQuery.ParentID is set, in the order ReplyQuery.Sort names.
 	Replies(ctx context.Context, q ReplyQuery) (ReplyPage, error)

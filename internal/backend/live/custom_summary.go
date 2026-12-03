@@ -21,7 +21,9 @@ import (
 
 const customSummaryTimeout = 2 * time.Minute
 
-func customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta func(string)) (backend.FeedSummary, error) {
+var errSummaryStreamEnded = errors.New("服务在总结完成前断开了连接")
+
+func (b *coolapkBackend) customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta func(string)) (backend.FeedSummary, error) {
 	content := strings.TrimSpace(req.Content)
 	if content == "" {
 		return backend.FeedSummary{}, errors.New("帖子没有可总结的正文")
@@ -53,10 +55,6 @@ func customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta fu
 	if err != nil {
 		return backend.FeedSummary{}, errors.New("Base URL 无效")
 	}
-	config := openai.DefaultConfig(provider.APIKey)
-	config.BaseURL = baseURL
-	config.HTTPClient = summaryStreamClient{config.HTTPClient}
-	client := openai.NewClientWithConfig(config)
 	request := openai.ChatCompletionRequest{
 		Model: provider.Model,
 		Messages: []openai.ChatCompletionMessage{
@@ -76,6 +74,29 @@ func customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta fu
 	} else {
 		request.MaxTokens = maxTokens
 	}
+	var cacheResult func(backend.FeedSummary)
+	if req.FeedID != "" {
+		encoded, err := json.Marshal(struct {
+			BaseURL    string
+			APIKeyHash string
+			Request    openai.ChatCompletionRequest
+		}{baseURL, summaryDigest([]byte(provider.APIKey)), request})
+		if err != nil {
+			return backend.FeedSummary{}, err
+		}
+		cached, store := b.summaryCache.lookup(req.FeedID, summaryDigest(encoded))
+		if cached.Text != "" {
+			if delta != nil {
+				delta(cached.Text)
+			}
+			return cached, nil
+		}
+		cacheResult = store
+	}
+	config := openai.DefaultConfig(provider.APIKey)
+	config.BaseURL = baseURL
+	config.HTTPClient = summaryStreamClient{config.HTTPClient}
+	client := openai.NewClientWithConfig(config)
 	ctx, cancel := context.WithTimeout(ctx, customSummaryTimeout)
 	defer cancel()
 	summary, err := streamCustomSummary(ctx, client, request, maxTokens, delta)
@@ -94,7 +115,11 @@ func customFeedSummary(ctx context.Context, req backend.SummaryRequest, delta fu
 	if err != nil {
 		return backend.FeedSummary{}, customSummaryError(err, provider.APIKey)
 	}
-	return backend.FeedSummary{Text: summary, Model: provider.Model}, nil
+	result := backend.FeedSummary{Text: summary, Model: provider.Model}
+	if cacheResult != nil {
+		cacheResult(result)
+	}
+	return result, nil
 }
 
 func rejectsParam(err error, param string) bool {
@@ -139,7 +164,8 @@ func (b *summaryEventBody) Read(p []byte) (int, error) {
 				break
 			}
 			if err != nil {
-				return 0, err
+				// The SDK uses EOF for its [DONE] marker as well.
+				return 0, errSummaryStreamEnded
 			}
 		}
 		b.output.WriteString("data: ")
@@ -164,7 +190,7 @@ func streamCustomSummary(ctx context.Context, client *openai.Client, request ope
 	var finishReason openai.FinishReason
 	for {
 		chunk, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
+		if errors.Is(err, io.EOF) || (errors.Is(err, errSummaryStreamEnded) && finishReason != "") {
 			break
 		}
 		if err != nil {

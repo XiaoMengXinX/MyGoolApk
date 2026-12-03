@@ -244,7 +244,7 @@ func TestCustomSummaryFailureStaysVisibleAndAllowsRetry(t *testing.T) {
 		a.local.CustomAIEnabled = true
 		a.local.CustomAI.BaseURL = "https://example.test/v1"
 		a.saveLocalState()
-		return Root(func(string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
 	}, nsgotest.Size(360, 760))
 	settle(app)
 	openCard(app)

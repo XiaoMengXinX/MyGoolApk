@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"app/internal/backend"
@@ -45,7 +46,7 @@ func TestCustomSummaryUsesSDKForReasoningStream(t *testing.T) {
 	defer server.Close()
 
 	var streamed strings.Builder
-	summary, err := customFeedSummary(t.Context(), backend.SummaryRequest{
+	summary, err := (&coolapkBackend{}).customFeedSummary(t.Context(), backend.SummaryRequest{
 		Content: "原文", Provider: backend.SummaryProvider{
 			BaseURL: server.URL + "/gateway/v1/chat/completions", Model: "deepseek-reasoner", Thinking: true,
 		},
@@ -58,6 +59,61 @@ func TestCustomSummaryUsesSDKForReasoningStream(t *testing.T) {
 func sseSummary(w http.ResponseWriter, text string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", text)
+}
+
+func TestCustomSummaryCachesCompletedResponses(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch n := calls.Add(1); n {
+		case 1:
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"未完成\"}}]}\n\n")
+		case 2:
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"摘要2\"},\"finish_reason\":\"stop\"}]}\n\n")
+		default:
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"摘要%d\"}}]}\n\ndata: [DONE]\n\n", n)
+		}
+	}))
+	defer server.Close()
+	dataDir, cacheDir := t.TempDir(), t.TempDir()
+	openBackend := func() backend.Backend {
+		t.Helper()
+		b, err := New(dataDir, cacheDir, backend.DeviceProfile{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	b := openBackend()
+	req := backend.SummaryRequest{
+		Mode: backend.SummaryCustom, FeedID: "123", Title: "标题", Content: "原文",
+		Provider: backend.SummaryProvider{BaseURL: server.URL, Model: "test-model", APIKey: "sample-key"},
+	}
+	if _, err := b.FeedSummary(t.Context(), req, nil); !strings.Contains(fmt.Sprint(err), errSummaryStreamEnded.Error()) {
+		t.Fatalf("interrupted stream error = %v", err)
+	}
+	check := func(want string, wantCalls int32) {
+		t.Helper()
+		var streamed strings.Builder
+		got, err := b.FeedSummary(t.Context(), req, func(piece string) { streamed.WriteString(piece) })
+		if err != nil || got.Text != want || got.Model != req.Provider.Model || streamed.String() != want || calls.Load() != wantCalls {
+			t.Fatalf("summary = %+v, streamed = %q, error = %v, calls = %d; want %q after %d calls",
+				got, streamed.String(), err, calls.Load(), want, wantCalls)
+		}
+	}
+	check("摘要2", 2)
+	b = openBackend()
+	check("摘要2", 2)
+	req.Content = "编辑后的正文"
+	check("摘要3", 3)
+	check("摘要3", 3)
+	req.Provider.Prompt = "总结编辑后的重点"
+	check("摘要4", 4)
+	req.Provider.APIKey = "new-key"
+	check("摘要5", 5)
+	req.FeedID = ""
+	check("摘要6", 6)
+	check("摘要7", 7)
 }
 
 func TestCustomSummaryDisablesThinkingUnlessTheServiceRejectsIt(t *testing.T) {
@@ -82,14 +138,14 @@ func TestCustomSummaryDisablesThinkingUnlessTheServiceRejectsIt(t *testing.T) {
 	}))
 	defer server.Close()
 	req := backend.SummaryRequest{Content: "原文", Provider: backend.SummaryProvider{BaseURL: server.URL, Model: "legacy"}}
-	if summary, err := customFeedSummary(t.Context(), req, nil); err != nil || summary.Text != "摘要" {
+	if summary, err := (&coolapkBackend{}).customFeedSummary(t.Context(), req, nil); err != nil || summary.Text != "摘要" {
 		t.Fatalf("summary = %+v, error = %v", summary, err)
 	}
 	if len(attempts) != 2 || <-attempts != "none" || <-attempts != "" {
 		t.Fatal("should disable thinking, then omit the field if the service rejects it")
 	}
 	req.Provider.Thinking = true
-	if _, err := customFeedSummary(t.Context(), req, nil); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
+	if _, err := (&coolapkBackend{}).customFeedSummary(t.Context(), req, nil); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
 		t.Fatalf("enabling unsupported thinking should report the service error, got %v", err)
 	}
 	if len(attempts) != 1 || <-attempts != "low" {
@@ -121,7 +177,7 @@ func TestCustomSummarySendsPromptTitleAndTokenLimit(t *testing.T) {
 		sseSummary(w, "摘要")
 	}))
 	defer server.Close()
-	summary, err := customFeedSummary(t.Context(), backend.SummaryRequest{Title: "标题", Content: "原文",
+	summary, err := (&coolapkBackend{}).customFeedSummary(t.Context(), backend.SummaryRequest{Title: "标题", Content: "原文",
 		Provider: backend.SummaryProvider{BaseURL: server.URL, APIKey: "sample-key", Model: "compat", Prompt: prompt, MaxTokens: maxTokens}}, nil)
 	if err != nil || summary.Text != "摘要" {
 		t.Fatalf("summary = %+v, error = %v", summary, err)
@@ -148,7 +204,7 @@ func TestCustomSummaryExplainsFailures(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
-			_, err := customFeedSummary(t.Context(), backend.SummaryRequest{Content: "原文",
+			_, err := (&coolapkBackend{}).customFeedSummary(t.Context(), backend.SummaryRequest{Content: "原文",
 				Provider: backend.SummaryProvider{BaseURL: server.URL, APIKey: "sample-key", Model: "test-model"}}, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), "sample-key") {
 				t.Fatalf("error = %v, want %q and no API key", err, tc.message)
@@ -172,7 +228,7 @@ func TestCustomSummarySendsCompletionTokensForReasoningModelNames(t *testing.T) 
 		sseSummary(w, "摘要")
 	}))
 	defer server.Close()
-	summary, err := customFeedSummary(t.Context(), backend.SummaryRequest{Content: "原文",
+	summary, err := (&coolapkBackend{}).customFeedSummary(t.Context(), backend.SummaryRequest{Content: "原文",
 		Provider: backend.SummaryProvider{BaseURL: server.URL, Model: "gpt-5-mini"}}, nil)
 	if err != nil || summary.Text != "摘要" {
 		t.Fatalf("summary = %+v, error = %v", summary, err)
