@@ -447,6 +447,9 @@ type Feed struct {
 	// and formatting are flattened for a feed card.
 	Markup    string
 	IsArticle bool
+	Private   bool
+	Edited    bool
+	Editable  bool
 	Kind      PostKind
 	// Blocks is an article's body, where the detail has one.
 	Blocks []Block
@@ -473,6 +476,14 @@ type Feed struct {
 	AuthorFollowed  bool
 	ShowAIAssistant bool
 	AIAccessKey     string
+}
+
+type FeedChange struct {
+	ID      string
+	Title   string
+	Time    time.Time
+	History bool
+	Private bool
 }
 
 // ShareLabel is the post type used after the author's name.
@@ -652,8 +663,9 @@ type TopicDetail struct {
 	Tabs      []TopicTab
 	Selected  int // the tab shown first
 	// Rating is the aggregate score of the topic or product.
-	Rating *Rating
-	Tags   []string
+	Rating      *Rating
+	RatingItems []string
+	Tags        []string
 }
 
 // Rating is the score out of 10, its breakdown, and how many rated it.
@@ -839,7 +851,7 @@ type ChatPage struct {
 
 type MessageDraft struct {
 	Text       string
-	Image      *MessageImage
+	Image      *UploadImage
 	SharedFeed *SharedFeed
 }
 
@@ -865,8 +877,9 @@ func (f SharedFeed) DisplayCredit() string {
 	return label
 }
 
-type MessageImage struct {
+type UploadImage struct {
 	Name, MIME    string
+	URL           string
 	Width, Height int
 	Data          []byte
 }
@@ -915,12 +928,41 @@ type ReplyDraft struct {
 	FeedID   string
 	ParentID string
 	Message  string
+	Images   []UploadImage
+	Forward  bool
 }
 
-// FeedDraft publishes a text feed.
+// FeedDraft publishes a feed with optional images.
 type FeedDraft struct {
-	Message string
-	Private bool
+	EditID      string
+	EditVersion int
+	Message     string
+	Private     bool
+	BigCover    bool
+	Board       LinkTarget
+	Images      []UploadImage
+	Article     *ArticleDraft
+	Review      *ProductReviewDraft
+}
+
+type ProductReviewDraft struct {
+	Stars int
+	Items []int
+	Good  string
+	Bad   string
+	Owner bool
+}
+
+type ArticleDraft struct {
+	Title string
+	Cover UploadImage
+	Body  []ArticleDraftBlock
+}
+
+type ArticleDraftBlock struct {
+	Text    string
+	Image   *UploadImage
+	Caption string
 }
 
 // DeviceProfile describes the model and OS reported in requests.

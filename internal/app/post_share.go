@@ -1,0 +1,99 @@
+package app
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/backend"
+)
+
+type postShareStage uint8
+
+const (
+	shareClosed postShareStage = iota
+	shareActions
+	shareRecipients
+)
+
+func (d *detail) openShare() { d.share.Set(shareActions) }
+
+func (d *detail) closeShare() { d.share.Set(shareClosed) }
+
+func (d *detail) shareActions() core.Node {
+	link := "https://www.coolapk1s.com/feed/" + d.id
+	return d.a.bottomSheetWithHeader(func() bool { return d.share.Get() == shareActions }, d.closeShare,
+		label("分享", textBody, 500, "text-on-surface"),
+		listItem(&symbols.Link, "复制链接", nil, func() {
+			d.closeShare()
+			d.cx.SetClipboard(link)
+			d.a.notice("链接已复制")
+		}),
+		listItem(&symbols.Mail, "私信分享", nil, func() {
+			d.closeShare()
+			if d.a.requireLogin() {
+				d.share.Set(shareRecipients)
+			}
+		}),
+		listItem(&symbols.More, "更多", nil, func() {
+			d.closeShare()
+			d.cx.Share(core.ShareOptions{Text: link}, nil)
+		}),
+	)
+}
+
+func (d *detail) shareRecipients() core.Node {
+	open := func() bool { return d.share.Get() == shareRecipients }
+	return core.Show{When: open, Then: func(cx *core.Scope) core.Node {
+		query := core.NewSignal(cx, "")
+		conversations := d.a.newConversationPager(cx)
+		self := "user:" + d.a.backend.SessionUID()
+		choose := func(r route) {
+			feed := sharedFeedFromPost(d.feed.GetUntracked())
+			r.share = &feed
+			d.closeShare()
+			d.a.nav.Push(r)
+		}
+		recent := pagerList(cx, conversations, listSpec{inSheet: true, empty: "暂无私信会话"},
+			func(cx *core.Scope, get func() backend.Conversation, _ core.ListRow) core.Node {
+				entry := func() backend.PageEntry {
+					c := get()
+					return backend.PageEntry{Title: c.Title, LogoURL: c.AvatarURL}
+				}
+				return d.a.personOrTopicPickerRow(cx, entry, func() {
+					c := get()
+					choose(chatRoute(c.Ukey, c.UID, c.Title))
+				})
+			})
+		return d.a.bottomSheetWithHeader(open, d.closeShare,
+			label("私信分享", textBody, 500, "text-on-surface"),
+			pickerSearchField(cx, "搜索用户", query),
+			core.View{StyleFunc: func() core.Style {
+				env := cx.Env()
+				return core.Style{Height: core.Pt(max(96, (env.Window().Height-env.KeyboardHeight())*0.42))}
+			}, Children: []core.Node{
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					keyword := query.Get()
+					if keyword == "" {
+						return recent
+					}
+					results := newPager(cx, func(ctx context.Context, page int) ([]backend.PageEntry, bool, error) {
+						entries, more, err := d.a.searchPickerEntries(ctx, backend.SearchUsers, keyword, page)
+						return slices.DeleteFunc(entries, func(e backend.PageEntry) bool { return e.ID == self }), more, err
+					}, entryKey)
+					return pagerList(cx, results, listSpec{inSheet: true, empty: "没有匹配用户"},
+						func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+							return d.a.personOrTopicPickerRow(cx, get, func() {
+								entry := get()
+								if r, ok := d.a.profileChatRoute(strings.TrimPrefix(entry.ID, "user:"), entry.Title); ok {
+									choose(r)
+								}
+							})
+						})
+				}),
+			}},
+		)
+	}}
+}

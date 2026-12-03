@@ -81,6 +81,22 @@ func TestPostMarkdownPreservesCode(t *testing.T) {
 	}
 }
 
+func TestPostMarkdownRestoresEscapedAutolink(t *testing.T) {
+	const input = `链接 &lt;<a class="feed-link-url" href="https://example.org/&gt;">查看链接</a>` + "\n\n" +
+		"`&lt;https://example.org/&gt;`"
+	doc := parsePostDocument(input).markdown
+	if len(doc.Blocks) != 2 {
+		t.Fatalf("unexpected blocks: %#v", doc.Blocks)
+	}
+	p := doc.Blocks[0].(textview.Paragraph)
+	if link, ok := p.Content[len(p.Content)-1].(textview.Link); !ok || link.URL != "https://example.org/" {
+		t.Fatalf("expected an autolink, got %#v", p.Content)
+	}
+	if got := textview.PlainText(doc.Blocks[1].(textview.Paragraph).Content); got != "<https://example.org/>" {
+		t.Fatalf("code should keep the angle brackets: %q", got)
+	}
+}
+
 func TestPostMarkdownRestoresCoolapkLinksInCode(t *testing.T) {
 	const code = `&lt;resources xmlns:android=&quot;<a class="feed-link-url" href="http://schemas.android.com/apk/res/android&quot;&gt;">查看链接</a>
   &lt;item&gt;<a class="feed-link-uname" href="/u/drawable">@drawable</a>/icon&lt;/item&gt;

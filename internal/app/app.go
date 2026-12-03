@@ -55,6 +55,9 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 			monetPalette:  monetPalette,
 		}
 		a.nav = a.newPageStack(cx)
+		a.draftsChanged = core.NewSignal(cx, 0)
+		a.draftWritesPending = core.NewSignal(cx, 0)
+		a.publishingDrafts = core.NewSignalFunc[map[string]bool](cx, nil, nil)
 		a.size = a.newSize(cx)
 		a.viewing = core.NewSignalFunc(cx, (*viewer)(nil), nil)
 		a.viewerShown = core.NewSignal(cx, false)
@@ -124,6 +127,10 @@ type App struct {
 
 	home, digital, discovery *core.Signal[*tabGroup]
 	channels                 *homeChannelPicker
+	draftsChanged            *core.Signal[int]
+	draftWritesPending       *core.Signal[int]
+	draftWrite               chan struct{}
+	publishingDrafts         *core.Signal[map[string]bool]
 }
 
 func (a *App) view(cx *core.Scope) core.Node {
@@ -187,8 +194,14 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.ratingDataPage(cx, r.topic)
 	case routeList:
 		return a.listPage(cx, r.id)
-	case routeCompose:
-		return a.composePage(cx, r.id)
+	case routeCompose, routeComposeArticle, routeComposeReview:
+		return a.composePage(cx, r)
+	case routeComposeDrafts:
+		return a.draftListPage(cx)
+	case routePostHistory:
+		return a.postHistoryPage(cx, r.id)
+	case routePostVersion:
+		return a.postVersionPage(cx, r.id)
 	case routeHistory:
 		return a.historyPage(cx)
 	case routeAccountArticles:
@@ -221,7 +234,7 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		productID, name := topicIdentity(r.id)
 		return a.searchPage(cx, backend.SearchQuery{Topic: name, ProductID: productID})
 	case routeChat:
-		return a.chatPage(cx, r.id)
+		return a.chatPage(cx, r.id, r.share)
 	case routeMessages:
 		return a.messagesPage(cx)
 	case routeNotices:

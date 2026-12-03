@@ -31,6 +31,7 @@ type Backend interface {
 	Replies(ctx context.Context, q ReplyQuery) (ReplyPage, error)
 	// Search returns global feed or user results. An empty keyword loads hot searches.
 	Search(ctx context.Context, q SearchQuery) (SearchPage, error)
+	SearchComposerTopics(ctx context.Context, keyword string, page int) (SearchPage, error)
 	// MainConfig returns the root tabs and recommended search keywords.
 	MainConfig(ctx context.Context) (MainConfig, error)
 	// AccountCards returns the signed-in account's My page cards.
@@ -118,6 +119,13 @@ type Backend interface {
 	SendMessage(ctx context.Context, uid string, draft MessageDraft) error
 	// SetFeedLike likes or unlikes a feed and returns its like count.
 	SetFeedLike(ctx context.Context, id string, liked bool) (int, error)
+	DeleteFeed(ctx context.Context, id string) error
+	FeedEdit(ctx context.Context, id string) (FeedDraft, error)
+	FeedChanges(ctx context.Context, id string, page int) ([]FeedChange, error)
+	FeedChangeVersion(ctx context.Context, historyID string) (Feed, error)
+	SetFeedPrivate(ctx context.Context, id string, private bool) error
+	ProfilePinnedFeeds(ctx context.Context, uid string) ([]string, error)
+	SetProfileFeedPinned(ctx context.Context, uid, id string, pinned bool) error
 	// SetReplyLike likes or unlikes a reply and returns its like count.
 	SetReplyLike(ctx context.Context, id string, liked bool) (int, error)
 	// SetUserFollow follows or unfollows a user.
@@ -136,8 +144,8 @@ type Backend interface {
 	DeleteReply(ctx context.Context, id string) error
 	// CreateReply publishes a comment or a nested reply.
 	CreateReply(ctx context.Context, draft ReplyDraft) (Reply, error)
-	// CreateFeed publishes a text feed and returns its ID.
-	CreateFeed(ctx context.Context, draft FeedDraft) (string, error)
+	// CreateFeed publishes a feed and returns the server's published post.
+	CreateFeed(ctx context.Context, draft FeedDraft) (Feed, error)
 }
 
 // ErrNoSummary is FeedSummary's error when the post has no AI summary:

@@ -1,0 +1,311 @@
+package app
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/base/richeditor"
+	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/backend"
+)
+
+const articleImagePrefix = "https://draft-image.invalid/"
+
+type articleComposer struct {
+	app         *App
+	cx          *core.Scope
+	editor      *richeditor.Session
+	source      *richeditor.Session
+	markdown    *core.Signal[bool]
+	modeDoc     *richeditor.Node
+	modeSource  string
+	title       *core.Signal[string]
+	cover       *core.Signal[*backend.UploadImage]
+	count       *core.Signal[int]
+	editCaption *core.Signal[*richeditor.NodeProps]
+	photos      map[string]backend.UploadImage
+	nextID      int
+}
+
+func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
+	starter := richeditor.StarterKit(richeditor.StarterOptions{NoTypography: true})
+	starter = slices.DeleteFunc(starter, func(ext richeditor.Extension) bool {
+		switch ext.Name {
+		case "underline", "highlight", "subscript", "superscript", "textAlign":
+			return true
+		}
+		return false
+	})
+	extensions := append(starter,
+		richeditor.TableKit(richeditor.TableOptions{}),
+		richeditor.Extension{Name: "emoji", Nodes: []richeditor.NodeSpec{chatEditorSchema.Nodes["emoji"].Spec}})
+	editor, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: extensions})
+	if err != nil {
+		panic(err)
+	}
+	return &articleComposer{
+		app: app, cx: cx, editor: editor, source: newChatEditor(), markdown: core.NewSignal(cx, false),
+		title: core.NewSignal(cx, ""), cover: core.NewSignal[*backend.UploadImage](cx, nil),
+		count: core.NewSignal(cx, 0), editCaption: core.NewSignal[*richeditor.NodeProps](cx, nil),
+		photos: make(map[string]backend.UploadImage),
+	}
+}
+
+func (a *articleComposer) loadArticle(draft *backend.ArticleDraft) {
+	a.title.Set(draft.Title)
+	if draft.Cover.URL != "" {
+		a.cover.Set(&draft.Cover)
+	}
+	var blocks []string
+	for _, part := range draft.Body {
+		if part.Image != nil {
+			blocks = append(blocks, articleImageMarkdown(a.addPhoto(*part.Image), part.Caption))
+		} else {
+			blocks = append(blocks, part.Text)
+		}
+	}
+	a.setSource(strings.Join(blocks, "\n\n"))
+	a.markdown.Set(true)
+	a.trackImages()
+}
+
+func (a *articleComposer) activeEditor() *richeditor.Session {
+	if a.markdown.GetUntracked() {
+		return a.source
+	}
+	return a.editor
+}
+
+func (a *articleComposer) sourceText() string {
+	doc := a.source.State().Doc
+	return doc.TextBetween(0, doc.Content.Size, "\n", "")
+}
+
+func (a *articleComposer) setSource(text string) {
+	schema := a.source.State().Schema
+	lines := strings.Split(text, "\n")
+	nodes := make([]*richeditor.Node, len(lines))
+	for i, line := range lines {
+		var content *richeditor.Fragment
+		if line != "" {
+			content = richeditor.FragmentFrom(schema.Text(line))
+		}
+		nodes[i] = schema.Nodes["paragraph"].Create(nil, content, nil)
+	}
+	a.source.SetContent(schema.TopNode.Create(nil, richeditor.FragmentFrom(nodes...), nil))
+}
+
+func (a *articleComposer) changeMode(markdown bool) error {
+	a.activeEditor().Blur()
+	if markdown {
+		if a.modeDoc != a.editor.State().Doc {
+			parts, err := a.parts()
+			if err != nil {
+				return err
+			}
+			blocks := make([]string, len(parts))
+			for i, part := range parts {
+				blocks[i] = part.text
+				if part.image != "" {
+					blocks[i] = articleImageMarkdown(articleImagePrefix+part.image, part.caption)
+				}
+			}
+			a.setSource(strings.Join(blocks, "\n\n"))
+		}
+		a.modeDoc, a.modeSource = a.editor.State().Doc, a.sourceText()
+	} else if source := a.sourceText(); source != a.modeSource {
+		doc, err := richeditor.ParseMarkdown(a.editor.State().Schema, source)
+		if err != nil {
+			return err
+		}
+		a.editor.SetContent(restoreArticleCaptions(doc, source))
+		a.modeDoc, a.modeSource = a.editor.State().Doc, source
+	}
+	a.markdown.Set(markdown)
+	a.trackImages()
+	return nil
+}
+
+func (a *articleComposer) saveState() *articleDraftState {
+	state := &articleDraftState{Title: a.title.GetUntracked(), Images: make(map[string]draftFile)}
+	if cover := a.cover.GetUntracked(); cover != nil {
+		file := captureDraftFile(*cover)
+		state.Cover = &file
+	}
+	if a.markdown.GetUntracked() || a.modeDoc == a.editor.State().Doc {
+		source := a.sourceText()
+		state.Markdown = &source
+		state.MarkdownActive = a.markdown.GetUntracked()
+		state.MarkdownNeedsConversion = state.MarkdownActive && source != a.modeSource
+	}
+	a.editor.State().Doc.Descendants(func(n *richeditor.Node, _ int, _ *richeditor.Node, _ int) bool {
+		if n.Type.Name == "image" {
+			id := strings.TrimPrefix(n.AttrStr("src"), articleImagePrefix)
+			if file, ok := a.photos[id]; ok {
+				state.Images[id] = captureDraftFile(file)
+			}
+		}
+		return true
+	})
+	if state.Markdown != nil {
+		for id, file := range a.photos {
+			if _, saved := state.Images[id]; !saved && articleSourceHasImage(*state.Markdown, id) {
+				state.Images[id] = captureDraftFile(file)
+			}
+		}
+	}
+	return state
+}
+
+func (a *articleComposer) restoreState(dir string, state *articleDraftState) error {
+	a.title.Set(state.Title)
+	if state.Markdown != nil {
+		a.setSource(*state.Markdown)
+		a.modeDoc = a.editor.State().Doc
+		a.modeSource = *state.Markdown
+		if state.MarkdownNeedsConversion {
+			a.modeSource = strings.TrimSuffix(a.editor.Markdown(), "\n")
+		}
+		a.markdown.Set(state.MarkdownActive)
+	}
+	if state.Cover != nil {
+		cover, err := state.Cover.load(dir)
+		if err != nil {
+			return err
+		}
+		a.cover.Set(&cover)
+	}
+	for id, ref := range state.Images {
+		file, err := ref.load(dir)
+		if err != nil {
+			return err
+		}
+		a.photos[id] = file
+		n, _ := strconv.Atoi(id)
+		a.nextID = max(a.nextID, n)
+	}
+	return nil
+}
+
+func (a *articleComposer) trackImages() {
+	count := 0
+	if a.markdown.GetUntracked() {
+		for id := range a.photos {
+			if articleSourceHasImage(a.sourceText(), id) {
+				count++
+			}
+		}
+	} else {
+		a.editor.State().Doc.Descendants(func(n *richeditor.Node, _ int, _ *richeditor.Node, _ int) bool {
+			if n.Type.Name == "image" && strings.HasPrefix(n.AttrStr("src"), articleImagePrefix) {
+				count++
+			}
+			return true
+		})
+	}
+	a.count.Set(count)
+}
+
+func articleSourceHasImage(source, id string) bool {
+	marker := articleImagePrefix + id
+	for at := strings.Index(source, marker); at >= 0; at = strings.Index(source, marker) {
+		source = source[at+len(marker):]
+		if source == "" || source[0] < '0' || source[0] > '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *articleComposer) pickImages(blur func()) {
+	blur()
+	remaining := composerPictureLimit - a.count.GetUntracked()
+	a.cx.PickImages(core.PickOptions{Limit: remaining, Multiple: remaining > 1}, func(files []core.PickedFile) {
+		editor := a.activeEditor()
+		if a.markdown.GetUntracked() {
+			var links strings.Builder
+			for _, file := range files {
+				links.WriteString("\n\n![](" + a.addPhoto(uploadImage(file)) + ")")
+			}
+			if links.Len() != 0 {
+				state := editor.State()
+				slice := richeditor.SliceFromText(state.Schema, links.String()+"\n\n ", nil)
+				editor.Dispatch(state.Tr().ReplaceSelection(slice).ScrollIntoView())
+			}
+			return
+		}
+		for _, file := range files {
+			editor.RunNamed("setImage", richeditor.Attrs{"src": a.addPhoto(uploadImage(file))})
+		}
+	})
+}
+
+func (a *articleComposer) addPhoto(file backend.UploadImage) string {
+	a.nextID++
+	id := strconv.Itoa(a.nextID)
+	a.photos[id] = file
+	return articleImagePrefix + id
+}
+
+func (a *articleComposer) nodeView(cx *core.Scope, props richeditor.NodeProps) core.Node {
+	return tap("编辑图片说明", func() { a.editor.Blur(); a.editCaption.Set(&props) },
+		core.Style{Width: core.Pt(108), MinHeight: core.Pt(76), CornerRadius: 8, Overflow: core.Hidden,
+			AlignItems: core.AlignCenter, Gap: 2}, "bg-surface-container-high",
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			src := props.Node().AttrStr("src")
+			style := core.Style{Width: core.Pt(108), Height: core.Pt(76)}
+			if id := localArticleImage(src); id != "" {
+				return a.app.composerPicture(cx, a.photos[id], core.Cover, style)
+			}
+			return a.app.picOf(cx, postImageURL(src), core.Cover, "", style)
+		}),
+		core.Show{When: func() bool { return props.Node().AttrStr("alt") != "" }, Then: func(*core.Scope) core.Node {
+			return core.Text{ContentFunc: func() string { return props.Node().AttrStr("alt") }, MaxLines: 1,
+				Style: textStyle(textCaption, 400), Class: "text-on-surface"}
+		}})
+}
+
+func (a *articleComposer) captionSheet(app *App) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		props := a.editCaption.Get()
+		if props == nil {
+			return nil
+		}
+		caption := core.NewSignal(cx, props.Node().AttrStr("alt"))
+		close := func() { a.editCaption.Set(nil) }
+		return app.bottomSheet(func() bool { return a.editCaption.Get() == props }, close,
+			core.Input{Label: "图片说明", Placeholder: "图片说明", Value: caption.Get, OnChange: caption.Set,
+				Class: "bg-surface-container-high text-on-surface",
+				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})},
+			filledButton("保存", func() bool { return true }, func() {
+				props.SetAttrs(richeditor.Attrs{"alt": strings.TrimSpace(caption.GetUntracked())})
+				cx.DismissKeyboard()
+				close()
+			}))
+	})
+}
+
+func (a *articleComposer) header(blur func(), disabled func() bool) core.Node {
+	cover := tap("选择封面", func() {
+		blur()
+		a.cx.PickImages(core.PickOptions{Limit: 1}, func(files []core.PickedFile) {
+			if len(files) != 0 {
+				cover := uploadImage(files[0])
+				a.cover.Set(&cover)
+			}
+		})
+	}, core.Style{Height: core.Pt(120), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+		CornerRadius: 12, Overflow: core.Hidden}, "bg-surface-container-high",
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			if file := a.cover.Get(); file != nil {
+				return a.app.composerPicture(cx, *file, core.Cover, fillAbs)
+			}
+			return label("选择封面", textBody, 500, "text-on-surface-variant")
+		}))
+	cover.Disabled = disabled
+	return column(core.Style{Padding: core.Symmetric(0, 16), Gap: 8}, "", cover,
+		core.Input{Label: "标题", Placeholder: "图文标题", Value: a.title.Get, OnChange: a.title.Set,
+			Disabled: disabled, Style: textStyle(textTitle, 500).Merge(core.Style{Height: core.Pt(48)})})
+}

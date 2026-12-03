@@ -102,7 +102,32 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		}
 		search = iconAction(&symbols.Search, action, func() { a.push(routeTopicSearch, param) })
 	}
-	return a.screen(shown, search, core.Dynamic(func(cx *core.Scope) core.Node {
+	writer := core.Show{When: loaded.Get, Then: func(*core.Scope) core.Node {
+		d := detail.GetUntracked()
+		board := backend.LinkTarget{Kind: backend.LinkTopic, Param: name, Title: name}
+		if productID != "" {
+			board = backend.LinkTarget{Kind: backend.LinkProduct, Param: productID, Title: d.Title}
+		}
+		post := func() {
+			if a.requireLogin() {
+				a.nav.Push(route{kind: routeCompose, board: board})
+			}
+		}
+		if productID == "" || len(d.RatingItems) == 0 {
+			return iconAction(&symbols.Add, "发布动态", post)
+		}
+		trigger := row(core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			"", icon(&symbols.Add, 24, "text-on-surface"))
+		return actionPopup(core.PlaceBottom, core.AlignEnd, "发布", trigger,
+			popupAction(&symbols.Article, "发布动态", post),
+			popupAction(&symbols.Star, "发表点评", func() {
+				if a.requireLogin() {
+					a.nav.Push(route{kind: routeComposeReview, board: board, topic: &d})
+				}
+			}))
+	}}
+	trailing := row(core.Style{AlignItems: core.AlignCenter}, "", search, writer)
+	return a.screen(shown, trailing, core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
 		case !loaded.Get() && errText.Get() != "":
 			return statusBlock("加载失败", errText.Get(), "重试", func() { errText.Set(""); load() })

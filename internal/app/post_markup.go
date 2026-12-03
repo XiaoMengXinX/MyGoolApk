@@ -37,10 +37,11 @@ var (
 		goldmark.WithExtensions(cjkfriendly.CJKFriendlyEmphasis, extension.Table, postStrikethrough{}, extension.TaskList, postLinkify, extension.Typographer),
 		goldmark.WithRendererOptions(gmhtml.WithUnsafe(), gmhtml.WithHardWraps(), gmhtml.WithWriter(postMarkdownWriter{gmhtml.NewWriter()})),
 	)
-	postCodeLink   = regexp.MustCompile(`<a class="feed-link-(?:tag|uname)" href="[^"]*">([^<]*)</a>`)
-	postTypography = strings.NewReplacer("(c)", "©", "(C)", "©", "(r)", "®", "(R)", "®", "(tm)", "™", "(TM)", "™", "+-", "±")
-	escapedQuote   = regexp.MustCompile(`(?m)^ {0,3}(?:&gt;[ \t]*)+`)
-	postEmoji      = textview.Extension{Name: "coolapk-emoji", Pattern: regexp.MustCompile(`\[[^\[\]\r\n]+\]|#\([^()\r\n]+\)`)}
+	postCodeLink    = regexp.MustCompile(`<a class="feed-link-(?:tag|uname)" href="[^"]*">([^<]*)</a>`)
+	postTypography  = strings.NewReplacer("(c)", "©", "(C)", "©", "(r)", "®", "(R)", "®", "(tm)", "™", "(TM)", "™", "+-", "±")
+	escapedQuote    = regexp.MustCompile(`(?m)^ {0,3}(?:&gt;[ \t]*)+`)
+	escapedAutolink = regexp.MustCompile(`(?i)&lt;((?:[a-z][a-z0-9+.-]{1,31}:|[^<>&\s]+@)[^<>\s]+?)&gt;`)
+	postEmoji       = textview.Extension{Name: "coolapk-emoji", Pattern: regexp.MustCompile(`\[[^\[\]\r\n]+\]|#\([^()\r\n]+\)`)}
 )
 
 const postWebAddress = `[-a-zA-Z0-9@:%._+~#=]+\.[a-zA-Z]+(?::[0-9]+)?(?:[/#?][-a-zA-Z0-9@:%_+.~#$!*?&/=();,'">\^{}\[\]` + "`" + `]*)?`
@@ -122,9 +123,11 @@ func parsePostDocument(raw string) postDocument {
 	native, markdown := backend.PostMarkupSources(raw)
 	doc := postDocument{native: textview.ParseHTML(native, postEmoji)}
 
-	source := []byte(escapedQuote.ReplaceAllStringFunc(markdown, func(prefix string) string {
+	markdown = escapedQuote.ReplaceAllStringFunc(markdown, func(prefix string) string {
 		return strings.ReplaceAll(prefix, "&gt;", ">")
-	}))
+	})
+	// Coolapk escapes the angle brackets in CommonMark autolinks.
+	source := escapedAutolink.ReplaceAll([]byte(markdown), []byte("<${1}>"))
 	root := postMarkdown.Parser().Parse(text.NewReader(source))
 	if hasMarkdownSyntax(root, source) {
 		var rendered bytes.Buffer

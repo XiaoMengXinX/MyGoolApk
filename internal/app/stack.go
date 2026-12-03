@@ -35,6 +35,10 @@ type route struct {
 	title    string
 	topic    *backend.TopicDetail
 	profile  *backend.UserProfile
+	share    *backend.SharedFeed
+	board    backend.LinkTarget
+	draft    *composeDraft
+	edit     *postEdit
 }
 
 // pageLayer is a pushed page of the app's own stack: it comes in as shown

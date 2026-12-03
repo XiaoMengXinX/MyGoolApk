@@ -13,22 +13,32 @@ import (
 )
 
 func (a *App) openChat(ukey, uid, name string) {
-	a.push(routeChat, base64.RawURLEncoding.EncodeToString([]byte(ukey+"\x00"+uid+"\x00"+name)))
+	a.nav.Push(chatRoute(ukey, uid, name))
+}
+
+func chatRoute(ukey, uid, name string) route {
+	return route{kind: routeChat, id: base64.RawURLEncoding.EncodeToString([]byte(ukey + "\x00" + uid + "\x00" + name))}
 }
 
 func (a *App) openProfileChat(author backend.Author) {
 	if !a.requireLogin() {
 		return
 	}
+	if r, ok := a.profileChatRoute(author.ID, author.Name); ok {
+		a.nav.Push(r)
+	}
+}
+
+func (a *App) profileChatRoute(uid, name string) (route, bool) {
 	me, meErr := strconv.ParseInt(a.backend.SessionUID(), 10, 64)
-	peer, peerErr := strconv.ParseInt(author.ID, 10, 64)
+	peer, peerErr := strconv.ParseInt(uid, 10, 64)
 	if meErr != nil || peerErr != nil || me <= 0 || peer <= 0 {
 		a.notice("无法打开私信：用户编号无效")
-		return
+		return route{}, false
 	}
 	// Coolapk joins the two numeric UIDs in ascending order.
 	ukey := strconv.FormatInt(min(me, peer), 10) + "_" + strconv.FormatInt(max(me, peer), 10)
-	a.openChat(ukey, author.ID, author.Name)
+	return chatRoute(ukey, uid, name), true
 }
 
 type chatPanel uint8
@@ -57,7 +67,7 @@ func (p chatPanel) height() core.Points {
 
 // chatPage is a private-message thread: its messages, the newest at the
 // bottom, over the field that writes one.
-func (a *App) chatPage(cx *core.Scope, param string) core.Node {
+func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.SharedFeed) core.Node {
 	raw, _ := base64.RawURLEncoding.DecodeString(param)
 	parts := strings.SplitN(string(raw), "\x00", 3)
 	ukey, uid, name := parts[0], parts[1], parts[2]
@@ -103,7 +113,7 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 	text, sending := core.NewSignal(cx, ""), core.NewSignal(cx, false)
 	syncNow := a.pollChat(cx, chat, ukey, sending.GetUntracked, syncConversation)
 	photo := core.NewSignal(cx, (*core.PickedFile)(nil))
-	shared := core.NewSignal(cx, (*backend.SharedFeed)(nil))
+	shared := core.NewSignal(cx, initialShare)
 	pickingFeed := core.NewSignal(cx, false)
 	panel := core.NewSignal(cx, chatPanelClosed)
 	panelContent := core.NewSignal(cx, chatPanelClosed)
@@ -126,8 +136,8 @@ func (a *App) chatPage(cx *core.Scope, param string) core.Node {
 		setPanel(chatPanelClosed)
 		draft := backend.MessageDraft{SharedFeed: shared.GetUntracked()}
 		if picked := photo.GetUntracked(); picked != nil {
-			draft.Image = &backend.MessageImage{Name: picked.Name, MIME: picked.MIME,
-				Width: int(picked.Size.Width), Height: int(picked.Size.Height), Data: picked.Data}
+			image := uploadImage(*picked)
+			draft.Image = &image
 		} else if draft.SharedFeed == nil {
 			draft.Text = strings.TrimSpace(text.GetUntracked())
 		}
@@ -401,8 +411,11 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 }
 
 func emojiPicker(insert func(backend.RichSpan)) core.Node {
+	return emojiGrid(backend.EmojiChoices(), insert)
+}
+
+func emojiGrid(choices []backend.RichSpan, insert func(backend.RichSpan)) core.Node {
 	const columns = 6
-	choices := backend.EmojiChoices()
 	return core.List{
 		Style:         fill,
 		Count:         func() int { return (len(choices) + columns - 1) / columns },

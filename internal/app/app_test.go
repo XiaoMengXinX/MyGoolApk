@@ -95,6 +95,23 @@ func (b *fakeBackend) User(_ context.Context, uid string) (backend.UserProfile, 
 func (b *fakeBackend) CastVote(context.Context, string, []string) error         { return nil }
 func (b *fakeBackend) PublishVoteOpinion(context.Context, string, string) error { return nil }
 func (b *fakeBackend) DeleteReply(context.Context, string) error                { return nil }
+func (b *fakeBackend) DeleteFeed(context.Context, string) error                 { return nil }
+func (b *fakeBackend) FeedEdit(_ context.Context, id string) (backend.FeedDraft, error) {
+	return backend.FeedDraft{EditID: id, Message: b.feed.Content}, nil
+}
+func (b *fakeBackend) FeedChanges(context.Context, string, int) ([]backend.FeedChange, error) {
+	return nil, nil
+}
+func (b *fakeBackend) FeedChangeVersion(context.Context, string) (backend.Feed, error) {
+	return b.feed, nil
+}
+func (b *fakeBackend) SetFeedPrivate(context.Context, string, bool) error { return nil }
+func (b *fakeBackend) ProfilePinnedFeeds(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (b *fakeBackend) SetProfileFeedPinned(context.Context, string, string, bool) error {
+	return nil
+}
 func (b *fakeBackend) UserEntries(context.Context, string, backend.UserFeedKind, backend.PageQuery) (backend.PageEntriesResult, error) {
 	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: b.feed.ID, Feed: &b.feed}}}, nil
 }
@@ -192,6 +209,9 @@ func (b *fakeBackend) TopicNodeRatings(context.Context, backend.NodeRatingQuery)
 func (b *fakeBackend) Topic(context.Context, string, string) (backend.TopicDetail, error) {
 	return backend.TopicDetail{}, nil
 }
+func (b *fakeBackend) SearchComposerTopics(ctx context.Context, keyword string, page int) (backend.SearchPage, error) {
+	return b.Search(ctx, backend.SearchQuery{Kind: backend.SearchTopics, Keyword: keyword, Page: page})
+}
 func (b *fakeBackend) SetTopicFollow(context.Context, string, string, bool) error { return nil }
 func (b *fakeBackend) Collections(context.Context, string, int, backend.ListCursor) (backend.CollectionPage, error) {
 	return backend.CollectionPage{}, nil
@@ -214,7 +234,9 @@ func (b *fakeBackend) UserRatingTabs(context.Context, string) ([]backend.TopicTa
 func (b *fakeBackend) CreateReply(context.Context, backend.ReplyDraft) (backend.Reply, error) {
 	return backend.Reply{}, nil
 }
-func (b *fakeBackend) CreateFeed(context.Context, backend.FeedDraft) (string, error) { return "", nil }
+func (b *fakeBackend) CreateFeed(context.Context, backend.FeedDraft) (backend.Feed, error) {
+	return backend.Feed{}, nil
+}
 func (b *fakeBackend) FeedSummary(context.Context, backend.SummaryRequest, func(string)) (backend.FeedSummary, error) {
 	return backend.FeedSummary{}, backend.ErrNoSummary
 }

@@ -55,12 +55,16 @@ type detail struct {
 
 	likeBusy      bool
 	followBusy    bool
+	deleting      bool
+	managing      bool
+	deleted       *core.Signal[bool]
 	voteBusy      *core.Signal[bool]
 	replyLikeBusy map[string]bool
 	// menu is the comment whose menu is open.
 	menu      *core.Signal[*backend.Reply]
 	composer  *composer
 	favorites *favorites
+	share     *core.Signal[postShareStage]
 }
 
 func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *detail {
@@ -74,7 +78,9 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		thread:           core.NewSignalFunc[*backend.Reply](cx, nil, nil),
 		replyLikeBusy:    make(map[string]bool),
 		voteBusy:         core.NewSignal(cx, false),
+		deleted:          core.NewSignal(cx, false),
 		menu:             core.NewSignalFunc[*backend.Reply](cx, nil, nil),
+		share:            core.NewSignal(cx, shareClosed),
 		summary:          core.NewSignal(cx, ""),
 		summaryModel:     core.NewSignal(cx, ""),
 		summaryError:     core.NewSignal(cx, false),
@@ -108,7 +114,7 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		}
 		return backend.Reply{}
 	}, d.fetchNested, keyOfReply)
-	d.composer = newComposer(cx)
+	d.composer = newComposer(a, cx)
 	d.favorites = a.newFavorites(cx, d)
 	if replyID != "" {
 		cx.Effect(d.revealComment)
@@ -474,6 +480,8 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 	isVote := core.NewMemo(cx, func() bool { return d.feed.Get().Vote != nil })
 	content := core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
+		case d.deleted.Get():
+			return statusBlock("帖子已删除", "", "", nil)
 		case !d.has.Get() && d.err.Get() != "":
 			return statusBlock("加载失败", d.err.Get(), "重试", func() { d.err.Set(""); d.load() })
 		case !d.has.Get():
@@ -498,17 +506,77 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		},
 	}
 	trailing := core.Dynamic(func(*core.Scope) core.Node {
-		if isVote.Get() {
-			return iconAction(&symbols.Share, "分享投票", func() { a.shareFeed(d.feed.GetUntracked()) })
+		if d.deleted.Get() {
+			return nil
 		}
-		return markdown
+		var action core.Node = markdown
+		if isVote.Get() {
+			action = iconAction(&symbols.Share, "分享投票", d.openShare)
+		}
+		var items []core.Node
+		feed := d.feed.Get()
+		uid := a.account.uid.Get()
+		own := uid != "" && feed.Author.ID == uid
+		if own {
+			if feed.Editable {
+				items = append(items, popupAction(&symbols.Article, "编辑帖子", d.editPost))
+			}
+			if feed.Kind == backend.PostText || feed.Kind == backend.PostArticle {
+				items = append(items,
+					popupAction(&symbols.Visibility, "修改可见范围", d.choosePostPrivacy),
+					popupAction(&symbols.Star, "个人主页置顶", d.chooseProfilePin),
+				)
+			}
+		}
+		if feed.Edited {
+			items = append(items, popupAction(&symbols.History, "编辑历史", d.openPostHistory))
+		}
+		if own {
+			items = append(items, popupAction(&symbols.Delete, "删除帖子", d.deletePost))
+		}
+		if len(items) != 0 {
+			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作",
+				row(core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+					"", icon(&symbols.More, 24, "text-on-surface")),
+				items...)
+			return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", action, more)
+		}
+		return action
 	})
 	return a.screen(func() string {
 		if isVote.Get() {
 			return "投票"
 		}
 		return "帖子"
-	}, trailing, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu())
+	}, trailing, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu(), d.shareActions(), d.shareRecipients())
+}
+
+func (d *detail) deletePost() {
+	if d.deleting || d.managing {
+		return
+	}
+	close := d.a.nav.popCurrent()
+	d.cx.ShowAlert(core.AlertConfig{
+		Title: "删除这篇帖子？", Message: "删除后无法恢复。", Cancelable: true,
+		Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "删除", Role: core.AlertDestructive}},
+	}, func(choice int) {
+		if choice != 1 {
+			return
+		}
+		d.deleting = true
+		backgroundErr(d.a, func(ctx context.Context) error { return d.a.backend.DeleteFeed(ctx, d.id) }, func(err error) {
+			d.deleting = false
+			if err != nil {
+				d.a.notice("删除失败：" + err.Error())
+				return
+			}
+			d.a.notice("已删除帖子")
+			if !d.cx.Disposed() {
+				d.deleted.Set(true)
+			}
+			close()
+		})
+	})
 }
 
 func (d *detail) postBody(cx *core.Scope) core.Node {
@@ -524,11 +592,14 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 	cover := dynamicShape(cx, func() coverShape {
 		f := get()
 		c := f.Cover
-		if c == nil || slices.ContainsFunc(f.Blocks, func(b backend.Block) bool { return b.Kind == backend.BlockImage && b.Image.URL == c.URL }) {
+		if c == nil {
 			return coverShape{}
 		}
 		if f.Kind == backend.PostArticle {
 			return coverShape{c.URL, articleCoverRatio}
+		}
+		if slices.ContainsFunc(f.Blocks, func(b backend.Block) bool { return b.Kind == backend.BlockImage && b.Image.URL == c.URL }) {
+			return coverShape{}
 		}
 		return coverShape{c.URL, mediaRatio(*c, 16.0/9, 1, 3)}
 	}, func(cx *core.Scope, cs coverShape) core.Node {
@@ -572,7 +643,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		case ts.rating:
 			return d.ratingDetail(cx, f, ts.documents.parts)
 		case ts.blocks > 0:
-			return d.articleBlocks(cx, f, ts.documents.parts)
+			return a.articleBlocks(cx, f, ts.documents.parts, d.markdown.Get)
 		case ts.rich > 0 || ts.text:
 			return a.postDocument(cx, ts.documents.body, d.markdown.Get,
 				func() ([]backend.RichSpan, string) { f := get(); return f.Rich, f.Content })
@@ -784,8 +855,7 @@ func (d *detail) summarySheet(cx *core.Scope) core.Node {
 // articleBlocks shows an article's body in order: paragraphs, pictures with
 // their captions, link cards. A tap on a picture opens the viewer over all of
 // the article's pictures.
-func (d *detail) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]postDocument) core.Node {
-	a := d.a
+func (a *App) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]postDocument, markdown func() bool) core.Node {
 	var images []backend.Image
 	for _, b := range f.Blocks {
 		if b.Kind == backend.BlockImage {
@@ -797,7 +867,7 @@ func (d *detail) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]post
 	for i, b := range f.Blocks {
 		switch b.Kind {
 		case backend.BlockText:
-			kids = append(kids, a.postDocument(cx, docs[i], d.markdown.Get,
+			kids = append(kids, a.postDocument(cx, docs[i], markdown,
 				func() ([]backend.RichSpan, string) { return b.Rich, b.Text }))
 		case backend.BlockImage:
 			index := shown
@@ -912,7 +982,6 @@ func (d *detail) commentsHeader() core.Node {
 // actionBar is the bottom bar of a post: a comment field that opens the
 // composer beside the like, comment, favorite and share actions.
 func (d *detail) actionBar(cx *core.Scope) core.Node {
-	a := d.a
 	feed := func() backend.Feed { return d.feed.Get() }
 	likes := core.NewMemo(cx, func() bool { return feed().Liked })
 	marked := core.NewMemo(cx, func() bool { return feed().Favorited })
@@ -942,7 +1011,7 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 			}
 			return barAction(&symbols.BookmarkOutline, "text-on-surface-variant", func() int { return feed().Stats.Favorites }, "收藏", d.favorites.open)
 		}),
-		barAction(&symbols.Share, "text-on-surface-variant", func() int { return feed().Stats.Forwards }, "转发", func() { a.shareFeed(feed()) }),
+		barAction(&symbols.Share, "text-on-surface-variant", func() int { return feed().Stats.Forwards }, "转发", d.openShare),
 	))
 }
 
@@ -970,11 +1039,6 @@ func (d *detail) toggleLike() {
 			d.feed.Set(f)
 			d.a.feedChanged(f)
 		})
-}
-
-// shareFeed shares the post's link alone, on the coolapk1s.com mirror.
-func (a *App) shareFeed(f backend.Feed) {
-	a.cx.Share(core.ShareOptions{Text: "https://www.coolapk1s.com/feed/" + f.ID}, nil)
 }
 
 // covered reports whether another page is over the post's page. The sheets

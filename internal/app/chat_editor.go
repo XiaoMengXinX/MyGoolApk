@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
@@ -14,23 +16,30 @@ const composerPanelDuration = 200 * time.Millisecond
 var composerPanelMotion = core.Transition{Duration: composerPanelDuration, Easing: emphasized, Properties: core.TransitionLayout}
 var chatPanelMotion = core.Transition{Duration: composerPanelDuration, Easing: emphasized, Properties: core.TransitionTransform}
 
-var chatEditorSchema = func() *richeditor.Schema {
-	schema, err := richeditor.NewSchema(richeditor.SchemaSpec{Nodes: []richeditor.NodeSpec{
+func composerSchema(extra ...richeditor.NodeSpec) *richeditor.Schema {
+	nodes := []richeditor.NodeSpec{
 		{Name: "doc", Content: "paragraph+"},
 		{Name: "paragraph", Content: "inline*"},
 		{Name: "text", Group: "inline"},
 		{Name: "emoji", Group: "inline", Inline: true, Atom: true,
 			Attrs:    []richeditor.AttrSpec{{Name: "name"}, {Name: "token"}},
 			LeafText: func(n *richeditor.Node) string { return n.AttrStr("token") }},
-	}})
+	}
+	schema, err := richeditor.NewSchema(richeditor.SchemaSpec{Nodes: append(nodes, extra...)})
 	if err != nil {
 		panic(err)
 	}
 	return schema
-}()
+}
+
+var chatEditorSchema = composerSchema()
 
 func newChatEditor() *richeditor.Session {
-	editor, err := richeditor.NewSession(richeditor.SessionConfig{Schema: chatEditorSchema,
+	return newComposerEditor(chatEditorSchema)
+}
+
+func newComposerEditor(schema *richeditor.Schema) *richeditor.Session {
+	editor, err := richeditor.NewSession(richeditor.SessionConfig{Schema: schema,
 		Plugins: []*richeditor.Plugin{richeditor.Keymap("chat", richeditor.BaseKeymap()), {
 			Key: "delete-character", HandleKeyDown: deleteChatCharacter,
 		}}})
@@ -87,6 +96,26 @@ func insertEditorEmoji(editor *richeditor.Session, emoji backend.RichSpan) {
 	state := editor.State()
 	node := state.Schema.Nodes["emoji"].Create(richeditor.Attrs{"name": emoji.Name, "token": emoji.Text}, nil, nil)
 	editor.Dispatch(state.Tr().ReplaceSelectionWith(node, false).ScrollIntoView())
+}
+
+func (a *App) composerEmojiPicker(editor *richeditor.Session) core.Node {
+	_, recent := backend.RichTextFromAPI(strings.Join(a.local.RecentComposerEmoji, ""))
+	choices := append([]backend.RichSpan(nil), recent...)
+	for _, emoji := range backend.EmojiChoices() {
+		if !slices.Contains(a.local.RecentComposerEmoji, emoji.Text) {
+			choices = append(choices, emoji)
+		}
+	}
+	return emojiGrid(choices, func(emoji backend.RichSpan) { a.insertComposerEmoji(editor, emoji) })
+}
+
+func (a *App) insertComposerEmoji(editor *richeditor.Session, emoji backend.RichSpan) {
+	insertEditorEmoji(editor, emoji)
+	recent := a.local.RecentComposerEmoji
+	recent = slices.DeleteFunc(recent, func(token string) bool { return token == emoji.Text })
+	recent = slices.Insert(recent, 0, emoji.Text)
+	a.local.RecentComposerEmoji = recent[:min(len(recent), 6)]
+	a.saveLocalState()
 }
 
 func chatAttachmentAction(glyph *symbol, title, name string, open func()) core.View {

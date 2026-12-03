@@ -2,7 +2,6 @@ package live
 
 import (
 	"context"
-	"crypto/md5"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -431,17 +430,10 @@ func (b *coolapkBackend) SendMessage(ctx context.Context, uid string, draft back
 		}
 	}
 	if photo := draft.Image; photo != nil {
-		upload, err := b.client.PrepareUploadWithCtx(ctx, coolapk.UploadPrepareRequest{
+		upload, _, err := b.uploadImages(ctx, coolapk.UploadPrepareRequest{
 			Bucket: "message", Dir: "message", ToUID: uid,
-			Files: []coolapk.UploadFile{{
-				Name: photo.Name, Resolution: fmt.Sprintf("%dx%d", photo.Width, photo.Height),
-				MD5: fmt.Sprintf("%x", md5.Sum(photo.Data)),
-			}},
-		})
+		}, []backend.UploadImage{*photo})
 		if err != nil {
-			return err
-		}
-		if _, err := coolapk.UploadToOSSWithCtx(ctx, upload, []coolapk.OSSFile{{Data: photo.Data, ContentType: photo.MIME}}); err != nil {
 			return err
 		}
 		request.ImageObject = upload.Files[0].UploadFileName
@@ -469,6 +461,11 @@ func (b *coolapkBackend) SetFeedLike(ctx context.Context, id string, liked bool)
 
 func (b *coolapkBackend) DeleteReply(ctx context.Context, id string) error {
 	_, err := b.client.DeleteReplyWithCtx(ctx, id)
+	return err
+}
+
+func (b *coolapkBackend) DeleteFeed(ctx context.Context, id string) error {
+	_, err := b.client.DeleteFeedWithCtx(ctx, id)
 	return err
 }
 
@@ -625,21 +622,27 @@ func (b *coolapkBackend) SetCollectionFollow(ctx context.Context, id string, fol
 }
 
 func (b *coolapkBackend) CreateReply(ctx context.Context, draft backend.ReplyDraft) (backend.Reply, error) {
-	request := coolapk.ReplyRequest{Message: draft.Message}
-	var response *coolapk.RawResponse
-	var err error
+	target := draft.FeedID
 	if draft.ParentID != "" {
-		parentID, convErr := strconv.Atoi(draft.ParentID)
-		if convErr != nil {
+		target = draft.ParentID
+	}
+	id, err := strconv.Atoi(target)
+	if err != nil {
+		if draft.ParentID != "" {
 			return backend.Reply{}, fmt.Errorf("无效的评论编号")
 		}
-		response, err = b.client.ReplyReplyWithCtx(ctx, parentID, request)
+		return backend.Reply{}, fmt.Errorf("无效的帖子编号")
+	}
+	pics, err := b.uploadFeedImages(ctx, draft.Images)
+	if err != nil {
+		return backend.Reply{}, err
+	}
+	request := coolapk.ReplyRequest{Message: draft.Message, Pic: pics, ReplyAndForward: draft.Forward}
+	var response *coolapk.RawResponse
+	if draft.ParentID != "" {
+		response, err = b.client.ReplyReplyWithCtx(ctx, id, request)
 	} else {
-		feedID, convErr := strconv.Atoi(draft.FeedID)
-		if convErr != nil {
-			return backend.Reply{}, fmt.Errorf("无效的帖子编号")
-		}
-		response, err = b.client.ReplyFeedWithCtx(ctx, feedID, request)
+		response, err = b.client.ReplyFeedWithCtx(ctx, id, request)
 	}
 	if err != nil {
 		return backend.Reply{}, err
@@ -651,24 +654,76 @@ func (b *coolapkBackend) CreateReply(ctx context.Context, draft backend.ReplyDra
 	return replyFromObject(object), nil
 }
 
-func (b *coolapkBackend) CreateFeed(ctx context.Context, draft backend.FeedDraft) (string, error) {
-	status := 0
+func (b *coolapkBackend) CreateFeed(ctx context.Context, draft backend.FeedDraft) (backend.Feed, error) {
+	request := coolapk.CreateFeedRequest{Message: draft.Message, BigCover: draft.BigCover}
 	if draft.Private {
-		status = 1
+		request.PublishStatus = 1
 	}
-	response, err := b.client.CreateFeedWithCtx(ctx, coolapk.CreateFeedRequest{Message: draft.Message, PublishStatus: status})
+	switch draft.Board.Kind {
+	case backend.LinkTopic:
+		topic, err := b.Topic(ctx, draft.Board.Param, "")
+		if err != nil {
+			return backend.Feed{}, err
+		}
+		if topic.ID == "" {
+			return backend.Feed{}, fmt.Errorf("发帖板块缺少编号")
+		}
+		request.TargetType, request.TargetID = "tag", topic.ID
+	case backend.LinkProduct:
+		request.TargetType, request.TargetID = "product_phone", draft.Board.Param
+	}
+	if review := draft.Review; review != nil {
+		request.Review = &coolapk.ProductReview{
+			Stars: review.Stars, Items: review.Items, Good: review.Good, Bad: review.Bad, Owner: review.Owner,
+		}
+	}
+	if draft.Article != nil {
+		article, err := b.uploadArticle(ctx, draft.Article)
+		if err != nil {
+			return backend.Feed{}, err
+		}
+		request.Article = article
+	} else {
+		pics, err := b.uploadFeedImages(ctx, draft.Images)
+		if err != nil {
+			return backend.Feed{}, err
+		}
+		request.Pic = pics
+	}
+	var response *coolapk.RawResponse
+	var err error
+	if draft.EditID != "" {
+		current, readErr := b.feedEditObject(ctx, draft.EditID)
+		if readErr != nil {
+			return backend.Feed{}, readErr
+		}
+		if !feedSupportsEditing(current) || apiID(current) != draft.EditID {
+			return backend.Feed{}, fmt.Errorf("这篇帖子无法编辑")
+		}
+		if apiInt(current, "change_count") != draft.EditVersion {
+			return backend.Feed{}, fmt.Errorf("帖子已有更新版本，当前草稿已保留")
+		}
+		request.PublishStatus = apiInt(current, "publish_status")
+		request.TargetType = firstAPIString(current, "targetType", "target_type")
+		request.TargetID = firstAPIString(current, "targetId", "target_id")
+		request.ExtraTitle = firstAPIString(current, "extra_title")
+		request.ExtraURL = firstAPIString(current, "extra_url")
+		response, err = b.client.EditFeedWithCtx(ctx, draft.EditID, request)
+	} else {
+		response, err = b.client.CreateFeedWithCtx(ctx, request)
+	}
 	if err != nil {
-		return "", err
+		return backend.Feed{}, err
 	}
 	object, err := decodeAPIObject(response.Data)
 	if err != nil {
-		return "", err
+		return backend.Feed{}, err
 	}
-	id := apiID(object)
-	if id == "" {
-		return "", fmt.Errorf("发帖响应缺少编号")
+	feed := feedFromObject(object)
+	if feed.ID == "" {
+		return backend.Feed{}, fmt.Errorf("发帖响应缺少编号")
 	}
-	return id, nil
+	return feed, nil
 }
 
 func (b *coolapkBackend) CastVote(ctx context.Context, feedID string, optionIDs []string) error {
@@ -710,6 +765,9 @@ func (b *coolapkBackend) Topic(ctx context.Context, name, productID string) (bac
 		d.LottoLogo = normalizeCoolapkImage(firstAPIString(object, "relation_addition_logo"))
 	}
 	if productID != "" {
+		for _, item := range apiObjects(object, "rating_item_info") {
+			d.RatingItems = append(d.RatingItems, firstAPIString(item, "name"))
+		}
 		if release := firstAPIString(object, "release_time"); release != "" {
 			d.Tags = append(d.Tags, release+"上市")
 		}

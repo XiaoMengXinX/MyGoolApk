@@ -48,16 +48,13 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 		}, func(n backend.Notification) string { return n.ID })
 	}
 	m := &messageCenter{
-		notices: notices(backend.NoticesAll),
-		likes:   notices(backend.NoticesLikes),
-		follows: notices(backend.NoticesFollows),
-		conversations: newPager(cx, func(ctx context.Context, page int) ([]backend.Conversation, bool, error) {
-			r, err := a.backend.Conversations(ctx, page)
-			return r.Items, r.HasMore, err
-		}, func(m backend.Conversation) string { return m.Ukey }),
-		updating: core.NewSignal(cx, false),
-		senders:  core.NewSignalFunc(cx, []backend.NoticeSender(nil), nil),
-		sender:   core.NewSignal(cx, ""),
+		notices:       notices(backend.NoticesAll),
+		likes:         notices(backend.NoticesLikes),
+		follows:       notices(backend.NoticesFollows),
+		conversations: a.newConversationPager(cx),
+		updating:      core.NewSignal(cx, false),
+		senders:       core.NewSignalFunc(cx, []backend.NoticeSender(nil), nil),
+		sender:        core.NewSignal(cx, ""),
 	}
 	m.service = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
 		selected := m.sender.GetUntracked()
@@ -87,6 +84,13 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 		}
 	}, func(n backend.Notification) string { return n.ID })
 	return m
+}
+
+func (a *App) newConversationPager(cx *core.Scope) *pager[backend.Conversation] {
+	return newPager(cx, func(ctx context.Context, page int) ([]backend.Conversation, bool, error) {
+		r, err := a.backend.Conversations(ctx, page)
+		return r.Items, r.HasMore, err
+	}, func(m backend.Conversation) string { return m.Ukey })
 }
 
 // reset drops what the lists loaded, as after signing in or out.

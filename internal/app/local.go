@@ -32,6 +32,8 @@ const defaultCustomAIMinLength = 800
 
 // localState is what the app keeps on the device.
 type localState struct {
+	RecentComposerEmoji  []string                     `json:"recentComposerEmoji,omitempty"`
+	RecentPostBoards     []backend.PageEntry          `json:"recentPostBoards,omitempty"`
 	History              []historyEntry               `json:"history,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`

@@ -1,0 +1,226 @@
+package app
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/base/richeditor"
+	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/backend"
+)
+
+type composerPickerKind uint8
+
+const (
+	composerPickerClosed composerPickerKind = iota
+	composerPickerUser
+	composerPickerTopic
+	composerPickerBoard
+)
+
+type composerPicker struct {
+	a           *App
+	kind        *core.Signal[composerPickerKind]
+	editor      func() *richeditor.Session
+	selectBoard func(backend.LinkTarget)
+}
+
+func newComposerPicker(cx *core.Scope, a *App, editor func() *richeditor.Session) composerPicker {
+	return composerPicker{a: a, kind: core.NewSignal(cx, composerPickerClosed), editor: editor}
+}
+
+func (p composerPicker) open(kind composerPickerKind) {
+	p.editor().Blur()
+	p.kind.Set(kind)
+}
+
+func (p composerPicker) close() { p.kind.Set(composerPickerClosed) }
+
+func (p composerPicker) insert(text string) {
+	editor := p.editor()
+	editor.Dispatch(editor.State().Tr().InsertText(text, -1, -1).ScrollIntoView())
+}
+
+func composerPickerActions(choose func(composerPickerKind), disabled func() bool) (core.View, core.View) {
+	mention := tap("@用户", func() { choose(composerPickerUser) },
+		core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: core.NoShrink, CornerRadius: 24,
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "", label("@", textTitle, 500, "text-on-surface-variant"))
+	topic := iconAction(&symbols.Tag, "选择话题", func() { choose(composerPickerTopic) })
+	mention.Disabled, topic.Disabled = disabled, disabled
+	return mention, topic
+}
+
+func (p composerPicker) view() core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		kind := p.kind.Get()
+		if kind == composerPickerClosed {
+			return nil
+		}
+		title, searchLabel, mark, searchKind := "选择话题", "搜索话题", "#", backend.SearchTopics
+		if kind == composerPickerUser {
+			title, searchLabel, mark, searchKind = "@用户", "搜索用户", "@", backend.SearchUsers
+		}
+		board := kind == composerPickerBoard
+		recentBoards := p.a.local.RecentPostBoards
+		if board {
+			title, searchLabel = "发布到", "搜索板块"
+			if len(recentBoards) != 0 {
+				searchKind = backend.SearchAll
+			}
+		}
+		searchType := core.NewSignal(cx, searchKind)
+		query := core.NewSignal(cx, "")
+		uid := p.a.account.uid.GetUntracked()
+		selectEntry := func(entry backend.PageEntry) {
+			p.close()
+			if board {
+				p.a.rememberPostBoard(entry)
+				if entry.Kind == backend.EntryProduct {
+					p.selectBoard(backend.LinkTarget{Kind: backend.LinkProduct, Param: entry.ID, Title: entry.Title})
+				} else {
+					p.selectBoard(backend.LinkTarget{Kind: backend.LinkTopic, Param: entry.Title, Title: entry.Title})
+				}
+				return
+			}
+			text := mark + entry.Title + " "
+			if mark == "#" {
+				text = "#" + entry.Title + "# "
+			}
+			p.insert(text)
+		}
+		var boardTypes core.Node
+		if board {
+			choice := func(title string, value backend.SearchKind) core.Node {
+				return compactChip(title, func() bool { return searchType.Get() == value }, func() { searchType.Set(value) })
+			}
+			boardTypes = row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+				choice("最近", backend.SearchAll), choice("话题", backend.SearchTopics), choice("数码", backend.SearchProducts), spacer,
+				textButton("清除板块", func() { p.close(); p.selectBoard(backend.LinkTarget{}) }))
+		}
+		return p.a.bottomSheetWithHeader(func() bool { return p.kind.Get() == kind }, p.close,
+			label(title, textBody, 500, "text-on-surface"),
+			pickerSearchField(cx, searchLabel, query),
+			boardTypes,
+			core.View{StyleFunc: func() core.Style {
+				env := cx.Env()
+				return core.Style{Height: core.Pt(max(96, (env.Window().Height-env.KeyboardHeight())*0.42))}
+			}, Children: []core.Node{
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					keyword := query.Get()
+					searchKind := searchType.Get()
+					items := newPager(cx, func(ctx context.Context, page int) ([]backend.PageEntry, bool, error) {
+						if kind == composerPickerTopic && keyword != "" {
+							result, err := p.a.backend.SearchComposerTopics(ctx, keyword, page)
+							return result.Entries, result.HasMore, err
+						}
+						if board && searchKind == backend.SearchAll {
+							entries := slices.Clone(recentBoards)
+							if keyword != "" {
+								entries = slices.DeleteFunc(entries, func(e backend.PageEntry) bool {
+									return !strings.Contains(strings.ToLower(e.Title), strings.ToLower(keyword))
+								})
+							}
+							return entries, false, nil
+						}
+						return p.results(ctx, searchKind, uid, keyword, page)
+					}, entryKey)
+					return pagerList(cx, items, listSpec{inSheet: true, empty: "没有匹配结果"}, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+						return p.a.personOrTopicPickerRow(cx, get, func() { selectEntry(get()) })
+					})
+				}),
+			}},
+		)
+	})
+}
+
+func (a *App) rememberPostBoard(entry backend.PageEntry) {
+	// Only keep the fields the picker needs to show and select the board.
+	board := backend.PageEntry{Kind: entry.Kind, ID: entry.ID, Title: entry.Title, LogoURL: entry.LogoURL}
+	recent := slices.Clone(a.local.RecentPostBoards)
+	recent = slices.DeleteFunc(recent, func(e backend.PageEntry) bool { return e.Kind == board.Kind && e.ID == board.ID })
+	recent = slices.Insert(recent, 0, board)
+	a.local.RecentPostBoards = recent[:min(len(recent), 20)]
+	a.saveLocalState()
+}
+
+func (p composerPicker) results(ctx context.Context, kind backend.SearchKind, uid, keyword string, page int) ([]backend.PageEntry, bool, error) {
+	if keyword != "" {
+		return p.a.searchPickerEntries(ctx, kind, keyword, page)
+	}
+	if kind == backend.SearchTopics {
+		topics, err := p.a.composerTopics(ctx)
+		return topics, false, err
+	}
+	if kind != backend.SearchUsers {
+		return nil, false, nil
+	}
+	result, err := p.a.backend.UserConnections(ctx, uid, backend.UserFollowing, page)
+	entries := make([]backend.PageEntry, 0, len(result.Users))
+	for _, user := range result.Users {
+		author := user.Author
+		entries = append(entries, backend.PageEntry{Kind: backend.EntryLink, ID: author.ID, Title: author.Name, LogoURL: author.AvatarURL})
+	}
+	return entries, result.HasMore, err
+}
+
+func (a *App) composerTopics(ctx context.Context) ([]backend.PageEntry, error) {
+	result, err := a.backend.TopicList(ctx, backend.TopicCategory{
+		Title: "推荐", URL: "#/topic/hotTagList?hotType=total&recommend=1",
+	}, 1, backend.ListCursor{})
+	entries := make([]backend.PageEntry, 0, len(result.Items))
+	for _, topic := range result.Items {
+		entries = append(entries, backend.PageEntry{Kind: backend.EntryLink, ID: "topic:" + topic.Title,
+			Title: topic.Title, LogoURL: topic.LogoURL, Subtitle: topic.Subtitle, URL: "/t/" + topic.Title})
+	}
+	return entries, err
+}
+
+func pickerSearchField(cx *core.Scope, name string, query *core.Signal[string]) core.Node {
+	input := core.NewSignal(cx, "")
+	var field core.Ref
+	search := func(s string) {
+		query.Set(strings.TrimSpace(s))
+		field.Blur()
+	}
+	return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
+		core.Input{Ref: &field, Label: name, Placeholder: name,
+			Value: input.Get, OnChange: func(s string) {
+				input.Set(s)
+				if strings.TrimSpace(s) == "" {
+					query.Set("")
+				}
+			},
+			ReturnKeyType: core.ReturnKeySearch, OnSubmit: search,
+			Class: "bg-surface-container-high text-on-surface",
+			Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{
+				Height: core.Pt(48), Padding: core.Symmetric(0, 16), CornerRadius: 24,
+			})},
+		iconAction(&symbols.Search, name, func() { search(input.GetUntracked()) }))
+}
+
+func (a *App) searchPickerEntries(ctx context.Context, kind backend.SearchKind, keyword string, page int) ([]backend.PageEntry, bool, error) {
+	result, err := a.backend.Search(ctx, backend.SearchQuery{Kind: kind, Keyword: keyword, Page: page})
+	if kind == backend.SearchProducts {
+		entries := slices.DeleteFunc(result.Entries, func(e backend.PageEntry) bool {
+			return e.Kind != backend.EntryProduct
+		})
+		return entries, result.HasMore, err
+	}
+	prefix := "topic:"
+	if kind == backend.SearchUsers {
+		prefix = "user:"
+	}
+	entries := slices.DeleteFunc(result.Entries, func(e backend.PageEntry) bool { return !strings.HasPrefix(e.ID, prefix) })
+	return entries, result.HasMore, err
+}
+
+func (a *App) personOrTopicPickerRow(cx *core.Scope, get func() backend.PageEntry, choose func()) core.View {
+	item := tap("", choose, core.Style{Direction: core.Row, Padding: core.Symmetric(8, 4), Gap: 12, AlignItems: core.AlignCenter}, "",
+		a.pic(cx, func() string { return get().LogoURL }, core.Cover, "bg-surface-container-highest",
+			core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, Overflow: core.Hidden}),
+		core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))})
+	item.LabelFunc = func() string { return get().Title }
+	return item
+}

@@ -443,15 +443,19 @@ type composer struct {
 	parentID   string
 	replyTo    *core.Signal[string]
 	submitting *core.Signal[bool]
+	forward    *core.Signal[bool]
 	err        *core.Signal[string]
+	pictures   composerPictures
 }
 
-func newComposer(cx *core.Scope) *composer {
+func newComposer(a *App, cx *core.Scope) *composer {
 	c := &composer{
 		isOpen: core.NewSignal(cx, false), editor: newChatEditor(),
 		text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
 		submitting: core.NewSignal(cx, false), err: core.NewSignal(cx, ""),
+		forward: core.NewSignal(cx, false),
 	}
+	c.pictures = newComposerPictures(a, cx, c.submitting.Get)
 	cx.Cleanup(onEditorText(c.editor, func(text string) {
 		if text != c.text.GetUntracked() {
 			c.text.Set(text)
@@ -464,6 +468,8 @@ func newComposer(cx *core.Scope) *composer {
 
 func (c *composer) clear() {
 	c.editor.SetContent(chatEditorSchema.TopNode.CreateAndFill(nil, nil, nil))
+	c.pictures.items.Set(nil)
+	c.forward.Set(false)
 }
 
 func (d *detail) openComposer(parentID, replyTo string) {
@@ -481,6 +487,7 @@ func (d *detail) openComposer(parentID, replyTo string) {
 }
 
 func (c *composer) sheet(d *detail) core.Node {
+	picker := newComposerPicker(d.cx, d.a, func() *richeditor.Session { return c.editor })
 	emojiOpen, emojiMounted := core.NewSignal(d.cx, false), core.NewSignal(d.cx, false)
 	setEmojiOpen := func(open bool) {
 		if emojiOpen.GetUntracked() == open {
@@ -493,15 +500,6 @@ func (c *composer) sheet(d *detail) core.Node {
 		}
 		emojiOpen.Set(open)
 	}
-	title := func() string {
-		if d.feed.Get().Vote != nil {
-			return "发表观点"
-		}
-		if to := c.replyTo.Get(); to != "" {
-			return "回复 " + to
-		}
-		return "评论"
-	}
 	// The keyboard goes with the sheet, however it closes: a press on the
 	// backdrop leaves the field focused otherwise.
 	d.cx.Effect(func() {
@@ -511,15 +509,49 @@ func (c *composer) sheet(d *detail) core.Node {
 			emojiMounted.Set(false)
 		}
 	})
-	field := emojiEditorView(c.editor, "内容", "说点什么…", core.Symmetric(12, 16))
-	field.AutoFocus, field.Class = true, "bg-surface-container-highest"
-	field.Style = core.Style{Height: core.Pt(120), CornerRadius: 12, Overflow: core.Hidden}
-	field.OnFocus = func() { setEmojiOpen(false) }
+	hint := core.NewMemo(d.cx, func() string {
+		feed := d.feed.Get()
+		to := c.replyTo.Get()
+		if to == "" {
+			to = feed.Author.Name
+		}
+		if to != "" && feed.Vote == nil {
+			return "回复 @" + to
+		}
+		return "说点什么…"
+	})
+	field := core.Dynamic(func(*core.Scope) core.Node {
+		view := emojiEditorView(c.editor, "内容", hint.Get(), core.Symmetric(8, 4))
+		view.AutoFocus = true
+		view.Style = core.Style{Height: core.Pt(82), FlexShrink: core.NoShrink}
+		view.OnFocus = func() { setEmojiOpen(false) }
+		return view
+	})
 	emoji := iconAction(&symbols.Mood, "表情", func() {
 		c.editor.Blur()
 		setEmojiOpen(!emojiOpen.GetUntracked())
 	})
 	emoji.Disabled = c.submitting.Get
+	blur := func() {
+		c.editor.Blur()
+		setEmojiOpen(false)
+	}
+	mention, tags := composerPickerActions(func(kind composerPickerKind) {
+		setEmojiOpen(false)
+		picker.open(kind)
+	}, c.submitting.Get)
+	acceptsPictures := func() bool { return d.feed.Get().Vote == nil }
+	commentOptions := actionPopup(core.PlaceTop, core.AlignStart, "评论选项",
+		row(core.Style{Width: core.Pt(40), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			"", icon(&symbols.Add, 24, "text-on-surface-variant")),
+		core.Dynamic(func(*core.Scope) core.Node {
+			on := c.forward.Get()
+			name := "同时转发"
+			if on {
+				name = "取消同时转发"
+			}
+			return popupAction(&symbols.Forward, name, func() { c.forward.Set(!on) })
+		}))
 	panelHeight := func() core.Points { return min(192, d.cx.Env().Window().Height/3) }
 	panelGap := func() core.Points {
 		if d.a.wide() {
@@ -550,27 +582,62 @@ func (c *composer) sheet(d *detail) core.Node {
 				StyleFunc: func() core.Style {
 					return core.Style{Top: core.Pt(panelGap()), Height: core.Pt(panelHeight())}
 				},
-				Children: []core.Node{emojiPicker(func(emoji backend.RichSpan) { insertEditorEmoji(c.editor, emoji) })},
+				Children: []core.Node{d.a.composerEmojiPicker(c.editor)},
 			}
 		}}},
 	}
-	return d.a.bottomSheetWithHeader(c.isOpen.Get, func() {
+	sheet := d.a.bottomSheetWithHeader(c.isOpen.Get, func() {
 		if !c.submitting.GetUntracked() {
 			c.isOpen.Set(false)
 		}
 	},
-		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)},
+		core.Show{When: func() bool { return !acceptsPictures() }, Then: func(*core.Scope) core.Node {
+			return label("发表观点", textBody, 500, "text-on-surface")
+		}},
 		field,
+		core.Show{When: acceptsPictures, Then: func(*core.Scope) core.Node { return c.pictures.view(nil, false) }},
 		column(core.Style{}, "",
-			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+			core.Show{When: func() bool { return c.err.Get() != "" }, Then: func(*core.Scope) core.Node {
+				return core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: textStyle(textCaption, 400)}
+			}},
+			row(core.Style{AlignItems: core.AlignCenter}, "",
 				emoji,
-				core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: fill.Merge(textStyle(textCaption, 400))},
-				filledButton("发送", func() bool { return !c.submitting.Get() && strings.TrimSpace(c.text.Get()) != "" }, d.submitComment)),
+				core.Show{When: acceptsPictures, Then: func(*core.Scope) core.Node { return c.pictures.button(blur) }},
+				mention, tags,
+				core.Show{When: func() bool { return acceptsPictures() && !c.submitting.Get() }, Then: func(*core.Scope) core.Node {
+					return commentOptions
+				}},
+				spacer,
+				filledButton("发送", func() bool {
+					return !c.submitting.Get() && (strings.TrimSpace(c.text.Get()) != "" ||
+						(acceptsPictures() && len(c.pictures.items.Get()) > 0))
+				}, d.submitComment)),
+			core.Show{When: func() bool { return acceptsPictures() && !emojiOpen.Get() }, Then: func(*core.Scope) core.Node {
+				return c.quickEmojis(d.a)
+			}},
 			panel),
 	)
+	return core.Group{sheet, picker.view()}
+}
+
+func (c *composer) quickEmojis(a *App) core.Node {
+	_, choices := backend.RichTextFromAPI("[微笑][可爱][流泪][呲牙][惊讶][哈哈哈][受虐滑稽][酷币]")
+	buttons := make([]core.Node, 0, len(choices))
+	for _, emoji := range choices {
+		button := tap(emoji.Text, func() { a.insertComposerEmoji(c.editor, emoji) },
+			core.Style{Width: core.Pt(40), Height: core.Pt(40), AlignItems: core.AlignCenter,
+				JustifyContent: core.JustifyCenter, CornerRadius: 12, FlexShrink: core.NoShrink}, "",
+			core.Image{Source: core.Src("asset:emoji/" + emoji.Name + ".png"),
+				Style: core.Style{Width: core.Pt(26), Height: core.Pt(26)}})
+		button.Disabled = c.submitting.Get
+		buttons = append(buttons, button)
+	}
+	return sideScroll{Style: core.Style{Height: core.Pt(40), FlexShrink: core.NoShrink},
+		Children: []core.Node{row(core.Style{Gap: 4}, "", buttons...)}}
 }
 
 func (d *detail) submitComment() {
+	d.composer.editor.Blur()
 	if d.feed.GetUntracked().Vote != nil {
 		d.submitOpinion()
 		return
@@ -581,9 +648,20 @@ func (d *detail) submitComment() {
 func (d *detail) submitReply() {
 	c := d.composer
 	c.submitting.Set(true)
-	draft := backend.ReplyDraft{FeedID: d.id, ParentID: c.parentID, Message: strings.TrimSpace(c.text.GetUntracked())}
-	background(d.a, func(ctx context.Context) (backend.Reply, error) { return d.a.backend.CreateReply(ctx, draft) },
-		func(reply backend.Reply, err error) {
+	draft := backend.ReplyDraft{FeedID: d.id, ParentID: c.parentID, Message: strings.TrimSpace(c.text.GetUntracked()),
+		Images: c.pictures.draft(), Forward: c.forward.GetUntracked()}
+	ctx := d.a.cx.Context()
+	go func() {
+		reply, err := d.a.backend.CreateReply(ctx, draft)
+		d.a.cx.Post(func() {
+			if d.cx.Disposed() {
+				if err != nil {
+					d.a.notice("发送失败：" + err.Error())
+				} else {
+					d.a.notice("回复已发送")
+				}
+				return
+			}
 			c.submitting.Set(false)
 			if err != nil {
 				c.err.Set("发送失败：" + err.Error())
@@ -615,6 +693,7 @@ func (d *detail) submitReply() {
 				}
 			}
 		})
+	}()
 }
 
 // favorites lists the account's folders and whether the post is in each.

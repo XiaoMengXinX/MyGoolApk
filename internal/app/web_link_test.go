@@ -52,7 +52,7 @@ func TestDrawingWriterKeepsTheTopicAndWebPage(t *testing.T) {
 		Text:   "app-link:https://www.coolapk.com/feed/writer?type=feed&targetType=topic&tag=%E6%AF%8F%E6%97%A5%E4%B8%80%E5%82%AC%E5%B0%8F%E7%B1%B318%E5%8F%91%E5%B8%83&message=%23%E6%AF%8F%E6%97%A5%E4%B8%80%E5%82%AC%E5%B0%8F%E7%B1%B318%E5%8F%91%E5%B8%83%23",
 	})
 	settle(app)
-	if got := app.Find("label:正文").Text; got != "#每日一催小米18发布# " {
+	if got := app.Find("text:#每日一催小米18发布#").Text; got != "#每日一催小米18发布# " {
 		t.Fatalf("composer text = %q", got)
 	}
 	app.Back()

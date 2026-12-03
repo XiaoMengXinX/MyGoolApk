@@ -65,6 +65,19 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0 || negotiable && more}, nil
 }
 
+func (b *coolapkBackend) SearchComposerTopics(ctx context.Context, keyword string, page int) (backend.SearchPage, error) {
+	key := "composer-topics:" + keyword
+	cursor := b.cursor(key, page)
+	objects, err := listObjects(b.client.SearchFeedTagsWithCtx(ctx, keyword, page, cursor.first, cursor.last))
+	if err != nil {
+		return backend.SearchPage{}, err
+	}
+	b.storeCursor(key, page, feedCursor(objects))
+	entries := entriesFromObjects(objects)
+	entries = slices.DeleteFunc(entries, func(e backend.PageEntry) bool { return !strings.HasPrefix(e.ID, "topic:") })
+	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0}, nil
+}
+
 func searchDiscovery(objects []map[string]any) backend.SearchPage {
 	var page backend.SearchPage
 	for _, card := range objects {

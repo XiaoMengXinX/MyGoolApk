@@ -158,7 +158,7 @@ type reorderDrag struct {
 	settling bool
 }
 
-// slot is where a channel beside the dragged one makes room for it.
+// slot is where an item beside the dragged one makes room for it.
 func (d reorderDrag) slot(i int) int {
 	switch {
 	case d.from < 0:

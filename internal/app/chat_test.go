@@ -247,7 +247,7 @@ func TestChatKeepsOlderPageAfterSending(t *testing.T) {
 		a.newAccountState(cx)
 		a.messages = a.newMessageCenter(cx)
 		return core.View{TestID: "conversation", Style: fill, Children: []core.Node{
-			a.chatPage(cx, base64.RawURLEncoding.EncodeToString([]byte("thread\x0012\x00酷友"))),
+			a.chatPage(cx, base64.RawURLEncoding.EncodeToString([]byte("thread\x0012\x00酷友")), nil),
 		}}
 	})
 	checkPage := func(want int) {

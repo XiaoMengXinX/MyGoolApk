@@ -22,6 +22,16 @@ var (
 // The Markdown reader gets line boundaries for the HTML paragraph wrappers
 // and breaks, with native links and code kept opaque to Markdown syntax.
 func PostMarkupSources(raw string) (native, markdown string) {
+	return postMarkupSources(raw, false)
+}
+
+// PostEditorSource restores editable text from a post's server markup.
+func PostEditorSource(raw string) string {
+	_, source := postMarkupSources(raw, true)
+	return source
+}
+
+func postMarkupSources(raw string, edit bool) (native, markdown string) {
 	var h, m strings.Builder
 	lexer := html.NewTokenizer(strings.NewReader(raw))
 	var anchor *richAnchor
@@ -32,7 +42,7 @@ func PostMarkupSources(raw string) (native, markdown string) {
 		token := string(lexer.Raw())
 		if kind == html.ErrorToken {
 			if anchor != nil {
-				writePostAnchor(&h, &m, *anchor)
+				writePostAnchor(&h, &m, *anchor, edit)
 			}
 			h.WriteString(token)
 			m.WriteString(token)
@@ -43,7 +53,7 @@ func PostMarkupSources(raw string) (native, markdown string) {
 			case kind == html.TextToken:
 				anchor.text.Write(lexer.Text())
 			case kind == html.EndTagToken && lexer.Token().Data == "a":
-				writePostAnchor(&h, &m, *anchor)
+				writePostAnchor(&h, &m, *anchor, edit)
 				anchor = nil
 			}
 			continue
@@ -60,7 +70,9 @@ func PostMarkupSources(raw string) (native, markdown string) {
 				})
 				h.WriteString(strings.ReplaceAll(visible, "\n", "<br>"))
 			}
-			if code || link {
+			if edit {
+				m.Write(lexer.Text())
+			} else if code || link {
 				m.WriteString(markdownLiteral(string(lexer.Text())))
 			} else {
 				m.WriteString(postMarkdownEntities.Replace(token))
@@ -138,7 +150,7 @@ func PostMarkupSources(raw string) (native, markdown string) {
 	}
 }
 
-func writePostAnchor(native, markdown *strings.Builder, anchor richAnchor) {
+func writePostAnchor(native, markdown *strings.Builder, anchor richAnchor, edit bool) {
 	span := anchorSpan(anchor)
 	if label := strings.TrimSpace(anchor.text.String()); label != "" {
 		span.Text = label
@@ -148,6 +160,14 @@ func writePostAnchor(native, markdown *strings.Builder, anchor richAnchor) {
 		open, close = `<a href="`+html.EscapeString(span.URL)+`">`, "</a>"
 	}
 	native.WriteString(open + html.EscapeString(span.Text) + close)
+	if edit {
+		if anchor.class == "feed-link-url" && anchor.href != "" {
+			markdown.WriteString(anchor.href)
+		} else {
+			markdown.WriteString(span.Text)
+		}
+		return
+	}
 	// Coolapk's URL wrapper can absorb trailing Markdown or code syntax.
 	// Restore the original text so the Markdown parser sees those characters.
 	if anchor.class == "feed-link-url" && anchor.href != "" {

@@ -13,7 +13,6 @@ import (
 	"app/internal/backend"
 )
 
-const routeCompose = "compose"
 const routeDevice = "device"
 const routeList = "list"
 const routeAppearanceSettings = "appearance-settings"
