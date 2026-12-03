@@ -1,7 +1,7 @@
-From 2fd78e5a23a855fc6965870eb2c800999766b059 Mon Sep 17 00:00:00 2001
+From de43e0f364e56fce57da59fecdd5678f9438f7ae Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Sat, 28 Nov 2026 05:13:41 +0800
-Subject: [PATCH 3/3] feat(updates): try ordered HTTPS mirrors
+Subject: [PATCH 3/5] feat(updates): try ordered HTTPS mirrors
 
 ---
  changelog.d/update-mirrors.md                 |   3 +
@@ -46,10 +46,10 @@ index 000000000..4569c88b8
 +
 +- Try configured HTTPS mirrors for direct updates on Android, macOS and Linux.
 diff --git a/cmd/nsgo/build.go b/cmd/nsgo/build.go
-index affa9f9a4..a0f14521c 100644
+index 7c0d64c49..0c371a09a 100644
 --- a/cmd/nsgo/build.go
 +++ b/cmd/nsgo/build.go
-@@ -1748,6 +1748,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
+@@ -1838,6 +1838,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
  	if err := p.validatePlistMinimum(t); err != nil {
  		return err
  	}
@@ -125,10 +125,10 @@ index d90dc1497..3eca321c2 100644
  	return uniqueTags(tags), nil
  }
 diff --git a/cmd/nsgo/updates.go b/cmd/nsgo/updates.go
-index ece2c46d8..f84ed25c6 100644
+index 552cd6a34..993c66489 100644
 --- a/cmd/nsgo/updates.go
 +++ b/cmd/nsgo/updates.go
-@@ -151,6 +151,18 @@ func (p *project) checkUpdateFeed(target string) error {
+@@ -149,6 +149,18 @@ func (p *project) checkUpdateFeed(target string) error {
  	if p.updates() && feedTarget(target) && p.feedBase() == "" {
  		return errors.New("updates: no feed for the appcasts: set updates.feed, or release.github to the repository whose releases hold them")
  	}
@@ -147,7 +147,7 @@ index ece2c46d8..f84ed25c6 100644
  	return nil
  }
  
-@@ -204,6 +216,9 @@ func (p *project) updateLdflags(env []string) []string {
+@@ -202,6 +214,9 @@ func (p *project) updateLdflags(env []string) []string {
  	if feed := p.appcastURL(envTarget(env)); feed != "" && p.updates() {
  		flags = append(flags, fmt.Sprintf("-X '%s.updateFeed=%s'", pkgPath, feed),
  			fmt.Sprintf("-X %s.updateKey=%s", pkgPath, pkg.EncodePublicKey(p.updatesPublic)))
@@ -233,10 +233,10 @@ index ce0564719..59b3b0906 100644
  - Linux asks `OnQuitRequest` before restarting after its package manager finishes. Cancellation keeps the current process running; a deferred answer can finish saving first. The package is already installed on disk. On Windows, WinSparkle waits on its worker thread for the same decision, leaving the app's main thread free; denial prevents installer launch, and cleanup releases an unanswered callback before joining the updater's workers. The approved shutdown bypasses a second close request, so a tray or window-close handler cannot strand an installer beside the old process.
  - The Linux appcast lists signed items for the release's Debian package (`.deb`), Arch package (`.pkg.tar.gz`) and AppImage (`.AppImage`). The Linux backend selects the matching item—installing `.deb` through `pkexec dpkg`, `.pkg.tar.gz`/`.pkg.tar.zst` through `pkexec pacman`, or atomically replacing `$APPIMAGE` with executable permissions before restarting—and falls back to the release's page for installs outside those formats; the backend resolves ownership once at launch, before any appcast request. Android hands its APK to the system installer, which asks the user and keeps store installs out of the direct channel.
 diff --git a/docs/public/en/building.md b/docs/public/en/building.md
-index 2ce25086a..12cc35fd3 100644
+index 02c544e6b..397f2124a 100644
 --- a/docs/public/en/building.md
 +++ b/docs/public/en/building.md
-@@ -631,12 +631,15 @@ updates:
+@@ -641,12 +641,15 @@ updates:
    key: zE0hx2FZwwHy6X7LbEP3GjTTE3KWfCAp5gsaBysC+vg=  # the public key nsgo keygen prints
    # channel: store                    # direct, store, steam or none; direct by default with a key, none without
    # feed: https://example.com/hello/  # where the appcasts and installers are; by default the latest GitHub release
@@ -272,7 +272,7 @@ index a35afbbb9..d37be265a 100644
 +		Feed: updateFeed, Key: updateKey, Mirrors: updateMirrors, Automatic: updateAutomatic == "1", Channel: updateChannel, Development: info.Development}
  }
 diff --git a/internal/driver/services.go b/internal/driver/services.go
-index 7fae5b7a3..2d1beea16 100644
+index fbb25b33c..86f8cf06e 100644
 --- a/internal/driver/services.go
 +++ b/internal/driver/services.go
 @@ -20,6 +20,7 @@ type Update struct {
@@ -284,10 +284,10 @@ index 7fae5b7a3..2d1beea16 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index 3c4736744..9b5bbacc6 100644
+index be9640584..227a738e4 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -748,7 +748,9 @@ func Run(app engine.App, opts Options) {
+@@ -767,7 +767,9 @@ func Run(app engine.App, opts Options) {
  		opts.LaunchedAtLogin = login
  		s = startOwn(app, opts)
  	})
@@ -909,10 +909,10 @@ index cb39555dd..5d3faab71 100644
  	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
  	serve(t, 200, signed)
 diff --git a/project/project.go b/project/project.go
-index 14f3b52d6..2c5e25d5d 100644
+index f21807e60..965e53cc4 100644
 --- a/project/project.go
 +++ b/project/project.go
-@@ -496,11 +496,12 @@ type ReleaseConfig struct {
+@@ -499,11 +499,12 @@ type ReleaseConfig struct {
  
  // UpdatesConfig is nsgo.yaml's updates section.
  type UpdatesConfig struct {
@@ -931,10 +931,10 @@ index 14f3b52d6..2c5e25d5d 100644
  
  // SteamConfig is nsgo.yaml's steam section.
 diff --git a/project/validate.go b/project/validate.go
-index 8eed7d4d1..8b32e031e 100644
+index 03a8a0f49..f99e431f9 100644
 --- a/project/validate.go
 +++ b/project/validate.go
-@@ -672,7 +672,7 @@ func (c *Config) validateUpdates() error {
+@@ -688,7 +688,7 @@ func (c *Config) validateUpdates() error {
  		return err
  	}
  	if u.Key == "" {
@@ -944,7 +944,7 @@ index 8eed7d4d1..8b32e031e 100644
  		}
  		return nil
 diff --git a/skills/nsgo/references/shipping.md b/skills/nsgo/references/shipping.md
-index 7883be806..eca99422a 100644
+index b8036f187..6c93e8d84 100644
 --- a/skills/nsgo/references/shipping.md
 +++ b/skills/nsgo/references/shipping.md
 @@ -52,6 +52,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre

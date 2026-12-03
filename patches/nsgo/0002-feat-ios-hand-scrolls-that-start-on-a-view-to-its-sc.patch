@@ -1,7 +1,7 @@
-From a72cd38ac229941e4cb21eea64dc9f78b73e40c5 Mon Sep 17 00:00:00 2001
+From 916fad6a2807931a3e4dff83a484740d2aace963 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 12:32:29 +0800
-Subject: [PATCH 2/3] feat(ios): hand scrolls that start on a view to its
+Subject: [PATCH 2/5] feat(ios): hand scrolls that start on a view to its
  scroll target
 
 ---
@@ -14,7 +14,7 @@ Subject: [PATCH 2/3] feat(ios): hand scrolls that start on a view to its
  create mode 100644 internal/platform/ios/scrolltarget.go
 
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index 844cb0b9a..1a74d6db9 100644
+index fff1d5e68..fa2e9a3ba 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
 @@ -31,7 +31,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
@@ -41,7 +41,7 @@ index 4047af86d..1aeb92ce2 100644
  		return true
  	}
 diff --git a/internal/platform/ios/ios.go b/internal/platform/ios/ios.go
-index 5f5ac3ad2..ff89e14fb 100644
+index bc55a1584..582cb6696 100644
 --- a/internal/platform/ios/ios.go
 +++ b/internal/platform/ios/ios.go
 @@ -107,6 +107,7 @@ type view struct {
@@ -52,7 +52,7 @@ index 5f5ac3ad2..ff89e14fb 100644
  
  	// A text's content, spans and selection, whether a view is an area,
  	// and the long press that selects in it.
-@@ -395,6 +396,7 @@ func loadUIKit() {
+@@ -406,6 +407,7 @@ func loadUIKit() {
  	common = append(common, accessMethods()...)
  	common = append(common, focusMethods()...)
  	common = append(common, gestureMethods()...)
@@ -60,7 +60,7 @@ index 5f5ac3ad2..ff89e14fb 100644
  	common = append(common, navMethods()...)
  	registerGestures()
  	registerTouches()
-@@ -1691,6 +1693,7 @@ func (s *surface) apply(b *driver.MountBatch) {
+@@ -1728,6 +1730,7 @@ func (s *surface) apply(b *driver.MountBatch) {
  			}
  		case driver.ItemViewProps:
  			v.setProps(it.ViewProps)
@@ -68,7 +68,7 @@ index 5f5ac3ad2..ff89e14fb 100644
  			p := it.ViewProps
  			if isTopmostCaptureProps(v.props) {
  				if !slices.Contains(s.topmostCaptures, v) {
-@@ -1966,6 +1969,9 @@ func (s *surface) delete(v *view, kept bool) {
+@@ -2004,6 +2007,9 @@ func (s *surface) delete(v *view, kept bool) {
  	apple.ForgetDecor(layer)
  	v.forgetContent()
  	forgetGate(v.pan)

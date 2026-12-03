@@ -1,0 +1,735 @@
+From 0721383b0defdc8b32fe414bb6fc739f24694ea0 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Thu, 3 Dec 2026 01:27:29 +0800
+Subject: [PATCH 4/5] fix(core): open overlays at translated anchors
+
+---
+ changelog.d/animated-overlay-anchors.md       |   3 +
+ core/commit.go                                |   2 +
+ core/element.go                               |   4 +
+ core/hoist.go                                 | 200 +++++++++++++-
+ core/overlay_test.go                          | 244 ++++++++++++++++++
+ core/pace.go                                  |   6 +
+ core/tree.go                                  |   4 +-
+ docs/architecture/core.md                     |   1 +
+ internal/driver/animated.go                   |   2 +-
+ internal/driver/animator.go                   |   4 +-
+ internal/platform/android/animator_test.go    |   1 +
+ .../android/java/dev/oneo/nsgo/Animator.java  |   4 +-
+ internal/platform/tui/tree.go                 |   8 +
+ internal/platform/tui/tree_test.go            |  23 ++
+ 14 files changed, 491 insertions(+), 15 deletions(-)
+ create mode 100644 changelog.d/animated-overlay-anchors.md
+
+diff --git a/changelog.d/animated-overlay-anchors.md b/changelog.d/animated-overlay-anchors.md
+new file mode 100644
+index 000000000..1216f5d9b
+--- /dev/null
++++ b/changelog.d/animated-overlay-anchors.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Open menus at their translated triggers and close them when the same trigger is pressed again (#3002 by @XiaoMengXinX).
+diff --git a/core/commit.go b/core/commit.go
+index 0b3aba822..d7c3e041c 100644
+--- a/core/commit.go
++++ b/core/commit.go
+@@ -233,6 +233,8 @@ func (t *Tree) shrinkItems(n int) {
+ // checkCommit commits again, laying every node out anew and comparing
+ // every node, and panics if that finds what the commit's marks missed.
+ func (t *Tree) checkCommit() {
++	t.checking = true
++	defer func() { t.checking = false }()
+ 	sent := len(t.items)
+ 	frames := map[NodeID]Bounds{}
+ 	for _, n := range t.nodes {
+diff --git a/core/element.go b/core/element.go
+index 50350c1b7..87111d464 100644
+--- a/core/element.go
++++ b/core/element.go
+@@ -926,6 +926,10 @@ func Src(uri string) ImageSource { return ImageSource{URI: uri} }
+ 
+ // Overlay floats its children above everything in the nearest Modal or the surface, or a confined owner's in its frame when that is nearer (Scope.Confine), outside the flow: placed beside Anchor on Placement, or by its style's Top, Right, Bottom and Left without one. It never closes itself; the app removes it.
+ type Overlay struct {
++	// Anchor's animated translations (Style.Animated.TranslateX and TranslateY,
++	// not static Transform translations or scales) and those of its ancestors
++	// are sampled when the overlay opens and on later relayouts. It does not
++	// subscribe to animation frames.
+ 	Anchor *Ref
+ 	// AnchorContent places it against the box around what Anchor holds
+ 	// rather than Anchor's own: a popup's trigger, a view its column
+diff --git a/core/hoist.go b/core/hoist.go
+index c59fa1d1e..8974f497b 100644
+--- a/core/hoist.go
++++ b/core/hoist.go
+@@ -33,6 +33,7 @@ type hoistNode struct {
+ 	owners          []*Scope
+ 	// anchorBounds is an overlay's AnchorBounds, in the surface.
+ 	anchorBounds *Bounds
++	anchorSample *overlayAnchorSample
+ 	// covering says an overlay's CoverShown holds, and covered is where
+ 	// its Cover view was taken: its frame in the overlay, for the overlay
+ 	// of size kept with the view at place in its parent.
+@@ -45,6 +46,25 @@ type hoistNode struct {
+ 	held Points
+ }
+ 
++// overlayAnchorSample holds the native animated translations sampled for an
++// anchored overlay, for both surface-space outside-press checks and placement
++// relative to the overlay's host.
++type overlayAnchorSample struct {
++	anchor, host           *node
++	anchorShift, hostShift Point
++	ready                  bool
++	fresh                  bool
++	stale                  bool
++	commit                 int
++	reading                *overlayAnchorRead
++	focus                  []driver.MountItem
++}
++
++type overlayAnchorRead struct {
++	anchorShift, hostShift Point
++	pending                int
++}
++
+ // hold holds overlay n to height, 0 for none, and lays it out again in
+ // space if that changed.
+ func (t *Tree) hold(n *node, height Points, space Size) {
+@@ -503,13 +523,27 @@ func (t *Tree) modalEvent(n *node, ev driver.Event) {
+ 	}
+ }
+ 
+-// hiddenIn reports whether DisplayNone hides n or a shadow ancestor, or
+-// n is in a holder's content that no place shows.
++// displayHiddenIn reports whether n or a shadow ancestor is hidden by
++// DisplayNone or an unplaced holder.
++func displayHiddenIn(n *node) bool {
++	for ; n != nil; n = n.parent {
++		if n.style.Display == DisplayNone || n.parent == nil && n.held != nil {
++			return true
++		}
++	}
++	return false
++}
++
++// hiddenIn reports whether n or a shadow ancestor is hidden by DisplayNone,
++// an unplaced holder, or an overlay waiting for its opening position.
+ func hiddenIn(n *node) bool {
+ 	for ; n != nil; n = n.parent {
+ 		if n.style.Display == DisplayNone || n.parent == nil && n.held != nil {
+ 			return true
+ 		}
++		if h := n.hoist; h != nil && h.anchorSample != nil && !h.anchorSample.ready {
++			return true
++		}
+ 	}
+ 	return false
+ }
+@@ -518,6 +552,10 @@ func hiddenIn(n *node) bool {
+ // it beside its anchor, or by its insets in its host without one.
+ func (t *Tree) placeOverlay(n *node, host *node, hostSize Size) {
+ 	o := n.hoist.overlay
++	t.sampleOverlayAnchor(n, host)
++	if sample := n.hoist.anchorSample; sample != nil && !sample.ready {
++		return
++	}
+ 	s := n.style
+ 	w, h := hostSize.Width, hostSize.Height
+ 	t.layoutRoot(n, hostSize, false)
+@@ -529,7 +567,7 @@ func (t *Tree) placeOverlay(n *node, host *node, hostSize Size) {
+ 		size = Size{Width: Points(l.Size.Width), Height: Points(l.Size.Height)}
+ 	}
+ 	var origin Point
+-	anchor, ok := t.anchorRect(o, host)
++	anchor, ok := t.anchorRect(n, o.AnchorContent, host)
+ 	if !ok && n.hoist.anchorBounds != nil {
+ 		anchor, ok = *n.hoist.anchorBounds, true
+ 		if host != t.view {
+@@ -706,20 +744,166 @@ func (t *Tree) syncPosition(n *node) {
+ 	}
+ }
+ 
+-// anchorRect returns ref's bounds in host's coordinates.
+-func (t *Tree) anchorRect(o *overlaySpec, host *node) (Bounds, bool) {
+-	ref := o.Anchor
++// sampleOverlayAnchor reads each bound animated translation when an overlay
++// opens (or transitions from hidden to shown) and refreshes it on later
++// relayouts. The platform owns the animated values, so opening waits for the
++// first replies while later relayouts keep the overlay shown.
++func (t *Tree) sampleOverlayAnchor(n, host *node) {
++	if t.checking {
++		return
++	}
++	h := n.hoist
++	if displayHiddenIn(n) {
++		h.anchorSample = nil
++		return
++	}
++	ref := h.overlay.Anchor
++	if ref == nil || ref.n == nil || ref.n.deleted {
++		if s := h.anchorSample; s != nil {
++			t.commands = append(t.commands, s.focus...)
++		}
++		h.anchorSample = nil
++		return
++	}
++	s := h.anchorSample
++	if s != nil && s.anchor == ref.n && s.host == host {
++		if s.fresh {
++			s.fresh = false
++			s.commit = t.commits
++			return
++		}
++		if s.commit == t.commits {
++			return
++		}
++		if s.reading != nil {
++			s.stale = true
++			s.commit = t.commits
++			return
++		}
++	}
++	// Count the contribution of a node on both native paths. If the host
++	// moves with the anchor, that motion cancels in host coordinates.
++	var weights map[uint32][2]Point
++	for i, start := range [2]*node{ref.n, host} {
++		for p := start; p != nil && p != t.view; p = p.nativeParent() {
++			if a := p.style.Animated; a != nil {
++				for axis, value := range [2]AnimatedNode{a.TranslateX, a.TranslateY} {
++					if value == nil {
++						continue
++					}
++					id := value.AnimatedNodeID()
++					if id == 0 {
++						continue
++					}
++					if weights == nil {
++						weights = make(map[uint32][2]Point)
++					}
++					weight := weights[id]
++					if axis == 0 {
++						weight[i].X++
++					} else {
++						weight[i].Y++
++					}
++					weights[id] = weight
++				}
++			}
++		}
++	}
++	if len(weights) == 0 {
++		if s != nil {
++			t.commands = append(t.commands, s.focus...)
++			h.anchorSample = nil
++		}
++		return
++	}
++	var sample *overlayAnchorSample
++	if s != nil && s.anchor == ref.n && s.host == host {
++		sample = s
++		sample.commit = t.commits
++	} else {
++		ready := n.created && !n.hidden
++		sample = &overlayAnchorSample{anchor: ref.n, host: host, ready: ready, commit: t.commits}
++		if s != nil {
++			if !ready {
++				sample.focus = s.focus
++			} else {
++				t.commands = append(t.commands, s.focus...)
++			}
++			s.focus = nil
++		}
++		h.anchorSample = sample
++	}
++	read := &overlayAnchorRead{pending: len(weights)}
++	sample.reading = read
++	for id, weight := range weights {
++		req := t.anim.wait(n.owner, func(e driver.Event) {
++			if n.deleted || h.anchorSample != sample || sample.reading != read {
++				return
++			}
++			v := Points(e.Value)
++			read.anchorShift.X += weight[0].X * v
++			read.anchorShift.Y += weight[0].Y * v
++			read.hostShift.X += weight[1].X * v
++			read.hostShift.Y += weight[1].Y * v
++			if read.pending--; read.pending == 0 {
++				sample.reading = nil
++				changed := !sample.ready || sample.anchorShift != read.anchorShift || sample.hostShift != read.hostShift
++				sample.anchorShift = read.anchorShift
++				sample.hostShift = read.hostShift
++				sample.ready = true
++				t.commands = append(t.commands, sample.focus...)
++				sample.focus = nil
++				if sample.stale {
++					sample.stale = false
++					t.markLayout(h.host)
++					t.changed = true
++				} else if changed {
++					sample.fresh = true
++					t.markLayout(h.host)
++					t.changed = true
++				}
++			}
++		})
++		t.anim.add(driver.AnimationOp{Kind: driver.AnimRead, Node: id, ID: req})
++	}
++}
++
++// deferOverlayFocus keeps an opening popup's focus requests until its
++// first visible placement, when the platform can focus its children.
++func deferOverlayFocus(n *node, item driver.MountItem) bool {
++	for p := n; p != nil; p = p.parent {
++		if h := p.hoist; h != nil && h.anchorSample != nil && !h.anchorSample.ready {
++			h.anchorSample.focus = append(h.anchorSample.focus, item)
++			return true
++		}
++	}
++	return false
++}
++
++// anchorRect returns the anchor's content or full bounds in host coordinates.
++func (t *Tree) anchorRect(n *node, content bool, host *node) (Bounds, bool) {
++	h := n.hoist
++	ref := h.overlay.Anchor
+ 	if ref == nil || ref.n == nil || ref.n.deleted {
+ 		return Bounds{}, false
+ 	}
+ 	b := t.surfaceBounds(ref.n)
+-	if o.AnchorContent {
++	if content {
+ 		b = t.contentBounds(ref.n)
+ 	}
++	s := h.anchorSample
++	if s != nil && s.anchor == ref.n {
++		b.Origin.X += s.anchorShift.X
++		b.Origin.Y += s.anchorShift.Y
++	}
+ 	if host != t.view {
+ 		hb := t.surfaceBounds(host)
+ 		b.Origin.X -= hb.Origin.X
+ 		b.Origin.Y -= hb.Origin.Y
++		if s != nil && s.host == host {
++			b.Origin.X -= s.hostShift.X
++			b.Origin.Y -= s.hostShift.Y
++		}
+ 	}
+ 	return b, true
+ }
+@@ -1025,7 +1209,7 @@ func (t *Tree) pressOutside(n *node, at Point) {
+ 		return
+ 	}
+ 	// Its anchor's whole box, what a press on it reaches.
+-	if a, ok := t.anchorRect(&overlaySpec{Anchor: n.hoist.overlay.Anchor}, t.view); ok && a.Contains(at) {
++	if a, ok := t.anchorRect(n, false, t.view); ok && a.Contains(at) {
+ 		return
+ 	}
+ 	// Above n are the overlays and modals after it in its host, and in each view around it that hosts some, those after the one it is in, or all of them around a frame's views, as the root view's Topmost overlays are above every modal, up to a sheet the platform presents, which shows above all its host holds.
+diff --git a/core/overlay_test.go b/core/overlay_test.go
+index 9e983380a..645b554e2 100644
+--- a/core/overlay_test.go
++++ b/core/overlay_test.go
+@@ -8,6 +8,250 @@ import (
+ 	"github.com/nsgo-dev/nsgo/internal/driver"
+ )
+ 
++func TestOverlayOpensAtTranslatedAnchor(t *testing.T) {
++	var anchor, field Ref
++	var positions []OverlayPosition
++	var outside int
++	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
++		x := Resist(NewAnimatedValue(cx, -200), -300, 0, 400)
++		y := Interpolate(NewAnimatedValue(cx, 4), Interpolation{Input: []float64{0, 4}, Output: []float64{0, -40}})
++		return View{Children: []Node{
++			View{Style: Style{Position: Absolute, Left: Pt(280), Top: Pt(90),
++				Animated: &AnimatedStyle{TranslateX: x, TranslateY: Constant(0)}},
++				Children: []Node{View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20),
++					Animated: &AnimatedStyle{TranslateY: y}}}}},
++			Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "popup",
++				OnPosition:     func(p OverlayPosition) { positions = append(positions, p) },
++				OnPressOutside: func(Point) { outside++ },
++				Children:       []Node{Input{Ref: &field, Style: Style{Width: Pt(80), Height: Pt(30)}}}},
++		}}
++	})
++	first := h.commit()
++	popup := h.find("popup")
++	if !popup.hidden || len(positions) != 0 {
++		t.Fatalf("popup shown before the translations were read: %v, positions %v", popup.frame, positions)
++	}
++	var replies []driver.Event
++	animator := driver.NewAnimator(func(e driver.Event) { replies = append(replies, e) })
++	for _, it := range first.Items {
++		animator.Apply(it.Animation)
++	}
++	if len(replies) != 2 {
++		t.Fatalf("animation replies = %v, want one for each translated axis", replies)
++	}
++	field.Focus()
++	h.tree.Dispatch(replies[0])
++	if b := h.commit(); !popup.hidden || command(b, driver.ItemFocus) != nil || len(positions) != 0 {
++		t.Fatal("the first read alone placed the overlay or focused its field")
++	}
++	h.tree.Dispatch(replies[1])
++	b := h.commit()
++	if want := (Point{X: 80, Y: 70}); popup.hidden || popup.frame.Origin != want ||
++		len(positions) != 1 || positions[0].Bounds.Origin != want {
++		t.Fatalf("popup hidden=%t frame=%v positions=%v, want shown at %v", popup.hidden, popup.frame, positions, want)
++	}
++	if focus := command(b, driver.ItemFocus); focus == nil || focus.ID != field.n.id {
++		t.Fatal("the popup's field did not receive focus at placement")
++	}
++	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 85, Y: 55}})
++	if outside != 0 {
++		t.Fatal("a press on the visible anchor counted as outside")
++	}
++	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 285, Y: 95}})
++	if outside != 1 {
++		t.Fatal("a press at the anchor's layout position did not count as outside")
++	}
++}
++
++func TestOverlayAnchorUsesItsTranslatedHost(t *testing.T) {
++	var outside int
++	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
++		shift := NewAnimatedValue(cx, 100)
++		return View{TestID: "host", Style: Style{Width: Pt(200), Height: Pt(200),
++			Animated: &AnimatedStyle{TranslateX: shift}}, Children: []Node{
++			Func(func(cx *Scope) Node {
++				cx.Confine()
++				var anchor Ref
++				return Group{
++					View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20)}},
++					Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "popup",
++						Style: Style{Width: Pt(80), Height: Pt(30)}, OnPressOutside: func(Point) { outside++ }},
++				}
++			}),
++		}}
++	})
++	b := h.commit()
++	popup := h.find("popup")
++	if popup.hoist.host != h.find("host") {
++		t.Fatal("popup was not confined to its translated host")
++	}
++	replies := 0
++	animator := driver.NewAnimator(func(e driver.Event) { replies++; h.tree.Dispatch(e) })
++	for _, it := range b.Items {
++		animator.Apply(it.Animation)
++	}
++	h.commit()
++	if replies != 1 || popup.hidden || popup.frame.Origin != (Point{Y: 20}) {
++		t.Fatalf("replies=%d hidden=%t frame=%v, want one read and placement below the anchor in its host", replies, popup.hidden, popup.frame)
++	}
++	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 105, Y: 5}})
++	if outside != 0 {
++		t.Fatal("a press on the anchor was outside its translated host")
++	}
++	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 170, Y: 5}})
++	if outside != 1 {
++		t.Fatal("a press to the right of the anchor did not count as outside")
++	}
++}
++
++func TestHiddenOverlaySamplesAnchorWhenShown(t *testing.T) {
++	var anchor Ref
++	var shift *AnimatedValue
++	var shown *Signal[bool]
++	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
++		shift = NewAnimatedValue(cx, 100)
++		shown = NewSignal(cx, false)
++		return View{Children: []Node{
++			View{Style: Style{Width: Pt(60), Height: Pt(20), Animated: &AnimatedStyle{TranslateX: shift}},
++				Children: []Node{View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20)}}}},
++			Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "tooltip",
++				Style: Style{Width: Pt(80), Height: Pt(30)},
++				StyleFunc: func() Style {
++					if !shown.Get() {
++						return Style{Display: DisplayNone}
++					}
++					return Style{}
++				}},
++		}}
++	})
++	var replies []driver.Event
++	animator := driver.NewAnimator(func(e driver.Event) { replies = append(replies, e) })
++	apply := func(b *driver.MountBatch) int {
++		replies = replies[:0]
++		if b != nil {
++			for _, it := range b.Items {
++				animator.Apply(it.Animation)
++			}
++		}
++		for _, e := range replies {
++			h.tree.Dispatch(e)
++		}
++		return len(replies)
++	}
++
++	// Hidden at mount: no translation read should be issued.
++	if n := apply(h.commit()); n != 0 {
++		t.Fatalf("hidden overlay issued %d animation reads at mount, want 0", n)
++	}
++	tooltip := h.find("tooltip")
++	if !tooltip.hidden {
++		t.Fatal("hidden overlay was shown at mount")
++	}
++
++	// Translation settles to 0 before the overlay is shown.
++	shift.Set(0)
++	shown.Set(true)
++	if n := apply(h.commit()); n != 1 {
++		t.Fatalf("showing hidden overlay issued %d animation reads, want 1", n)
++	}
++	if !tooltip.hidden {
++		t.Fatal("overlay became visible before its opening read completed")
++	}
++	h.commit()
++	if want := (Point{X: 0, Y: 20}); tooltip.hidden || tooltip.frame.Origin != want {
++		t.Fatalf("tooltip hidden=%t frame=%v, want shown at %v", tooltip.hidden, tooltip.frame, want)
++	}
++
++	// Hide, move the anchor again, and reopen: it must read the new offset.
++	shown.Set(false)
++	if n := apply(h.commit()); n != 0 {
++		t.Fatalf("hiding overlay issued %d animation reads, want 0", n)
++	}
++	shift.Set(60)
++	shown.Set(true)
++	if n := apply(h.commit()); n != 1 {
++		t.Fatalf("reopening overlay issued %d animation reads, want 1", n)
++	}
++	h.commit()
++	if want := (Point{X: 60, Y: 20}); tooltip.hidden || tooltip.frame.Origin != want {
++		t.Fatalf("reopened tooltip hidden=%t frame=%v, want shown at %v", tooltip.hidden, tooltip.frame, want)
++	}
++}
++
++func TestOverlayResamplesAnchorOnRelayout(t *testing.T) {
++	var anchor Ref
++	var shift *AnimatedValue
++	var height *Signal[Points]
++	var outside int
++	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
++		shift = NewAnimatedValue(cx, 100)
++		height = NewSignal(cx, Points(30))
++		return View{Children: []Node{
++			View{Style: Style{Width: Pt(60), Height: Pt(20), Animated: &AnimatedStyle{TranslateX: shift}},
++				Children: []Node{View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20)}}}},
++			Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "popup",
++				Style:          Style{Width: Pt(80)},
++				StyleFunc:      func() Style { return Style{Height: Pt(height.Get())} },
++				OnPressOutside: func(Point) { outside++ }},
++		}}
++	})
++	var replies []driver.Event
++	animator := driver.NewAnimator(func(e driver.Event) { replies = append(replies, e) })
++	apply := func(b *driver.MountBatch) int {
++		replies = replies[:0]
++		if b != nil {
++			for _, it := range b.Items {
++				animator.Apply(it.Animation)
++			}
++		}
++		for _, e := range replies {
++			h.tree.Dispatch(e)
++		}
++		return len(replies)
++	}
++
++	popup := h.find("popup")
++	if n := apply(h.commit()); n != 1 {
++		t.Fatalf("opening issued %d reads, want 1", n)
++	}
++	h.commit()
++	if want := (Point{X: 100, Y: 20}); popup.hidden || popup.frame.Origin != want {
++		t.Fatalf("initial popup hidden=%t frame=%v, want %v", popup.hidden, popup.frame, want)
++	}
++
++	// Anchor finishes sliding to 0, then a relayout occurs while the popup is open.
++	shift.Set(0)
++	height.Set(40)
++	b := h.commit()
++	if popup.hidden {
++		t.Fatal("open overlay hid itself while refreshing its anchor sample")
++	}
++	if n := apply(b); n != 1 {
++		t.Fatalf("relayout issued %d reads, want 1", n)
++	}
++	h.commit()
++	if want := (Point{X: 0, Y: 20}); popup.hidden || popup.frame.Origin != want {
++		t.Fatalf("resampled popup hidden=%t frame=%v, want %v", popup.hidden, popup.frame, want)
++	}
++	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 10, Y: 10}})
++	if outside != 0 {
++		t.Fatal("press on settled anchor counted as outside")
++	}
++	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 110, Y: 10}})
++	if outside != 1 {
++		t.Fatal("press on old translated anchor position did not count as outside")
++	}
++
++	// A relayout with no change in translation must not trigger another layout or emit items.
++	height.Set(50)
++	if n := apply(h.commit()); n != 1 {
++		t.Fatalf("second relayout issued %d reads, want 1", n)
++	}
++	if extra := h.tree.Commit(); extra != nil {
++		t.Fatalf("unchanged resample caused an extra commit with %d items", len(extra.Items))
++	}
++}
++
+ func TestAnchoredOverlayFollowsVisibleScrollOffset(t *testing.T) {
+ 	for _, tc := range []struct {
+ 		name     string
+diff --git a/core/pace.go b/core/pace.go
+index 9bf31fd30..6a30176e9 100644
+--- a/core/pace.go
++++ b/core/pace.go
+@@ -213,6 +213,12 @@ func (t *Tree) makeCommanded() {
+ 			if n == nil || n.deleted || t.detached(n) && (!n.created || commandNeedsPlacement(it.Kind)) {
+ 				continue
+ 			}
++			switch it.Kind {
++			case driver.ItemFocus, driver.ItemBlur, driver.ItemAccessibilityFocus:
++				if deferOverlayFocus(n, it) {
++					continue
++				}
++			}
+ 			if it.Kind == driver.ItemFocus && n.input != nil && n.hidden {
+ 				continue
+ 			}
+diff --git a/core/tree.go b/core/tree.go
+index dea9b342c..bb0639b9d 100644
+--- a/core/tree.go
++++ b/core/tree.go
+@@ -155,8 +155,8 @@ type Tree struct {
+ 	sticky  map[*node]bool
+ 	stuckIn []*node
+ 	// full has the next commit resolve and compare every node; fullRound
+-	// the round running.
+-	full, fullRound bool
++	// the round running; checking is set during checkCommit's verification pass.
++	full, fullRound, checking bool
+ 	// boundaries are the relayout boundaries a change inside marked.
+ 	boundaries []*node
+ 	canvases   []*node
+diff --git a/docs/architecture/core.md b/docs/architecture/core.md
+index 656924847..d7223f3de 100644
+--- a/docs/architecture/core.md
++++ b/docs/architecture/core.md
+@@ -56,6 +56,7 @@ A component is any type whose `Render(cx) Node` returns its nodes, like `http.Ha
+ - An owner `Scope.Confine` confined, such as a TSX sandbox, shows within its frame, as a browser's cross-origin frame does: the nearest view around its views that it does not own (`confines`), which clips what it holds and so sends no overflow area, so its views neither draw nor take touches outside it however they are placed. Its overlays and fixed views go into that frame when it is nearer than a modal (`hostOf`), sized, placed and clipped there and laid out after the root's hosted views, the outer frames first (`placeFrames`); a frame keeps clear of the part of the safe area it covers. Its modals, which the platform presents over the window, mount only in the focus gate's window ([keyboard focus](interaction.md#keyboard-focus)), and once shown stay as any modal does.
+ 
+ - An overlay with an anchor goes beside it as NSH's `place` does: the side asked unless only the opposite side fits or has more room, aligned along it, then clamped into the safe area. `OnPosition` reports the side, the frame and the room on that side, again when they change. A `HoldToRoom` overlay picks its side at its natural height and is then held to the room there (`hoistNode.held`, a max height its layout takes, kept below one of its own), laid out again at its natural height only while that hold still limits it; a menu's items scroll past it.
++- When an anchored overlay opens (including when a mounted hidden overlay becomes shown) and when it lays out again, core samples the platform's animated translations (`Style.Animated.TranslateX` and `TranslateY`, not static `Transform` translations or scales) along the anchor and host paths. Opening waits for that first sample before showing the overlay or focusing its children; later relayouts keep it shown while refreshing the sample. Placement uses the difference between the two translations, while outside presses use the anchor's translation in surface coordinates, without subscribing to animation frames.
+ - A modal provides the insets its content keeps clear of; a screen does too, without the top when it has a header. `Insets` reads them.
+ - `Overlay.Topmost` keeps an overlay above the overlays and modals its host shows, later ones too: hoisting and a holder's rehosting insert others below the host's Topmost overlays (`addHosted`), which keep the order they came in. DevTools' overlay and the layout audit's ruler are such overlays.
+ - `EventBack` (Escape, the back button) goes to the root view's last Topmost overlay that listens for cancel, else the topmost overlay that listens for cancel in the topmost modal or the root view, then in the frames shown there, else the topmost modal's `OnRequestClose`, else the `Scope.OnBackPress` handlers newest first, those whose owner shows nothing the user can see left out as `OnKey`'s are ([keys](services.md#keys-and-the-status-bar)), else the innermost stack that can pop. A confined owner's overlays, handlers and stacks listen only while the focus is within it (`Scope.Confine`); a modal it showed hears back wherever the focus is, as the user expects of what covers the window, and back deletes its view after `OnRequestClose` whether or not its owner removes it, so it cannot keep the window covered.
+diff --git a/internal/driver/animated.go b/internal/driver/animated.go
+index 416aee502..6a02a41dc 100644
+--- a/internal/driver/animated.go
++++ b/internal/driver/animated.go
+@@ -235,7 +235,7 @@ const (
+ 	AnimFlattenOffset
+ 	AnimExtractOffset
+ 	AnimStopValue
+-	// AnimRead answers ID with value Node's value in an EventAnimation.
++	// AnimRead answers ID with Node's current numeric output in an EventAnimation.
+ 	AnimRead
+ 	// AnimStart runs Animation as ID; its end is an EventAnimation.
+ 	AnimStart
+diff --git a/internal/driver/animator.go b/internal/driver/animator.go
+index bfedd8c08..9765d74e2 100644
+--- a/internal/driver/animator.go
++++ b/internal/driver/animator.go
+@@ -241,8 +241,8 @@ func (a *Animator) apply(o *AnimationOp) {
+ 		a.touch()
+ 	case AnimRead:
+ 		v := 0.0
+-		if n := a.value(o.Node); n != nil {
+-			v = n.value + n.offset
++		if n := a.nodes[o.Node]; n != nil {
++			v, _ = a.eval(n)
+ 		}
+ 		a.report(Event{Kind: EventAnimation, Count: o.ID, Value: float32(v), Finished: true})
+ 	case AnimStart:
+diff --git a/internal/platform/android/animator_test.go b/internal/platform/android/animator_test.go
+index a3d62941d..7a8e4091f 100644
+--- a/internal/platform/android/animator_test.go
++++ b/internal/platform/android/animator_test.go
+@@ -102,6 +102,7 @@ func animatorScenario() []animatorBatch {
+ 			{Kind: driver.AnimSet, Node: a, Value: 30},
+ 			{Kind: driver.AnimSetOffset, Node: a, Value: 5},
+ 			{Kind: driver.AnimRead, Node: a, ID: 9},
++			{Kind: driver.AnimRead, Node: 12, ID: 10},
+ 			start(5, timing(a, 80, 400, driver.Easing{Kind: driver.EasingCubic, Mode: driver.EaseModeOut})),
+ 			start(7, slowed(timing(f, 5, 2000, driver.Easing{Kind: driver.EasingSteps, Param: 3, Steps: driver.JumpNone}), 20)),
+ 			// A slowed run moves only on its own frames.
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/Animator.java b/internal/platform/android/java/dev/oneo/nsgo/Animator.java
+index b892a337d..45de3cf12 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/Animator.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/Animator.java
+@@ -624,8 +624,8 @@ final class Animator {
+             }
+             case READ: {
+                 double v = 0;
+-                ANode n = value(o.node);
+-                if (n != null) v = n.value + n.offset;
++                ANode n = nodes.get(o.node);
++                if (n != null) v = eval(n);
+                 report.report(o.id, (float) v, true);
+                 break;
+             }
+diff --git a/internal/platform/tui/tree.go b/internal/platform/tui/tree.go
+index 804cea908..9b9e64248 100644
+--- a/internal/platform/tui/tree.go
++++ b/internal/platform/tui/tree.go
+@@ -162,6 +162,14 @@ func (t *tree) apply(b *driver.MountBatch) {
+ 			}
+ 		case driver.ItemNotificationPermission, driver.ItemShowNotification:
+ 			t.emit(driver.NoNotification(&it))
++		case driver.ItemAnimation:
++			// The terminal backend does not apply animated transforms, so
++			// every bound node evaluates to 0 in its layout coordinates.
++			for _, op := range it.Animation {
++				if op.Kind == driver.AnimRead {
++					t.emit(driver.Event{Kind: driver.EventAnimation, Count: op.ID, Finished: true})
++				}
++			}
+ 		default:
+ 			if v == nil {
+ 				continue
+diff --git a/internal/platform/tui/tree_test.go b/internal/platform/tui/tree_test.go
+index f8ed12226..1e38bc9b6 100644
+--- a/internal/platform/tui/tree_test.go
++++ b/internal/platform/tui/tree_test.go
+@@ -218,3 +218,26 @@ func TestCellRenderWideClippingAndReordering(t *testing.T) {
+ 		t.Fatal("recycled node retained text or parent")
+ 	}
+ }
++
++func TestCellAnimationReadsReportZero(t *testing.T) {
++	tr, events := fixture()
++	*events = nil
++	tr.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{{
++		Kind: driver.ItemAnimation,
++		Animation: []driver.AnimationOp{
++			{Kind: driver.AnimCreateValue, Node: 1, Value: 100},
++			{Kind: driver.AnimRead, Node: 1, ID: 7},
++			{Kind: driver.AnimSet, Node: 1, Value: 40},
++			{Kind: driver.AnimRead, Node: 1, ID: 8},
++		},
++	}}})
++	if len(*events) != 2 {
++		t.Fatalf("animation read events = %+v, want 2", *events)
++	}
++	for i, wantID := range []uint32{7, 8} {
++		ev := (*events)[i]
++		if ev.Kind != driver.EventAnimation || ev.Count != wantID || ev.Value != 0 || !ev.Finished {
++			t.Fatalf("event[%d] = %+v, want finished zero EventAnimation for ID %d", i, ev, wantID)
++		}
++	}
++}
+-- 
+2.54.0 (Apple Git-157)
+

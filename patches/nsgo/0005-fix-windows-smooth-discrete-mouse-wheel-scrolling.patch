@@ -1,7 +1,7 @@
-From 790a8d265829f1e473e486884293c29d7025e729 Mon Sep 17 00:00:00 2001
+From e2b73596affe3608634c77eb4c7462e4ffc3879b Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Thu, 3 Dec 2026 02:06:03 +0800
-Subject: [PATCH] fix(windows): smooth discrete mouse-wheel scrolling
+Date: Thu, 3 Dec 2026 23:27:58 +0800
+Subject: [PATCH 5/5] fix(windows): smooth discrete mouse-wheel scrolling
 
 ---
  changelog.d/windows-wheel-smoothing.md        |   3 +
@@ -9,13 +9,13 @@ Subject: [PATCH] fix(windows): smooth discrete mouse-wheel scrolling
  docs/roadmap.md                               |   1 +
  internal/platform/windows/animate.go          |  13 ++-
  internal/platform/windows/logic_test.go       |   5 +-
- internal/platform/windows/scroll.go           |  41 +++++--
+ internal/platform/windows/scroll.go           |  47 ++++++--
  internal/platform/windows/scroll_logic.go     |  17 +--
  .../platform/windows/wheel_scroll_logic.go    |  49 ++++++++
  .../windows/wheel_scroll_logic_test.go        | 108 ++++++++++++++++++
- .../windows/wheel_scroll_windows_test.go      |  47 ++++++++
- internal/platform/windows/windows.go          |  52 +++++++--
- 11 files changed, 310 insertions(+), 28 deletions(-)
+ .../windows/wheel_scroll_windows_test.go      |  68 +++++++++++
+ internal/platform/windows/windows.go          |  56 +++++++--
+ 11 files changed, 342 insertions(+), 27 deletions(-)
  create mode 100644 changelog.d/windows-wheel-smoothing.md
  create mode 100644 internal/platform/windows/wheel_scroll_logic.go
  create mode 100644 internal/platform/windows/wheel_scroll_logic_test.go
@@ -23,38 +23,38 @@ Subject: [PATCH] fix(windows): smooth discrete mouse-wheel scrolling
 
 diff --git a/changelog.d/windows-wheel-smoothing.md b/changelog.d/windows-wheel-smoothing.md
 new file mode 100644
-index 000000000..cf08fda18
+index 000000000..16a53a62f
 --- /dev/null
 +++ b/changelog.d/windows-wheel-smoothing.md
 @@ -0,0 +1,3 @@
 +### Fixed
 +
-+- Smooth discrete mouse-wheel scrolling in Windows scroll views.
++- Ease mouse-wheel notches in Windows scroll views instead of jumping a notch at a time (#3003 by @XiaoMengXinX).
 diff --git a/docs/architecture/interaction.md b/docs/architecture/interaction.md
-index bc1db52f1..55f8627c6 100644
+index 339e7aab5..4632f6e5b 100644
 --- a/docs/architecture/interaction.md
 +++ b/docs/architecture/interaction.md
-@@ -152,6 +152,8 @@ Apps opt into gamepad focus navigation explicitly with `gamepad.EnableFocusNavig
+@@ -156,6 +156,8 @@ Apps opt into gamepad focus navigation explicitly with `gamepad.EnableFocusNavig
  
  Windows shows the overlay scroll indicator for user scrolling and its momentum, not app-owned offset changes.
  
-+Windows eases whole-notch mouse-wheel turns on its frame clock, accumulating their destination and starting a reversal from the displayed offset. Nested views pass the next turn on when the pending destination reaches an edge. Snapping waits until the eased movement finishes. Sub-notch messages and precise scroll gestures keep their direct offsets and system momentum, and reduced motion keeps whole notches immediate. Hosted web views, multiline editors, `OnWheel` and Ctrl+wheel zoom retain their own handling.
++Windows eases whole-notch mouse-wheel turns on its frame clock, accumulating their destination and starting a reversal from the displayed offset; a view the reversal or precise input stops elsewhere settles where it stopped, snapping and reporting its scroll's end. Nested views pass the next turn on when the pending destination reaches an edge. Snapping waits until the eased movement finishes. Sub-notch messages and precise scroll gestures keep their direct offsets and system momentum, and reduced motion keeps whole notches immediate. Hosted web views, multiline editors, `OnWheel` and Ctrl+wheel zoom retain their own handling.
 +
  `View.OnWheel`, which NSH lacks, takes the wheel and touchpad scrolls over a view before the scroll views around it, for what pans and zooms itself, such as a flow diagram; a scroll view inside the view takes its own first. `WheelEvent.Delta` is how far the content moves, a notch about 100 points as browsers scroll, and `Touchpad` tells a touch surface's scroll from a wheel's turns. The engine adds queued turns of one view up rather than replacing them.
  
  | Target | Takes | Touchpad | Glide after the fingers |
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index 1a74d6db9..f25854a81 100644
+index fa2e9a3ba..946a27688 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
-@@ -10,6 +10,7 @@ NSH records what its hot paths cost (`data-table.md` (Performance), `performance
- 
- | Item | NSH reference | Done when |
+@@ -110,6 +110,7 @@ What NSGo's own issues ask for beyond NSH's releases, each issue where its desig
  | --- | --- | --- |
-+| Discrete wheel smoothing on Linux | [Interaction](architecture/interaction.md#gestures) | Ease GTK's discrete wheel turns on the frame clock while retaining direct touchpad deltas, nested scroll chaining and snap settlement; Windows now eases whole-notch turns, while Apple and web scroll views use their platform's wheel handling |
- | Animated layers on macOS | `performance.md` (The performance monitor), [#1327](https://github.com/nsgo-dev/nsgo/issues/1327) | The gallery's Animations page costs on macOS what NSH's does, measured at 120 Hz on a Mac whose screen is unlocked and nothing else runs: against 0.5.0, with another workspace's simulator busy, the monitors read 6–15% of a core and 0.3–0.8 ms a frame against 10–14% and 0.6 ms (2026-11-12), against 0.4.0 13–15% and 1.1–1.5 ms against 8% and 0.5 ms (2026-11-09); on a busy Mac, 6–9% and 0.28–0.55 ms against 5–6% and 0.17–0.25 ms (2026-11-24). AppKit's window layout pass has left NSGo's samples, and animated layers now take cached Go bounds/anchor geometry and zero-alloc `setTransform:` dispatch (`apple.TransformGeometry`, taking `TestPerfAnimations` from 0.23–0.35 ms to 0.18–0.19 ms); a quiet-machine 120 Hz comparison against NSH 0.5.0 remains |
- | GTK frames | `performance.md` (Linux), [#1328](https://github.com/nsgo-dev/nsgo/issues/1328) | The DataTable's scroll costs on Linux what NSH's does (5.5 ms a frame and 51% of a core against NSH 0.5.0's 1.6 ms and 22–23%), and its ticks and the stack's slides too (16% and 10% against 9% and 7%, 2026-11-12; 5.5–6.2 ms and 59–61%, ticks 17–21%, slides 10%, against NSH's 8–10% ticking, 2026-11-24); most of a scrolling frame is GTK's own snapshot and rendering under its main loop, which needs a native profile |
- | Windows and Android | `data-table.md` (Performance), [#1329](https://github.com/nsgo-dev/nsgo/issues/1329) | The DataTable's scroll and the stack's slides on Windows (41–44% and 28–29% against NSH 0.4.0's 30–32% and 20–22%, 2026-11-09; 0.5.0's waits for a signed-in session) and the DataTable's scroll on Android (118–126% against NSH 0.5.0's 110% on the emulator, its ticks 69–70% against 68%, 2026-11-12; with the Go process counted, 223% against 114–128% and 137–142% against 78–80%, 2026-11-24) cost what NSH's do; and on a Pixel 10 Pro the table holds about NSH's ~870 views, commits at 3 and 7 ms at the median and 90th percentile, and slides on whole pixels |
+ | Battery on HarmonyOS and mini programs | [Battery](architecture/services.md#battery), [#2891](https://github.com/nsgo-dev/nsgo/issues/2891) | HarmonyOS and mini programs report the device's charge and charging state, which read unknown now, and a physical Android device reads its power supply files through its sandbox |
+ | Clipboard representations beyond macOS and Windows | [#264](https://github.com/nsgo-dev/nsgo/issues/264) | Snapshot Linux's GDK MIME targets through its async streams and ownership changes, and check what formats and counts the remaining platforms can expose within their clipboard permissions |
++| Eased mouse-wheel notches on Linux | [Interaction](architecture/interaction.md#gestures), [#3003](https://github.com/nsgo-dev/nsgo/pull/3003) | GTK's discrete wheel turns ease on the frame clock as Windows's do, keeping direct touchpad deltas, nested scroll chaining and snap settlement |
+ | Files put on the clipboard | [#2867](https://github.com/nsgo-dev/nsgo/issues/2867), [services](architecture/services.md#clipboard) | `WriteClipboardFiles` pastes as copies into Finder, Explorer and a Linux file manager, verified by hand on each desktop (so far tested natively by reading the files back); iOS (`UIPasteboard` file URLs or item providers), Android (`ClipData` content URIs through a `FileProvider`) and the web follow, or are recorded as unsupported |
+ | Windowless drawing on Android | [#565](https://github.com/nsgo-dev/nsgo/issues/565), [canvas](architecture/canvas.md#offscreen-images) | macOS, Windows and Linux expose `nsgotest.PlatformTextEngine`, `RegisterFont` and `Render`, and `Scope.RenderDrawing` runs on macOS, iOS, tvOS, watchOS, Windows, Linux and the web; Android's Java runtime still lacks offscreen `Drawing` rasterization |
+ | Scheduled notifications | [#356](https://github.com/nsgo-dev/nsgo/issues/356), [#1356](https://github.com/nsgo-dev/nsgo/issues/1356) | On an iPhone and an Android phone, the app killed, a notification scheduled a minute ahead shows, showing it again by its ID moves it, closing it stops it and its press starts the app with its ID; on Android a pending one shows after a reboot, exact with `SCHEDULE_EXACT_ALARM` granted and within Doze's window without it; and a Mac in an app bundle and Windows in a signed-in session show one with the app quit; an owned Android API 35 emulator verified process-death delivery, replacement, cancellation, cold-start ID, reboot restoration, exact alarms and inexact Doze delivery, but delivery on the physical phones and desktops still needs acceptance (2026-11-22) |
 diff --git a/internal/platform/windows/animate.go b/internal/platform/windows/animate.go
 index 404bb9dc3..cf2d76ab4 100644
 --- a/internal/platform/windows/animate.go
@@ -87,7 +87,7 @@ index 404bb9dc3..cf2d76ab4 100644
  		}
  	}
 diff --git a/internal/platform/windows/logic_test.go b/internal/platform/windows/logic_test.go
-index 6d3f1badf..c211b439b 100644
+index a5b8f953a..f828a727f 100644
 --- a/internal/platform/windows/logic_test.go
 +++ b/internal/platform/windows/logic_test.go
 @@ -1542,13 +1542,14 @@ func TestSelectionItemsKeepTheirPatternWhenUnselected(t *testing.T) {
@@ -108,10 +108,10 @@ index 6d3f1badf..c211b439b 100644
  		}
  	}
 diff --git a/internal/platform/windows/scroll.go b/internal/platform/windows/scroll.go
-index 681a4914d..2424e20f9 100644
+index 85b6a2f0f..c36ee2203 100644
 --- a/internal/platform/windows/scroll.go
 +++ b/internal/platform/windows/scroll.go
-@@ -152,8 +152,24 @@ func (w *window) scrollEvent(v *view, kind driver.EventKind) {
+@@ -152,8 +152,30 @@ func (w *window) scrollEvent(v *view, kind driver.EventKind) {
  	}
  }
  
@@ -122,12 +122,18 @@ index 681a4914d..2424e20f9 100644
 +	w.interruptScrollAnimation(v)
 +}
 +
-+// stopWheelScrolls gives precise input the displayed offsets, even at an edge
-+// where its first delta cannot select a scroll view.
-+func (w *window) stopWheelScrolls(under []*view) {
++// stopWheelScrolls stops the wheel's eased movement of the views in under at
++// their displayed offsets, for a reversed turn or precise input, even at an
++// edge where its first delta cannot select a scroll view. Each view but
++// target, which the new input moves and settles, settles where it stopped:
++// a snapping view snaps and every view reports its scroll's end.
++func (w *window) stopWheelScrolls(under []*view, target *view) {
 +	for _, v := range under {
 +		if v.wheeling != nil {
 +			w.interruptScroll(v)
++			if v != target {
++				w.settle(v, 0)
++			}
 +		}
 +	}
 +}
@@ -137,7 +143,7 @@ index 681a4914d..2424e20f9 100644
  	host := scrollbar.InterruptHost{
  		Momentum:       v.scrolling != nil && v.scrolling.Momentum,
  		ClearAnimation: func() { v.scrolling, v.zooming = nil, nil },
-@@ -168,17 +184,23 @@ func (w *window) interruptScroll(v *view) {
+@@ -168,17 +190,23 @@ func (w *window) interruptScroll(v *view) {
  // wheelTurned follows a wheel turn that moved snapping view v by d, to
  // settle it once the wheel rests.
  func (w *window) wheelTurned(v *view, d driver.Points) {
@@ -166,7 +172,7 @@ index 681a4914d..2424e20f9 100644
  			w.settle(v, velocity)
  		}
  		return !ok
-@@ -264,12 +286,15 @@ func (w *window) scrollBy(v *view, d driver.Point) {
+@@ -264,12 +292,15 @@ func (w *window) scrollBy(v *view, d driver.Point) {
  	if b := w.barDrag; b != nil && b.v == v {
  		drag = &b.drag
  	}
@@ -389,10 +395,10 @@ index 000000000..6f80ef5d4
 +}
 diff --git a/internal/platform/windows/wheel_scroll_windows_test.go b/internal/platform/windows/wheel_scroll_windows_test.go
 new file mode 100644
-index 000000000..c7c622173
+index 000000000..69832e15b
 --- /dev/null
 +++ b/internal/platform/windows/wheel_scroll_windows_test.go
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,68 @@
 +package windows
 +
 +import (
@@ -429,10 +435,10 @@ index 000000000..c7c622173
 +}
 +
 +func TestPreciseScrollCancelsPendingWheelAtEdge(t *testing.T) {
-+	w := &window{ticking: true}
++	w := &window{ticking: true, animator: driver.NewAnimator(func(driver.Event) {})}
 +	v := &view{wheeling: &scrollbar.OffsetAnimation{To: driver.Point{Y: 48}}}
 +	w.wheelTurned(v, 48)
-+	w.stopWheelScrolls([]*view{v})
++	w.stopWheelScrolls([]*view{v}, nil)
 +	if v.wheeling != nil || v.wheel != nil || v.offset != (driver.Point{}) {
 +		t.Fatal("precise input retained pending motion at the displayed edge")
 +	}
@@ -440,8 +446,29 @@ index 000000000..c7c622173
 +		t.Fatal("precise input left the previous wheel's settlement active")
 +	}
 +}
++
++func TestStoppedWheelSettlesViewsTheTurnLeaves(t *testing.T) {
++	w := &window{ticking: true, animator: driver.NewAnimator(func(driver.Event) {})}
++	paging := driver.ScrollConfig{Behavior: driver.ScrollBehavior{Paging: true}}
++	outer := &view{
++		scroll: paging, frame: driver.Bounds{Size: driver.Size{Height: 100}}, size: driver.Size{Height: 500},
++		offset: driver.Point{Y: 130}, wheeling: &scrollbar.OffsetAnimation{From: driver.Point{Y: 100}, To: driver.Point{Y: 200}},
++	}
++	inner := &view{
++		scroll: paging, frame: driver.Bounds{Size: driver.Size{Height: 100}}, size: driver.Size{Height: 500},
++		offset: driver.Point{Y: 130}, wheeling: &scrollbar.OffsetAnimation{From: driver.Point{Y: 100}, To: driver.Point{Y: 200}},
++	}
++	w.wheelTurned(outer, 48)
++	w.stopWheelScrolls([]*view{outer, inner}, inner)
++	if outer.wheeling != nil || outer.scrolling == nil || outer.scrolling.To != (driver.Point{Y: 100}) {
++		t.Fatalf("outer left mid-page: wheeling %v, snap %+v", outer.wheeling, outer.scrolling)
++	}
++	if inner.wheeling != nil || inner.scrolling != nil {
++		t.Fatalf("the turn's own target settled early: wheeling %v, snap %+v", inner.wheeling, inner.scrolling)
++	}
++}
 diff --git a/internal/platform/windows/windows.go b/internal/platform/windows/windows.go
-index c7d6d35bf..8b4a14e7d 100644
+index 34afe309f..3dcd328c2 100644
 --- a/internal/platform/windows/windows.go
 +++ b/internal/platform/windows/windows.go
 @@ -290,11 +290,12 @@ type view struct {
@@ -462,7 +489,7 @@ index c7d6d35bf..8b4a14e7d 100644
  	// glide is how a scroll view a finger let go comes to rest,
  	// refreshing whether it keeps the refresh room and spinning whether
  	// its spinner turns (touchscroll.go).
-@@ -2174,6 +2175,7 @@ func (w *window) retire(v *view) {
+@@ -2182,6 +2183,7 @@ func (w *window) retire(v *view) {
  	w.release(v)
  	v.retired, v.deleted = true, true
  	v.scrolling = nil
@@ -470,7 +497,7 @@ index c7d6d35bf..8b4a14e7d 100644
  	if w.views[v.id] == v {
  		w.views[v.id] = nil
  	}
-@@ -2282,7 +2284,7 @@ func (w *window) wheelTaken(p driver.Point, delta int16, tilt bool, wParam uintp
+@@ -2290,7 +2292,7 @@ func (w *window) wheelTaken(p driver.Point, delta int16, tilt bool, wParam uintp
  // under it is vertical. Tilting scrolls horizontal views only.
  func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
  	root := w.view(w.root)
@@ -479,40 +506,45 @@ index c7d6d35bf..8b4a14e7d 100644
  		return
  	}
  	if !tilt {
-@@ -2295,16 +2297,45 @@ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
+@@ -2303,16 +2305,51 @@ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
  			}
  		}
  	}
 -	v, to := wheelTurn(scrollsAt(root, at, nil), notches, tilt)
--	if v == nil {
 +	smooth := notches == driver.Points(math.Trunc(float64(notches))) && !w.motionReduced()
 +	under := scrollsAt(root, at, nil)
 +	if !smooth {
-+		w.stopWheelScrolls(under)
-+		if v, to := wheelTurn(under, notches, tilt); v != nil {
++		v, to := wheelTurn(under, notches, tilt)
++		w.stopWheelScrolls(under, v)
++		if v != nil {
 +			w.applyWheelScroll(v, to)
 +		}
- 		return
- 	}
--	w.applyWheelScroll(v, to)
++		return
++	}
 +	delta := wheelNotchDelta(notches, tilt)
 +	candidates := make([]scrollCandidate, len(under))
 +	for i, v := range under {
 +		candidates[i] = v.scrollCandidate()
 +	}
 +	horizontalFallback := !tilt && !hasScrollOnAxis(candidates, false)
++	var reversed []*view
 +	for i, v := range under {
-+		var reversed bool
-+		candidates[i], reversed = wheelScrollCandidate(candidates[i], v.wheeling, delta, horizontalFallback)
-+		if reversed {
-+			w.interruptScroll(v)
++		var back bool
++		candidates[i], back = wheelScrollCandidate(candidates[i], v.wheeling, delta, horizontalFallback)
++		if back {
++			reversed = append(reversed, v)
 +		}
 +	}
 +	i, to, _ := pickScrollCandidate(candidates, delta)
-+	if i < 0 {
-+		return
++	var v *view
++	if i >= 0 {
++		v = under[i]
 +	}
-+	v := under[i]
++	w.stopWheelScrolls(reversed, v)
+ 	if v == nil {
+ 		return
+ 	}
+-	w.applyWheelScroll(v, to)
 +	w.interruptScrollAnimation(v)
 +	v.wheeling = &scrollbar.OffsetAnimation{From: v.offset, To: to, Start: time.Now()}
 +	w.showBar(v)
@@ -529,16 +561,14 @@ index c7d6d35bf..8b4a14e7d 100644
  	if w.scrollTo(v, to) {
  		w.showBar(v)
  		w.wheelTurned(v, v.offset.X-from.X+v.offset.Y-from.Y)
-@@ -2369,6 +2400,7 @@ func (w *window) beginPreciseScroll(at driver.Point) preciseScroll {
+@@ -2377,6 +2414,7 @@ func (w *window) beginPreciseScroll(at driver.Point) preciseScroll {
  		w.engine.Dispatch(preciseWheelEvent(v.id, driver.GestureBegan, v.surfacePoint(at), at, driver.Point{}, modifiers()))
  		return preciseScroll{wheel: v}
  	}
-+	w.stopWheelScrolls(scrollsAt(root, at, nil))
++	w.stopWheelScrolls(scrollsAt(root, at, nil), nil)
  	return preciseScroll{}
  }
  
-
-base-commit: 4d0041aa8fae4610ead441cb0e21dcd343cb01e7
 -- 
 2.54.0 (Apple Git-157)
 
