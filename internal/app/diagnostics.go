@@ -55,9 +55,9 @@ func startDiagnostics(cx *core.Scope, local localState) {
 	logs.SetDebugUntil(local.DebugLogUntil)
 	diaglog.Infof("perf: root built %dms after the Go runtime started", diaglog.SinceLaunch().Milliseconds())
 	env := cx.Env()
-	environment := environmentFacts(cx, local, false)
+	environment, reported := environmentFacts(cx, local, false), env.OSVersion()
 	go func() {
-		diaglog.Infof("launch: %s", fieldLine(withPlatformFacts(environment, env)))
+		diaglog.Infof("launch: %s", fieldLine(withPlatformFacts(environment, reported)))
 	}()
 	var last core.Lifecycle
 	cx.Effect(func() {
@@ -154,11 +154,12 @@ func pick[T ~int | ~uint8](v T, names ...string) string {
 
 // withPlatformFacts adds what is read off the graph: the system version,
 // which may run a process on Android, the device's own facts and the
-// toolchain.
-func withPlatformFacts(fields []diaglog.Field, env *core.Env) []diaglog.Field {
+// toolchain. reported is the version the environment gave, read on the
+// graph, as signals are.
+func withPlatformFacts(fields []diaglog.Field, reported core.OSVersion) []diaglog.Field {
 	osv := systemVersion()
-	if v := env.OSVersion(); osv == "" && v.Major != 0 {
-		osv = v.String()
+	if osv == "" && reported.Major != 0 {
+		osv = reported.String()
 	}
 	fields = append(slices.Clone(fields), diaglog.Field{Key: "os_version", Value: osv})
 	fields = append(fields, deviceFacts()...)
@@ -312,10 +313,11 @@ func (d *diagnostics) export() {
 	a, cx := d.a, d.a.cx
 	d.busy.Set(true)
 	environment, env := d.environment(), cx.Env()
+	reported := env.OSVersion()
 	dir := filepath.Join(cx.LogsDir(), exportsDir)
 	go func() {
 		path, err := func() (string, error) {
-			b, _, err := d.collect(withPlatformFacts(environment, env), "", "")
+			b, _, err := d.collect(withPlatformFacts(environment, reported), "", "")
 			if err != nil {
 				return "", err
 			}
@@ -456,11 +458,12 @@ func (d *diagnostics) send(cx *core.Scope, u *upload) {
 // level entries of the log. Crash reports it sends are acknowledged.
 func (d *diagnostics) newReport(cx *core.Scope, note string, automatic bool) func(context.Context) (string, error) {
 	environment, env := d.environment(), cx.Env()
+	reported := env.OSVersion()
 	resource := diaglog.Resource{Version: core.App().Version, Build: displayBuild(cx), Platform: string(env.OS()),
 		DebugEnabled: diaglog.Default().DebugEnabled(), Automatic: automatic}
 	return func(ctx context.Context) (string, error) {
 		id := diaglog.NewReportID()
-		environment := withPlatformFacts(environment, env)
+		environment := withPlatformFacts(environment, reported)
 		for _, f := range environment {
 			if f.Key == "os_version" {
 				resource.OSVersion = f.Value
