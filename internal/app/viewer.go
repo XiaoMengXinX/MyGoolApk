@@ -156,6 +156,9 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	// current also includes an explicitly requested destination, so its page
 	// can be built before the animation brings it into view.
 	current := core.NewSignal(cx, v.index)
+	// near is the page nearest the pictures as they move, which builds the
+	// pages beside it before a quick run of flicks reaches them.
+	near := core.NewSignal(cx, v.index)
 	// HDR switches the native renderer's dynamic range. Wait for the pager
 	// to stop, even if it passes a fully aligned page during the gesture.
 	hdrPage := core.NewSignal(cx, v.index)
@@ -168,6 +171,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		p := e.Offset.X / e.Size.Width
 		pos.Set(float32(p))
 		i := max(0, min(int(p+0.5), len(v.images)-1))
+		near.Set(i)
 		aligned := math.Abs(float64(p-core.Points(i))) < 0.005
 		if aligned || atRest {
 			page = i
@@ -254,7 +258,9 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		item := v.images[i]
 		im := item.Image
 		pages[i] = core.Show{
-			When: func() bool { return width.Get() > 0 && max(i-current.Get(), current.Get()-i) <= 1 },
+			When: func() bool {
+				return width.Get() > 0 && (max(i-current.Get(), current.Get()-i) <= 1 || max(i-near.Get(), near.Get()-i) <= 1)
+			},
 			Then: func(cx *core.Scope) core.Node {
 				var zoom core.Ref
 				zp := &zoomPage{ref: &zoom, scale: 1}
@@ -401,6 +407,37 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		OnScrollDragStart: func(core.ScrollEvent) { beginPaging() },
 		OnScrollEnd:       func(e core.ScrollEvent) { reportPage(e, true) },
 		Children:          []core.Node{row},
+	}
+	if cx.Env().OS() == core.OSAndroid {
+		flicks := newFlickPager()
+		at := func(e core.ScrollEvent) float64 { return float64(e.Offset.X / e.Size.Width) }
+		paged.OnScrollDragStart = func(e core.ScrollEvent) {
+			beginPaging()
+			if e.Size.Width > 0 {
+				flicks.dragStart(at(e), time.Now())
+			}
+		}
+		paged.OnScroll = func(e core.ScrollEvent) {
+			reportPage(e, false)
+			if e.Size.Width > 0 && !e.Stale {
+				flicks.scrolled(at(e), time.Now())
+			}
+		}
+		paged.OnScrollDragEnd = func(e core.ScrollEvent) {
+			if e.Size.Width <= 0 {
+				return
+			}
+			if i, differs := flicks.dragEnd(at(e), time.Now(), float64(e.Size.Width), len(v.images)); differs {
+				diaglog.Debugf("viewer: flick caught a settle, paging on to %d", i+1)
+				goTo(i)
+			}
+		}
+		paged.OnScrollEnd = func(e core.ScrollEvent) {
+			reportPage(e, true)
+			if i := int(at(e) + 0.5); e.Size.Width > 0 && math.Abs(at(e)-float64(i)) < 0.005 {
+				flicks.rest()
+			}
+		}
 	}
 
 	// A drag up or down moves the pictures with the finger and fades the black
