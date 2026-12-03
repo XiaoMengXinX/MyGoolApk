@@ -17,6 +17,7 @@ const routeCompose = "compose"
 const routeDevice = "device"
 const routeList = "list"
 const routeAppearanceSettings = "appearance-settings"
+const routePictureSettings = "picture-settings"
 const routeAISettings = "ai-settings"
 const routeSummaryPrompt = "summary-prompt"
 const routePrivacySettings = "privacy-settings"
@@ -43,6 +44,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
 				entry(&symbols.Palette, "外观", routeAppearanceSettings),
+				entry(&symbols.Photo, "图片设置", routePictureSettings),
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
@@ -104,6 +106,26 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			a.predictiveBackSetting(),
 			settingsLabel("字体大小"),
 			a.textSizeSetting(cx),
+			bottomSpace(24, true),
+		)}})
+}
+
+func (a *App) pictureSettingsPage(cx *core.Scope) core.Node {
+	audio := core.NewSignal(cx, a.local.LivePhotoAudio)
+	return a.screen(titled("图片设置"), nil,
+		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+			listGroup(
+				toggleOptionRow("HDR显示", "关闭后以普通亮度显示，隐藏HDR标识。", a.hdrDisplay.Get, nil, func(on bool) {
+					a.hdrDisplay.Set(on)
+					a.local.HDRDisplay = on
+					a.saveLocalState()
+				}),
+				toggleRow(nil, "实况音频", audio.Get, func(on bool) {
+					audio.Set(on)
+					a.local.LivePhotoAudio = on
+					a.saveLocalState()
+				}),
+			),
 			bottomSpace(24, true),
 		)}})
 }

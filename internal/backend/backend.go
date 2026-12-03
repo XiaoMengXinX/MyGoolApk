@@ -20,6 +20,7 @@ type Backend interface {
 	// FeedDetail returns one post. fromAPI is the FromAPI of the list entry
 	// the post was opened from, empty when it was opened otherwise.
 	FeedDetail(ctx context.Context, query FeedDetailQuery) (Feed, error)
+	LivePhotoVideoURL(ctx context.Context, cover string) (string, error)
 	// FeedSummary returns an AI summary of a post, passing its pieces to delta
 	// as they arrive. ErrNoSummary means the post has none, or the service
 	// cannot write one now.

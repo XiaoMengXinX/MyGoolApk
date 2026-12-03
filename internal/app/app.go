@@ -68,6 +68,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 		a.topics = a.newTopicHome(cx)
 		a.monetAvailable = core.NewSignal(cx, false)
 		a.textScale = core.NewSignal(cx, a.local.TextScale)
+		a.hdrDisplay = core.NewSignal(cx, a.local.HDRDisplay)
 		a.summaryCacheBusy = core.NewSignal(cx, false)
 		a.applyAppearance()
 		a.holdAppearanceAway(cx)
@@ -104,6 +105,7 @@ type App struct {
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]
 	officialAIRawMode *core.Signal[bool]
+	hdrDisplay        *core.Signal[bool]
 	summaryCacheBusy  *core.Signal[bool]
 	telemetry         *telemetryControl
 	insecureTLS       *core.Signal[bool] // certificate checks are off until the next launch
@@ -197,6 +199,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.settingsPage(cx)
 	case routeAppearanceSettings:
 		return a.appearanceSettingsPage(cx)
+	case routePictureSettings:
+		return a.pictureSettingsPage(cx)
 	case routeAbout:
 		return a.aboutPage(cx)
 	case routePrivacySettings:

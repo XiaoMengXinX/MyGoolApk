@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,7 +44,6 @@ type imageStore struct {
 
 type download struct {
 	done chan struct{}
-	path string
 	err  error
 	// waiters are the fetches that wait for it; when the last gives up, the
 	// download stops and frees its slot for the pictures still on screen.
@@ -65,6 +65,10 @@ func newImageStore(dir, userAgent string) *imageStore {
 }
 
 func (s *imageStore) pathOf(url string) string {
+	if isHDRPhoto(url) {
+		// Earlier versions could cache a JPEG re-encoded without its gain map.
+		url = "hdr-original:" + url
+	}
 	sum := sha256.Sum256([]byte(url))
 	return filepath.Join(s.dir, hex.EncodeToString(sum[:16]))
 }
@@ -81,22 +85,63 @@ func (s *imageStore) cached(url string) (string, bool) {
 // fetch returns the file of url, downloading it unless it is on disk. Calls
 // for one url share a download, which stops once every call's ctx is done.
 func (s *imageStore) fetch(ctx context.Context, url string) (string, error) {
-	s.mu.Lock()
-	if p, ok := s.cached(url); ok {
-		s.mu.Unlock()
-		return p, nil
+	return s.fetchMedia(ctx, s.pathOf(url), func(ctx context.Context, path string) error {
+		return s.download(ctx, url, path, "")
+	})
+}
+
+func (s *imageStore) fetchPicture(ctx context.Context, url string) (string, error) {
+	path, err := s.fetch(ctx, url)
+	if err != nil || !isHDRPhoto(url) {
+		return path, err
 	}
-	d := s.inflight[url]
+	source, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	orientation := jpegOrientation(source)
+	source.Close()
+	if orientation == 1 {
+		return path, nil
+	}
+	key := s.pathOf("upright:" + url)
+	return s.fetchMedia(ctx, key, func(context.Context, string) error {
+		temp, err := uprightJPEG(path)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(temp)
+		return s.storeDownload(temp, key)
+	})
+}
+
+func (s *imageStore) fetchLivePhoto(ctx context.Context, cover string, resolve func(context.Context, string) (string, error)) (string, error) {
+	return s.fetchMedia(ctx, s.pathOf("live-video:"+cover)+".mp4", func(ctx context.Context, path string) error {
+		url, err := resolve(ctx, cover)
+		if err != nil {
+			return err
+		}
+		return s.download(ctx, url, path, "video/mp4")
+	})
+}
+
+func (s *imageStore) fetchMedia(ctx context.Context, path string, downloadFile func(context.Context, string) error) (string, error) {
+	s.mu.Lock()
+	if _, err := os.Stat(path); err == nil {
+		s.mu.Unlock()
+		return path, nil
+	}
+	d := s.inflight[path]
 	if d == nil {
 		downloadCtx, cancel := context.WithCancel(context.Background())
 		d = &download{done: make(chan struct{}), cancel: cancel}
-		s.inflight[url] = d
+		s.inflight[path] = d
 		go func() {
-			d.path, d.err = s.download(downloadCtx, url)
+			d.err = downloadFile(downloadCtx, path)
 			cancel()
 			s.mu.Lock()
-			if s.inflight[url] == d {
-				delete(s.inflight, url)
+			if s.inflight[path] == d {
+				delete(s.inflight, path)
 			}
 			s.mu.Unlock()
 			close(d.done)
@@ -106,13 +151,16 @@ func (s *imageStore) fetch(ctx context.Context, url string) (string, error) {
 	s.mu.Unlock()
 	select {
 	case <-d.done:
-		return d.path, d.err
+		if d.err != nil {
+			return "", d.err
+		}
+		return path, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		if d.waiters--; d.waiters == 0 {
 			d.cancel()
-			if s.inflight[url] == d {
-				delete(s.inflight, url)
+			if s.inflight[path] == d {
+				delete(s.inflight, path)
 			}
 		}
 		s.mu.Unlock()
@@ -120,16 +168,16 @@ func (s *imageStore) fetch(ctx context.Context, url string) (string, error) {
 	}
 }
 
-func (s *imageStore) download(ctx context.Context, url string) (string, error) {
+func (s *imageStore) download(ctx context.Context, url, path, media string) error {
 	select {
 	case s.slots <- struct{}{}:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return ctx.Err()
 	}
 	defer func() { <-s.slots }()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 	req.Header.Set("User-Agent", s.userAgent)
 	// Weibo's image CDN validates the source site of the preview request.
@@ -138,32 +186,39 @@ func (s *imageStore) download(ctx context.Context, url string) (string, error) {
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("image %s: %s", url, resp.Status)
+		return fmt.Errorf("CDN: %s", resp.Status)
+	}
+	if media != "" {
+		kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if kind != media {
+			return fmt.Errorf("CDN: expected %s, got %q", media, kind)
+		}
 	}
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return "", err
+		return err
 	}
 	tmp, err := os.CreateTemp(s.dir, "dl-*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := io.Copy(tmp, resp.Body); err != nil {
 		tmp.Close()
-		return "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
-	if err := orientJPEG(tmp.Name()); err != nil {
-		log.Printf("image %s: orientation: %v", url, err)
+	if media == "" && !isHDRPhoto(url) {
+		if err := orientJPEG(tmp.Name()); err != nil {
+			log.Printf("image %s: orientation: %v", url, err)
+		}
 	}
-	p := s.pathOf(url)
-	return p, s.storeDownload(tmp.Name(), p)
+	return s.storeDownload(tmp.Name(), path)
 }
 
 func (s *imageStore) storeDownload(temp, path string) error {
@@ -285,6 +340,10 @@ func (a *App) pic(cx *core.Scope, url func() string, fit core.ResizeMode, class 
 }
 
 func (a *App) imageFile(cx *core.Scope, url func() string) func() string {
+	return a.loadImageFile(cx, url, false)
+}
+
+func (a *App) loadImageFile(cx *core.Scope, url func() string, original bool) func() string {
 	src := core.NewSignal(cx, "")
 	cx.Effect(func() {
 		u := url()
@@ -292,16 +351,21 @@ func (a *App) imageFile(cx *core.Scope, url func() string) func() string {
 			src.Set("")
 			return
 		}
-		if p, ok := a.images.cached(u); ok {
-			src.Set(p)
-			return
+		load := a.images.fetch
+		if !original && isHDRPhoto(u) {
+			load = a.images.fetchPicture
+		} else {
+			if p, ok := a.images.cached(u); ok {
+				src.Set(p)
+				return
+			}
 		}
 		src.Set("")
 		// A row the list rebinds, or a page that closes, stops waiting.
 		ctx, cancel := context.WithCancel(context.Background())
 		cx.Cleanup(cancel)
 		go func() {
-			p, err := a.images.fetch(ctx, u)
+			p, err := load(ctx, u)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Printf("image: %v", err)

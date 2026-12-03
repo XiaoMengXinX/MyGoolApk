@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -46,6 +47,10 @@ func (b *fakeBackend) FeedDetail(_ context.Context, query backend.FeedDetailQuer
 	f := b.feed
 	f.ID, f.Content = query.ID, "帖子 "+query.ID
 	return f, nil
+}
+
+func (b *fakeBackend) LivePhotoVideoURL(context.Context, string) (string, error) {
+	return "", errors.ErrUnsupported
 }
 func (b *fakeBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
 	b.mu.Lock()

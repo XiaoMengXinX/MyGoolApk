@@ -1,0 +1,118 @@
+package app
+
+import (
+	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+type livePhotoStage uint8
+
+const (
+	livePhotoIdle livePhotoStage = iota
+	livePhotoLoading
+	livePhotoPlaying
+	livePhotoFailed
+)
+
+func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoomed, saving func() bool) (func(int) core.Node, core.Node) {
+	stage := core.NewSignal(cx, livePhotoIdle)
+	enabled := core.NewSignal(cx, true)
+	start := func() { stage.Set(livePhotoLoading) }
+	stop := func() { stage.Set(livePhotoIdle) }
+	active := func() bool {
+		s := stage.Get()
+		return s == livePhotoLoading || s == livePhotoPlaying
+	}
+	cx.Effect(func() {
+		cover := v.images[current()].URL
+		if enabled.Get() && isLivePhoto(cover) {
+			start()
+		} else {
+			stop()
+		}
+	})
+	cx.Effect(func() {
+		if zoomed() || saving() || cx.Env().Lifecycle() == core.LifecycleBackground {
+			stop()
+		}
+	})
+	video := func(index int) core.Node {
+		cover := v.images[index].URL
+		if !isLivePhoto(cover) {
+			return core.Group{}
+		}
+		return core.Show{
+			When: func() bool {
+				return current() == index && a.viewerShown.Get() && !zoomed() && !saving() &&
+					cx.Env().Lifecycle() != core.LifecycleBackground && active()
+			},
+			Then: func(cx *core.Scope) core.Node {
+				file := core.NewSignal(cx, "")
+				ctx := cx.Context()
+				go func() {
+					p, err := a.images.fetchLivePhoto(ctx, cover, a.backend.LivePhotoVideoURL)
+					cx.Post(func() {
+						if err != nil {
+							stage.Set(livePhotoFailed)
+						} else {
+							file.Set(p)
+						}
+					})
+				}()
+				return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs,
+					Children: []core.Node{core.Show{When: func() bool { return file.Get() != "" },
+						Then: func(*core.Scope) core.Node {
+							return core.Video{
+								TestID:     "live-photo-video",
+								SourceFunc: file.Get, Muted: !a.local.LivePhotoAudio, ResizeMode: core.Contain, Style: fillAbs,
+								StyleFunc: func() core.Style {
+									if stage.Get() == livePhotoPlaying {
+										return core.Style{Opacity: core.Alpha(1)}
+									}
+									return core.Style{Opacity: core.Alpha(0)}
+								},
+								ProgressInterval: 50 * time.Millisecond,
+								OnProgress: func(position, _ time.Duration) {
+									if position > 0 && stage.GetUntracked() == livePhotoLoading {
+										stage.Set(livePhotoPlaying)
+									}
+								},
+								OnEnd:   stop,
+								OnError: func(error) { stage.Set(livePhotoFailed) },
+							}
+						},
+					}},
+				}
+			},
+		}
+	}
+	control := actionPopup(core.PlaceBottom, core.AlignStart, "实况",
+		photoBadge("实况", core.Dynamic(func(*core.Scope) core.Node {
+			glyph := &symbols.MotionPhotosOff
+			if enabled.Get() {
+				glyph = &symbols.MotionPhotosOn
+			}
+			return icon(glyph, 14, "text-white")
+		}), core.View{Style: core.Style{Width: core.Pt(14), Height: core.Pt(14),
+			Transform: core.Transform{Rotate: 90}}, Children: []core.Node{icon(&symbols.ChevronRight, 14, "text-white")}}),
+		core.Dynamic(func(*core.Scope) core.Node {
+			if !enabled.Get() {
+				return popupAction(&symbols.MotionPhotosOn, "开启实况", func() { enabled.Set(true) })
+			}
+			return core.Group{
+				popupAction(&symbols.MotionPhotosOff, "关闭实况", func() { enabled.Set(false) }),
+				core.Dynamic(func(*core.Scope) core.Node {
+					if active() {
+						return popupAction(&symbols.Close, "取消播放", stop)
+					}
+					if stage.Get() == livePhotoFailed {
+						return popupAction(&symbols.Replay, "重试播放", start)
+					}
+					return popupAction(&symbols.Replay, "重新播放", start)
+				}),
+			}
+		}),
+	)
+	return video, control
+}

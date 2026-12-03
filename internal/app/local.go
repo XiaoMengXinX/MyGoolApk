@@ -54,6 +54,8 @@ type localState struct {
 	OfficialAIRawMode    bool                         `json:"officialAIRawMode,omitempty"`
 	OfficialAIShortPosts bool                         `json:"officialAIShortPosts,omitempty"`
 	OfficialAIShortAuto  bool                         `json:"officialAIShortAuto,omitempty"`
+	HDRDisplay           bool                         `json:"hdrDisplay"`
+	LivePhotoAudio       bool                         `json:"livePhotoAudio,omitempty"`
 	ImageCacheLimitMB    int64                        `json:"imageCacheLimitMB,omitempty"`
 	Searches             []string                     `json:"searches,omitempty"`
 	TradeCity            string                       `json:"tradeCity,omitempty"` // the city of the second-hand posts nearby
@@ -76,7 +78,7 @@ func loadLocalState(dir string) localState {
 	defaults := localState{
 		HistoryEnabled: true, OpenClipboardLink: true, Monet: true, PredictiveBack: true,
 		AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB,
-		CustomAICache: true,
+		HDRDisplay: true, CustomAICache: true,
 	}
 	state := defaults
 	data, err := os.ReadFile(filepath.Join(dir, "local-state.json"))

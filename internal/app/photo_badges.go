@@ -1,0 +1,37 @@
+package app
+
+import (
+	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/backend"
+)
+
+func isLongPhoto(im backend.Image) bool {
+	return im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
+}
+
+func photoBadge(name string, leading, trailing core.Node) core.Node {
+	return row(core.Style{Padding: core.Symmetric(2, 6), Gap: 3, MinHeight: core.Pt(24),
+		AlignItems: core.AlignCenter, CornerRadius: 8}, "bg-black/60",
+		leading, core.Text{Content: name, MaxLines: 1, Class: "text-white", Style: textStyle(textCaption, 500)}, trailing)
+}
+
+func (a *App) photoBadges(get func() backend.Image, live core.Node) []core.Node {
+	return []core.Node{
+		core.Show{When: func() bool { return isLivePhoto(get().URL) }, Then: func(*core.Scope) core.Node { return live }},
+		core.Show{When: func() bool { return isHDRPhoto(get().URL) && a.hdrDisplay.Get() }, Then: func(*core.Scope) core.Node {
+			return photoBadge("HDR", nil, nil)
+		}},
+	}
+}
+
+func (a *App) inlinePhotoBadges(get func() backend.Image) core.View {
+	badges := a.photoBadges(get, photoBadge("实况", icon(&symbols.MotionPhotosOn, 14, "text-white"), nil))
+	return core.View{PointerEvents: core.PointerEventsNone,
+		Style: core.Style{Position: core.Absolute, Top: core.Pt(6), Left: core.Pt(6), Right: core.Pt(6),
+			Direction: core.Row, Gap: 4, Wrap: core.Wrap, AlignItems: core.AlignStart},
+		Children: append(badges, core.Show{When: func() bool { return isLongPhoto(get()) }, Then: func(*core.Scope) core.Node {
+			return photoBadge("长图", nil, nil)
+		}}),
+	}
+}

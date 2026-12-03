@@ -71,6 +71,33 @@ func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
 	app.WaitFor("role:button 外观", time.Second)
 }
 
+func TestPictureSettingsPersist(t *testing.T) {
+	var dir string
+	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
+		dir = dataDir
+		return newFakeBackend(), nil
+	}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 图片设置")
+	const hdr, audio = "role:switch HDR显示", "role:switch 实况音频"
+	if !app.Find(hdr).Props.Checked || app.Find(audio).Props.Checked {
+		t.Fatal("HDR should start enabled and live photos should start muted")
+	}
+	app.Press(hdr)
+	app.Press(audio)
+	if saved := loadLocalState(dir); saved.HDRDisplay || !saved.LivePhotoAudio {
+		t.Fatalf("saved HDR = %v, live photo audio = %v", saved.HDRDisplay, saved.LivePhotoAudio)
+	}
+	app.Back()
+	app.WaitForGone(hdr, time.Second)
+	app.Press("role:button 图片设置")
+	if app.Find(hdr).Props.Checked || !app.Find(audio).Props.Checked {
+		t.Fatal("picture settings should retain both choices after reopening")
+	}
+}
+
 func TestCustomSummaryAPIKeyVisibility(t *testing.T) {
 	app := start(t, newFakeBackend())
 	app.Press("role:tab 我的")

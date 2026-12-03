@@ -37,6 +37,15 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 	}
 	pages := make([]core.Node, count)
 	for i := range pages {
+		image := func() backend.Image { return get()[i] }
+		badges := a.inlinePhotoBadges(image)
+		badges.StyleFunc = func() core.Style {
+			w := width.Get()
+			frame := core.Size{Width: w, Height: w / core.Points(bigCoverRatio(get()))}
+			fitted := viewerImageSize(image(), frame)
+			x := core.Pt((frame.Width-fitted.Width)/2 + 6)
+			return core.Style{Left: x, Right: x, Top: core.Pt((frame.Height-fitted.Height)/2 + 6)}
+		}
 		pages[i] = core.View{
 			StyleFunc: func() core.Style {
 				return core.Style{Width: core.Pt(width.Get()), Height: core.Pct(100), FlexShrink: core.NoShrink}
@@ -45,13 +54,16 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 				Role: core.RoleButton, Label: fmt.Sprintf("查看第 %d 张图片", i+1),
 				OnPress: func(core.PressEvent) { a.openImages(get(), i) },
 				Style:   fillAbs.Merge(core.Style{Overflow: core.Hidden}), Class: "bg-background",
-				Children: []core.Node{a.pic(cx, func() string {
-					im := get()[i]
-					if at.Get() == i {
-						return inlineImageURL(im, thumbMedium)
-					}
-					return thumbURL(im, thumbMedium)
-				}, core.Contain, "", fillAbs)},
+				Children: []core.Node{
+					a.pic(cx, func() string {
+						im := image()
+						if at.Get() == i {
+							return inlineImageURL(im, thumbMedium)
+						}
+						return thumbURL(im, thumbMedium)
+					}, core.Contain, "", fillAbs),
+					badges,
+				},
 			}},
 		}
 	}
@@ -110,7 +122,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 	// route scrolling over the pictures by axis.
 	controls := core.View{
 		Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, AlignSelf: core.AlignCenter, MaxWidth: core.Pct(100), Gap: 6, Padding: core.Symmetric(4, 0)},
-		OnWheel:  pagedWheel(&ref, width.GetUntracked, count, at.GetUntracked, turn),
+		OnWheel:  pagedWheel(ref.ScrollTo, width.GetUntracked, count, at.GetUntracked, turn),
 		Children: []core.Node{arrow(&symbols.ChevronLeft, "上一张图片", -1, 0), pageIndicators(at.Get, count, goTo), arrow(&symbols.ChevronRight, "下一张图片", 1, count-1)},
 	}
 	return column(core.Style{}, "", pager, controls)

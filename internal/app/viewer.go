@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"path"
 	"time"
 
@@ -148,14 +149,47 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	page := v.index // the picture shown, which a new width keeps in view
 	var laidOut core.Points
 
-	// current is the page the pager came to rest on. The pages next to it are
-	// built, and the original of it alone loads, only once a swipe settles:
-	// building or decoding during one made it stutter.
+	// current also includes an explicitly requested destination, so its page
+	// can be built before the animation brings it into view.
 	current := core.NewSignal(cx, v.index)
-	settle := func(e core.ScrollEvent) {
-		if !e.Stale && e.Size.Width > 0 && e.Size.Width == laidOut {
-			page = max(0, min(int(e.Offset.X/e.Size.Width+0.5), len(v.images)-1))
-			current.Set(page)
+	// HDR switches the native renderer's dynamic range. Wait for the pager
+	// to stop, even if it passes a fully aligned page during the gesture.
+	hdrPage := core.NewSignal(cx, v.index)
+	beginPaging := func() { hdrPage.Set(-1) }
+	liveVideo, liveControl := a.viewerLivePhoto(cx, v, current.Get, zoomed.Get, saving.Get)
+	reportPage := func(e core.ScrollEvent, atRest bool) {
+		if e.Stale || e.Size.Width <= 0 || e.Size.Width != laidOut {
+			return
+		}
+		p := e.Offset.X / e.Size.Width
+		pos.Set(float32(p))
+		i := max(0, min(int(p+0.5), len(v.images)-1))
+		aligned := math.Abs(float64(p-core.Points(i))) < 0.005
+		if aligned || atRest {
+			page = i
+			current.Set(i)
+		}
+		if atRest && aligned {
+			hdrPage.Set(i)
+		} else if !aligned || hdrPage.GetUntracked() != i {
+			beginPaging()
+		}
+	}
+	goTo := func(i int) {
+		w := width.GetUntracked()
+		if w <= 0 {
+			return
+		}
+		page = i
+		current.Set(i)
+		target := core.Point{X: core.Points(i) * w}
+		// UIKit does not send an animation completion for an unchanged offset.
+		if math.Abs((float64(pos.GetUntracked())-float64(i))*float64(w)) <= 0.5 {
+			pager.ScrollTo(target, false)
+			hdrPage.Set(i)
+		} else {
+			beginPaging()
+			pager.ScrollTo(target, true)
 		}
 	}
 	// A hold offers to save the picture, on a touch screen.
@@ -171,9 +205,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	// The keyboard's arrows go between the pictures, as a desktop's viewers do.
 	turn := func(d int) {
 		if i := min(max(current.GetUntracked()+d, 0), len(v.images)-1); i != current.GetUntracked() {
-			page = i
-			current.Set(i)
-			pager.ScrollTo(core.Point{X: core.Points(i) * width.GetUntracked()}, true)
+			goTo(i)
 		}
 	}
 	cx.OnKey("left", func() { turn(-1) })
@@ -182,7 +214,14 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	zooms := map[int]*zoomPage{}
 	var wheel func(core.WheelEvent)
 	if hoverable {
-		pageWheel := pagedWheel(&pager, width.GetUntracked, len(v.images), current.GetUntracked, turn)
+		pageWheel := pagedWheel(func(to core.Point, animated bool) {
+			if animated {
+				goTo(int(to.X/width.GetUntracked() + 0.5))
+			} else {
+				beginPaging()
+				pager.ScrollTo(to, false)
+			}
+		}, width.GetUntracked, len(v.images), current.GetUntracked, turn)
 		wheel = func(e core.WheelEvent) {
 			if zp := zooms[current.GetUntracked()]; zoomed.GetUntracked() && zp != nil {
 				zp.ref.ScrollTo(zp.clamp(core.Point{X: zp.off.X - e.Delta.X, Y: zp.off.Y - e.Delta.Y}), false)
@@ -251,7 +290,11 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					return viewerImageSize(im, core.Size{Width: width.Get(), Height: height.Get()})
 				}
 				zoomedHere := core.NewSignal(cx, false)
-				pictures := a.viewerPictures(cx, item, func() bool { return current.Get() == i }, zoomedHere.Get, fitted)
+				selected := func() bool { return current.Get() == i }
+				if isHDRPhoto(im.URL) {
+					selected = func() bool { return hdrPage.Get() == i }
+				}
+				pictures := a.viewerPictures(cx, item, selected, zoomedHere.Get, fitted)
 				return core.Scroll{
 					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: 4, CenterContent: true, HideIndicator: true,
 					OnScroll: func(e core.ScrollEvent) {
@@ -283,7 +326,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 							}
 							desktop.PopupMenu(cx, []desktop.MenuItem{{Label: "保存图片", OnSelect: func() { a.saveImage(v.images[i]) }}}, e.PagePosition, nil)
 						},
-						Children: pictures,
+						Children: append(pictures, liveVideo(i)),
 					}},
 				}
 			},
@@ -299,12 +342,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	// Android pages the pictures itself well: no lists are in them to slant into.
 	byPan := cx.Env().OS() == core.OSIOS
 	if byPan {
-		sp := &swipePager{ref: &pager, width: width.GetUntracked, count: len(v.images), at: current.GetUntracked,
-			goTo: func(i int) {
-				page = i
-				current.Set(i)
-				pager.ScrollTo(core.Point{X: core.Points(i) * width.GetUntracked()}, true)
-			}}
+		sp := &swipePager{ref: &pager, width: width.GetUntracked, count: len(v.images), at: current.GetUntracked, goTo: goTo}
 		// A zoomed picture takes the drag to move about in it, which this pan
 		// over it would otherwise keep.
 		var moving *zoomPage
@@ -321,6 +359,9 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 			if moving == nil {
 				if len(v.images) > 1 {
+					if e.Phase == core.GestureBegan {
+						beginPaging()
+					}
 					sp.pan(e)
 				}
 				return
@@ -333,7 +374,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		}, swipeActivation
 	}
 	paged := core.Scroll{
-		Horizontal: true, HideIndicator: true, Ref: &pager,
+		TestID: "image-pager", Horizontal: true, HideIndicator: true, Ref: &pager,
 		// A zoomed picture takes the drags, to move about in it.
 		BehaviorFunc: func() core.ScrollBehavior {
 			return core.ScrollBehavior{Paging: true, NoScroll: len(v.images) == 1 || byPan || zoomed.Get()}
@@ -348,22 +389,14 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			if b.Size.Width != laidOut {
 				laidOut = b.Size.Width
 				pager.ScrollTo(core.Point{X: core.Points(page) * b.Size.Width}, false)
+				pos.Set(float32(page))
+				hdrPage.Set(page)
 			}
 		},
-		OnScroll: func(e core.ScrollEvent) {
-			if !e.Stale && e.Size.Width > 0 {
-				p := e.Offset.X / e.Size.Width
-				pos.Set(float32(p))
-				// A page reached whole has settled, whether or not the
-				// platform reports the end of the scroll, as iOS may not.
-				if d := p - core.Points(int(p+0.5)); d > -0.005 && d < 0.005 {
-					settle(e)
-				}
-			}
-		},
-		OnScrollEnd:   settle,
-		OnMomentumEnd: settle,
-		Children:      []core.Node{row},
+		OnScroll:          func(e core.ScrollEvent) { reportPage(e, false) },
+		OnScrollDragStart: func(core.ScrollEvent) { beginPaging() },
+		OnScrollEnd:       func(e core.ScrollEvent) { reportPage(e, true) },
+		Children:          []core.Node{row},
 	}
 
 	// A drag up or down moves the pictures with the finger and fades the black
@@ -548,7 +581,24 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			saving.Set(false)
 			a.saveImage(v.images[held.GetUntracked()])
 		}))
-	return column(fill, "", black, content, counter, save)
+	badges := core.Show{
+		When: func() bool { return width.Get() > 0 && !zoomed.Get() && !dragging.Get() && !saving.Get() },
+		Then: func(*core.Scope) core.Node {
+			get := func() backend.Image { return v.images[current.Get()].Image }
+			return core.View{PointerEvents: core.PointerEventsBoxNone,
+				Style: core.Style{Position: core.Absolute, Right: core.Pt(8), Direction: core.Row, Gap: 4, AlignItems: core.AlignStart},
+				StyleFunc: func() core.Style {
+					viewport := core.Size{Width: width.Get(), Height: height.Get()}
+					size := viewerImageSize(get(), viewport)
+					insets := cx.Env().SafeArea()
+					return core.Style{Left: core.Pt(max(insets.Left, (viewport.Width-size.Width)/2) + 8),
+						Top: core.Pt(max(insets.Top, (viewport.Height-size.Height)/2) + 8)}
+				},
+				Children: a.photoBadges(get, liveControl),
+			}
+		},
+	}
+	return column(fill, "", black, content, counter, badges, save)
 }
 
 func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed func() bool, fitted func() core.Size) []core.Node {
@@ -558,8 +608,8 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 			Size: core.Size{Width: core.Points(im.Width), Height: core.Points(im.Height)}}, ResizeMode: core.Contain, Style: fillAbs}}
 	}
 	// A long picture cannot use the CDN's previews, which crop to the top.
-	long := im.Width > 0 && im.Height > 0 && float64(im.Width)/float64(im.Height) < longImageRatio
-	if !long && viewerUsesOriginal(im.URL) {
+	long := isLongPhoto(im)
+	if isHDRPhoto(im.URL) || !long && viewerUsesOriginal(im.URL) {
 		return []core.Node{a.viewerOriginalPicture(cx, im, current)}
 	}
 	// Over the small copy, the page that is current gets the
@@ -617,18 +667,35 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 // the selected page's original decodes.
 func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current func() bool) core.Node {
 	thumb := thumbURL(im, thumbSmall)
-	if thumb == im.URL {
+	hdr := isHDRPhoto(im.URL) && a.hdrDisplay.GetUntracked() && supportsNativeHDR()
+	if thumb == im.URL && !hdr {
 		return a.picOf(cx, im.URL, core.Contain, "", fillAbs)
 	}
 	preview := a.picOf(cx, thumb, core.Contain, "", fillAbs)
+	if hdr {
+		return core.Group{preview, core.Show{When: current, Then: func(cx *core.Scope) core.Node {
+			url := func() string { return im.URL }
+			file := a.loadImageFile(cx, url, true)
+			failed := core.NewSignal(cx, false)
+			return core.Show{
+				When: func() bool { return !failed.Get() },
+				Then: func(*core.Scope) core.Node {
+					return nativeHDRPhoto(file, func(ok bool) { failed.Set(!ok) })
+				},
+				Else: func(cx *core.Scope) core.Node { return a.pic(cx, url, core.Contain, "", fillAbs) },
+			}
+		}}}
+	}
 	return core.Show{
 		When: current,
 		Then: func(cx *core.Scope) core.Node {
-			full := cachedPicture(a.imageFile(cx, func() string { return im.URL }), core.Contain, "", fillAbs)
+			file := a.imageFile(cx, func() string { return im.URL })
+			full := cachedPicture(file, core.Contain, "", fillAbs)
 			loaded := core.NewSignal(cx, false)
 			full.OnLoad = func(core.Size) { loaded.Set(true) }
 			return core.Group{
-				core.Show{When: func() bool { return !loaded.Get() }, Then: func(*core.Scope) core.Node { return preview }},
+				core.Show{When: func() bool { return !loaded.Get() },
+					Then: func(*core.Scope) core.Node { return preview }},
 				full,
 			}
 		},
@@ -723,7 +790,7 @@ func (z *zoomPage) clamp(p core.Point) core.Point {
 
 // pagedWheel turns one page per wheel step and settles a touchpad swipe on
 // the page beside the one it started on.
-func pagedWheel(pager *core.Ref, width func() core.Points, count int, at func() int, turn func(d int)) func(core.WheelEvent) {
+func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count int, at func() int, turn func(d int)) func(core.WheelEvent) {
 	var startPage int
 	var moved core.Points
 	var swiping bool
@@ -754,7 +821,7 @@ func pagedWheel(pager *core.Ref, width func() core.Points, count int, at func() 
 		case core.GestureChanged:
 			if swiping {
 				moved += e.Delta.X
-				pager.ScrollTo(core.Point{X: max(0, min(core.Points(startPage)*w-moved, core.Points(count-1)*w))}, false)
+				scrollTo(core.Point{X: max(0, min(core.Points(startPage)*w-moved, core.Points(count-1)*w))}, false)
 			}
 		case core.GestureEnded, core.GestureCancelled:
 			if !swiping {
@@ -771,7 +838,7 @@ func pagedWheel(pager *core.Ref, width func() core.Points, count int, at func() 
 			if delta := next - at(); delta != 0 {
 				turn(delta)
 			} else {
-				pager.ScrollTo(core.Point{X: core.Points(next) * w}, true)
+				scrollTo(core.Point{X: core.Points(next) * w}, true)
 			}
 		}
 	}

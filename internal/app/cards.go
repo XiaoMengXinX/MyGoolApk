@@ -392,7 +392,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 	}
 	var wheel func(core.WheelEvent)
 	if count > 1 && hoverable {
-		wheel = pagedWheel(&ref, width.GetUntracked, len(items), func() int { return page }, func(delta int) {
+		wheel = pagedWheel(ref.ScrollTo, width.GetUntracked, len(items), func() int { return page }, func(delta int) {
 			if next := max(0, min(page+delta, len(items)-1)); next != page {
 				scrollTo(next, true)
 			}

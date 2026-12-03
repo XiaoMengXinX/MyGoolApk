@@ -74,38 +74,50 @@ func tiffOrientation(t []byte) int {
 // it again without the tag. A file that is upright already, or is no JPEG,
 // stays as it is.
 func orientJPEG(path string) error {
+	temp, err := uprightJPEG(path)
+	if err != nil || temp == "" {
+		return err
+	}
+	defer os.Remove(temp)
+	return os.Rename(temp, path)
+}
+
+// uprightJPEG leaves the source intact and returns a temporary upright copy
+// only when the EXIF orientation requires one.
+func uprightJPEG(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	o := jpegOrientation(f)
 	if o == 1 {
 		f.Close()
-		return nil
+		return "", nil
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		f.Close()
-		return err
+		return "", err
 	}
 	src, err := jpeg.Decode(f)
 	f.Close()
 	if err != nil {
-		return err
+		return "", err
 	}
 	out := orient(src, o)
-	tmp, err := os.CreateTemp(filepath.Dir(path), "orient-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "dl-orient-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(tmp.Name())
 	if err := jpeg.Encode(tmp, out, &jpeg.Options{Quality: 92}); err != nil {
 		tmp.Close()
-		return err
+		os.Remove(tmp.Name())
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		os.Remove(tmp.Name())
+		return "", err
 	}
-	return os.Rename(tmp.Name(), path)
+	return tmp.Name(), nil
 }
 
 // orient applies EXIF orientation o (2 to 8) to src.

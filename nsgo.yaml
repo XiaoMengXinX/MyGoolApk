@@ -24,7 +24,7 @@ apple:
     CFBundleLocalizations: [zh-Hans]
 
 android:
-  classes: [android/monet.jar]
+  classes: [android/native-views.jar]
   permissions: [android.permission.WRITE_EXTERNAL_STORAGE]
 
 # Android, macOS and Windows read the latest GitHub release's appcast. The release

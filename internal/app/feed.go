@@ -423,17 +423,21 @@ func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, n, cols int)
 	cells := make([]core.Node, 0, n)
 	for i := 0; i < n; i++ {
 		i := i
+		image := func() backend.Image {
+			if im := get(); i < len(im) {
+				return im[i]
+			}
+			return backend.Image{}
+		}
 		cells = append(cells, core.View{
 			PointerEvents: core.PointerEventsBoxNone,
 			Style:         core.Style{Width: core.Pct(100 / float32(cols)), AspectRatio: 1},
 			Children: []core.Node{thumbnailButton(fmt.Sprintf("查看第 %d 张图片", i+1), func() { a.openImages(get(), i) },
 				insetAbs(gap/2).Merge(core.Style{CornerRadius: 8}), "",
 				a.pic(cx, func() string {
-					if im := get(); i < len(im) {
-						return inlineImageURL(im[i], thumbSquare)
-					}
-					return ""
+					return inlineImageURL(image(), thumbSquare)
 				}, core.Cover, "bg-surface-container-highest", fillAbs),
+				a.inlinePhotoBadges(image),
 			)},
 		})
 	}
@@ -482,25 +486,14 @@ func (a *App) singleImage(cx *core.Scope, get func() backend.Image, detail bool,
 // picture taller than longImageRatio shows its top, as the small variant
 // the server cuts at that ratio, and is marked 长图.
 func (a *App) pictureButton(cx *core.Scope, get func() backend.Image, size string, open func()) core.Node {
-	long := func() bool { return mediaRatio(get(), 4.0/3, 0, 1e6) < longImageRatio }
 	return thumbnailButton("查看图片", open, fillAbs.Merge(core.Style{CornerRadius: 12}), "bg-surface-container-highest",
 		a.pic(cx, func() string {
-			if long() {
+			if isLongPhoto(get()) {
 				return inlineImageURL(get(), thumbSmall)
 			}
 			return inlineImageURL(get(), size)
 		}, core.Cover, "", fillAbs),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if !long() {
-				return core.Group{}
-			}
-			return core.Text{Content: "长图", Class: "bg-black/60 text-white", Style: func() core.Style {
-				s := textStyle(textCaption, 400)
-				s.Position, s.Right, s.Bottom = core.Absolute, core.Pt(6), core.Pt(6)
-				s.Padding, s.CornerRadius = core.Symmetric(2, 8), 8
-				return s
-			}()}
-		}),
+		a.inlinePhotoBadges(get),
 	)
 }
 

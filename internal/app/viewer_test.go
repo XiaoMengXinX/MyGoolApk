@@ -36,6 +36,57 @@ func TestViewerBackdropTapCloses(t *testing.T) {
 	}
 }
 
+func TestViewerWaitsForScrollEndBeforeMountingHDR(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	hdr := backend.Image{URL: "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg", Width: 900, Height: 600}
+	original, preview := store.pathOf(hdr.URL), store.pathOf(thumbURL(hdr, thumbSmall))
+	for _, file := range []string{original, preview} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }),
+			hdrDisplay: core.NewSignal(cx, true)}
+		return a.viewerPage(cx, &viewer{images: []viewerImage{
+			{Image: backend.Image{Width: 900, Height: 600}}, {Image: hdr},
+		}})
+	})
+	const pager = "id:image-pager"
+	width := app.Find(pager).Frame.Size.Width
+	var contains func(*nsgotest.View, func(*nsgotest.View) bool) bool
+	contains = func(view *nsgotest.View, match func(*nsgotest.View) bool) bool {
+		if match(view) {
+			return true
+		}
+		for _, child := range view.Children {
+			if contains(child, match) {
+				return true
+			}
+		}
+		return false
+	}
+	assertHDR := func(want bool) {
+		t.Helper()
+		got := contains(app.Find(pager), func(v *nsgotest.View) bool {
+			return v.Component == hdrPhotoComponent || v.Image.Source.URI == original
+		})
+		if got != want {
+			t.Fatalf("HDR original present = %v, want %v:\n%s", got, want, app.Dump())
+		}
+	}
+	app.ScrollTo(pager, core.Point{X: width})
+	assertHDR(false)
+	if !contains(app.Find(pager), func(v *nsgotest.View) bool { return v.Image.Source.URI == preview }) {
+		t.Fatal("aligned page has no preview before scroll end")
+	}
+	app.ScrollTo(pager, core.Point{X: width / 2})
+	app.Scroll(pager, width/2)
+	assertHDR(true)
+	app.ScrollTo(pager, core.Point{X: width / 2})
+	assertHDR(false)
+}
+
 func TestViewerMountsOnlyTheSelectedAnimation(t *testing.T) {
 	store := newImageStore(t.TempDir(), "")
 	im := backend.Image{URL: "https://image.coolapk.com/feed/animation@496x200.gif", Width: 496, Height: 200}
@@ -72,6 +123,29 @@ func TestViewerMountsOnlyTheSelectedAnimation(t *testing.T) {
 		if step < 2 {
 			app.Press("id:select")
 		}
+	}
+}
+
+func TestViewerLivePhotoAudioUsesPictureSetting(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	cover := "https://image.coolapk.com/feed/photo-livepic.jpg"
+	if err := os.WriteFile(store.pathOf("live-video:"+cover)+".mp4", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, audio := range []bool{false, true} {
+		t.Run(strconv.FormatBool(audio), func(t *testing.T) {
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				a := &App{images: store, backend: newFakeBackend(), viewerShown: core.NewSignal(cx, true),
+					local: localState{LivePhotoAudio: audio}}
+				v := &viewer{images: []viewerImage{{Image: backend.Image{URL: cover}}}}
+				inactive := func() bool { return false }
+				video, _ := a.viewerLivePhoto(cx, v, func() int { return 0 }, inactive, inactive)
+				return video(0)
+			})
+			if app.WaitFor("id:live-photo-video", time.Second).Video.Muted == audio {
+				t.Fatalf("live photo mute state should be %v", !audio)
+			}
+		})
 	}
 }
 

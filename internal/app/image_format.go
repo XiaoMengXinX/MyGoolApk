@@ -22,11 +22,34 @@ func imageURLExt(url string) string {
 }
 
 func viewerUsesOriginal(url string) bool {
+	if isHDRPhoto(url) {
+		return true
+	}
 	switch imageURLExt(url) {
 	case ".gif", ".webp", ".png", ".apng", ".avif", ".heic", ".heif":
 		return true
 	}
 	return false
+}
+
+func coolapkPhotoName(url string) string {
+	scheme, hostPath, _ := strings.Cut(url, "://")
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	file, ok := strings.CutPrefix(hostPath, "image.coolapk.com/")
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(path.Base(imageURLPath(file)))
+}
+
+func isHDRPhoto(url string) bool {
+	return strings.Contains(coolapkPhotoName(url), "-uhdr")
+}
+
+func isLivePhoto(url string) bool {
+	return strings.Contains(coolapkPhotoName(url), "livepic")
 }
 
 func imageFileSaveInfo(file, name string) (string, string, error) {

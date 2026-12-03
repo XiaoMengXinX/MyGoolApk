@@ -1,12 +1,94 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"image"
+	"image/jpeg"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+type imageTestTransport func(*http.Request) (*http.Response, error)
+
+func (fn imageTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestHDRDownloadPreservesOriginalBytes(t *testing.T) {
+	// An EXIF orientation of 6 would trigger JPEG re-encoding in the SDR path.
+	var pic bytes.Buffer
+	if err := jpeg.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 3, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	exif := []byte("Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00")
+	source := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0, byte(len(exif) + 2)}, exif...)
+	source = append(source, pic.Bytes()[2:]...)
+	source = append(source, []byte("gain map payload")...)
+	if jpegOrientation(bytes.NewReader(source)) != 6 {
+		t.Fatal("fixture must carry a non-default orientation")
+	}
+
+	store := newImageStore(t.TempDir(), "")
+	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(source))}, nil
+	})
+	const url = "https://image.coolapk.com/feed/a-uhdr@4x3.jpg"
+	path, err := store.fetch(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.fetchPicture(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(f)
+	f.Close()
+	if err != nil || cfg.Width != 4 || cfg.Height != 3 {
+		t.Fatalf("SDR preview must be upright: %+v, %v", cfg, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, source) {
+		t.Fatalf("stored original differs from the response: %v", err)
+	}
+}
+
+func TestLivePhotoVideoIsCachedByCover(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != "Coolapk test" {
+			t.Errorf("missing CDN User-Agent, got %q", r.UserAgent())
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		io.WriteString(w, "test video")
+	}))
+	defer server.Close()
+	store := newImageStore(t.TempDir(), "Coolapk test")
+	const cover = "https://image.coolapk.com/feed/a-livepic@600x800.jpg"
+	resolve := func(_ context.Context, url string) (string, error) {
+		if url != cover {
+			t.Errorf("resolved cover %q", url)
+		}
+		return server.URL + "/signed.mp4?t=1", nil
+	}
+	file, err := store.fetchLivePhoto(t.Context(), cover, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.fetchLivePhoto(t.Context(), cover, func(context.Context, string) (string, error) {
+		return "", errors.New("an already cached video was resolved again")
+	})
+	if got != file || err != nil || filepath.Ext(got) != ".mp4" {
+		t.Fatalf("cached video = %q, %v, want %q", got, err, file)
+	}
+}
 
 func TestImageCacheSizeAndClear(t *testing.T) {
 	s := newImageStore(filepath.Join(t.TempDir(), "img"), "")
