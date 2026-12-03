@@ -81,6 +81,58 @@ func TestMarkdownLinkImportPreservesParagraphs(t *testing.T) {
 	}
 }
 
+func TestArticleSourcePasteKeepsMarkdown(t *testing.T) {
+	const text = "# 标题\n\n**正文**  \n\n```go\n\tprintln(1)\n```\n\n"
+	for _, html := range []string{"", "<h1>标题</h1><p><strong>正文</strong></p>"} {
+		composer := articleComposer{source: newArticleSourceEditor()}
+		composer.source.Paste(strings.ReplaceAll(text, "\n", "\r\n"), html)
+		if got := composer.sourceText(); got != text {
+			t.Fatalf("source after paste = %q, want %q", got, text)
+		}
+		if !composer.source.Run(richeditor.Undo) || composer.sourceText() != "" {
+			t.Fatal("undo did not remove the pasted text")
+		}
+	}
+}
+
+func TestArticleCursorMatchesTextAcrossModes(t *testing.T) {
+	const source = "# 标题\n\n重复段落\n\n- **重复段落** [链接](https://example.com)\n  - 后续🙂项目\n\n```go\nx := 1\nprintln(x)\n```\n"
+	visual, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: richeditor.StarterKit(richeditor.StarterOptions{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := richeditor.ParseMarkdown(visual.State().Schema, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visual.SetContent(doc)
+	composer := articleComposer{source: newArticleSourceEditor()}
+	composer.setSource(source)
+	for _, part := range []struct{ before, after string }{
+		{"# 标", "题"},
+		{"- **重", "复段落"},
+		{"后续🙂", "项目"},
+		{"println(", "x)"},
+	} {
+		offset := strings.Index(source, part.before) + len(part.before)
+		state := composer.source.State()
+		pos := markdownCursorAt(state.Doc, offset)
+		composer.source.Dispatch(state.Tr().SetSelection(richeditor.TextSelectionAt(state.Doc, pos, pos)))
+		moveArticleCursor(composer.source, visual, false)
+		cursor := visual.State().Doc.Resolve(visual.State().Selection.Head())
+		if tail := cursor.Parent().TextBetween(cursor.ParentOffset, cursor.Parent().Content.Size, "", ""); !strings.HasPrefix(tail, part.after) {
+			t.Errorf("after switching from %q, caret is before %q, want %q", part.before, tail, part.after)
+		}
+		if part.before == "- **重" && cursor.Node(1).Type.Name != "bulletList" {
+			t.Fatal("caret skipped back to the first occurrence of the repeated paragraph")
+		}
+		moveArticleCursor(composer.source, visual, true)
+		if got := composer.source.State().Selection.Head(); got != pos {
+			t.Errorf("after switching back from %q, source position %d, want %d", part.before, got, pos)
+		}
+	}
+}
+
 func TestArticleVisualEditorMatchesPreviewTypography(t *testing.T) {
 	app, _ := newEditorTestApp(t)
 	app.Press("role:button 发帖")

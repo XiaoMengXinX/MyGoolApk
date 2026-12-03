@@ -164,11 +164,11 @@ func toggleComposeTopic(editor *richeditor.Session, name string) bool {
 	return true
 }
 
-func newPostTextEditor() *richeditor.Session {
-	return newComposerEditor(chatEditorSchema, &richeditor.Plugin{Key: "post-topic", HandleKeyDown: deleteComposeTopic},
+func newPostTextEditor(plugins ...*richeditor.Plugin) *richeditor.Session {
+	return newComposerEditor(chatEditorSchema, append(plugins, &richeditor.Plugin{Key: "post-topic", HandleKeyDown: deleteComposeTopic},
 		richeditor.History(richeditor.HistoryOptions{}), richeditor.Keymap("post-history", map[string]richeditor.Command{
 			"Mod-z": richeditor.Undo, "Shift-Mod-z": richeditor.Redo, "Mod-y": richeditor.Redo,
-		}))
+		}))...)
 }
 
 // The rich editor lays out its scroll view absolutely. Size its viewport from

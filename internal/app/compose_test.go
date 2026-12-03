@@ -783,6 +783,51 @@ func TestArticleKeyboardRevealsCurrentLine(t *testing.T) {
 	}
 }
 
+func TestArticleFollowsCaretWithoutSoftwareKeyboard(t *testing.T) {
+	for _, platform := range []struct {
+		name  string
+		os    core.OS
+		idiom core.Idiom
+	}{
+		{"macOS", core.OSMacOS, core.IdiomDesktop},
+		{"Windows", core.OSWindows, core.IdiomDesktop},
+		{"iOS", core.OSIOS, core.IdiomPhone},
+		{"Android", core.OSAndroid, core.IdiomPhone},
+	} {
+		t.Run(platform.name, func(t *testing.T) {
+			app, _ := newEditorTestApp(t, nsgotest.Size(390, 575),
+				nsgotest.Environment(core.Environment{OS: platform.os, Idiom: platform.idiom}))
+			app.Press("role:button 发帖")
+			app.Press("role:menuitem 写图文")
+			app.FastForward(time.Second)
+			checkCaret := func(scroll string) {
+				t.Helper()
+				form := app.FindMounted(scroll).Bounds()
+				caret := app.FindMounted("id:rich-editor-caret").Bounds()
+				if caret.Size.Height == 0 || caret.Origin.Y < form.Origin.Y || caret.Origin.Y+caret.Size.Height > form.Origin.Y+form.Size.Height {
+					t.Fatalf("caret %v outside %s %v", caret, scroll, form)
+				}
+			}
+			const lines = "Line\n"
+			app.Type("role:textbox 图文正文", strings.Repeat(lines, 22)+"End of article")
+			app.Key("enter")
+			checkCaret("id:compose-form")
+
+			app.Scroll("id:compose-form", -10000)
+			app.Press("role:button 全屏编辑")
+			app.Press("role:radio Markdown")
+			form := app.FindMounted("id:fullscreen-body").Bounds()
+			line := app.FindMounted("id:rich-editor-content >> text:End of article").Bounds()
+			if line.Origin.Y < form.Origin.Y || line.Origin.Y+line.Size.Height > form.Origin.Y+form.Size.Height {
+				t.Fatalf("converted Markdown did not show the current line: %v outside %v", line, form)
+			}
+			app.Type("role:textbox Markdown正文", strings.Repeat("word ", 34))
+			app.Key("enter")
+			checkCaret("id:fullscreen-body")
+		})
+	}
+}
+
 func TestFullscreenKeyboardKeepsSelectedLine(t *testing.T) {
 	app, _ := newEditorTestApp(t)
 	env := core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}

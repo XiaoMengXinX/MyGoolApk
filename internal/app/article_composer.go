@@ -54,7 +54,7 @@ func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
 	if err != nil {
 		panic(err)
 	}
-	source := newPostTextEditor()
+	source := newArticleSourceEditor()
 	revision := core.NewSignal(cx, 0)
 	changed := func(*richeditor.State, []*richeditor.Transaction) { revision.Update(func(i int) int { return i + 1 }) }
 	cx.Cleanup(editor.Subscribe(changed))
@@ -68,6 +68,27 @@ func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
 		cropSource: core.NewSignal[*backend.UploadImage](cx, nil), cropLoading: core.NewSignal(cx, false),
 		photos: make(map[string]backend.UploadImage),
 	}
+}
+
+func newArticleSourceEditor() *richeditor.Session {
+	var plain string
+	return newPostTextEditor(&richeditor.Plugin{
+		Key: "article-source-paste",
+		// Replace the parsed slice with the original clipboard text in source mode.
+		TransformPastedText: func(_ *richeditor.Session, text string) string {
+			plain = text
+			return ""
+		},
+		TransformPasted: func(editor *richeditor.Session, parsed *richeditor.Slice) *richeditor.Slice {
+			if plain == "" {
+				return parsed
+			}
+			text := strings.ReplaceAll(plain, "\r\n", "\n")
+			plain = ""
+			text = strings.ReplaceAll(text, "\r", "\n")
+			return richeditor.MaxOpen(markdownParagraphs(editor.State().Schema, text), false)
+		},
+	})
 }
 
 func (a *articleComposer) loadArticle(draft *backend.ArticleDraft) {
@@ -136,6 +157,7 @@ func (a *articleComposer) changeMode(markdown bool) error {
 		a.editor.SetContent(restoreArticleCaptions(doc, source))
 		a.modeDoc, a.modeSource = a.editor.State().Doc, source
 	}
+	moveArticleCursor(a.source, a.editor, markdown)
 	a.markdown.Set(markdown)
 	a.trackImages()
 	return nil

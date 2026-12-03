@@ -317,7 +317,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	viewportHeight := core.NewSignal(cx, core.Points(0))
 	resizeViewport := func(b core.Bounds) { viewportHeight.Set(b.Size.Height) }
 	bodyFocused := core.NewSignal(cx, false)
-	wrapBody := func(cx *core.Scope, body richeditor.View) core.Node {
+	wrapBody := func(cx *core.Scope, body richeditor.View, revealOnMount bool) core.Node {
 		body.OnFocus = func() {
 			emojiOpen.Set(false)
 			moreOpen.Set(false)
@@ -325,8 +325,10 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 		body.OnBlur = func() { bodyFocused.Set(false) }
 		frame := new(core.Ref)
+		laidOut := core.NewSignal(cx, false)
 		cx.Effect(func() {
-			if !bodyFocused.Get() || cx.Env().KeyboardHeight() == 0 {
+			focused := bodyFocused.Get()
+			if !laidOut.Get() || (!focused && !revealOnMount) {
 				return
 			}
 			viewportHeight.Get()
@@ -337,9 +339,11 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				caret.Origin.X -= bounds.Origin.X
 				caret.Origin.Y -= bounds.Origin.Y
 				frame.RevealBox(caret, core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: core.Symmetric(12, 0)})
+				revealOnMount = false
 			}
 		})
-		return core.View{Ref: frame, Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{body}}
+		return core.View{Ref: frame, Style: core.Style{FlexShrink: core.NoShrink},
+			OnLayout: func(core.Bounds) { laidOut.Set(true) }, Children: []core.Node{body}}
 	}
 	emoji := iconAction(&symbols.Mood, "表情", func() {
 		moreOpen.Set(false)
@@ -511,7 +515,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				field.Placeholder = "补充使用体验…"
 			}
 			growPostEditor(cx, &field, 144)
-			return wrapBody(cx, field)
+			return wrapBody(cx, field, false)
 		}
 
 		var focusNext bool
@@ -532,8 +536,11 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			return chip
 		}
 		bodyField := core.NewHolder(cx, func(cx *core.Scope) core.Node {
+			previousMode := article.markdown.GetUntracked()
 			return core.Dynamic(func(cx *core.Scope) core.Node {
-				article.markdown.Get()
+				markdown := article.markdown.Get()
+				modeChanged := markdown != previousMode
+				previousMode = markdown
 				body := article.field(activeEditor())
 				body.AutoFocus = focusNext
 				focusNext = false
@@ -545,7 +552,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 					}
 					return s
 				}
-				return wrapBody(cx, body)
+				return wrapBody(cx, body, modeChanged)
 			})
 		})
 		return core.View{StyleFunc: func() core.Style {
