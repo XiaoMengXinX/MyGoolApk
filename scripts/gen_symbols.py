@@ -33,7 +33,8 @@ ICONS = [
     ("Mood", "mood", False), ("Photo", "image", False), ("Tune", "tune", False),
     ("Visibility", "visibility", False), ("VisibilityOff", "visibility_off", False),
     ("MotionPhotosOn", "motion_photos_on", False), ("MotionPhotosOff", "motion_photos_off", False),
-    ("Replay", "replay", False),
+    ("Undo", "undo", False), ("Redo", "redo", False), ("Fullscreen", "fullscreen", False),
+    ("Replay", "replay", False), ("KeyboardHide", "keyboard_hide", False),
 ]
 
 

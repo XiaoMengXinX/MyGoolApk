@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,18 +46,25 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	private := core.NewSignal(cx, false)
 	bigCover := core.NewSignal(cx, r.kind == routeCompose)
 	board := core.NewSignal(cx, r.board)
+	section := core.NewSignal(cx, backend.PublishSection{})
+	shareLink := core.NewSignal(cx, backend.Link{})
+	video := core.NewSignal(cx, backend.PublishVideo{})
+	declaration := core.NewSignal(cx, 0)
+	moreOpen := core.NewSignal(cx, false)
 	visibility := core.NewSignal(cx, false)
 	publishing := core.NewSignal(cx, false)
 	errText := core.NewSignal(cx, "")
 	editRevision := core.NewSignal(cx, 0)
-	editor := newChatEditor()
+	var editor *richeditor.Session
 	var article *articleComposer
 	var review *productReviewEditor
-	switch r.kind {
-	case routeComposeArticle:
+	if r.kind == routeComposeArticle {
 		article = newArticleComposer(a, cx)
 		editor = article.editor
-	case routeComposeReview:
+	} else {
+		editor = newPostTextEditor()
+	}
+	if r.kind == routeComposeReview {
 		if r.draft != nil {
 			review = newProductReviewEditor(cx, r.draft.Review.Items)
 			review.restore(r.draft.Review.Draft)
@@ -67,7 +75,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	if initial != "" {
 		editor.Dispatch(editor.State().Tr().InsertText(initial, -1, -1))
 	}
-	pictures := newComposerPictures(a, cx, publishing.Get)
+	pictures := newComposerPictures(a, cx, func() bool { return publishing.Get() || video.Get().URL != "" })
 	if r.edit != nil && r.draft == nil {
 		edit := r.edit.draft
 		bigCover.Set(edit.BigCover)
@@ -90,6 +98,10 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			return a.screen(titled("草稿"), nil, statusBlock("无法打开草稿", err.Error(), "", nil))
 		}
 		private.Set(saved.Private)
+		section.Set(saved.Section)
+		shareLink.Set(saved.Link)
+		video.Set(saved.Video)
+		declaration.Set(saved.OriginalType)
 		bigCover.Set(saved.BigCover)
 		if article != nil {
 			article.trackImages()
@@ -97,6 +109,12 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	}
 	activeEditor := func() *richeditor.Session { return editor }
 	if article != nil {
+		if !article.markdownTools.GetUntracked() && article.markdown.GetUntracked() {
+			if err := article.changeMode(false); err != nil {
+				article.markdownTools.Set(true)
+				errText.Set(err.Error())
+			}
+		}
 		activeEditor = article.activeEditor
 	}
 	updateText := func() {
@@ -122,6 +140,10 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		editRevision.Get()
 		pictures.items.Get()
 		board.Get()
+		section.Get()
+		shareLink.Get()
+		video.Get()
+		declaration.Get()
 		private.Get()
 		bigCover.Get()
 		if article != nil {
@@ -133,12 +155,12 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 	}, func() (composeDraft, bool) {
 		body := strings.TrimSpace(text.GetUntracked())
-		saved := composeDraft{EditID: editID, EditVersion: editVersion, Document: editor.JSON(), Board: board.GetUntracked(),
-			Private: private.GetUntracked(), BigCover: bigCover.GetUntracked(), Summary: draftSummary("", body)}
+		saved := composeDraft{EditID: editID, EditVersion: editVersion, Document: editor.JSON(), Board: board.GetUntracked(), Section: section.GetUntracked(),
+			Private: private.GetUntracked(), BigCover: bigCover.GetUntracked(), Summary: draftSummary("", body), Link: shareLink.GetUntracked(), Video: video.GetUntracked(), OriginalType: declaration.GetUntracked()}
 		for _, file := range pictures.items.GetUntracked() {
 			saved.Pictures = append(saved.Pictures, captureDraftFile(file))
 		}
-		hasContent := body != "" && body != strings.TrimSpace(initial) || len(saved.Pictures) > 0
+		hasContent := body != "" && body != strings.TrimSpace(initial) || len(saved.Pictures) > 0 || saved.Link.URL != "" || saved.Video.URL != "" || saved.OriginalType != 0
 		if article != nil {
 			saved.Article = article.saveState()
 			saved.Summary = draftSummary(saved.Article.Title, body)
@@ -153,15 +175,55 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		return saved, hasContent
 	})
 	picker := newComposerPicker(cx, a, activeEditor)
-	picker.selectBoard = func(target backend.LinkTarget) { board.Set(target) }
+	detectedTopics := core.NewMemoFunc(cx, func() []string {
+		if article == nil {
+			return nil
+		}
+		article.markdown.Get()
+		editRevision.Get()
+		var names []string
+		seen := make(map[string]bool)
+		for _, topic := range article.trailingTopics() {
+			name := topic.tag[1 : len(topic.tag)-1]
+			if !seen[name] {
+				names = append(names, name)
+				seen[name] = true
+			}
+		}
+		return names
+	}, slices.Equal[[]string])
+	picker.selectTopic = func(title string) bool {
+		editor := activeEditor()
+		if article != nil && removeTrailingArticleTopic(editor, article.trailingTopics(), "#"+title+"#") ||
+			toggleComposeTopic(editor, title) {
+			errText.Set("")
+			return true
+		}
+		errText.Set("最多添加3个话题")
+		return false
+	}
+	picker.selectBoard = func(target backend.LinkTarget) {
+		if board.GetUntracked() != target {
+			section.Set(backend.PublishSection{})
+			board.Set(target)
+		}
+	}
 	emojiOpen := core.NewSignal(cx, false)
 	blur := func() {
 		emojiOpen.Set(false)
+		moreOpen.Set(false)
 		activeEditor().Blur()
+		cx.DismissKeyboard()
 	}
 	ctx := cx.Context()
-	publishCtx := a.cx.Context()
+	var publishCtx context.Context
+	a.cx.Run(func() { publishCtx = a.cx.Context() })
 	visible := pageVisible.Use(cx)
+	cx.Effect(func() {
+		if !visible() {
+			blur()
+		}
+	})
 	recommendations := core.NewSignalFunc[[]backend.PageEntry](cx, nil, nil)
 	go func() {
 		topics, err := a.composerTopics(ctx)
@@ -171,9 +233,14 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	}()
 	publish := func() {
 		errText.Set("")
+		if article == nil && len(composeTopicRanges(editor.State().Doc)) > composeTopicLimit {
+			errText.Set("最多添加3个话题")
+			return
+		}
 		draft := backend.FeedDraft{
 			EditID: editID, EditVersion: editVersion, Message: strings.TrimSpace(text.GetUntracked()), Private: private.GetUntracked(),
-			BigCover: bigCover.GetUntracked(), Board: board.GetUntracked(), Images: pictures.draft(),
+			BigCover: bigCover.GetUntracked(), Board: board.GetUntracked(), Section: section.GetUntracked(), Images: pictures.draft(),
+			Link: shareLink.GetUntracked(), Video: video.GetUntracked(), OriginalType: declaration.GetUntracked(),
 		}
 		if article != nil {
 			var err error
@@ -245,17 +312,36 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			return review.complete()
 		}
 		hasPictures := len(pictures.items.Get()) > 0
-		return hasPictures || (!bigCover.Get() && strings.TrimSpace(text.Get()) != "")
+		return hasPictures || video.Get().URL != "" || strings.TrimSpace(text.Get()) != ""
 	}
 	field := emojiEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
-	field.Style = core.Style{Height: core.Pt(144), FlexShrink: core.NoShrink}
-	field.OnFocus = func() { emojiOpen.Set(false) }
+	if article == nil {
+		growPostEditor(cx, &field, 144)
+	}
+	// The native input follows the rich editor's selection head. Reveal that
+	// line in the form after the keyboard changes the space above the toolbar.
+	var bodyInput *core.Ref
+	revealBody := func() {
+		if bodyInput.HoldsFocus() && cx.Env().KeyboardHeight() > 0 {
+			bodyInput.Reveal(core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: core.Symmetric(12, 0)})
+		}
+	}
+	field.OnFocus = func() {
+		emojiOpen.Set(false)
+		moreOpen.Set(false)
+		bodyInput = core.FocusedRef(cx)
+		revealBody()
+	}
+	field.OnSelectionChange = func(richeditor.Selection) { revealBody() }
 	emoji := iconAction(&symbols.Mood, "表情", func() {
+		moreOpen.Set(false)
 		activeEditor().Blur()
+		cx.DismissKeyboard()
 		emojiOpen.Set(!emojiOpen.GetUntracked())
 	})
 	emoji.Disabled = publishing.Get
 	choose := func(kind composerPickerKind) {
+		moreOpen.Set(false)
 		emojiOpen.Set(false)
 		picker.open(kind)
 	}
@@ -266,43 +352,85 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		return chip
 	}
 	var center core.Node = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", mode("大封面", true), mode("九宫格", false))
-	var more, captionSheet, articlePreview, formats core.Node
-	preview := core.NewSignal[*[]articlePart](cx, nil)
+	var captionSheet, coverCrop, articlePreview, formats, importSheet core.Node
+	var articleActions func(fullscreen bool) core.Node
+	var moreButton, morePanel, linkRow, linkSheet core.Node
+	if r.kind == routeCompose && !editing {
+		moreButton = iconAction(&symbols.Add, "更多", func() { open := !moreOpen.GetUntracked(); blur(); moreOpen.Set(open) })
+		morePanel, linkRow, linkSheet = a.composeAttachments(cx, moreOpen, shareLink, video, declaration, picker.insert, func() bool { return len(pictures.items.Get()) > 0 }, publishing.Get)
+	}
+	preview := core.NewSignal(cx, false)
 	var addImages core.Node = pictures.button(blur)
+	full := func() bool { return article != nil && article.fullscreen.Get() }
 	if article != nil {
 		title := "发布图文"
 		if editing {
 			title = "编辑图文"
 		}
-		center = label(title, textTitle, 500, "text-on-surface")
+		center = core.Text{ContentFunc: func() string {
+			if full() {
+				return "编辑正文"
+			}
+			return title
+		}, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textTitle, 500))}
 		button := iconAction(&symbols.Photo, "插入正文图片", func() { article.pickImages(blur) })
-		button.Disabled = func() bool { return publishing.Get() || article.count.Get() >= composerPictureLimit }
+		button.Disabled = func() bool { return publishing.Get() || article.count.Get() >= articlePictureLimit }
 		addImages = button
+		toggleMarkdown := func() {
+			on := !article.markdownTools.GetUntracked()
+			if !on && article.markdown.GetUntracked() {
+				if err := article.changeMode(false); err != nil {
+					errText.Set(err.Error())
+					return
+				}
+				updateText()
+			}
+			article.markdownTools.Set(on)
+			a.local.ArticleMarkdownTools = on
+			a.saveLocalState()
+		}
 		captionSheet = article.captionSheet(a)
-		formats = core.Show{When: func() bool { return !article.markdown.Get() && !publishing.Get() }, Then: func(cx *core.Scope) core.Node {
+		coverCrop = article.cropView(errText.Set)
+		formats = core.Dynamic(func(cx *core.Scope) core.Node {
+			if publishing.Get() || !article.markdownTools.Get() {
+				return nil
+			}
+			article.markdown.Get()
 			return article.formatBar(cx, a)
-		}}
+		})
+		var editorOptions core.Node
+		editorOptions, importSheet = article.editorOptions(cx, publishing.Get, toggleMarkdown, blur, errText.Set)
+		showPreview := tap("预览", func() {
+			blur()
+			preview.Set(true)
+		}, core.Style{MinWidth: core.Pt(48), Height: core.Pt(48), Padding: core.Symmetric(0, 8),
+			CornerRadius: 24, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			"", label("预览", textSecondary, 500, "text-on-surface-variant"))
+		articleActions = func(fullscreen bool) core.Node {
+			var expand core.Node
+			if !fullscreen {
+				expand = iconAction(&symbols.Fullscreen, "全屏编辑", func() { article.fullscreen.Set(true) })
+			}
+			return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", showPreview,
+				core.Show{When: func() bool { return !publishing.Get() }, Then: func(*core.Scope) core.Node {
+					return core.Group{expand, editorOptions}
+				}})
+		}
 		articlePreview = core.Dynamic(func(cx *core.Scope) core.Node {
-			if parts := preview.Get(); parts != nil {
-				close := func() { preview.Set(nil) }
+			if preview.Get() {
+				close := func() { preview.Set(false) }
 				return core.Modal{Android: core.AndroidModalProps{StatusBarTranslucent: true},
 					OnRequestClose: func(string) { close() }, Children: []core.Node{column(fill, "bg-background",
 						a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter}, "",
 							iconAction(&symbols.Back, "关闭预览", close), label("预览", textTitle, 500, "text-on-surface"))),
-						article.preview(a, cx, *parts))}}
+						article.preview(cx))}}
 			}
 			return nil
 		})
 	} else if review != nil {
 		center = label("发表点评", textTitle, 500, "text-on-surface")
 		field.Placeholder = "补充使用体验…"
-	} else if !editing {
-		button := iconAction(&symbols.Article, "写图文", func() {
-			blur()
-			a.nav.Push(route{kind: routeComposeArticle, id: r.id, board: board.GetUntracked()})
-		})
-		button.Disabled = publishing.Get
-		more = button
+
 	}
 	action, busy := "发布", "发布中…"
 	if editing {
@@ -311,15 +439,22 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	publishButton := filledButton(action, canPublish, publish).(core.View)
 	publishButton.TestID = "compose-publish"
 	publishButton.Disabled = func() bool { return !canPublish() }
-	top := a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 12),
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween}, "",
-		core.View{Style: core.Style{Width: core.Pt(80)}, Children: []core.Node{
-			iconAction(&symbols.Close, "关闭", func() { a.nav.Pop() }),
-		}},
-		center,
-		core.View{Style: core.Style{Width: core.Pt(80), AlignItems: core.AlignEnd}, Children: []core.Node{
-			publishButton,
-		}}))
+	closePage := iconAction(&symbols.Close, "关闭", func() { blur(); a.nav.Pop() })
+	var top core.Node
+	if article != nil {
+		top = a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 8), AlignItems: core.AlignCenter}, "",
+			core.Show{When: full, Then: func(*core.Scope) core.Node {
+				return iconAction(&symbols.Back, "退出全屏", func() { article.fullscreen.Set(false) })
+			}, Else: func(*core.Scope) core.Node { return closePage }}, center,
+			core.Show{When: full, Then: func(*core.Scope) core.Node { return articleActions(true) }},
+			article.historyActions(publishing.Get),
+			core.Show{When: func() bool { return !full() }, Then: func(*core.Scope) core.Node { return publishButton }}))
+	} else {
+		top = a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 12),
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween}, "",
+			core.View{Style: core.Style{Width: core.Pt(80)}, Children: []core.Node{closePage}}, center,
+			core.View{Style: core.Style{Width: core.Pt(80), AlignItems: core.AlignEnd}, Children: []core.Node{publishButton}}))
+	}
 	boardRow := listItem(&symbols.Add, "发布到",
 		row(core.Style{Gap: 4, AlignItems: core.AlignCenter, MaxWidth: core.Pct(60)}, "",
 			core.Text{ContentFunc: func() string {
@@ -337,13 +472,13 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 		return "公开"
 	}
-	visibilityRow := listItem(&symbols.Visibility, "谁可以看",
+	visibilityRow := listItem(&symbols.Visibility, "权限设置",
 		row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 			labelFunc(visibleLabel, textSecondary, 400, "text-on-surface-variant"),
 			icon(&symbols.ChevronRight, 24, "text-on-surface-variant")),
 		func() { blur(); visibility.Set(true) }).(core.View)
 	visibilityRow.Disabled = publishing.Get
-	var destination, access, ratingFields core.Node = boardRow, visibilityRow, nil
+	var destination, access, ratingFields, sectionSheet core.Node = boardRow, visibilityRow, nil, nil
 	if review != nil {
 		destination = nil
 		access = nil
@@ -351,6 +486,11 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	} else if editing {
 		destination = nil
 		access = nil
+	} else {
+		sectionRow, sheet := a.publishSectionPicker(cx, board.Get, section, publishing.Get, blur)
+		boardRow.Style = boardRow.Style.Merge(core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)})
+		destination = row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 12}}, "", boardRow, sectionRow)
+		sectionSheet = sheet
 	}
 	chooseVisibility := func(on bool) func() {
 		return func() { private.Set(on); visibility.Set(false) }
@@ -360,13 +500,15 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			return field
 		}
 
+		var focusNext, bodyFocused bool
 		modeButton := func(name string, markdown bool) core.View {
 			chip := compactChip(name, func() bool { return article.markdown.Get() == markdown }, func() {
 				if article.markdown.GetUntracked() == markdown {
 					return
 				}
-				blur()
+				focusNext = bodyFocused && (cx.Env().KeyboardHeight() > 0 || cx.Env().Desktop())
 				if err := article.changeMode(markdown); err != nil {
+					focusNext = false
 					errText.Set(err.Error())
 					return
 				}
@@ -375,26 +517,48 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			chip.Role, chip.Checked, chip.Disabled = core.RoleRadio, chip.Selected, publishing.Get
 			return chip
 		}
-		showPreview := compactChip("预览", func() bool { return false }, func() {
-			blur()
-			parts, err := article.parts()
-			if err != nil {
-				errText.Set(err.Error())
-				return
-			}
-			preview.Set(&parts)
-		})
-		return column(core.Style{}, "",
-			row(core.Style{Padding: core.Symmetric(0, 16), Gap: 4, AlignItems: core.AlignCenter}, "",
-				modeButton("富文本", false), modeButton("Markdown", true), core.View{Style: fill}, showPreview),
-			core.Dynamic(func(*core.Scope) core.Node {
+		viewport := core.NewSignal(cx, core.Points(0))
+		bodyField := core.NewHolder(cx, func(cx *core.Scope) core.Node {
+			return core.Dynamic(func(*core.Scope) core.Node {
 				article.markdown.Get()
-				return article.field(activeEditor(), field.OnFocus)
-			}))
+				body := article.field(activeEditor(), func() { bodyFocused = true; field.OnFocus() })
+				body.OnSelectionChange = field.OnSelectionChange
+				body.OnBlur = func() { bodyFocused = false }
+				body.AutoFocus = focusNext
+				focusNext = false
+				size := body.StyleFunc
+				body.StyleFunc = func() core.Style {
+					s := size()
+					if full() {
+						s.MinHeight = core.Pt(viewport.Get())
+					}
+					return s
+				}
+				return body
+			})
+		})
+		return core.View{StyleFunc: func() core.Style {
+			if full() {
+				return fill
+			}
+			return core.Style{}
+		}, Children: []core.Node{
+			core.Show{When: func() bool { return !full() || article.markdownTools.Get() }, Then: func(*core.Scope) core.Node {
+				return row(core.Style{Padding: core.Symmetric(0, 12), Gap: 4, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
+					core.Show{When: article.markdownTools.Get, Then: func(*core.Scope) core.Node {
+						return core.Group{modeButton("可视编辑", false), modeButton("Markdown", true)}
+					}}, core.View{Style: fill},
+					core.Show{When: func() bool { return !full() }, Then: func(*core.Scope) core.Node { return articleActions(false) }})
+			}},
+			core.Show{When: full, Then: func(*core.Scope) core.Node {
+				return core.Scroll{TestID: "fullscreen-body", Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+					OnLayout: func(b core.Bounds) { viewport.Set(b.Size.Height); revealBody() }, Children: []core.Node{bodyField.Place()}}
+			}, Else: func(*core.Scope) core.Node { return bodyField.Place() }},
+		}}
 	})
 	photoBody := core.NewHolder(cx, func(cx *core.Scope) core.Node {
 		if article != nil {
-			return article.header(blur, publishing.Get)
+			return article.header(blur, publishing.Get, errText.Set)
 		}
 		return column(core.Style{Padding: core.Symmetric(0, 13), Gap: 4}, "",
 			dynamicShape(cx, func() bool { return r.kind == routeCompose && !bigCover.Get() }, func(_ *core.Scope, grid bool) core.Node {
@@ -404,15 +568,13 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				return label("长按图片拖动排序", textCaption, 400, "text-on-surface-variant")
 			}})
 	})
-	actions := []core.Node{emoji, addImages, mention, tags}
-	if more != nil {
-		actions = append(actions, more)
-	}
+	keyboard := iconAction(&symbols.KeyboardHide, "收起键盘", blur)
+	actions := []core.Node{emoji, addImages, mention, tags, moreButton, keyboard}
 	toolbar := row(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 8), AlignItems: core.AlignCenter,
 		JustifyContent: core.JustifySpaceAround, FlexShrink: core.NoShrink}, "", actions...)
-	return column(fill, "bg-background", top,
-		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Gap: 8}, "",
-			destination,
+	form := core.Scroll{TestID: "compose-form", Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+		OnLayout: func(core.Bounds) { revealBody() }, Children: []core.Node{column(core.Style{Gap: 8}, "",
+			destination, access,
 			ratingFields,
 			core.Dynamic(func(*core.Scope) core.Node {
 				if article != nil || bigCover.Get() {
@@ -420,8 +582,13 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				}
 				return core.Group{editorBody.Place(), photoBody.Place()}
 			}),
-			access,
-		)}},
+			linkRow,
+		)}}
+	var body core.Node = form
+	if article != nil {
+		body = core.Show{When: full, Then: func(*core.Scope) core.Node { return editorBody.Place() }, Else: func(*core.Scope) core.Node { return form }}
+	}
+	page := column(fill, "bg-background", top, body,
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if errText.Get() == "" {
 				return core.Group{}
@@ -439,23 +606,33 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			},
 			Children: []core.Node{
 				core.View{Class: "bg-surface-container-highest", Style: core.Style{Height: core.Pt(1), FlexShrink: core.NoShrink}},
+				formats,
 				core.Dynamic(func(*core.Scope) core.Node {
-					topics := recommendations.Get()
-					if len(topics) == 0 {
+					if full() {
 						return nil
 					}
-					chips := make([]core.Node, 0, len(topics))
-					for _, topic := range topics {
-						tag := "#" + topic.Title + "#"
-						selected := func() bool { return strings.Contains(text.Get(), tag) }
-						chip := composerTopicChip("#"+topic.Title, selected, func() { picker.insert(tag + " ") })
-						chip.Disabled = func() bool { return publishing.Get() || selected() }
+					selectedTopics, suggested := detectedTopics.Get(), recommendations.Get()
+					if len(selectedTopics)+len(suggested) == 0 {
+						return nil
+					}
+					chips := make([]core.Node, 0, len(selectedTopics)+len(suggested))
+					appendChip := func(title string, selected func() bool) {
+						chip := composerTopicChip("#"+title, selected, func() { picker.selectTopic(title) })
+						chip.Disabled = publishing.Get
 						chips = append(chips, chip)
 					}
-					return sideScroll{Style: core.Style{FlexShrink: core.NoShrink},
-						Children: []core.Node{row(core.Style{Padding: core.Edges{Top: 8, Left: 12, Right: 12}, Gap: 8}, "", chips...)}}
+					for _, title := range selectedTopics {
+						appendChip(title, func() bool { return true })
+					}
+					for _, topic := range suggested {
+						if !slices.Contains(selectedTopics, topic.Title) {
+							tag := "#" + topic.Title + "#"
+							appendChip(topic.Title, func() bool { return strings.Contains(text.Get(), tag) })
+						}
+					}
+					return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(44), FlexShrink: core.NoShrink},
+						Children: []core.Node{row(core.Style{Padding: core.Edges{Top: 7, Left: 12, Right: 12}, Gap: 8}, "", chips...)}}
 				}),
-				formats,
 				core.Dynamic(func(*core.Scope) core.Node {
 					if publishing.Get() {
 						return row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 8},
@@ -463,6 +640,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 					}
 					return toolbar
 				}),
+				morePanel,
 				core.Show{When: emojiOpen.Get, Then: func(*core.Scope) core.Node {
 					return core.View{Style: core.Style{Height: core.Pt(192), FlexShrink: core.NoShrink},
 						Children: []core.Node{a.composerEmojiPicker(activeEditor())}}
@@ -470,12 +648,24 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			},
 		},
 		picker.view(),
+		sectionSheet,
 		captionSheet,
+		coverCrop,
 		articlePreview,
+		importSheet,
+		linkSheet,
 		a.bottomSheet(visibility.Get, func() { visibility.Set(false) },
 			listGroup(radioSetting("公开", func() bool { return !private.Get() }, chooseVisibility(false)),
 				radioSetting("仅自己可见", private.Get, chooseVisibility(true)))),
 	)
+	if article == nil {
+		return page
+	}
+	held := core.NewHolder(cx, func(*core.Scope) core.Node { return page })
+	return core.Group{held.Place(), core.Show{When: full, Then: func(*core.Scope) core.Node {
+		return core.Modal{Label: "全屏编辑", Presentation: core.ModalFullScreen, Android: core.AndroidModalProps{StatusBarTranslucent: true},
+			OnRequestClose: func(string) { article.fullscreen.Set(false) }, Children: []core.Node{held.Place()}}
+	}}}
 }
 
 func composerTopicChip(name string, selected func() bool, insert func()) core.View {

@@ -66,25 +66,27 @@ func TestViewerWaitsForScrollEndBeforeMountingHDR(t *testing.T) {
 		}
 		return false
 	}
-	assertHDR := func(want bool) {
-		t.Helper()
-		got := contains(app.Find(pager), func(v *nsgotest.View) bool {
+	hasHDR := func() bool {
+		return contains(app.Find(pager), func(v *nsgotest.View) bool {
 			return v.Component == hdrPhotoComponent || v.Image.Source.URI == original
 		})
-		if got != want {
-			t.Fatalf("HDR original present = %v, want %v:\n%s", got, want, app.Dump())
+	}
+	assertNoHDR := func() {
+		t.Helper()
+		if hasHDR() {
+			t.Fatalf("HDR original is present during scrolling:\n%s", app.Dump())
 		}
 	}
 	app.ScrollTo(pager, core.Point{X: width})
-	assertHDR(false)
-	if !contains(app.Find(pager), func(v *nsgotest.View) bool { return v.Image.Source.URI == preview }) {
-		t.Fatal("aligned page has no preview before scroll end")
-	}
+	app.WaitUntil(time.Second, func() bool {
+		return contains(app.Find(pager), func(v *nsgotest.View) bool { return v.Image.Source.URI == preview })
+	})
+	assertNoHDR()
 	app.ScrollTo(pager, core.Point{X: width / 2})
 	app.Scroll(pager, width/2)
-	assertHDR(true)
+	app.WaitUntil(time.Second, hasHDR)
 	app.ScrollTo(pager, core.Point{X: width / 2})
-	assertHDR(false)
+	assertNoHDR()
 }
 
 func TestViewerMountsOnlyTheSelectedAnimation(t *testing.T) {

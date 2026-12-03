@@ -1,0 +1,319 @@
+package app
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/base/richeditor"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestArticleImportsMarkdownAndPreviewsIt(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	file := filepath.Join(t.TempDir(), "sample.md")
+	if err := os.WriteFile(file, []byte("\uFEFF**111111**\r\n\r\n# aaaaa\r\n\r\n## 文件标题\r\n\r\n### 小节\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.PickFiles = func(_ nsgotest.FilePick) []core.File { return []core.File{{Name: "sample.md", Path: file}} }
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.WaitFor("text:发布图文", time.Second)
+	app.Press("role:button 编辑选项")
+	app.Press("role:menuitem 导入Markdown文件")
+	app.WaitFor("text:## 文件标题", time.Second)
+	app.Press("role:button 预览")
+	checkTypography := func() {
+		t.Helper()
+		for _, line := range []struct {
+			text         string
+			size, height core.Points
+		}{{"111111", 16, 27}, {"aaaaa", 28, 36}, {"文件标题", 25, 32}, {"小节", 22, 28}} {
+			style := app.SpanStyle("role:dialog >> text:" + line.text)
+			if style.Font.Size != line.size || style.LineHeight != line.height {
+				t.Errorf("%q rendered at %v/%v, want %v/%v", line.text, style.Font.Size, style.LineHeight, line.size, line.height)
+			}
+		}
+	}
+	checkTypography()
+	app.Press("role:radio 正文源码")
+	app.Find("role:dialog >> text:## 文件标题")
+	app.Press("role:radio 正文预览")
+	checkTypography()
+	app.Press("role:button 关闭预览")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown")
+		_, _ = io.WriteString(w, "## 链接标题\n\n链接正文")
+	}))
+	defer server.Close()
+	app.Press("role:button 编辑选项")
+	app.Press("role:menuitem 从Markdown链接导入")
+	app.Type("role:textbox Markdown文件链接", server.URL)
+	app.Press("role:dialog >> role:button 导入")
+	app.WaitFor("text:## 链接标题", 3*time.Second)
+}
+
+func TestMarkdownLinkImportPreservesParagraphs(t *testing.T) {
+	const input = "## Other\n\n\nMore\n\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown")
+		_, _ = io.WriteString(w, input)
+	}))
+	defer server.Close()
+	got, err := fetchMarkdownImport(t.Context(), server.URL)
+	if err != nil || got != input {
+		t.Fatalf("download = %q, %v", got, err)
+	}
+	composer := articleComposer{source: newChatEditor()}
+	composer.setSource("现有正文")
+	state := composer.source.State()
+	tr := state.Tr().SetSelection(richeditor.SelectionAtEnd(state.Doc))
+	tr.ReplaceSelection(richeditor.MaxOpen(markdownParagraphs(state.Schema, "\n\n"+got), false))
+	composer.source.Dispatch(tr)
+	if got := composer.sourceText(); got != "现有正文\n\n"+input {
+		t.Fatalf("appended source = %q", got)
+	}
+}
+
+func TestArticleVisualEditorMatchesPreviewTypography(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("role:radio Markdown")
+	app.Type("label:Markdown正文", "# 标题对照\n\n第一段正文\n\n**第二段正文**\n\n- 第一项列表\n- 第二项列表\n\n> 引用正文")
+	app.Press("role:radio 可视编辑")
+
+	type line struct {
+		frame        core.Bounds
+		size, height core.Points
+		weight       core.FontWeight
+	}
+	measure := func(scope string) []line {
+		var out []line
+		for _, text := range []string{"标题对照", "第一段正文", "第二段正文", "第一项列表", "第二项列表", "引用正文"} {
+			match := scope + " >> text:" + text
+			style := app.SpanStyle(match)
+			out = append(out, line{app.FindMounted(match).Bounds(), style.Font.Size, style.LineHeight, style.Font.Weight})
+		}
+		return out
+	}
+	editor := measure("id:rich-editor-content")
+	app.Press("role:button 预览")
+	preview := measure("role:dialog")
+	for i, got := range editor {
+		want := preview[i]
+		if got.size != want.size || got.height != want.height || got.weight != want.weight {
+			t.Errorf("line %d editor type %v/%v/%v, preview %v/%v/%v", i, got.size, got.height, got.weight, want.size, want.height, want.weight)
+		}
+		if got.frame.Origin.Y-editor[0].frame.Origin.Y != want.frame.Origin.Y-preview[0].frame.Origin.Y {
+			t.Errorf("line %d editor y=%v, preview y=%v (relative to heading)", i,
+				got.frame.Origin.Y-editor[0].frame.Origin.Y, want.frame.Origin.Y-preview[0].frame.Origin.Y)
+		}
+	}
+	if editor[3].frame.Origin.X <= editor[1].frame.Origin.X {
+		t.Fatal("list body is missing its indent in visual editing")
+	}
+}
+
+func TestMarkdownFormatWrapsSelectedLines(t *testing.T) {
+	composer := articleComposer{source: newChatEditor()}
+	composer.setSource("第一行\n\n第二行")
+	state := composer.source.State()
+	composer.source.Dispatch(state.Tr().SetSelection(richeditor.NewAllSelection(state.Doc)))
+	applyMarkdownFormat(composer.source, "toggleBold", nil)
+	if got := composer.sourceText(); got != "**第一行**\n\n**第二行**" {
+		t.Fatalf("formatted source = %q", got)
+	}
+	applyMarkdownFormat(composer.source, "toggleBold", nil)
+	if got := composer.sourceText(); got != "第一行\n\n第二行" {
+		t.Fatalf("toggle off = %q", got)
+	}
+	state = composer.source.State()
+	composer.source.Dispatch(state.Tr().SetSelection(richeditor.SelectionAtEnd(state.Doc)))
+	applyMarkdownFormat(composer.source, "toggleCodeBlock", nil)
+	if !strings.Contains(composer.sourceText(), "\n\n```\n\n```\n\n") {
+		t.Fatalf("source after code shortcut = %q", composer.sourceText())
+	}
+}
+
+func TestMarkdownFormatToggleAndHistory(t *testing.T) {
+	for _, tc := range []struct{ text, command, formatted string }{
+		{"a`b", "toggleCode", "`` a`b ``"},
+		{"**加粗**", "toggleItalic", "***加粗***"},
+		{"第一行🙂\n第二行", "toggleOrderedList", "1. 第一行🙂\n2. 第二行"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			a := articleComposer{source: newPostTextEditor()}
+			a.setSource(tc.text)
+			e := a.source
+			state := e.State()
+			e.Dispatch(state.Tr().SetSelection(richeditor.NewAllSelection(state.Doc)))
+			applyMarkdownFormat(e, tc.command, nil)
+			if got := a.sourceText(); got != tc.formatted {
+				t.Fatalf("first click: %q", got)
+			}
+			if !e.Run(richeditor.Undo) || a.sourceText() != tc.text {
+				t.Fatalf("undo: %q", a.sourceText())
+			}
+			if !e.Run(richeditor.Redo) || a.sourceText() != tc.formatted {
+				t.Fatalf("redo: %q", a.sourceText())
+			}
+			applyMarkdownFormat(e, tc.command, nil)
+			if got := a.sourceText(); got != tc.text {
+				t.Fatalf("second click: %q", got)
+			}
+		})
+	}
+}
+
+func TestArticleToolbarExpandsFromBottom(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := newArticleComposer(&App{cx: cx}, cx)
+		return column(fill, "", core.View{Style: fill}, a.formatBar(cx, a.app))
+	}, nsgotest.Size(360, 760), nsgotest.ManualFrames())
+	panel := app.FindMounted("id:article-format-options")
+	bottom := panel.ShownFrame.Origin.Y
+	checkMoving := func() {
+		t.Helper()
+		frame := panel.ShownFrame
+		if frame.Size.Height <= 0 || frame.Size.Height >= 44 || frame.Origin.Y+frame.Size.Height != bottom {
+			t.Fatalf("submenu should grow or shrink above its fixed bottom %v, got %+v", bottom, frame)
+		}
+	}
+	app.Press("role:button 标题")
+	app.Advance(50 * time.Millisecond)
+	checkMoving()
+	app.FastForward(time.Second)
+	app.Press("role:button 二级标题")
+	app.Advance(50 * time.Millisecond)
+	checkMoving()
+	app.FastForward(time.Second)
+	if app.Exists("role:button 二级标题") || panel.ShownFrame.Size.Height != 0 {
+		t.Fatal("submenu remained visible after selecting a heading")
+	}
+}
+
+func TestArticleToolbarExportsRichFormatting(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("role:button 标题")
+	app.Press("role:button 一级标题")
+	app.Press("role:button 粗体")
+	app.Type("label:图文正文", "中文标题 ")
+	app.Press("role:radio Markdown")
+	app.FindMounted("text:# **中文标题**")
+	app.Press("role:radio 可视编辑")
+	app.Press("role:button 标题")
+	app.Press("role:button 二级标题")
+	app.Press("role:button 撤销")
+	app.Press("role:button 重做")
+	app.Press("role:radio Markdown")
+	app.FindMounted("text:## **中文标题**")
+}
+
+func TestArticleFormatButtonsChangePublishedMarkup(t *testing.T) {
+	for _, tc := range []struct{ button, fragment string }{
+		{"斜体", "*正文*"}, {"删除线", "~~正文~~"}, {"引用", "> 正文"},
+		{"项目列表", "- 正文"}, {"编号列表", "1. 正文"}, {"任务列表", "- [ ] 正文"},
+		{"行内代码", "`正文`"}, {"代码块", "```\n正文\n```"},
+		{"分隔线", "---"}, {"表格", "| --- | --- |"},
+	} {
+		t.Run(tc.button, func(t *testing.T) {
+			app, _ := newEditorTestApp(t)
+			app.Press("role:button 发帖")
+			app.Press("role:menuitem 写图文")
+			if strings.HasSuffix(tc.button, "列表") {
+				app.Press("role:button 列表")
+				app.Press("role:button " + tc.button)
+			} else {
+				app.Press("role:button " + tc.button)
+			}
+			app.Type("label:图文正文", "正文")
+			app.Press("role:button 预览")
+			app.Press("role:radio 正文源码")
+			app.FindMounted("role:dialog >> text:" + tc.fragment)
+		})
+	}
+}
+
+func TestArticleToolbarUpdatesLinkAtCaret(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("role:button 链接")
+	app.Type("role:textbox 链接地址", "https://example.org/first")
+	app.Press("role:button 应用链接")
+	app.Press("role:button 链接")
+	app.Find("role:button 移除链接")
+	app.Clear("role:textbox 链接地址")
+	app.Type("role:textbox 链接地址", "https://example.org/second")
+	app.Press("role:button 应用链接")
+	app.Press("role:radio Markdown")
+	app.FindMounted("text:[https://example.org/first](https://example.org/second)")
+}
+
+func TestArticleFullscreenKeepsEditorAndHistory(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}), nsgotest.Size(390, 844))
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	const menu = "role:button 编辑选项"
+	if app.Find(menu).Props.Ripple == nil {
+		t.Fatal("editor options have no Android ripple")
+	}
+	app.Hover(menu)
+	app.Settle()
+	layers := app.Find(menu).Children
+	if layers[len(layers)-1].Style.Opacity == 0 {
+		t.Fatal("editor options have no hover feedback")
+	}
+	app.Focus(menu)
+	app.Key("enter")
+	if !app.Find("role:menuitemcheckbox Markdown编辑工具").Focused {
+		t.Fatal("keyboard opening did not focus the first menu item")
+	}
+	app.Key("down")
+	if !app.Find("role:menuitem 导入Markdown文件").Focused {
+		t.Fatal("Down did not focus the next menu item")
+	}
+	app.Key("escape")
+	if !app.Find(menu).Focused || app.Exists("role:menuitem 导入Markdown文件") {
+		t.Fatal("Escape did not dismiss the menu and restore focus")
+	}
+	app.Type("label:图文正文", "编辑记录")
+	app.Press("role:button 全屏编辑")
+	app.Find("role:button 退出全屏")
+	if app.Exists("role:button 选择封面") {
+		t.Fatal("cover still present in fullscreen")
+	}
+	app.Press("role:button 撤销")
+	app.Find("text:输入图文正文…")
+	app.Press("role:button 重做")
+	app.Find("id:rich-editor-content >> text:编辑记录")
+	app.Press("role:radio Markdown")
+	app.Press("role:button 预览")
+	app.Find("role:button 关闭预览")
+	app.Back()
+	app.Find("role:button 退出全屏")
+	if app.Find(menu).Bounds().Origin.Y != app.Find("role:button 撤销").Bounds().Origin.Y {
+		t.Fatal("editor options are not in the fullscreen top bar")
+	}
+	before := app.Find("id:fullscreen-body").Bounds()
+	app.Press(menu)
+	app.Press("role:menuitemcheckbox Markdown编辑工具")
+	after := app.Find("id:fullscreen-body").Bounds()
+	if app.Exists("role:radio Markdown") || after.Origin.Y >= before.Origin.Y {
+		t.Fatal("fullscreen mode row still takes space with Markdown tools off")
+	}
+	app.Back()
+	app.Find("role:button 全屏编辑")
+	app.Find("role:button 选择封面")
+	app.Find("id:rich-editor-content >> text:编辑记录")
+}

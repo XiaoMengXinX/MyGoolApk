@@ -39,16 +39,17 @@ func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func
 			return nil, false, nil
 		}
 		history, err := a.backend.BrowseHistory(ctx, page)
-		if filter != nil {
-			history.Items = filter(history.Items)
-		}
 		return history.Items, history.HasMore, err
 	}, historyKey)
 	return pagerRows(cx, p, func(cloud []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
 		if uid != "" && !p.loaded.Get() && p.err.Get() == "" && p.loading {
 			return nil
 		}
-		return mergeHistory(a.history.Get(), cloud)
+		items := mergeHistory(a.history.Get(), cloud)
+		if filter != nil {
+			items = filter(items)
+		}
+		return items
 	}, historyKey, spec,
 		func(cx *core.Scope, entry func() backend.BrowseHistoryItem, _ core.ListRow) core.Node {
 			return a.historyRow(cx, entry, func() { choose(entry()) })

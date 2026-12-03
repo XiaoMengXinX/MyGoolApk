@@ -25,6 +25,7 @@ type composerPicker struct {
 	kind        *core.Signal[composerPickerKind]
 	editor      func() *richeditor.Session
 	selectBoard func(backend.LinkTarget)
+	selectTopic func(string) bool
 }
 
 func newComposerPicker(cx *core.Scope, a *App, editor func() *richeditor.Session) composerPicker {
@@ -74,6 +75,12 @@ func (p composerPicker) view() core.Node {
 		query := core.NewSignal(cx, "")
 		uid := p.a.account.uid.GetUntracked()
 		selectEntry := func(entry backend.PageEntry) {
+			if kind == composerPickerTopic && p.selectTopic != nil {
+				if p.selectTopic(entry.Title) {
+					p.close()
+				}
+				return
+			}
 			p.close()
 			if board {
 				p.a.rememberPostBoard(entry)
@@ -111,22 +118,37 @@ func (p composerPicker) view() core.Node {
 					keyword := query.Get()
 					searchKind := searchType.Get()
 					items := newPager(cx, func(ctx context.Context, page int) ([]backend.PageEntry, bool, error) {
-						if kind == composerPickerTopic && keyword != "" {
+						if kind == composerPickerTopic {
 							result, err := p.a.backend.SearchComposerTopics(ctx, keyword, page)
 							return result.Entries, result.HasMore, err
 						}
 						if board && searchKind == backend.SearchAll {
-							entries := slices.Clone(recentBoards)
+							entries, err := p.a.backend.RecentPublishBoards(ctx, page)
+							more := len(entries) > 0
+							if page == 1 {
+								entries = mergeByID(slices.Clone(recentBoards), entries, publishBoardKey)
+								if len(entries) > 0 {
+									err = nil
+								}
+							}
 							if keyword != "" {
 								entries = slices.DeleteFunc(entries, func(e backend.PageEntry) bool {
 									return !strings.Contains(strings.ToLower(e.Title), strings.ToLower(keyword))
 								})
 							}
-							return entries, false, nil
+							return entries, more, err
 						}
 						return p.results(ctx, searchKind, uid, keyword, page)
-					}, entryKey)
+					}, func(entry backend.PageEntry) string {
+						if board {
+							return publishBoardKey(entry)
+						}
+						return entryKey(entry)
+					})
 					return pagerList(cx, items, listSpec{inSheet: true, empty: "没有匹配结果"}, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+						if kind == composerPickerTopic {
+							return p.a.selectSearchMatch(cx, false, get, func() { selectEntry(get()) })
+						}
 						return p.a.personOrTopicPickerRow(cx, get, func() { selectEntry(get()) })
 					})
 				}),
@@ -139,10 +161,19 @@ func (a *App) rememberPostBoard(entry backend.PageEntry) {
 	// Only keep the fields the picker needs to show and select the board.
 	board := backend.PageEntry{Kind: entry.Kind, ID: entry.ID, Title: entry.Title, LogoURL: entry.LogoURL}
 	recent := slices.Clone(a.local.RecentPostBoards)
-	recent = slices.DeleteFunc(recent, func(e backend.PageEntry) bool { return e.Kind == board.Kind && e.ID == board.ID })
+	key := publishBoardKey(board)
+	recent = slices.DeleteFunc(recent, func(e backend.PageEntry) bool { return publishBoardKey(e) == key })
 	recent = slices.Insert(recent, 0, board)
 	a.local.RecentPostBoards = recent[:min(len(recent), 20)]
 	a.saveLocalState()
+}
+
+func publishBoardKey(entry backend.PageEntry) string {
+	if entry.Kind == backend.EntryProduct {
+		return entryKey(entry)
+	}
+	// A search result can use a numeric ID, but publishing selects topics by name.
+	return "topic:" + entry.Title
 }
 
 func (p composerPicker) results(ctx context.Context, kind backend.SearchKind, uid, keyword string, page int) ([]backend.PageEntry, bool, error) {

@@ -258,18 +258,15 @@ func postDocumentStyles(cx *core.Scope) textview.Styles {
 	primary, _ := palette.Color("primary")
 	body := textStyle(textBody, 400)
 	body.LineHeight = zoomed(feedLineHeight)
-	heading := textStyle(18, 600)
-	heading.LineHeight = zoomed(28)
 	code := textStyle(textSecondary, 400)
 	code.FontFamily, code.LineHeight = "monospace", zoomed(22)
 	strong := core.Style{FontWeight: 600}
 	return textview.Styles{
 		textview.PartRoot:            body.Merge(core.Style{Gap: 10, Overflow: core.Hidden}),
-		textview.PartHeading:         heading,
-		textview.PartHeading1:        {FontSize: zoomed(20), LineHeight: zoomed(30)},
-		textview.PartHeading4:        body.Merge(strong),
-		textview.PartHeading5:        body.Merge(strong),
-		textview.PartHeading6:        body.Merge(strong),
+		textview.PartHeading:         postHeadingStyle(4),
+		textview.PartHeading1:        postHeadingStyle(1),
+		textview.PartHeading2:        postHeadingStyle(2),
+		textview.PartHeading3:        postHeadingStyle(3),
 		textview.PartStrong:          strong,
 		textview.PartEmphasis:        {FontStyle: core.FontStyleItalic},
 		textview.PartUnderline:       {TextDecoration: core.TextDecorationUnderline},

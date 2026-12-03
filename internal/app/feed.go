@@ -468,25 +468,24 @@ const longImageRatio = 9.0 / 22
 // wider than the card), a square or a portrait up to 3:2 two thirds wide, and
 // a taller portrait one third wide, up to 22:9 tall.
 func (a *App) singleImage(cx *core.Scope, get func() backend.Image, detail bool, open func()) core.Node {
-	frame := func() (width, ratio float32) {
-		ratio = max(mediaRatio(get(), 4.0/3, 0, 1e6), longImageRatio)
-		switch {
-		case ratio > 1:
-			width = min(100, 200*ratio/3)
-		case ratio > 2.0/3:
-			width = 200.0 / 3
-		default:
-			width = 100.0 / 3
-		}
-		return
-	}
 	return through(row(core.Style{JustifyContent: core.JustifyCenter}, "", core.View{
-		StyleFunc: func() core.Style {
-			w, r := frame()
-			return core.Style{Width: core.Pct(w), AspectRatio: r}
-		},
-		Children: []core.Node{a.pictureButton(cx, get, pictureSize(detail), open)},
+		StyleFunc: func() core.Style { return singleImageFrame(get()) },
+		Children:  []core.Node{a.pictureButton(cx, get, pictureSize(detail), open)},
 	}))
+}
+
+func singleImageFrame(im backend.Image) core.Style {
+	ratio := max(mediaRatio(im, 4.0/3, 0, 1e6), longImageRatio)
+	var width float32
+	switch {
+	case ratio > 1:
+		width = min(100, 200*ratio/3)
+	case ratio > 2.0/3:
+		width = 200.0 / 3
+	default:
+		width = 100.0 / 3
+	}
+	return core.Style{Width: core.Pct(width), AspectRatio: ratio}
 }
 
 // pictureButton fills its frame with a picture in a rounded button. A

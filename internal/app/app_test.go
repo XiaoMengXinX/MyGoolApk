@@ -216,6 +216,18 @@ func (b *fakeBackend) Topic(context.Context, string, string) (backend.TopicDetai
 func (b *fakeBackend) SearchComposerTopics(ctx context.Context, keyword string, page int) (backend.SearchPage, error) {
 	return b.Search(ctx, backend.SearchQuery{Kind: backend.SearchTopics, Keyword: keyword, Page: page})
 }
+func (*fakeBackend) RecentPublishBoards(context.Context, int) ([]backend.PageEntry, error) {
+	return nil, nil
+}
+func (*fakeBackend) PublishSections(context.Context, backend.LinkTarget) ([]backend.PublishSectionOption, error) {
+	return nil, nil
+}
+func (*fakeBackend) PublishVideoInfo(_ context.Context, address string) (backend.PublishVideo, error) {
+	return backend.PublishVideo{URL: address, Info: `{"name":"视频"}`, Title: "视频"}, nil
+}
+func (*fakeBackend) LoadFeedShareURL(_ context.Context, address string) (backend.Link, error) {
+	return backend.Link{URL: address, Title: "链接标题"}, nil
+}
 func (b *fakeBackend) SetTopicFollow(context.Context, string, string, bool) error { return nil }
 func (b *fakeBackend) Collections(context.Context, string, int, backend.ListCursor) (backend.CollectionPage, error) {
 	return backend.CollectionPage{}, nil

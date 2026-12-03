@@ -33,6 +33,10 @@ type Backend interface {
 	// Search returns global feed or user results. An empty keyword loads hot searches.
 	Search(ctx context.Context, q SearchQuery) (SearchPage, error)
 	SearchComposerTopics(ctx context.Context, keyword string, page int) (SearchPage, error)
+	RecentPublishBoards(ctx context.Context, page int) ([]PageEntry, error)
+	PublishSections(ctx context.Context, board LinkTarget) ([]PublishSectionOption, error)
+	PublishVideoInfo(ctx context.Context, link string) (PublishVideo, error)
+	LoadFeedShareURL(ctx context.Context, link string) (Link, error)
 	// MainConfig returns the root tabs and recommended search keywords.
 	MainConfig(ctx context.Context) (MainConfig, error)
 	// AccountCards returns the signed-in account's My page cards.

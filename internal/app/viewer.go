@@ -28,6 +28,7 @@ type viewer struct {
 type viewerImage struct {
 	backend.Image
 	data []byte
+	name string
 }
 
 // viewerMotion is how long the viewer takes to fade in and out.
@@ -50,7 +51,7 @@ func (a *App) openImages(images []backend.Image, index int) {
 func (a *App) openPicture(src core.ImageSource) {
 	a.openViewer([]viewerImage{{
 		Image: backend.Image{Width: int(src.Size.Width), Height: int(src.Size.Height)},
-		data:  src.Data,
+		data:  src.Data, name: "私信图片",
 	}}, 0)
 }
 
@@ -604,8 +605,14 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed func() bool, fitted func() core.Size) []core.Node {
 	im := item.Image
 	if item.data != nil {
-		return []core.Node{core.Image{Source: core.ImageSource{Data: item.data,
-			Size: core.Size{Width: core.Points(im.Width), Height: core.Points(im.Height)}}, ResizeMode: core.Contain, Style: fillAbs}}
+		picture := core.Image{Source: core.ImageSource{Data: item.data,
+			Size: core.Size{Width: core.Points(im.Width), Height: core.Points(im.Height)}}, ResizeMode: core.Contain, Style: fillAbs}
+		if isLongPhoto(im) && im.Width <= maxLongImagePixels/im.Height {
+			return []core.Node{core.Show{When: current, Then: func(cx *core.Scope) core.Node {
+				return fullSizeViewerPicture(cx, picture, im, fitted)
+			}, Else: func(*core.Scope) core.Node { return picture }}}
+		}
+		return []core.Node{picture}
 	}
 	// A long picture cannot use the CDN's previews, which crop to the top.
 	long := isLongPhoto(im)
@@ -646,7 +653,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		originalView = core.Show{
 			When: func() bool { return current() },
 			Then: func(cx *core.Scope) core.Node {
-				return fullSizeViewerPicture(cx, originalFile, im, fitted)
+				return fullSizeViewerPicture(cx, preview, im, fitted)
 			},
 			Else: func(*core.Scope) core.Node { return preview },
 		}
@@ -706,7 +713,7 @@ func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current fu
 // saveImage keeps the original in the mobile photo library or a desktop file.
 func (a *App) saveImage(im viewerImage) {
 	if im.data != nil {
-		name, media := imageSaveInfo("私信图片", im.data)
+		name, media := imageSaveInfo(im.name, im.data)
 		a.saveViewerFile(core.SaveOptions{Name: name, Data: im.data, MIME: media})
 		return
 	}
@@ -753,13 +760,13 @@ func viewerImageSize(im backend.Image, viewport core.Size) core.Size {
 	return core.Size{Width: width, Height: width / ratio}
 }
 
-func fullSizeViewerPicture(cx *core.Scope, file func() string, im backend.Image, fitted func() core.Size) core.Image {
+func fullSizeViewerPicture(cx *core.Scope, picture core.Image, im backend.Image, fitted func() core.Size) core.Image {
 	// NSGo sizes the decode from the layout box. Lay out at the source's
 	// pixel size and fit with a transform so zoom keeps smooth, full-size pixels.
-	picture := cachedPicture(file, core.Contain, "", core.Style{
+	picture.Style = core.Style{
 		Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0),
 		TransformOrigin: core.ObjectPosition{X: core.PositionStart, Y: core.PositionStart},
-	})
+	}
 	picture.StyleFunc = func() core.Style {
 		density := core.Points(max(cx.Env().PixelRatio(), 1))
 		height := core.Points(im.Height) / density

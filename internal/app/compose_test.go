@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -67,12 +68,13 @@ func (b *editorTestBackend) SendMessage(_ context.Context, _ string, draft backe
 	return nil
 }
 
-func newEditorTestApp(t *testing.T) (*nsgotest.App, *editorTestBackend) {
+func newEditorTestApp(t *testing.T, options ...nsgotest.Option) (*nsgotest.App, *editorTestBackend) {
 	t.Helper()
 	b := &editorTestBackend{fakeBackend: newFakeBackend(), posts: make(chan backend.FeedDraft, 1),
 		replies: make(chan backend.ReplyDraft, 1), sent: make(chan backend.MessageDraft, 1)}
 	b.uid = "10"
-	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }), nsgotest.PendingAlerts())
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }),
+		append([]nsgotest.Option{nsgotest.PendingAlerts()}, options...)...)
 	settle(app)
 	return app, b
 }
@@ -163,7 +165,7 @@ func TestComposeKeepsDraftWhenChangingLayoutAndVisibility(t *testing.T) {
 	app.WaitFor("role:radio 大封面", time.Second)
 	app.Press("role:button #推荐话题")
 	app.Press("role:radio 九宫格")
-	app.Press("role:button 谁可以看")
+	app.Press("role:button 权限设置")
 	app.Press("role:radio 仅自己可见")
 	app.Press("id:compose-publish")
 	select {
@@ -182,12 +184,12 @@ func TestComposeArticleUsesCoverAndInlineImage(t *testing.T) {
 	app.Press("role:menuitem 写图文")
 	app.WaitFor("text:发布图文", time.Second)
 	var data bytes.Buffer
-	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 64, 384))); err != nil {
 		t.Fatal(err)
 	}
 	name := "cover.png"
 	app.PickImages = func(nsgotest.ImagePick) []core.PickedFile {
-		return []core.PickedFile{{Name: name, MIME: "image/png", Data: data.Bytes(), Size: core.Size{Width: 2, Height: 3}}}
+		return []core.PickedFile{{Name: name, MIME: "image/png", Data: data.Bytes(), Size: core.Size{Width: 64, Height: 384}}}
 	}
 	app.Press("role:button 选择封面")
 	app.Type("role:textbox 标题", "图文标题")
@@ -195,10 +197,58 @@ func TestComposeArticleUsesCoverAndInlineImage(t *testing.T) {
 	app.Type("label:图文正文", "正文段落")
 	name = "inline.png"
 	app.Press("role:button 插入正文图片")
-	app.WaitFor("role:button 编辑图片说明", time.Second)
+	editorPicture := app.WaitFor("role:button 编辑图片说明", time.Second).Frame.Size
+	if width := app.FindMounted("id:rich-editor-content").Frame.Size.Width; editorPicture.Width < width-32 {
+		t.Fatalf("editor picture %v is too narrow for content width %v", editorPicture, width)
+	}
 	app.Press("role:button 编辑图片说明")
 	app.Type("role:textbox 图片说明", "图片说明文字")
 	app.Press("role:button 保存")
+	app.Press("role:button 移除正文图片")
+	if len(app.QueryMounted("role:button 编辑图片说明")) != 0 || len(app.QueryMounted("text:图片说明文字")) != 0 {
+		t.Fatal("removed image or its caption is still in the document")
+	}
+	app.Press("role:button 撤销")
+	app.FindMounted("text:图片说明文字")
+	app.Press("role:button 预览")
+	dialog := "role:dialog >> "
+	checkPicture := func() {
+		t.Helper()
+		picture := app.FindMounted(dialog + "role:button 查看图片")
+		app.FindMounted(dialog + "role:button 查看图片 >> text:长图")
+		got, width := picture.Frame.Size, picture.Parent.Frame.Size.Width
+		if diff := got.Width - width/3; diff < -1 || diff > 1 || got.Height > got.Width/longImageRatio+1 {
+			t.Fatalf("long picture %v in %v-wide article body", got, width)
+		}
+	}
+	checkPublished := func() {
+		t.Helper()
+		cover := app.Find(dialog + "label:图文封面")
+		title := app.FindMounted(dialog + "text:图文标题")
+		body := app.FindMounted(dialog + "text:正文段落")
+		if cover.Bounds().Size.Height <= 0 || cover.Bounds().Origin.Y >= title.Bounds().Origin.Y || title.Bounds().Origin.Y >= body.Bounds().Origin.Y {
+			t.Fatal("published preview must show the cover above the title and body")
+		}
+		app.FindMounted(dialog + "text:图片说明文字")
+		checkPicture()
+	}
+	checkPublished()
+	app.Press("role:radio 正文预览")
+	checkPicture()
+	app.Press(dialog + "role:button 查看图片")
+	app.WaitFor("id:image-viewer", time.Second)
+	app.Back()
+	app.FastForward(time.Second)
+	app.FindMounted(dialog + "text:正文段落")
+	app.FindMounted(dialog + "text:图片说明文字")
+	if len(app.QueryMounted(dialog+"label:图文封面")) != 0 || len(app.QueryMounted(dialog+"text:图文标题")) != 0 {
+		t.Fatal("body preview includes the publication header")
+	}
+	app.Press("role:radio 正文源码")
+	app.FindMounted(dialog + "text:/\\*\\*正文段落\\*\\*/")
+	app.Press("role:radio 发布预览")
+	checkPublished()
+	app.Press("role:button 关闭预览")
 	app.Press("id:compose-publish")
 	select {
 	case draft := <-b.posts:
@@ -210,6 +260,116 @@ func TestComposeArticleUsesCoverAndInlineImage(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("article draft was not submitted")
+	}
+}
+
+func TestArticleMarkdownToolsKeepDraftWhenHidden(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	openOptions := func() { app.Press("role:button 编辑选项") }
+	const toggle = "role:menuitemcheckbox Markdown编辑工具"
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Type("role:textbox 标题", "编辑偏好检查")
+	app.Press("role:radio Markdown")
+	app.Type("label:Markdown正文", "# 标题\n\n**正文**")
+	openOptions()
+	app.Press(toggle)
+	for _, control := range []string{"role:button 粗体", "role:radio 可视编辑", "role:radio Markdown"} {
+		if len(app.QueryMounted(control)) != 0 {
+			t.Fatalf("%s is visible with Markdown tools off", control)
+		}
+	}
+	app.Press("role:button 预览")
+	app.FindMounted("role:dialog >> text:编辑偏好检查")
+	app.FindMounted("role:dialog >> role:header 标题")
+	if len(app.QueryMounted("role:radio 正文源码")) != 0 {
+		t.Fatal("source tab is visible with Markdown tools off")
+	}
+	app.Press("role:button 关闭预览")
+	app.Press("role:button 关闭")
+	app.FastForward(time.Second)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 草稿箱")
+	app.Press("role:button 编辑偏好检查")
+	app.FastForward(time.Second)
+	openOptions()
+	if len(app.QueryMounted("role:menuitem 导入Markdown文件")) != 0 || len(app.QueryMounted("role:menuitem 从Markdown链接导入")) != 0 {
+		t.Fatal("reopening a draft lost the preference")
+	}
+	app.Press(toggle)
+	app.Press("role:radio Markdown")
+	app.FindMounted("text:**正文**")
+}
+
+func TestArticleCoverCropExportsVisiblePixels(t *testing.T) {
+	app, b := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	img := image.NewRGBA(image.Rect(0, 0, 400, 180))
+	// After zooming to 2x and dragging to the lower right of the image,
+	// only the original's top-left quarter should be inside the window.
+	red := color.RGBA{R: 220, A: 255}
+	blue := color.RGBA{B: 220, A: 255}
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 400; x++ {
+			if x < 200 && y < 90 {
+				img.SetRGBA(x, y, red)
+			} else {
+				img.SetRGBA(x, y, blue)
+			}
+		}
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	app.PickImages = func(nsgotest.ImagePick) []core.PickedFile {
+		return []core.PickedFile{{Name: "quarters.png", MIME: "image/png", Data: data.Bytes(), Size: core.Size{Width: 400, Height: 180}}}
+	}
+	app.Press("role:button 选择封面")
+	open := func() { app.Press("role:button 裁剪封面"); app.WaitFor("id:cover-crop-canvas", time.Second) }
+	pinch := func(factor core.Points) {
+		left := app.Touch("id:cover-crop-canvas", core.Point{X: 80, Y: 110})
+		right := app.Touch("id:cover-crop-canvas", core.Point{X: 120, Y: 110})
+		right.Move(core.Point{X: 80 + 40*factor, Y: 110})
+		right.Lift()
+		left.Lift()
+	}
+	open()
+	pinch(2)
+	app.Find("text:缩放 200%")
+	app.Press("role:button 重置裁剪")
+	app.Find("text:缩放 100%")
+	pinch(3)
+	app.Press("role:button 取消裁剪")
+	open()
+	app.Find("text:缩放 100%")
+	pinch(2)
+	drag := app.Touch("id:cover-crop-canvas", core.Point{X: 40, Y: 80})
+	drag.Move(core.Point{X: 340, Y: 420})
+	drag.Lift()
+	app.Press("role:button 应用裁剪")
+	app.WaitForGone("id:cover-crop-canvas", time.Second)
+	app.Type("role:textbox 标题", "测试封面")
+	app.Type("label:图文正文", "正文")
+	app.Press("id:compose-publish")
+	select {
+	case draft := <-b.posts:
+		got, _, err := image.Decode(bytes.NewReader(draft.Article.Cover.Data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Bounds() != image.Rect(0, 0, 200, 90) {
+			t.Fatalf("cropped dimensions: %v", got.Bounds())
+		}
+		for _, p := range []image.Point{{0, 0}, {199, 89}, {0, 89}, {199, 0}} {
+			r, _, blue, _ := got.At(p.X, p.Y).RGBA()
+			if r <= blue {
+				t.Fatalf("pixel %v lies outside selected quarter", p)
+			}
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing draft")
 	}
 }
 
@@ -315,6 +475,47 @@ func TestPostSharePrefillsChatDraft(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("post draft was not sent")
+	}
+}
+
+func TestDraftCardOpensFromTimestampAndKeepsDeleteSeparate(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }),
+		nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}), nsgotest.Size(390, 760), nsgotest.PendingAlerts())
+	settle(app)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Type("role:textbox 标题", "草稿行检查")
+	app.Press("role:button 关闭")
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 草稿箱")
+	const open = "role:button 草稿行检查"
+	const metadata = "text:/^图文  [0-9]/"
+	const remove = "role:button 删除草稿"
+	app.WaitFor(open, time.Second)
+	app.FastForward(time.Second)
+	app.Hover(metadata)
+	app.Settle()
+	layer := func(selector string) *nsgotest.View {
+		v := app.Find(selector)
+		return v.Children[len(v.Children)-1]
+	}
+	if layer(open).Style.Opacity <= 0 || layer(open).Frame.Size != app.Find(open).Parent.Frame.Size {
+		t.Fatalf("timestamp hover opacity=%g, layer=%+v, card=%+v", layer(open).Style.Opacity, layer(open).Frame, app.Find(open).Parent.Frame)
+	}
+	app.Hover(remove)
+	app.Settle()
+	if layer(open).Style.Opacity != 0 || layer(remove).Style.Opacity <= 0 {
+		t.Fatal("hovering delete should highlight only the delete button")
+	}
+	app.PressAt(metadata, core.Point{X: 2, Y: 2})
+	app.WaitFor("text:发布图文", time.Second)
+	app.Press("role:button 关闭")
+	app.FastForward(time.Second)
+	app.Press(remove)
+	if alerts := app.Alerts(); len(alerts) == 0 || alerts[len(alerts)-1].Title != "删除这篇草稿？" {
+		t.Fatal("delete should open the draft confirmation")
 	}
 }
 
@@ -446,5 +647,149 @@ func TestComposeDraftFlushesWhenDesktopRequestsQuit(t *testing.T) {
 			t.Fatal("quit did not save the draft")
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+func TestComposeTopicsAndInlineAttachments(t *testing.T) {
+	editor := newPostTextEditor()
+	editor.TypeText("🙂 ", nil)
+	for _, tag := range []string{"谷歌相机", "Pixel 9", "摄影"} {
+		if !toggleComposeTopic(editor, tag) {
+			t.Fatal(tag)
+		}
+	}
+	if toggleComposeTopic(editor, "第四个") {
+		t.Fatal("accepted fourth topic")
+	}
+	if !editor.HandleKey("Backspace") || len(composeTopicRanges(editor.State().Doc)) != 2 {
+		t.Fatal(editor.Text())
+	}
+	toggleComposeTopic(editor, "谷歌相机")
+	if got := strings.TrimSpace(editor.Text()); got != "🙂 #Pixel 9#" {
+		t.Fatal(got)
+	}
+	app, b := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 发动态")
+	app.Press("role:button 更多")
+	app.Press("role:button 添加链接")
+	app.Type("role:textbox 链接地址", "https://example.org/a")
+	app.Press("role:dialog >> role:button 添加")
+	app.WaitFor("text:链接标题", time.Second)
+	if !app.Find("id:compose-publish").Props.Disabled {
+		t.Fatal("the server requires a message for a link card")
+	}
+	app.Type("label:正文", "附链接的动态")
+	app.Press("role:button 更多")
+	app.Press("role:button 内容声明")
+	app.Press("role:radio 内容转载")
+	app.Press("role:button 完成")
+	app.Press("id:compose-publish")
+	select {
+	case draft := <-b.posts:
+		if draft.OriginalType != 3 || draft.Link.URL != "https://example.org/a" || draft.Video.URL != "" || !draft.BigCover || draft.Message != "附链接的动态" {
+			t.Fatal(draft)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing submission")
+	}
+}
+
+func TestArticleDetectsTrailingTopicsBeyondPickerLimit(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("role:radio Markdown")
+	body := "正文中的 #引用话题# 只是举例。🙂#Eta# #AI兴趣小组##薅羊毛小分队#\n\n#第四个话题# #Eta# #第五个话题#"
+	app.Type("label:Markdown正文", body)
+
+	checkTopics := func() {
+		t.Helper()
+		for _, name := range []string{"Eta", "AI兴趣小组", "薅羊毛小分队", "第四个话题", "第五个话题"} {
+			chips := app.QueryMounted("role:button #" + name)
+			if len(chips) != 1 || !chips[0].Props.Selected {
+				t.Fatalf("expected one selected chip for %s, got %d", name, len(chips))
+			}
+		}
+		if len(app.QueryMounted("role:button #引用话题")) != 0 {
+			t.Fatal("a topic inside a sentence appeared as a trailing topic")
+		}
+	}
+	checkTopics()
+	app.Press("role:radio 可视编辑")
+	checkTopics()
+	app.Press("role:button #第四个话题")
+	if len(app.QueryMounted("role:button #第四个话题")) != 0 {
+		t.Fatal("removed topic still appears as selected")
+	}
+	app.Press("role:radio Markdown")
+	if len(app.QueryMounted("id:rich-editor-content >> text:#第四个话题#")) != 0 {
+		t.Fatal("the removed topic remains in Markdown")
+	}
+	app.FindMounted("id:rich-editor-content >> text:#第五个话题#")
+	app.Type("label:Markdown正文", "\n\n```\n#代码中的话题#")
+	if len(app.QueryMounted("role:button #代码中的话题")) != 0 {
+		t.Fatal("a tag inside a Markdown code fence appeared as a topic")
+	}
+}
+
+func TestComposeFieldFollowsWrappedText(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 发动态")
+	app.FastForward(time.Second)
+	before := app.Find("label:正文 >> id:rich-editor-scroll").Frame.Size.Height
+	app.Type("role:textbox 正文", strings.Repeat("测试正文随换行增长。\n", 16))
+	app.FastForward(time.Second)
+	after := app.FindMounted("label:正文 >> id:rich-editor-scroll").Frame.Size.Height
+	if after <= before {
+		t.Fatalf("editor height %v -> %v", before, after)
+	}
+}
+
+func TestArticleKeyboardRevealsCurrentLine(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	env := core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}
+	app.SetEnvironment(env)
+	app.Resize(390, 760)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.FastForward(time.Second)
+	for _, field := range []string{"图文正文", "Markdown正文"} {
+		if field == "Markdown正文" {
+			app.Press("role:radio Markdown")
+		}
+		input := "role:textbox " + field
+		app.Focus(input)
+		app.Type(input, "正在编辑的段落")
+		env.KeyboardHeight = 310
+		app.SetEnvironment(env)
+		form := app.FindMounted("id:compose-form").Bounds()
+		caret := app.FindMounted("id:rich-editor-caret").Bounds()
+		if caret.Size.Height == 0 || caret.Origin.Y < form.Origin.Y || caret.Origin.Y+caret.Size.Height > form.Origin.Y+form.Size.Height {
+			t.Fatalf("%s caret %v outside visible form %v", field, caret, form)
+		}
+		env.KeyboardHeight = 0
+		app.SetEnvironment(env)
+	}
+}
+
+func TestFullscreenKeyboardKeepsSelectedLine(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	env := core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}
+	app.SetEnvironment(env)
+	app.Resize(390, 760)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("role:button 全屏编辑")
+	app.FastForward(time.Second)
+	app.Type("role:textbox 图文正文", strings.Repeat("一行正文\n", 18)+"当前行\n下一行")
+	app.Press("text:当前行")
+	env.KeyboardHeight = 310
+	app.SetEnvironment(env)
+	visible := app.FindMounted("id:fullscreen-body").Bounds()
+	caret := app.FindMounted("id:rich-editor-caret").Bounds()
+	if caret.Size.Height == 0 || caret.Origin.Y < visible.Origin.Y || caret.Origin.Y+caret.Size.Height > visible.Origin.Y+visible.Size.Height {
+		t.Fatalf("caret %v outside fullscreen editor %v", caret, visible)
 	}
 }

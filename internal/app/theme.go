@@ -51,6 +51,19 @@ func textStyle(size core.Points, weight core.FontWeight) core.Style {
 	return core.Style{FontSize: zoomed(size), LineHeight: zoomed(lineHeight(size)), FontWeight: weight}
 }
 
+func postHeadingStyle(level int) core.Style {
+	size, height := textBody, feedLineHeight
+	switch level {
+	case 1:
+		size, height = 28, 36
+	case 2:
+		size, height = 25, 32
+	case 3:
+		size, height = textTitle, lineHeight(textTitle)
+	}
+	return core.Style{FontSize: zoomed(size), LineHeight: zoomed(height), FontWeight: 600}
+}
+
 // inkShift is how far above the middle of its line the characters of Chinese
 // text of size show. A line is centered on its font's ascent and descent,
 // and where an ideograph's ink lies between them is the font's design, which

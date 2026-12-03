@@ -6,12 +6,16 @@ import "github.com/nsgo-dev/nsgo/core"
 // no indicator. On desktop, overflowing rows take either wheel axis and
 // also support dragging sideways with the mouse.
 type sideScroll struct {
-	Style    core.Style
-	Children []core.Node
+	KeepKeyboard bool
+	Style        core.Style
+	Children     []core.Node
 }
 
 func (s sideScroll) Render(cx *core.Scope) core.Node {
 	scroll := core.Scroll{Horizontal: true, HideIndicator: true, Style: s.Style, Children: s.Children}
+	if s.KeepKeyboard {
+		scroll.Behavior.KeyboardShouldPersistTaps = core.KeyboardTapsAlways
+	}
 	if !hoverable {
 		return scroll
 	}

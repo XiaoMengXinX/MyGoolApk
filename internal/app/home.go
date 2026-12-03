@@ -28,8 +28,12 @@ func backAction(fn func()) core.View {
 }
 
 func iconButton(glyph *symbol, name, class string, fn func()) core.View {
+	return iconButtonFace(name, fn, icon(glyph, 24, class))
+}
+
+func iconButtonFace(name string, fn func(), face core.Node) core.View {
 	return tap(name, fn, core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24, AlignItems: core.AlignCenter,
-		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", icon(glyph, 24, class))
+		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", face)
 }
 
 func (a *App) homePage(cx *core.Scope) core.Node {

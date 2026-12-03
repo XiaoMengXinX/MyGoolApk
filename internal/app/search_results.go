@@ -154,6 +154,17 @@ func (a *App) searchPreview(cx *core.Scope, c *backend.Card, open func(backend.C
 }
 
 func (a *App) searchMatchRow(cx *core.Scope, product bool, get func() backend.PageEntry) core.Node {
+	return a.selectSearchMatch(cx, product, get, func() {
+		e := get()
+		if e.Kind == backend.EntryProduct {
+			a.openTarget(&backend.Target{ID: e.ID, Title: e.Title, Product: true})
+		} else {
+			a.openCardItem(backend.CardItem{Title: e.Title, URL: e.URL})
+		}
+	})
+}
+
+func (a *App) selectSearchMatch(cx *core.Scope, product bool, get func() backend.PageEntry, choose func()) core.View {
 	var thumbnail core.Node
 	if product {
 		thumbnail = core.View{Class: "bg-white", Style: core.Style{Width: core.Pt(56), Height: core.Pt(56), CornerRadius: 10, Overflow: core.Hidden, FlexShrink: core.NoShrink},
@@ -161,14 +172,7 @@ func (a *App) searchMatchRow(cx *core.Scope, product bool, get func() backend.Pa
 	} else {
 		thumbnail = a.clippedPicFrom(cx, func() string { return get().LogoURL }, 48, 48, 10)
 	}
-	view := tap("", func() {
-		e := get()
-		if e.Kind == backend.EntryProduct {
-			a.openTarget(&backend.Target{ID: e.ID, Title: e.Title, Product: true})
-		} else {
-			a.openCardItem(backend.CardItem{Title: e.Title, URL: e.URL})
-		}
-	}, core.Style{Direction: core.Row, Padding: core.Symmetric(10, 16), Gap: 12, AlignItems: core.AlignCenter}, "bg-background",
+	view := tap("", choose, core.Style{Direction: core.Row, Padding: core.Symmetric(10, 16), Gap: 12, AlignItems: core.AlignCenter}, "bg-background",
 		thumbnail,
 		column(fill.Merge(core.Style{MinWidth: core.Pt(0), Gap: 4}), "",
 			core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textBody, 600)},

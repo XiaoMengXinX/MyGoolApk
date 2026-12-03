@@ -940,16 +940,37 @@ type ReplyDraft struct {
 }
 
 // FeedDraft publishes a feed with optional images.
+type PublishVideo struct{ URL, Info, Title string }
+
 type FeedDraft struct {
-	EditID      string
-	EditVersion int
-	Message     string
-	Private     bool
-	BigCover    bool
-	Board       LinkTarget
-	Images      []UploadImage
-	Article     *ArticleDraft
-	Review      *ProductReviewDraft
+	OriginalType int
+	Video        PublishVideo
+	EditID       string
+	EditVersion  int
+	Message      string
+	Private      bool
+	BigCover     bool
+	Board        LinkTarget
+	Section      PublishSection
+	Link         Link
+	Images       []UploadImage
+	Article      *ArticleDraft
+	Review       *ProductReviewDraft
+}
+
+type PublishSection struct {
+	ID, Title, Data, Category string
+}
+
+type PublishSectionOption struct {
+	ID, Title  string
+	Categories []string
+	Fields     []PublishSectionField
+}
+
+type PublishSectionField struct {
+	Key, Label string
+	Min, Max   float64
 }
 
 type ProductReviewDraft struct {

@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/base/textview"
 	"github.com/nsgo-dev/nsgo/base/textview/highlight"
@@ -26,8 +29,32 @@ import (
 
 var articleMarkdown = goldmark.New(goldmark.WithExtensions(extension.GFM, cjkfriendly.CJKFriendlyEmphasis))
 
+func (a *articleComposer) trailingTopics() []composeTopicRange {
+	topics := trailingArticleTopics(a.activeEditor().State().Doc)
+	if len(topics) > 0 && a.markdown.GetUntracked() {
+		source := a.sourceText()
+		root := articleMarkdown.Parser().Parse(mdtext.NewReader([]byte(source)))
+		switch root.LastChild().(type) {
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			return nil
+		}
+	}
+	return topics
+}
+
 type articlePart struct {
 	text, image, caption string
+}
+
+func joinArticleParts(parts []articlePart) string {
+	blocks := make([]string, len(parts))
+	for i, part := range parts {
+		blocks[i] = part.text
+		if part.image != "" {
+			blocks[i] = articleImageMarkdown(articleImagePrefix+part.image, part.caption)
+		}
+	}
+	return strings.Join(blocks, "\n\n")
 }
 
 var errArticleTable = errors.New("表格需要一行表头，每个单元格只能有一段文字")
@@ -63,11 +90,43 @@ func (a *articleComposer) parts() ([]articlePart, error) {
 	return parts, nil
 }
 
+// Markdown emphasis delimiters must touch non-whitespace at both ends.
+// Keep the editor's marks intact and move only their outer spaces in the export.
+func writeArticleMarkdown(doc *richeditor.Node) string {
+	t := richeditor.NewTransform(doc)
+	doc.Descendants(func(n *richeditor.Node, pos int, parent *richeditor.Node, index int) bool {
+		if !n.IsText() || len(n.Marks) == 0 {
+			return true
+		}
+		for _, mark := range n.Marks {
+			switch mark.Type.Name {
+			case "bold", "italic", "strike":
+			default:
+				continue
+			}
+			if prev := parent.MaybeChild(index - 1); prev == nil || !mark.IsInSet(prev.Marks) {
+				leading := len(n.Text) - len(strings.TrimLeftFunc(n.Text, unicode.IsSpace))
+				if leading != 0 {
+					t.RemoveMark(pos, pos+textUnits(n.Text[:leading]), mark, nil)
+				}
+			}
+			if next := parent.MaybeChild(index + 1); next == nil || !mark.IsInSet(next.Marks) {
+				end := len(strings.TrimRightFunc(n.Text, unicode.IsSpace))
+				if end < len(n.Text) {
+					t.RemoveMark(pos+n.NodeSize()-textUnits(n.Text[end:]), pos+n.NodeSize(), mark, nil)
+				}
+			}
+		}
+		return false
+	})
+	return richeditor.WriteMarkdown(t.Doc)
+}
+
 func richArticleParts(doc *richeditor.Node) []articlePart {
 	var parts []articlePart
 	var blocks []*richeditor.Node
 	flush := func() {
-		body := strings.Trim(richeditor.WriteMarkdown(doc.Copy(richeditor.FragmentFrom(blocks...))), "\r\n")
+		body := strings.Trim(writeArticleMarkdown(doc.Copy(richeditor.FragmentFrom(blocks...))), "\r\n")
 		if strings.TrimSpace(body) != "" {
 			parts = append(parts, articlePart{text: body})
 		}
@@ -260,79 +319,194 @@ func (a *articleComposer) field(editor *richeditor.Session, onFocus func()) rich
 	if editor == a.source {
 		name, placeholder = "Markdown正文", "输入 Markdown…"
 	}
-	field := emojiEditorView(editor, name, placeholder, core.Symmetric(8, 16))
-	field.Style = core.Style{Height: core.Pt(248), FlexShrink: core.NoShrink}
+	field := emojiEditorView(editor, name, placeholder, core.All(16))
+	growPostEditor(a.cx, &field, 144)
 	field.OnFocus = onFocus
-	field.NodeViews["image"] = a.nodeView
-	field.Styles.Nodes = map[string]core.Style{
-		"heading[level=1]": textStyle(textTitle+6, 600),
-		"heading[level=2]": textStyle(textTitle+3, 600),
-		"heading":          textStyle(textTitle, 600),
-		"blockquote":       {Padding: core.Edges{Left: 12}},
-		"codeBlock":        {FontFamily: core.FontMonospace, Padding: core.All(8), CornerRadius: 8},
+	if editor == a.source {
+		field.Styles.Nodes = map[string]core.Style{"paragraph": {FontFamily: core.FontMonospace}}
+		return field
 	}
-	field.Classes.Nodes = map[string]string{"codeBlock": "bg-surface-container", "blockquote": "text-on-surface-variant"}
-	field.Styles.Marks["bold"] = core.Style{FontWeight: 700}
-	field.Styles.Marks["italic"] = core.Style{FontStyle: core.FontStyleItalic}
-	field.Styles.Marks["strike"] = core.Style{TextDecoration: core.TextDecorationLineThrough}
-	field.Styles.Marks["code"] = core.Style{FontFamily: core.FontMonospace}
-	field.Classes.Marks = map[string]string{"link": "text-primary"}
+	field.NodeViews["image"] = a.nodeView
+	baseStyles := field.Styles
+	field.Styles = richeditor.Styles{}
+	field.StylesFunc = func() richeditor.Styles {
+		post := postDocumentStyles(a.cx)
+		styles := baseStyles
+		// Keep the editor's content box open for selection handles.
+		body := post[textview.PartRoot]
+		styles.Content = styles.Content.Merge(core.Style{Gap: body.Gap, LineHeight: body.LineHeight})
+		list := post[textview.PartList]
+		listGap := post[textview.PartListItem].Gap
+		task := post[textview.PartTaskMarker]
+		taskWidth, _ := task.Width.Points()
+		taskChecked := post[textview.PartTaskMarkerChecked]
+		taskChecked.Background = taskChecked.BorderColor
+		markerWidth := zoomed(40)
+		styles.Nodes = map[string]core.Style{
+			"heading[level=1]": post[textview.PartHeading1],
+			"heading[level=2]": post[textview.PartHeading2],
+			"heading[level=3]": post[textview.PartHeading3],
+			"heading":          post[textview.PartHeading],
+			"blockquote":       post[textview.PartBlockquote],
+			"horizontalRule":   post[textview.PartRule],
+			"codeBlock": post[textview.PartCodeBlock].Merge(post[textview.PartCodeBlockCode]).
+				Merge(post[textview.PartCodeBlockScroll]),
+			"bulletList":  list.Merge(core.Style{Padding: core.Edges{Left: zoomed(7) + listGap}}),
+			"orderedList": list.Merge(core.Style{Padding: core.Edges{Left: zoomed(16) + listGap}}),
+			"taskList":    list.Merge(core.Style{Padding: core.Edges{Left: taskWidth + listGap}}),
+			"listItem":    {Gap: post[textview.PartListItemContent].Gap},
+			"taskItem":    {Gap: post[textview.PartListItemContent].Gap},
+			"table":       post[textview.PartTable],
+			"tableCell":   post[textview.PartTableRow].Merge(post[textview.PartTableCell]),
+			"tableHeader": post[textview.PartTableRow].Merge(post[textview.PartTableCell]).Merge(post[textview.PartTableHeaderCell]),
+		}
+		styles.Marks = map[string]core.Style{
+			"emoji":  baseStyles.Marks["emoji"],
+			"bold":   post[textview.PartStrong],
+			"italic": post[textview.PartEmphasis],
+			"strike": post[textview.PartStrikethrough],
+			"code":   post[textview.PartCode],
+		}
+		styles.ListMarker = core.Style{Width: core.Pt(markerWidth), Left: core.Pt(-markerWidth - listGap)}
+		styles.TaskCheckbox = task.Merge(core.Style{Left: core.Pt(-taskWidth - listGap),
+			Selected: &taskChecked})
+		return styles
+	}
+	field.Classes.ListMarker = postDocumentClasses[textview.PartListMarker]
+	field.Classes.TaskCheckbox = postDocumentClasses[textview.PartTaskMarker]
+	field.Classes.Nodes = map[string]string{
+		"blockquote":     postDocumentClasses[textview.PartBlockquote],
+		"codeBlock":      postDocumentClasses[textview.PartCodeBlock],
+		"horizontalRule": postDocumentClasses[textview.PartRule],
+		"tableHeader":    postDocumentClasses[textview.PartTableHead],
+	}
+	field.Classes.Marks = map[string]string{"link": postDocumentClasses[textview.PartLink], "code": postDocumentClasses[textview.PartCode]}
 	return field
 }
 
-func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
-	revision := core.NewSignal(cx, 0)
-	cx.Cleanup(a.editor.Subscribe(func(*richeditor.State, []*richeditor.Transaction) {
-		revision.Set(revision.GetUntracked() + 1)
-	}))
-	button := func(title, name, command, active string, attrs richeditor.Attrs) core.Node {
-		button := compactChip(title, func() bool {
-			revision.Get()
-			return active != "" && a.editor.IsActive(active, attrs)
-		}, func() {
-			a.editor.RunNamed(command, attrs)
-			a.editor.Focus()
-		})
-		button.Label = name
+func (a *articleComposer) historyActions(publishing func() bool) core.Node {
+	action := func(glyph *symbol, name string, command richeditor.Command) core.Node {
+		button := iconAction(glyph, name, func() { a.activeEditor().Run(command) })
 		button.Disabled = func() bool {
-			revision.Get()
-			return !a.editor.CanNamed(command, attrs)
+			a.markdown.Get()
+			a.revision.Get()
+			return publishing() || !a.activeEditor().Can(command)
 		}
+		button.Style.Disabled = &core.Style{Opacity: core.Alpha(0.38)}
 		return button
+	}
+	return core.Group{action(&symbols.Undo, "撤销", richeditor.Undo), action(&symbols.Redo, "重做", richeditor.Redo)}
+}
+
+func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
+	editor := a.activeEditor()
+	source := editor == a.source
+	type format struct {
+		name, command, active string
+		attrs                 richeditor.Attrs
+	}
+	groupTitle := core.NewSignal(cx, "")
+	groupOpen := core.NewSignal(cx, false)
+	control := func(f format) core.View {
+		run := editor.Command(f.command, f.attrs)
+		if !source && f.command == "setHorizontalRule" {
+			run = insertArticleRule
+		}
+		button := compactChip(f.name, func() bool {
+			a.revision.Get()
+			return !source && f.active != "" && editor.IsActive(f.active, f.attrs)
+		}, func() {
+			if source {
+				applyMarkdownFormat(editor, f.command, f.attrs)
+			} else {
+				editor.Run(run)
+			}
+			groupOpen.Set(false)
+		})
+		button.HitSlop = core.Edges{}
+		button.Disabled = func() bool { a.revision.Get(); return !source && !editor.Can(run) }
+		return button
+	}
+	strip := func(items ...core.Node) core.Node {
+		return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(44), FlexShrink: core.NoShrink}, Children: []core.Node{
+			row(core.Style{Padding: core.Symmetric(6, 12), Gap: 4, AlignItems: core.AlignCenter}, "", items...),
+		}}
+	}
+	var submenus core.Group
+	group := func(title string, choices ...format) core.Node {
+		selected := func() bool { return groupTitle.Get() == title }
+		open := func() bool { return groupOpen.Get() && selected() }
+		submenus = append(submenus, core.Show{When: selected, Then: func(*core.Scope) core.Node {
+			items := make([]core.Node, 0, len(choices))
+			for _, choice := range choices {
+				items = append(items, control(choice))
+			}
+			return strip(items...)
+		}})
+		trigger := compactChip(title, open, func() {
+			if open() {
+				groupOpen.Set(false)
+			} else {
+				groupTitle.Set(title)
+				groupOpen.Set(true)
+			}
+		})
+		trigger.HitSlop = core.Edges{}
+		trigger.Expanded, trigger.ShowsExpanded = open, true
+		trigger.Children = append(trigger.Children, core.View{StyleFunc: func() core.Style {
+			angle := float32(-90)
+			if open() {
+				angle = 90
+			}
+			return core.Style{Transform: core.Transform{Rotate: angle}}
+		}, Children: []core.Node{icon(&symbols.ChevronRight, 16, "text-on-surface-variant")}})
+		return trigger
 	}
 	linkOpen := core.NewSignal(cx, false)
 	link := compactChip("链接", func() bool {
-		revision.Get()
-		return a.editor.IsActive("link", nil)
+		a.revision.Get()
+		return !source && editor.IsActive("link", nil)
 	}, func() {
-		a.editor.Blur()
+		groupOpen.Set(false)
 		linkOpen.Set(true)
 	})
-	toolbar := sideScroll{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{
-		row(core.Style{Padding: core.Edges{Left: 12, Right: 12, Bottom: 4}, Gap: 4, AlignItems: core.AlignCenter}, "",
-			button("粗体", "粗体", "toggleBold", "bold", nil),
-			button("斜体", "斜体", "toggleItalic", "italic", nil),
-			button("删除线", "删除线", "toggleStrike", "strike", nil),
-			link,
-			button("H1", "一级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 1}),
-			button("H2", "二级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 2}),
-			button("H3", "三级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 3}),
-			button("引用", "引用", "toggleBlockquote", "blockquote", nil),
-			button("项目列表", "项目列表", "toggleBulletList", "bulletList", nil),
-			button("编号列表", "编号列表", "toggleOrderedList", "orderedList", nil),
-			button("任务列表", "任务列表", "toggleTaskList", "taskList", nil),
-			button("行内代码", "行内代码", "toggleCode", "code", nil),
-			button("代码块", "代码块", "toggleCodeBlock", "codeBlock", nil),
-			button("分隔线", "分隔线", "setHorizontalRule", "", nil),
-			button("表格", "插入表格", "insertTable", "", richeditor.Attrs{"rows": 2, "cols": 2, "withHeaderRow": true}),
-			button("撤销", "撤销", "undo", "", nil),
-			button("重做", "重做", "redo", "", nil)),
-	}}
-	return core.Group{toolbar, core.Dynamic(func(cx *core.Scope) core.Node {
+	link.HitSlop = core.Edges{}
+	toolbar := strip(
+		group("标题", format{"一级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 1}},
+			format{"二级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 2}},
+			format{"三级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 3}}),
+		control(format{"粗体", "toggleBold", "bold", nil}), control(format{"斜体", "toggleItalic", "italic", nil}),
+		control(format{"删除线", "toggleStrike", "strike", nil}), link,
+		group("列表", format{"项目列表", "toggleBulletList", "bulletList", nil}, format{"编号列表", "toggleOrderedList", "orderedList", nil}, format{"任务列表", "toggleTaskList", "taskList", nil}),
+		control(format{"引用", "toggleBlockquote", "blockquote", nil}),
+		control(format{"行内代码", "toggleCode", "code", nil}), control(format{"代码块", "toggleCodeBlock", "codeBlock", nil}),
+		control(format{"分隔线", "setHorizontalRule", "", nil}), control(format{"表格", "insertTable", "", richeditor.Attrs{"rows": 2, "cols": 2, "withHeaderRow": true}}))
+	panel := base.Collapsible{
+		Open:   groupOpen.Get,
+		TestID: "article-format-options",
+		Children: []core.Node{
+			base.CollapsiblePanel{Reveal: true, Children: []core.Node{submenus}},
+		},
+	}
+	return core.Group{panel, toolbar, core.Dynamic(func(cx *core.Scope) core.Node {
 		if !linkOpen.Get() {
 			return nil
 		}
-		address := core.NewSignal(cx, "")
+		state := editor.State()
+		var currentURL string
+		from, to := state.Selection.From(), state.Selection.To()
+		if !source {
+			t := state.Schema.Marks["link"]
+			if left, right, found := richeditor.MarkRange(state.Selection.FromPos(), t); found && (state.Selection.Empty() || to <= right) {
+				if mark := t.IsInSet(state.Doc.Resolve(left).NodeAfter().Marks); mark != nil {
+					currentURL, _ = mark.Attrs["href"].(string)
+				}
+				if state.Selection.Empty() {
+					from, to = left, right
+				}
+			}
+		}
+		address := core.NewSignal(cx, currentURL)
 		close := func() { linkOpen.Set(false) }
 		href := func() string { return strings.TrimSpace(address.Get()) }
 		valid := func() bool {
@@ -344,54 +518,305 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 				Class: "bg-surface-container-high text-on-surface",
 				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})},
 			filledButton("应用链接", valid, func() {
-				state := a.editor.State()
-				if state.Selection.Empty() {
-					a.editor.Dispatch(state.Tr().InsertText(href(), -1, -1))
+				state := editor.State()
+				if source {
+					text := state.Doc.TextBetween(state.Selection.From(), state.Selection.To(), "\n", "")
+					if text == "" {
+						text = href()
+					}
+					text = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(text)
+					replaceMarkdownSelection(editor, "["+text+"](<"+strings.ReplaceAll(href(), ">", "%3E")+">)")
+				} else if from == to {
+					mark := state.Schema.Marks["link"].Create(richeditor.Attrs{"href": href()})
+					editor.Dispatch(state.Tr().ReplaceSelectionWith(state.Schema.Text(href(), mark), false))
 				} else {
-					a.editor.RunNamed("setLink", richeditor.Attrs{"href": href()})
+					editor.Dispatch(state.Tr().AddMark(from, to, state.Schema.Marks["link"].Create(richeditor.Attrs{"href": href()})))
 				}
 				cx.DismissKeyboard()
 				close()
 			}),
-			core.Show{When: func() bool { return a.editor.IsActive("link", nil) }, Then: func(*core.Scope) core.Node {
+			core.Show{When: func() bool { return currentURL != "" }, Then: func(*core.Scope) core.Node {
 				return listItem(&symbols.Link, "移除链接", nil, func() {
-					a.editor.RunNamed("unsetLink", nil)
+					editor.Dispatch(editor.State().Tr().RemoveMark(from, to, nil, editor.State().Schema.Marks["link"]))
 					close()
 				})
 			}})
 	})}
 }
 
-func (a *articleComposer) preview(app *App, cx *core.Scope, parts []articlePart) core.Node {
-	nodes := []core.Node{label(a.title.GetUntracked(), textTitle, 600, "text-on-surface")}
-	if cover := a.cover.GetUntracked(); cover != nil {
-		nodes = append(nodes, core.View{Style: core.Style{AspectRatio: articleCoverRatio, CornerRadius: 12, Overflow: core.Hidden},
-			Children: []core.Node{app.composerPicture(cx, *cover, core.Cover, fillAbs)}})
+// Leave a writable paragraph after the rule, joining the rest of the
+// current paragraph to it when the insertion splits a line.
+func insertArticleRule(state *richeditor.State, dispatch func(*richeditor.Transaction)) bool {
+	rule := state.Schema.Nodes["horizontalRule"].Create(nil, nil, nil)
+	para := state.Schema.Nodes["paragraph"].Create(nil, nil, nil)
+	tr := state.Tr().ReplaceSelection(richeditor.NewSlice(richeditor.FragmentFrom(rule, para), 0, 1))
+	if tr.Err != nil || !tr.DocChanged() {
+		return false
 	}
-	styles := core.NewMemoFunc(cx, func() textview.Styles { return postDocumentStyles(cx) }, nil)
-	highlighter := highlight.New(cx)
-	for _, part := range parts {
-		if part.image != "" {
-			nodes = append(nodes, app.composerPicture(cx, a.photos[part.image], core.Contain,
-				core.Style{Width: core.Pct(100), Height: core.Pt(200)}))
-			if part.caption != "" {
-				nodes = append(nodes, label(part.caption, textCaption, 400, "text-on-surface-variant"))
+	if dispatch != nil {
+		dispatch(tr.ScrollIntoView())
+	}
+	return true
+}
+
+func replaceMarkdownSelection(editor *richeditor.Session, text string) {
+	state := editor.State()
+	editor.Dispatch(state.Tr().ReplaceSelection(richeditor.MaxOpen(markdownParagraphs(state.Schema, text), false)).ScrollIntoView())
+}
+
+func applyMarkdownFormat(editor *richeditor.Session, command string, attrs richeditor.Attrs) {
+	state := editor.State()
+	selection := state.Selection
+	if _, all := selection.(*richeditor.AllSelection); all {
+		selection = richeditor.TextSelectionAt(state.Doc, 1, state.Doc.Content.Size-1)
+	}
+	selected := state.Doc.TextBetween(selection.From(), selection.To(), "\n", "")
+	inline := map[string]string{"toggleBold": "**", "toggleItalic": "*", "toggleStrike": "~~", "toggleCode": "`"}
+	if marker := inline[command]; marker != "" {
+		if selection.Empty() {
+			before, after := selection.FromPos().NodeBefore(), selection.FromPos().NodeAfter()
+			if before != nil && after != nil && strings.HasSuffix(before.Text, marker) && strings.HasPrefix(after.Text, marker) &&
+				!strings.HasSuffix(before.Text, marker+marker[:1]) && !strings.HasPrefix(after.Text, marker+marker[:1]) {
+				tr := state.Tr()
+				tr.Delete(selection.From()-len(marker), selection.To()+len(marker))
+				editor.Dispatch(tr.ScrollIntoView())
+				return
 			}
+			tr := state.Tr().InsertText(marker+marker, selection.From(), selection.To())
+			at := selection.From() + len(marker)
+			tr.SetSelection(richeditor.TextSelectionAt(tr.Doc, at, at))
+			editor.Dispatch(tr.ScrollIntoView())
+			return
+		}
+		lines := strings.Split(selected, "\n")
+		unwrap := true
+		for _, line := range lines {
+			v := strings.TrimSpace(line)
+			if _, wrapped := unwrapMarkdownInline(v, marker); v != "" && !wrapped {
+				unwrap = false
+				break
+			}
+		}
+		for i, line := range lines {
+			content := strings.TrimSpace(line)
+			if content == "" {
+				continue
+			}
+			wrapped := marker + content + marker
+			if command == "toggleCode" && strings.Contains(content, "`") {
+				fence := markdownFence(content, '`', 1)
+				wrapped = fence + " " + content + " " + fence
+			}
+			if unwrap {
+				wrapped, _ = unwrapMarkdownInline(content, marker)
+			}
+			lines[i] = strings.Replace(line, content, wrapped, 1)
+		}
+		tr := state.Tr().SetSelection(selection).ReplaceSelection(richeditor.MaxOpen(markdownParagraphs(state.Schema, strings.Join(lines, "\n")), false))
+		tr.SetSelection(richeditor.TextSelectionAt(tr.Doc, selection.From(), tr.Selection().To()))
+		editor.Dispatch(tr.ScrollIntoView())
+		return
+	}
+	switch command {
+	case "setHorizontalRule":
+		replaceMarkdownSelection(editor, "\n\n---\n\n")
+	case "toggleCodeBlock":
+		fence := markdownFence(selected, '`', 3)
+		tr := state.Tr().SetSelection(selection)
+		tr.ReplaceSelection(richeditor.MaxOpen(markdownParagraphs(state.Schema, "\n\n"+fence+"\n"+selected+"\n"+fence+"\n\n"), false))
+		at := selection.From() + 6 + len(fence)
+		tr.SetSelection(richeditor.TextSelectionAt(tr.Doc, at, at))
+		editor.Dispatch(tr.ScrollIntoView())
+	case "insertTable":
+		replaceMarkdownSelection(editor, "\n\n| 表头 | 表头 |\n| --- | --- |\n|  |  |\n\n")
+	default:
+		start, end := selection.FromPos(), selection.ToPos()
+		from, to := start.Start(start.Depth), end.End(end.Depth)
+		if end.Pos == end.Start(end.Depth) && end.Pos > start.Pos {
+			to = end.Before(end.Depth) - 1
+		}
+		lines := strings.Split(state.Doc.TextBetween(from, to, "\n", ""), "\n")
+		prefixes := make([]string, len(lines))
+		remove := true
+		for i, line := range lines {
+			switch command {
+			case "toggleHeading":
+				prefixes[i] = strings.Repeat("#", attrs["level"].(int)) + " "
+			case "toggleBlockquote":
+				prefixes[i] = "> "
+			case "toggleBulletList":
+				prefixes[i] = "- "
+			case "toggleTaskList":
+				prefixes[i] = "- [ ] "
+			case "toggleOrderedList":
+				prefixes[i] = strconv.Itoa(i+1) + ". "
+			default:
+				return
+			}
+			remove = remove && strings.HasPrefix(line, prefixes[i])
+		}
+		// Change the prefixes in place so positions inside the selected lines,
+		// including inline attachments, map through the transaction.
+		tr := state.Tr()
+		pos := from
+		for i, line := range lines {
+			prefix, old := prefixes[i], ""
+			if remove {
+				prefix, old = "", prefix
+			} else if command == "toggleHeading" {
+				trimmed := strings.TrimLeft(line, "#")
+				if n := len(line) - len(trimmed); n > 0 && n <= 6 && strings.HasPrefix(trimmed, " ") {
+					old = line[:n+1]
+				}
+			}
+			at := tr.Mapping.Map(pos, 1)
+			tr.InsertText(prefix, at, at+len(old))
+			if i+1 < len(lines) {
+				pos = state.Doc.Resolve(pos).After(1) + 1
+			}
+		}
+		tr.SetSelection(selection.Map(tr.Doc, tr.Mapping))
+		editor.Dispatch(tr.ScrollIntoView())
+	}
+}
+
+func unwrapMarkdownInline(s, marker string) (string, bool) {
+	ch := marker[:1]
+	left := len(s) - len(strings.TrimLeft(s, ch))
+	right := len(s) - len(strings.TrimRight(s, ch))
+	n := min(left, right)
+	width := len(marker)
+	switch marker {
+	case "`":
+		if n == 0 || left != right {
+			return "", false
+		}
+		width = n
+	case "*", "**":
+		if n != width && n != 3 {
+			return "", false
+		}
+	}
+	if n < width || len(s) <= 2*width {
+		return "", false
+	}
+	inner := s[width : len(s)-width]
+	if marker == "`" {
+		if strings.Contains(inner, strings.Repeat("`", width)) {
+			return "", false
+		}
+		if strings.HasPrefix(inner, " ") && strings.HasSuffix(inner, " ") && strings.Trim(inner, " ") != "" {
+			inner = inner[1 : len(inner)-1]
+		}
+	}
+	return inner, true
+}
+
+func markdownFence(text string, marker byte, minimum int) string {
+	length, run := minimum, 0
+	for i := range len(text) {
+		if text[i] == marker {
+			run++
+			length = max(length, run+1)
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat(string(marker), length)
+}
+
+func (a *articleComposer) preview(cx *core.Scope) core.Node {
+	const published, bodyOnly, markdown = "发布预览", "正文预览", "正文源码"
+	mode := core.NewSignal(cx, published)
+	parts, err := a.parts()
+	source := a.sourceText()
+	var richHTML string
+	if !a.markdown.GetUntracked() && a.modeDoc != a.editor.State().Doc {
+		doc := a.editor.State().Doc
+		source = writeArticleMarkdown(doc)
+		if err != nil {
+			richHTML = richeditor.WriteHTML(doc)
+		}
+	}
+	tab := func(name string) core.View {
+		chip := compactChip(name, func() bool { return mode.Get() == name }, func() { mode.Set(name) })
+		chip.Role, chip.Checked = core.RoleRadio, chip.Selected
+		return chip
+	}
+	return column(fill, "",
+		core.Show{When: a.markdownTools.Get, Then: func(*core.Scope) core.Node {
+			return row(core.Style{Padding: core.Symmetric(4, 16), Gap: 4}, "", tab(published), tab(bodyOnly), tab(markdown))
+		}},
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			var body core.Node
+			selected := mode.Get()
+			switch selected {
+			case markdown:
+				body = core.Text{Content: source, Selectable: core.SelectableOn, Class: "text-on-surface",
+					Style: textStyle(textSecondary, 400).Merge(core.Style{FontFamily: core.FontMonospace})}
+			case published, bodyOnly:
+				if err == nil {
+					body = a.previewBody(cx, parts, selected == published)
+				} else if selected == published {
+					body = statusBlock("发布预览不可用", err.Error(), "", nil)
+				} else {
+					body = a.renderedPreview(cx, source, richHTML)
+				}
+			}
+			return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(16)}, "", body)}}
+		}))
+}
+
+func (a *articleComposer) previewBody(cx *core.Scope, parts []articlePart, withHeader bool) core.Node {
+	app := a.app
+	var nodes []core.Node
+	if withHeader {
+		if cover := a.cover.GetUntracked(); cover != nil {
+			nodes = append(nodes, core.View{Role: core.RoleImage, Label: "图文封面",
+				Style:    core.Style{Margin: core.Symmetric(0, -16), AspectRatio: articleCoverRatio, Overflow: core.Hidden},
+				Children: []core.Node{app.composerPicture(cx, *cover, core.Cover, fillAbs)}})
+		}
+		if title := a.title.GetUntracked(); title != "" {
+			st := textStyle(textTitle, 500)
+			st.LineHeight = zoomed(31)
+			nodes = append(nodes, core.Text{Content: title, Style: st, Class: "text-on-surface"})
+		}
+	}
+	var feed backend.Feed
+	var images []viewerImage
+	for _, part := range parts {
+		if part.image == "" {
+			feed.Blocks = append(feed.Blocks, backend.Block{Kind: backend.BlockText, Text: part.text, Markup: html.EscapeString(part.text)})
 			continue
 		}
-		var markup bytes.Buffer
-		_ = articleMarkdown.Convert([]byte(part.text), &markup)
-		nodes = append(nodes, textview.TextView{
-			Document: textview.ParseHTML(markup.String(), postEmoji), Highlighter: highlighter,
-			Classes: postDocumentClasses, StyleOf: func(part textview.Part) core.Style { return styles.Get()[part] },
-			CustomSpan: postEmojiSpan,
-			RenderImage: func(cx *core.Scope, image textview.Image) core.Node {
-				if src := postImageURL(image.Src); src != "" {
-					return app.picOf(cx, src, core.Contain, "", core.Style{Width: core.Pct(100), Height: core.Pt(180)})
-				}
-				return label(image.Alt, textCaption, 400, "text-on-surface-variant")
-			},
-		})
+		item := draftPicture(a.photos[part.image])
+		images = append(images, item)
+		feed.Blocks = append(feed.Blocks, backend.Block{Kind: backend.BlockImage, Image: item.Image, Caption: part.caption})
 	}
-	return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(16), Gap: 8}, "", nodes...)}}
+	nodes = append(nodes, app.renderArticleBlocks(cx, feed.Blocks, preparePostDocuments(feed).parts, func() bool { return true }, images))
+	return column(core.Style{Gap: 16}, "", nodes...)
+}
+
+func (a *articleComposer) renderedPreview(cx *core.Scope, source, markup string) core.Node {
+	if markup == "" {
+		var rendered bytes.Buffer
+		_ = articleMarkdown.Convert([]byte(source), &rendered)
+		markup = rendered.String()
+	}
+	styles := core.NewMemoFunc(cx, func() textview.Styles { return postDocumentStyles(cx) }, nil)
+	return textview.TextView{
+		Document: textview.ParseHTML(markup, postEmoji), Highlighter: highlight.New(cx), Selectable: true,
+		Classes: postDocumentClasses, StyleOf: func(part textview.Part) core.Style { return styles.Get()[part] },
+		CustomSpan: postEmojiSpan,
+		RenderImage: func(cx *core.Scope, image textview.Image) core.Node {
+			frame := core.Style{Width: core.Pct(100), Height: core.Pt(180)}
+			if id := localArticleImage(image.Src); id != "" {
+				return a.app.composerPicture(cx, a.photos[id], core.Contain, frame)
+			}
+			if src := postImageURL(image.Src); src != "" {
+				return a.app.picOf(cx, src, core.Contain, "", frame)
+			}
+			return label(image.Alt, textCaption, 400, "text-on-surface-variant")
+		},
+	}
 }

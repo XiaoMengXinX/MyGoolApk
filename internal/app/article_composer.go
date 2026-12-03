@@ -12,21 +12,27 @@ import (
 )
 
 const articleImagePrefix = "https://draft-image.invalid/"
+const articlePictureLimit = 20
 
 type articleComposer struct {
-	app         *App
-	cx          *core.Scope
-	editor      *richeditor.Session
-	source      *richeditor.Session
-	markdown    *core.Signal[bool]
-	modeDoc     *richeditor.Node
-	modeSource  string
-	title       *core.Signal[string]
-	cover       *core.Signal[*backend.UploadImage]
-	count       *core.Signal[int]
-	editCaption *core.Signal[*richeditor.NodeProps]
-	photos      map[string]backend.UploadImage
-	nextID      int
+	app           *App
+	cx            *core.Scope
+	editor        *richeditor.Session
+	source        *richeditor.Session
+	markdown      *core.Signal[bool]
+	markdownTools *core.Signal[bool]
+	fullscreen    *core.Signal[bool]
+	revision      *core.Signal[int]
+	modeDoc       *richeditor.Node
+	modeSource    string
+	title         *core.Signal[string]
+	cover         *core.Signal[*backend.UploadImage]
+	count         *core.Signal[int]
+	editCaption   *core.Signal[*richeditor.NodeProps]
+	cropSource    *core.Signal[*backend.UploadImage]
+	cropLoading   *core.Signal[bool]
+	photos        map[string]backend.UploadImage
+	nextID        int
 }
 
 func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
@@ -40,15 +46,26 @@ func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
 	})
 	extensions := append(starter,
 		richeditor.TableKit(richeditor.TableOptions{}),
+		richeditor.Extension{Name: "post-topic", Priority: 1000, Plugins: func(*richeditor.Schema) []*richeditor.Plugin {
+			return []*richeditor.Plugin{{Key: "post-topic", HandleKeyDown: deleteComposeTopic}}
+		}},
 		richeditor.Extension{Name: "emoji", Nodes: []richeditor.NodeSpec{chatEditorSchema.Nodes["emoji"].Spec}})
-	editor, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: extensions})
+	editor, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: extensions, Plugins: []*richeditor.Plugin{{Key: "delete-character", HandleKeyDown: deleteChatCharacter}}})
 	if err != nil {
 		panic(err)
 	}
+	source := newPostTextEditor()
+	revision := core.NewSignal(cx, 0)
+	changed := func(*richeditor.State, []*richeditor.Transaction) { revision.Update(func(i int) int { return i + 1 }) }
+	cx.Cleanup(editor.Subscribe(changed))
+	cx.Cleanup(source.Subscribe(changed))
 	return &articleComposer{
-		app: app, cx: cx, editor: editor, source: newChatEditor(), markdown: core.NewSignal(cx, false),
+		app: app, cx: cx, editor: editor, source: source, markdown: core.NewSignal(cx, false),
+		markdownTools: core.NewSignal(cx, app.local.ArticleMarkdownTools),
+		fullscreen:    core.NewSignal(cx, false), revision: revision,
 		title: core.NewSignal(cx, ""), cover: core.NewSignal[*backend.UploadImage](cx, nil),
 		count: core.NewSignal(cx, 0), editCaption: core.NewSignal[*richeditor.NodeProps](cx, nil),
+		cropSource: core.NewSignal[*backend.UploadImage](cx, nil), cropLoading: core.NewSignal(cx, false),
 		photos: make(map[string]backend.UploadImage),
 	}
 }
@@ -85,6 +102,10 @@ func (a *articleComposer) sourceText() string {
 
 func (a *articleComposer) setSource(text string) {
 	schema := a.source.State().Schema
+	a.source.SetContent(schema.TopNode.Create(nil, markdownParagraphs(schema, text), nil))
+}
+
+func markdownParagraphs(schema *richeditor.Schema, text string) *richeditor.Fragment {
 	lines := strings.Split(text, "\n")
 	nodes := make([]*richeditor.Node, len(lines))
 	for i, line := range lines {
@@ -94,25 +115,17 @@ func (a *articleComposer) setSource(text string) {
 		}
 		nodes[i] = schema.Nodes["paragraph"].Create(nil, content, nil)
 	}
-	a.source.SetContent(schema.TopNode.Create(nil, richeditor.FragmentFrom(nodes...), nil))
+	return richeditor.FragmentFrom(nodes...)
 }
 
 func (a *articleComposer) changeMode(markdown bool) error {
-	a.activeEditor().Blur()
 	if markdown {
 		if a.modeDoc != a.editor.State().Doc {
 			parts, err := a.parts()
 			if err != nil {
 				return err
 			}
-			blocks := make([]string, len(parts))
-			for i, part := range parts {
-				blocks[i] = part.text
-				if part.image != "" {
-					blocks[i] = articleImageMarkdown(articleImagePrefix+part.image, part.caption)
-				}
-			}
-			a.setSource(strings.Join(blocks, "\n\n"))
+			a.setSource(joinArticleParts(parts))
 		}
 		a.modeDoc, a.modeSource = a.editor.State().Doc, a.sourceText()
 	} else if source := a.sourceText(); source != a.modeSource {
@@ -166,7 +179,7 @@ func (a *articleComposer) restoreState(dir string, state *articleDraftState) err
 		a.modeDoc = a.editor.State().Doc
 		a.modeSource = *state.Markdown
 		if state.MarkdownNeedsConversion {
-			a.modeSource = strings.TrimSuffix(a.editor.Markdown(), "\n")
+			a.modeSource = strings.TrimSuffix(writeArticleMarkdown(a.editor.State().Doc), "\n")
 		}
 		a.markdown.Set(state.MarkdownActive)
 	}
@@ -221,7 +234,7 @@ func articleSourceHasImage(source, id string) bool {
 
 func (a *articleComposer) pickImages(blur func()) {
 	blur()
-	remaining := composerPictureLimit - a.count.GetUntracked()
+	remaining := articlePictureLimit - a.count.GetUntracked()
 	a.cx.PickImages(core.PickOptions{Limit: remaining, Multiple: remaining > 1}, func(files []core.PickedFile) {
 		editor := a.activeEditor()
 		if a.markdown.GetUntracked() {
@@ -249,22 +262,42 @@ func (a *articleComposer) addPhoto(file backend.UploadImage) string {
 	return articleImagePrefix + id
 }
 
+func draftPicture(file backend.UploadImage) viewerImage {
+	return viewerImage{Image: backend.Image{URL: file.URL, Width: file.Width, Height: file.Height}, data: file.Data, name: file.Name}
+}
+
 func (a *articleComposer) nodeView(cx *core.Scope, props richeditor.NodeProps) core.Node {
-	return tap("编辑图片说明", func() { a.editor.Blur(); a.editCaption.Set(&props) },
-		core.Style{Width: core.Pt(108), MinHeight: core.Pt(76), CornerRadius: 8, Overflow: core.Hidden,
-			AlignItems: core.AlignCenter, Gap: 2}, "bg-surface-container-high",
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			src := props.Node().AttrStr("src")
-			style := core.Style{Width: core.Pt(108), Height: core.Pt(76)}
-			if id := localArticleImage(src); id != "" {
-				return a.app.composerPicture(cx, a.photos[id], core.Cover, style)
-			}
-			return a.app.picOf(cx, postImageURL(src), core.Cover, "", style)
-		}),
-		core.Show{When: func() bool { return props.Node().AttrStr("alt") != "" }, Then: func(*core.Scope) core.Node {
-			return core.Text{ContentFunc: func() string { return props.Node().AttrStr("alt") }, MaxLines: 1,
-				Style: textStyle(textCaption, 400), Class: "text-on-surface"}
-		}})
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		src := props.Node().AttrStr("src")
+		item := viewerImage{Image: backend.Image{URL: postImageURL(src)}}
+		if id := localArticleImage(src); id != "" {
+			item = draftPicture(a.photos[id])
+		}
+		fit := core.Contain
+		if isLongPhoto(item.Image) {
+			fit = core.Cover
+		}
+		frame := core.Style{Width: core.Pct(100), AspectRatio: mediaRatio(item.Image, 4.0/3, 4.0/3, 1e6), CornerRadius: 8, Overflow: core.Hidden}
+		photo := thumbnailButton("编辑图片说明", func() { a.editor.Blur(); a.editCaption.Set(&props) },
+			fillAbs.Merge(core.Style{CornerRadius: 8}), "bg-surface-container-low", a.app.articleThumbnail(cx, item, fit),
+			a.app.inlinePhotoBadges(func() backend.Image { return item.Image }))
+		remove := tap("移除正文图片", func() {
+			pos := props.Pos()
+			tr := richeditor.CloseHistory(a.editor.State().Tr())
+			a.editor.Dispatch(tr.DeleteRange(pos, pos+props.Node().NodeSize()))
+		}, core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Width: core.Pt(44), Height: core.Pt(44),
+			CornerRadius: 22, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
+			core.View{Class: "bg-black/60", Style: core.Style{Width: core.Pt(24), Height: core.Pt(24), CornerRadius: 12,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{icon(&symbols.Close, 16, "text-white")}})
+		photo.Disabled = func() bool { a.revision.Get(); return !a.editor.Editable() }
+		remove.Disabled = photo.Disabled
+		return column(core.Style{Gap: 2}, "", core.View{Style: frame, Children: []core.Node{photo, remove}},
+			core.Show{When: func() bool { return props.Node().AttrStr("alt") != "" }, Then: func(*core.Scope) core.Node {
+				st := textStyle(textCaption, 400)
+				st.TextAlign = core.TextAlignCenter
+				return core.Text{ContentFunc: func() string { return props.Node().AttrStr("alt") }, Style: st, Class: "text-on-surface-variant"}
+			}})
+	})
 }
 
 func (a *articleComposer) captionSheet(app *App) core.Node {
@@ -287,7 +320,7 @@ func (a *articleComposer) captionSheet(app *App) core.Node {
 	})
 }
 
-func (a *articleComposer) header(blur func(), disabled func() bool) core.Node {
+func (a *articleComposer) header(blur func(), disabled func() bool, showError func(string)) core.Node {
 	cover := tap("选择封面", func() {
 		blur()
 		a.cx.PickImages(core.PickOptions{Limit: 1}, func(files []core.PickedFile) {
@@ -304,8 +337,13 @@ func (a *articleComposer) header(blur func(), disabled func() bool) core.Node {
 			}
 			return label("选择封面", textBody, 500, "text-on-surface-variant")
 		}))
-	cover.Disabled = disabled
+	cover.Disabled = func() bool { return disabled() || a.cropLoading.Get() }
 	return column(core.Style{Padding: core.Symmetric(0, 16), Gap: 8}, "", cover,
+		core.Show{When: func() bool { return a.cover.Get() != nil }, Then: func(*core.Scope) core.Node {
+			button := compactChip("裁剪封面", func() bool { return false }, func() { blur(); a.prepareCrop(showError) })
+			button.Disabled = cover.Disabled
+			return button
+		}},
 		core.Input{Label: "标题", Placeholder: "图文标题", Value: a.title.Get, OnChange: a.title.Set,
 			Disabled: disabled, Style: textStyle(textTitle, 500).Merge(core.Style{Height: core.Pt(48)})})
 }

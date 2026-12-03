@@ -33,6 +33,7 @@ const defaultCustomAIMinLength = 800
 // localState is what the app keeps on the device.
 type localState struct {
 	RecentComposerEmoji  []string                     `json:"recentComposerEmoji,omitempty"`
+	ArticleMarkdownTools bool                         `json:"articleMarkdownTools"`
 	RecentPostBoards     []backend.PageEntry          `json:"recentPostBoards,omitempty"`
 	History              []historyEntry               `json:"history,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
@@ -80,7 +81,7 @@ func loadLocalState(dir string) localState {
 	defaults := localState{
 		HistoryEnabled: true, OpenClipboardLink: true, Monet: true, PredictiveBack: true,
 		AISummaryEnabled: true, OfficialAISummary: true, ImageCacheLimitMB: defaultImageCacheLimitMB,
-		HDRDisplay: true, CustomAICache: true,
+		HDRDisplay: true, CustomAICache: true, ArticleMarkdownTools: true,
 	}
 	state := defaults
 	data, err := os.ReadFile(filepath.Join(dir, "local-state.json"))

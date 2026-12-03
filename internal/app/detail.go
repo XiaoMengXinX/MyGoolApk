@@ -864,15 +864,19 @@ func (d *detail) summarySheet(cx *core.Scope) core.Node {
 // their captions, link cards. A tap on a picture opens the viewer over all of
 // the article's pictures.
 func (a *App) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]postDocument, markdown func() bool) core.Node {
-	var images []backend.Image
+	var images []viewerImage
 	for _, b := range f.Blocks {
 		if b.Kind == backend.BlockImage {
-			images = append(images, b.Image)
+			images = append(images, viewerImage{Image: b.Image})
 		}
 	}
+	return a.renderArticleBlocks(cx, f.Blocks, docs, markdown, images)
+}
+
+func (a *App) renderArticleBlocks(cx *core.Scope, blocks []backend.Block, docs map[int]postDocument, markdown func() bool, images []viewerImage) core.Node {
 	shown := 0
 	var kids []core.Node
-	for i, b := range f.Blocks {
+	for i, b := range blocks {
 		switch b.Kind {
 		case backend.BlockText:
 			kids = append(kids, a.postDocument(cx, docs[i], markdown,
@@ -880,7 +884,7 @@ func (a *App) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]postDoc
 		case backend.BlockImage:
 			index := shown
 			shown++
-			part := []core.Node{a.articleImage(cx, b.Image, func() { a.openImages(images, index) })}
+			part := []core.Node{a.articleImage(cx, images[index], func() { a.openViewer(images, index) })}
 			if b.Caption != "" {
 				part = append(part, core.Text{Content: b.Caption, Class: "text-on-surface-variant", Style: func() core.Style {
 					s := textStyle(textCaption, 400)
@@ -897,13 +901,27 @@ func (a *App) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]postDoc
 	return column(core.Style{Gap: 16}, "", kids...)
 }
 
-// articleImage shows a picture of an article's body, centered: at the
-// body's width and its own ratio, however wide it is, and a picture taller
-// than 22:9 whole in a frame of that ratio.
-func (a *App) articleImage(cx *core.Scope, im backend.Image, open func()) core.Node {
-	ratio := max(mediaRatio(im, 4.0/3, 0, 1e6), longImageRatio)
-	return row(core.Style{Width: core.Pct(100), AspectRatio: ratio, JustifyContent: core.JustifyCenter}, "",
-		a.pictureButton(cx, func() backend.Image { return im }, thumbMedium, open))
+func (a *App) articleImage(cx *core.Scope, item viewerImage, open func()) core.Node {
+	frame := core.Style{Width: core.Pct(100), AspectRatio: mediaRatio(item.Image, 4.0/3, 0, 1e6)}
+	if isLongPhoto(item.Image) {
+		frame = singleImageFrame(item.Image)
+	}
+	button := thumbnailButton("查看图片", open, frame.Merge(core.Style{CornerRadius: 12}), "bg-surface-container-highest",
+		a.articleThumbnail(cx, item, core.Cover), a.inlinePhotoBadges(func() backend.Image { return item.Image }))
+	return row(core.Style{JustifyContent: core.JustifyCenter}, "", button)
+}
+
+func (a *App) articleThumbnail(cx *core.Scope, item viewerImage, fit core.ResizeMode) core.Image {
+	style, size := fillAbs, thumbMedium
+	if isLongPhoto(item.Image) {
+		style.ObjectPosition.Y = core.PositionStart
+		size = thumbSmall
+	}
+	if item.data != nil {
+		return core.Image{Source: core.ImageSource{Data: item.data}, ResizeMode: fit, Style: style}
+	}
+	url := inlineImageURL(item.Image, size)
+	return cachedPicture(a.imageFile(cx, func() string { return url }), fit, "", style)
 }
 
 const commentsHeaderHeight = 56

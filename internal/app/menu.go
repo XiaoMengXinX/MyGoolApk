@@ -47,6 +47,84 @@ func popupAction(glyph *symbol, name string, action func()) base.MenuItem {
 	}
 }
 
+func iconActionPopup(name string, face core.Node, items func() []base.MenuItem) core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
+		open := core.NewSignal(cx, false)
+		var anchor, panel core.Ref
+		close := func() {
+			if panel.HoldsFocus() {
+				anchor.Focus()
+			}
+			open.Set(false)
+		}
+		var keyboard bool
+		button := iconButtonFace(name, func() { open.Set(!open.GetUntracked()) }, face)
+		press := button.OnPress
+		button.OnPress = func(event core.PressEvent) {
+			keyboard = event.Keyboard
+			press(event)
+		}
+		button.Ref, button.Expanded, button.ShowsExpanded = &anchor, open.Get, true
+		return core.Group{button, core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
+			choices := items()
+			for i := range choices {
+				choices[i].Ref = new(core.Ref)
+			}
+			moveFocus := func(step int) {
+				start := -1
+				if step < 0 {
+					start = 0
+				}
+				for i, item := range choices {
+					if item.Ref.HoldsFocus() {
+						start = i
+						break
+					}
+				}
+				for n := range choices {
+					item := choices[(start+step*(n+1)+len(choices))%len(choices)]
+					if item.Disabled == nil || !item.Disabled() {
+						item.Ref.Focus()
+						return
+					}
+				}
+			}
+			if keyboard {
+				cx.Post(func() { moveFocus(1) })
+			}
+			rows := make([]core.Node, 0, len(choices))
+			for _, item := range choices {
+				selectItem := item.OnSelect
+				item.OnSelect = func() { close(); selectItem() }
+				item.OnKeyDown = func(event core.KeyEvent) bool {
+					switch event.Key {
+					case "down":
+						moveFocus(1)
+					case "up":
+						moveFocus(-1)
+					default:
+						return false
+					}
+					return true
+				}
+				rows = append(rows, item)
+			}
+			style := core.Style{CornerRadius: 12, Padding: core.Symmetric(4, 0),
+				ShadowRadius: 3, ShadowColor: core.RGBA(0, 0.25),
+				TransformOrigin: core.ObjectPosition{X: core.PositionEnd, Y: core.PositionStart}}
+			if !cx.Env().ReduceMotion() {
+				progress := core.NewAnimatedValue(cx, 0)
+				style.Animated = &core.AnimatedStyle{Opacity: progress, Scale: core.Add(core.Constant(0.8), core.Mul(progress, core.Constant(0.2)))}
+				cx.StartAnimation(core.Timing(progress, 1, core.TimingConfig{Duration: 120 * time.Millisecond,
+					Easing: core.BezierEasing(core.Curve{X2: 0.2, Y2: 1})}), nil)
+			}
+			return core.Overlay{Anchor: &anchor, Ref: &panel, Placement: core.PlaceBottom, Align: core.AlignEnd, Offset: 4, Margin: 8,
+				Class: "bg-surface-container-high", Style: style, Label: name, Role: core.RoleMenu,
+				OnCancel: close, OnPressOutside: func(core.Point) { open.Set(false) }, Children: rows}
+		}}}
+	})
+}
+
 // optionMenu is a Material 3 menu of options behind an outlined button that
 // shows the selected one: a 32dp button in a 48dp press area. The menu opens
 // against the button, as Material 3's dropdown menus do: a 4dp-round

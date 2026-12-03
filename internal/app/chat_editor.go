@@ -38,11 +38,11 @@ func newChatEditor() *richeditor.Session {
 	return newComposerEditor(chatEditorSchema)
 }
 
-func newComposerEditor(schema *richeditor.Schema) *richeditor.Session {
+func newComposerEditor(schema *richeditor.Schema, extra ...*richeditor.Plugin) *richeditor.Session {
 	editor, err := richeditor.NewSession(richeditor.SessionConfig{Schema: schema,
-		Plugins: []*richeditor.Plugin{richeditor.Keymap("chat", richeditor.BaseKeymap()), {
+		Plugins: append(extra, richeditor.Keymap("chat", richeditor.BaseKeymap()), &richeditor.Plugin{
 			Key: "delete-character", HandleKeyDown: deleteChatCharacter,
-		}}})
+		})})
 	if err != nil {
 		panic(err)
 	}
@@ -79,7 +79,7 @@ func emojiEditorView(editor *richeditor.Session, name, placeholder string, paddi
 	return richeditor.View{
 		Editor: editor, Label: name, Placeholder: placeholder,
 		Classes: richeditor.Classes{Content: "text-on-surface", Placeholder: "text-on-surface-variant",
-			Caret: "bg-primary", Selection: "bg-primary-container"},
+			Caret: "bg-primary", Selection: "bg-primary-container", SelectionHandle: "bg-primary"},
 		Styles: richeditor.Styles{
 			Content: textStyle(textBody, 400).Merge(core.Style{Padding: padding}),
 			Marks:   map[string]core.Style{"emoji": {VerticalAlign: core.VerticalAlignMiddle}},

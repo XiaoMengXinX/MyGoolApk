@@ -655,7 +655,10 @@ func (b *coolapkBackend) CreateReply(ctx context.Context, draft backend.ReplyDra
 }
 
 func (b *coolapkBackend) CreateFeed(ctx context.Context, draft backend.FeedDraft) (backend.Feed, error) {
-	request := coolapk.CreateFeedRequest{Message: draft.Message, BigCover: draft.BigCover}
+	request := coolapk.CreateFeedRequest{
+		OriginalType: draft.OriginalType, VideoURL: draft.Video.URL, VideoInfo: draft.Video.Info, ExtraPic: draft.Link.CoverURL, ExtraInfo: draft.Link.Subtitle,
+		Message: draft.Message, BigCover: draft.BigCover, ExtraTitle: draft.Link.Title, ExtraURL: draft.Link.URL,
+	}
 	if draft.Private {
 		request.PublishStatus = 1
 	}
@@ -671,6 +674,21 @@ func (b *coolapkBackend) CreateFeed(ctx context.Context, draft backend.FeedDraft
 		request.TargetType, request.TargetID = "tag", topic.ID
 	case backend.LinkProduct:
 		request.TargetType, request.TargetID = "product_phone", draft.Board.Param
+	}
+	if draft.EditID == "" && draft.Review == nil && request.TargetID != "" {
+		kind := request.TargetType
+		if kind == "tag" {
+			if err := publishPermission(b.client.CheckTopicPublishLimitWithCtx(ctx, draft.Board.Param)); err != nil {
+				return backend.Feed{}, err
+			}
+			kind = "feed_tag"
+		}
+		if section := draft.Section; section.ID != "" {
+			if err := publishPermission(b.client.CheckSubTabPublishLimitWithCtx(ctx, kind, request.TargetID, section.ID, section.Title)); err != nil {
+				return backend.Feed{}, err
+			}
+			request.SubTabID, request.SubTabData, request.SubCategory = section.ID, section.Data, section.Category
+		}
 	}
 	if review := draft.Review; review != nil {
 		request.Review = &coolapk.ProductReview{
@@ -708,6 +726,23 @@ func (b *coolapkBackend) CreateFeed(ctx context.Context, draft backend.FeedDraft
 		request.TargetID = firstAPIString(current, "targetId", "target_id")
 		request.ExtraTitle = firstAPIString(current, "extra_title")
 		request.ExtraURL = firstAPIString(current, "extra_url")
+		request.OriginalType = apiInt(current, "original_type")
+		request.ExtraPic = firstAPIString(current, "extra_pic")
+		request.ExtraInfo = firstAPIString(current, "extra_info")
+		request.SubTabID = firstAPIString(current, "tsubid")
+		if request.SubTabID == "0" {
+			request.SubTabID = ""
+		}
+		request.SubTabData = firstAPIString(current, "tsubdata")
+		if data := apiObject(current, "tsubdata"); data != nil {
+			encoded, _ := json.Marshal(data)
+			request.SubTabData = string(encoded)
+		}
+		if request.SubTabID == "5" {
+			data, _ := decodeAPIObject([]byte(request.SubTabData))
+			request.SubTabData = firstAPIString(data, "value")
+			request.SubCategory = firstAPIString(data, "category")
+		}
 		response, err = b.client.EditFeedWithCtx(ctx, draft.EditID, request)
 	} else {
 		response, err = b.client.CreateFeedWithCtx(ctx, request)

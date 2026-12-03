@@ -8,7 +8,21 @@ import (
 	"time"
 
 	"app/internal/backend"
+
+	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 )
+
+func TestPublishPermissionAllowsAcknowledgmentsAndPreservesDenials(t *testing.T) {
+	for _, data := range []string{"", "null", "1", "true", "{}", `""`} {
+		if err := publishPermission(&coolapk.RawResponse{Data: json.RawMessage(data)}, nil); err != nil {
+			t.Errorf("successful data %q rejected: %v", data, err)
+		}
+	}
+	const denial = "发布受限"
+	if err := publishPermission(&coolapk.RawResponse{Data: json.RawMessage(`"` + denial + `"`)}, nil); err == nil || err.Error() != denial {
+		t.Fatalf("publishing restriction = %v", err)
+	}
+}
 
 func TestDailyNoticeAndTopicDiscussions(t *testing.T) {
 	objects, err := decodeAPIObjects(json.RawMessage(`[

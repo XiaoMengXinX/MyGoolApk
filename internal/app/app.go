@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"log"
 	"path/filepath"
 	"time"
@@ -57,6 +58,11 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 		a.nav = a.newPageStack(cx)
 		a.draftsChanged = core.NewSignal(cx, 0)
 		a.draftWritesPending = core.NewSignal(cx, 0)
+		cx.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), core.QuitTimeout)
+			defer cancel()
+			a.waitDraftWrites(ctx)
+		})
 		a.publishingDrafts = core.NewSignalFunc[map[string]bool](cx, nil, nil)
 		a.size = a.newSize(cx)
 		a.viewing = core.NewSignalFunc(cx, (*viewer)(nil), nil)

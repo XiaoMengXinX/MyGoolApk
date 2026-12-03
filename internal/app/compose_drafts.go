@@ -23,10 +23,14 @@ import (
 const routeComposeDrafts = "compose-drafts"
 
 type composeDraft struct {
+	OriginalType                       int
+	Video                              backend.PublishVideo
 	ID, Kind, Topic, Document, Summary string
 	EditID                             string
 	EditVersion                        int
 	Board                              backend.LinkTarget
+	Section                            backend.PublishSection
+	Link                               backend.Link
 	Private, BigCover                  bool
 	Pictures                           []draftFile
 	Article                            *articleDraftState
@@ -244,9 +248,14 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 			if title == "" {
 				title = "图片" + kind
 			}
-			open := listItem(&symbols.Article, title, nil, func() {
+			open := tap(title, func() {
 				a.nav.Push(route{kind: draft.Kind, id: draft.Topic, board: draft.Board, draft: &draft})
-			}).(core.View)
+			}, core.Style{Width: core.Pct(100), Direction: core.Row, AlignItems: core.AlignCenter,
+				MinHeight: core.Pt(72), Padding: core.Edges{Left: 16, Right: 60, Top: 8, Bottom: 8}, Gap: 16, CornerRadius: 12}, "bg-surface-container-low",
+				icon(&symbols.Article, 24, "text-on-surface-variant"),
+				column(fill.Merge(core.Style{Gap: 2}), "",
+					core.Text{Content: title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 400)},
+					label(kind+"  "+draft.Updated.Format("01-02 15:04"), textCaption, 400, "text-on-surface-variant")))
 			disabled := func() bool { return pending() || a.publishingDrafts.Get()[draft.ID] }
 			open.Disabled = disabled
 			remove := iconAction(&symbols.Delete, "删除草稿", func() {
@@ -260,11 +269,8 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 				})
 			})
 			remove.Disabled = disabled
-			items = append(items, column(core.Style{Padding: core.Edges{Bottom: 8}}, "bg-surface-container-low",
-				row(core.Style{AlignItems: core.AlignCenter}, "", core.View{Style: fill, Children: []core.Node{open}}, remove),
-				core.View{Style: core.Style{Padding: core.Symmetric(0, 16)}, Children: []core.Node{
-					label(kind+"  "+draft.Updated.Format("01-02 15:04"), textCaption, 400, "text-on-surface-variant"),
-				}}))
+			remove.Style.Position, remove.Style.Right = core.Absolute, core.Pt(4)
+			items = append(items, row(core.Style{AlignItems: core.AlignCenter}, "", open, remove))
 		}
 		return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(12), Gap: 8}, "", items...)}}
 	}))
@@ -353,17 +359,21 @@ func (a *App) watchComposeDraft(cx *core.Scope, r route, observe func(), snapsho
 	cx.OnQuitRequest(func(*core.QuitRequest) { save() })
 	cx.OnQuit(func(ctx context.Context) {
 		save()
-		if pending := a.draftWrite; pending != nil {
-			select {
-			case <-pending:
-			case <-ctx.Done():
-			}
-		}
+		a.waitDraftWrites(ctx)
 	})
 	return id, func() {
 		finished = true
 		if hasSaved {
 			a.queueDraftWrite(func() error { return os.RemoveAll(dir) }, "已发布，清理草稿失败")
+		}
+	}
+}
+
+func (a *App) waitDraftWrites(ctx context.Context) {
+	if pending := a.draftWrite; pending != nil {
+		select {
+		case <-pending:
+		case <-ctx.Done():
 		}
 	}
 }
