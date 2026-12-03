@@ -8,7 +8,7 @@ MyGoolApk是一款独立开发的第三方酷安客户端。页面结构、交�
 - **跨平台特性：** 各端共用一套Go代码，使用原生控件。窄屏使用底部导航，宽屏使用侧边导航，窗口足够宽时可并排显示列表和详情。
 - **平台：** Android（ARM64和AMD64）、iOS、macOS（Apple Silicon和Intel）。
 
-[下载最新版](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest) | [更新频道](https://t.me/MyGoolApk) | [反馈群组](https://t.me/fuck_coolapk_chat)
+[下载最新版](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest) | [问题反馈与建议](https://github.com/XiaoMengXinX/MyGoolApk/issues/new/choose) | [更新频道](https://t.me/MyGoolApk) | [反馈群组](https://t.me/fuck_coolapk_chat)
 
 ## 下载与安装
 
@@ -42,7 +42,7 @@ Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`ww
 
 ### 准备依赖目录
 
-`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo `v0.4.1-nightly.20261201`。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
+`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo `v0.4.1-nightly.20261202`。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
 
 ```sh
 # 从存放项目的父目录开始
@@ -53,7 +53,7 @@ git clone https://github.com/XiaoMengXinX/MyGoolApk.git app-nsgo
 
 # 应用NSGo补丁
 git clone --filter=blob:none https://github.com/nsgo-dev/nsgo.git nsgo
-git -C nsgo checkout v0.4.1-nightly.20261201
+git -C nsgo checkout v0.4.1-nightly.20261202
 git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ```
 
