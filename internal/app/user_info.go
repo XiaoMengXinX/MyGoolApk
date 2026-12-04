@@ -12,7 +12,7 @@ import (
 	"app/internal/backend"
 )
 
-func (u *userPageState) menu(cx *core.Scope) core.Node {
+func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 	a := u.a
 	open := core.NewSignal(cx, false)
 	center := core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
@@ -23,6 +23,10 @@ func (u *userPageState) menu(cx *core.Scope) core.Node {
 			run()
 		}, core.Style{Direction: core.Row, MinHeight: core.Pt(48), Padding: core.Symmetric(0, 16), Gap: 12, AlignItems: core.AlignCenter}, "",
 			icon(glyph, 20, "text-on-surface-variant"), label(name, textBody, 400, "text-on-surface"))
+	}
+	infoLabel := "查看他的资料"
+	if u.uid == a.account.uid.GetUntracked() {
+		infoLabel = "查看资料"
 	}
 	return base.Popover{
 		Open: open.Get, OnOpenChange: func(value bool, _ base.Reason) { open.Set(value) },
@@ -35,8 +39,8 @@ func (u *userPageState) menu(cx *core.Scope) core.Node {
 		},
 		StartingStyle: hidden, EndingStyle: hidden,
 		Children: []core.Node{
-			item("分享", &symbols.Share, func() { cx.Share(core.ShareOptions{Text: "https://www.coolapk.com/u/" + u.uid}, nil) }),
-			item("查看他的资料", &symbols.Person, func() {
+			item("分享", &symbols.Share, share),
+			item(infoLabel, &symbols.Person, func() {
 				profile := u.profile.GetUntracked()
 				a.nav.Push(route{kind: routeUserInfo, profile: &profile})
 			}),

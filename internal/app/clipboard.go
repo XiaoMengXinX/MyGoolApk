@@ -33,7 +33,7 @@ func firstClipboardLink(text string) (string, backend.LinkTarget) {
 	return "", backend.LinkTarget{}
 }
 
-func (a *App) handleIncomingLinks(cx *core.Scope) {
+func (a *App) handleIncomingLinks(cx *core.Scope, first bool) {
 	foreground := 1
 	var checkedForeground, systemLinkForeground int
 	cx.OnOpenLinks(func(links []string) {
@@ -46,7 +46,7 @@ func (a *App) handleIncomingLinks(cx *core.Scope) {
 	})
 
 	env := cx.Env()
-	skipStartupRead := env.OS() == core.OSIOS
+	skipStartupRead := !first || env.OS() == core.OSIOS
 	var lastClipboardLink backend.LinkTarget
 	promptOpen := false
 	cx.Effect(func() {

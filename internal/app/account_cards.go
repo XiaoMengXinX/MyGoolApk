@@ -138,7 +138,11 @@ func (a *App) accountCardsPage() core.Node {
 				if len(shown) == 0 {
 					items = append(items, cardTitle("暂无卡片", core.All(16)))
 				} else {
-					items = append(items, accountCardOrder(cx, shown, move, remove))
+					titles := make([]string, len(shown))
+					for i, card := range shown {
+						titles[i] = card.Card.Title
+					}
+					items = append(items, accountItemOrder(cx, titles, move, func(i int) { remove(shown[i].ID) }))
 				}
 				if len(hidden) > 0 {
 					rows := make([]core.Node, 0, len(hidden))
@@ -185,7 +189,7 @@ func accountCardToggle(title string, added bool, toggle func()) core.Node {
 	return tap(action+title, toggle, target, "", button)
 }
 
-func accountCardOrder(cx *core.Scope, cards []backend.AccountCard, move func(int, int), remove func(string)) core.Node {
+func accountItemOrder(cx *core.Scope, titles []string, move func(int, int), remove func(int)) core.Node {
 	idle := reorderDrag{from: -1, to: -1}
 	drag := core.NewSignal(cx, idle)
 	offset := core.NewSignal(cx, core.Points(0))
@@ -197,17 +201,16 @@ func accountCardOrder(cx *core.Scope, cards []backend.AccountCard, move func(int
 			Children: []core.Node{accountCardBar(16, "bg-on-surface-variant"), accountCardBar(16, "bg-on-surface-variant")},
 		}
 	}
-	rows := make([]core.Node, 0, len(cards)+1)
-	for i, card := range cards {
-		title := card.Card.Title
+	rows := make([]core.Node, 0, len(titles)+1)
+	for i, title := range titles {
 		grip := handle()
-		if len(cards) > 1 {
+		if len(titles) > 1 {
 			grip.Label = "拖动调整" + title
 			grip.Accessible = true
 			if i > 0 {
 				grip.AccessibilityActions = append(grip.AccessibilityActions, core.AccessibilityAction{Name: "up", Label: "上移"})
 			}
-			if i+1 < len(cards) {
+			if i+1 < len(titles) {
 				grip.AccessibilityActions = append(grip.AccessibilityActions, core.AccessibilityAction{Name: "down", Label: "下移"})
 			}
 			grip.OnAccessibilityAction = func(name string) {
@@ -220,7 +223,7 @@ func accountCardOrder(cx *core.Scope, cards []backend.AccountCard, move func(int
 			}
 			grip.PanActivation = core.PanActivation{ActiveOffsetY: 4}
 			grip.OnPan = func(event core.PanEvent) {
-				y := min(max(event.Translation.Y, core.Points(-i*accountCardRowHeight)), core.Points((len(cards)-1-i)*accountCardRowHeight))
+				y := min(max(event.Translation.Y, core.Points(-i*accountCardRowHeight)), core.Points((len(titles)-1-i)*accountCardRowHeight))
 				to := i + int(math.Round(float64(y/accountCardRowHeight)))
 				switch event.Phase {
 				case core.GestureBegan, core.GestureChanged:
@@ -236,7 +239,7 @@ func accountCardOrder(cx *core.Scope, cards []backend.AccountCard, move func(int
 				}
 			}
 		}
-		entry := accountCardEditRow(title, accountCardToggle(title, true, func() { remove(card.ID) }), grip)
+		entry := accountCardEditRow(title, accountCardToggle(title, true, func() { remove(i) }), grip)
 		entry.Style.Transition = motion
 		entry.StyleFunc = func() core.Style {
 			d := drag.Get()
@@ -249,7 +252,7 @@ func accountCardOrder(cx *core.Scope, cards []backend.AccountCard, move func(int
 	}
 	// Keep the handle under the original touch and draw the lifted row above its neighbors.
 	rows = append(rows, core.Show{When: func() bool { return drag.Get().from >= 0 }, Then: func(*core.Scope) core.Node {
-		title := cards[drag.GetUntracked().from].Card.Title
+		title := titles[drag.GetUntracked().from]
 		preview := accountCardEditRow(title, accountCardToggle(title, true, nil), handle())
 		preview.Class = "bg-surface-container-high"
 		preview.Style = preview.Style.Merge(core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Top: core.Pt(0), CornerRadius: 16})

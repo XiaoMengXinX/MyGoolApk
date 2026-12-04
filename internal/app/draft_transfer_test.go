@@ -52,11 +52,11 @@ func TestDraftTransferKeepsImages(t *testing.T) {
 		addresses: []netip.AddrPort{netip.MustParseAddrPort("192.168.1.5:12345"), netip.MustParseAddrPort("[fd12::2]:12345")},
 		token:     base64.RawURLEncoding.EncodeToString(make([]byte, 32)), fingerprint: sha256.Sum256(cert.Certificate[0]),
 	}
-	png, err := draftCodePNG(pair.code())
+	png, err := qrCodePNG(pair.code())
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := draftCodeFromImage(png)
+	code, err := qrCodeFromImage(png)
 	if err != nil {
 		t.Fatal(err)
 	}

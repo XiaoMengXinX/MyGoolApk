@@ -46,7 +46,19 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 		loaded:  core.NewSignal(cx, false),
 		err:     core.NewSignal(cx, ""),
 	}
+	cx.Effect(func() {
+		edit := a.account.profileEdit.Get()
+		if edit != nil && u.uid == a.account.uid.GetUntracked() {
+			profile := u.profile.GetUntracked()
+			edit(&profile)
+			u.profile.Set(profile)
+		}
+	})
 	u.load()
+	link := profileLink(uid)
+	share := newShareSheet(cx, a, link, func() backend.MessageDraft {
+		return backend.MessageDraft{Text: link}
+	})
 
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
 		if u.loaded.Get() {
@@ -62,15 +74,15 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 			if !u.loaded.Get() {
 				return core.Group{}
 			}
-			return row(core.Style{AlignItems: core.AlignCenter}, "",
-				iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) }), u.menu(cx))
+			return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
+				iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) }), u.menu(cx, share.open))
 		}),
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if u.loaded.Get() && u.err.Get() != "" {
 				return errorBanner(u.err.Get(), u.load, func() { u.err.Set("") })
 			}
 			return core.Group{}
-		}), body)
+		}), body, share.view())
 }
 
 func (u *userPageState) pages(cx *core.Scope) core.Node {
@@ -284,9 +296,9 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 				core.Show{
 					When: func() bool { return u.uid == a.account.uid.Get() },
 					Then: func(*core.Scope) core.Node {
-						return tonalButton("我的装备", func() {
-							a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(u.uid))
-						})
+						return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
+							tonalButton("编辑资料", a.editOwnProfile),
+							iconButton(&symbols.QrCode, "二维码名片", "text-white", func() { a.push(routeProfileQR, u.uid) }))
 					},
 				},
 				u.followButton(cx),
@@ -328,6 +340,17 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 						})),
 					profileTags(p()))
 			}),
+			core.Show{When: func() bool { return u.uid == a.account.uid.Get() }, Then: func(*core.Scope) core.Node {
+				return tap("我的装备", func() {
+					a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(u.uid))
+				}, core.Style{
+					Direction: core.Row, MinHeight: core.Pt(48), AlignItems: core.AlignCenter, Gap: 12,
+					Padding: core.Symmetric(4, 12), CornerRadius: 16, Overflow: core.Hidden,
+					Background: core.RGBA(0xFFFFFF, 0.14),
+				}, "", icon(&symbols.Devices, 20, "text-white"),
+					coverText(func() string { return "我的装备" }, textSecondary, 500, onCover, 1),
+					spacer, icon(&symbols.ChevronRight, 20, "text-white"))
+			}},
 		),
 	)
 }

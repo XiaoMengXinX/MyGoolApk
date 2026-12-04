@@ -51,21 +51,6 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 				entry(&symbols.Tune, "高级", routeAdvancedSettings),
 			),
 			listGroup(entry(&symbols.Article, "关于", routeAbout)),
-			core.Show{
-				When: func() bool { return a.account.uid.Get() != "" },
-				Then: func(cx *core.Scope) core.Node {
-					return listGroup(listItem(&symbols.Logout, "退出登录", nil, func() {
-						cx.ShowAlert(core.AlertConfig{
-							Title: "退出登录？", Cancelable: true,
-							Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "退出登录", Role: core.AlertDestructive}},
-						}, func(choice int) {
-							if choice == 1 {
-								a.logout()
-							}
-						})
-					}))
-				},
-			},
 			bottomSpace(24, true),
 		)}})
 }
@@ -149,6 +134,10 @@ func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
 	history := core.NewSignal(cx, a.local.HistoryEnabled)
 	return a.screen(titled("隐私与存储"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+			core.Show{When: func() bool { return a.account.uid.Get() != "" }, Then: func(*core.Scope) core.Node {
+				return listGroup(listItem(&symbols.Person, "账号隐私", icon(&symbols.ChevronRight, 24, "text-on-surface-variant"),
+					func() { a.push(routeAccountPrivacy, "") }))
+			}},
 			listGroup(
 				toggleRow(&symbols.Link, "自动识别剪贴板链接", clipboardLink.Get, func(on bool) {
 					clipboardLink.Set(on)

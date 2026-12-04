@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"net/url"
 	"strings"
 	"time"
@@ -22,12 +21,12 @@ const loginPoll = time.Second
 // openLogin clears the cookies of an earlier attempt, which would read as
 // this one's success, and shows the login page.
 func (a *App) openLogin() {
-	if a.loginOpening {
+	if a.sessionBusy.GetUntracked() || a.nav.currentRoute().kind == routeLogin {
 		return
 	}
-	a.loginOpening = true
+	a.sessionBusy.Set(true)
 	a.cx.ClearWebsiteData(func(err error) {
-		a.loginOpening = false
+		a.sessionBusy.Set(false)
 		if err != nil {
 			diaglog.Warnf("login: clear website data: %v", err)
 			a.notice("无法打开登录页：" + err.Error())
@@ -47,13 +46,25 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 	errText := core.NewSignal(cx, "")
 	closed := false
 	attempt := a.telemetry.begin(telemetry.Login)
+	loginContext := cx.Context()
 	cx.Cleanup(func() {
 		closed = true
 		attempt.Finish(telemetry.Canceled)
+		a.cx.Post(func() {
+			// A canceled web login may have written cookies for the account
+			// the user tried to add.
+			if a.nav.currentRoute().kind != routeLogin {
+				a.cx.ClearWebsiteData(func(err error) {
+					if err != nil {
+						diaglog.Warnf("login: clear abandoned website data: %v", err)
+					}
+				})
+			}
+		})
 	})
 
 	check := func() {
-		if checking || failed || closed {
+		if checking || failed || closed || a.sessionBusy.GetUntracked() {
 			return
 		}
 		checking = true
@@ -69,24 +80,29 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 				checking = false
 				return
 			}
+			if closed || a.sessionBusy.GetUntracked() {
+				checking = false
+				return
+			}
+			a.sessionBusy.Set(true)
 			importing.Set(true)
 			go func() {
-				err := a.backend.ImportSession(context.Background(), uid, values["username"], token)
-				cx.Post(func() {
+				next, err := a.backend.ImportSession(loginContext, uid, values["username"], token)
+				a.cx.Post(func() {
 					attempt.Finish(operationResult(err))
-					importing.Set(false)
 					if err != nil {
+						a.sessionBusy.Set(false)
+						if closed {
+							return
+						}
+						importing.Set(false)
 						diaglog.Warnf("login: import session: %v", err)
 						checking, failed = false, true
 						errText.Set("登录失败：" + err.Error())
 						return
 					}
-					// The page is leaving: checking stays set, so the cookies
-					// are not imported again while it slides out.
-					a.resetAccount()
-					a.loadAccount()
-					a.home.GetUntracked().reload(tabFollow, tabHeadline)
-					a.nav.Pop()
+					diaglog.Infof("login: account activated")
+					a.activateAccount(next, false, "")
 				})
 			}()
 		})

@@ -25,7 +25,7 @@ func (a *App) draftExportDialog(cx *core.Scope, root, id string, closeDialog fun
 			cx.Post(func() { status.Set("无法开始传输：" + err.Error()) })
 			return
 		}
-		png, err := draftCodePNG(pair)
+		png, err := qrCodePNG(pair)
 		if err != nil {
 			diaglog.Warnf("draft transfer: pairing code image: %v", err)
 			cx.Post(func() { status.Set("无法生成二维码") })

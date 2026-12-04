@@ -67,7 +67,7 @@ func (p chatPanel) height() core.Points {
 
 // chatPage is a private-message thread: its messages, the newest at the
 // bottom, over the field that writes one.
-func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.SharedFeed) core.Node {
+func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.MessageDraft) core.Node {
 	raw, _ := base64.RawURLEncoding.DecodeString(param)
 	parts := strings.SplitN(string(raw), "\x00", 3)
 	ukey, uid, name := parts[0], parts[1], parts[2]
@@ -113,7 +113,10 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 	text, sending := core.NewSignal(cx, ""), core.NewSignal(cx, false)
 	syncNow := a.pollChat(cx, chat, ukey, sending.GetUntracked, syncConversation)
 	photo := core.NewSignal(cx, (*core.PickedFile)(nil))
-	shared := core.NewSignal(cx, initialShare)
+	if initialShare == nil {
+		initialShare = &backend.MessageDraft{}
+	}
+	shared := core.NewSignal(cx, initialShare.SharedFeed)
 	pickingFeed := core.NewSignal(cx, false)
 	panel := core.NewSignal(cx, chatPanelClosed)
 	panelContent := core.NewSignal(cx, chatPanelClosed)
@@ -127,6 +130,9 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 	}
 	editor := newChatEditor()
 	cx.Cleanup(onEditorText(editor, text.Set))
+	if initialShare.Text != "" {
+		editor.Dispatch(editor.State().Tr().InsertText(initialShare.Text, -1, -1))
+	}
 	canSend := func() bool {
 		return a.account.gen == gen && !sending.Get() &&
 			(strings.TrimSpace(text.Get()) != "" || photo.Get() != nil || shared.Get() != nil)

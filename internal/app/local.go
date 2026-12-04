@@ -46,6 +46,7 @@ type localState struct {
 	FollowGroup          int                          `json:"followGroup,omitempty"`
 	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
 	AccountCards         map[string]accountCardLayout `json:"accountCards,omitempty"`
+	AccountShortcuts     map[string][]string          `json:"accountShortcuts,omitempty"`
 	RandomDeviceModel    bool                         `json:"randomDeviceModel,omitempty"`
 	CustomAIEnabled      bool                         `json:"customAIEnabled,omitempty"`
 	CustomAIManual       bool                         `json:"customAIManual,omitempty"`

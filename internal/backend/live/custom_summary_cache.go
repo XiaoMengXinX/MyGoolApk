@@ -24,7 +24,7 @@ type summaryCache struct {
 }
 
 func (b *coolapkBackend) SetSummaryCacheEnabled(enabled bool) error {
-	cache := &b.summaryCache
+	cache := b.summaryCache
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	cache.disabled = !enabled

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -91,21 +90,6 @@ func (a *App) newConversationPager(cx *core.Scope) *pager[backend.Conversation] 
 		r, err := a.backend.Conversations(ctx, page)
 		return r.Items, r.HasMore, err
 	}, func(m backend.Conversation) string { return m.Ukey })
-}
-
-// reset drops what the lists loaded, as after signing in or out.
-func (m *messageCenter) reset() {
-	m.updating.Set(false)
-	m.senders.Set(nil)
-	m.sender.Set("")
-	for _, p := range []*pager[backend.Notification]{m.notices, m.likes, m.follows, m.service} {
-		if p.started {
-			p.reset()
-		}
-	}
-	if m.conversations.started {
-		m.conversations.reset()
-	}
 }
 
 // messagesPage is the message center.
@@ -334,29 +318,7 @@ func (a *App) serviceNoticeActions() core.Node {
 
 func (a *App) openServiceHelp(cx *core.Scope, title, query string) {
 	const host = "m.coolapk.com"
-	header := a.backend.SessionCookie()
-	if header == "" {
-		a.openLogin()
-		return
-	}
-	session, err := http.ParseCookie(header)
-	if err != nil {
-		a.notice("无法同步网页登录状态")
-		return
-	}
-	cookies := make([]core.WebCookie, 0, len(session))
-	for _, cookie := range session {
-		cookies = append(cookies, core.WebCookie{
-			Name: cookie.Name, Value: cookie.Value, Domain: host, Secure: true, HTTPOnly: true,
-		})
-	}
-	cx.SetWebCookies(cookies, func(err error) {
-		if err != nil {
-			a.notice("无法同步网页登录状态")
-			return
-		}
-		a.openWebPage(title, "https://"+host+"/mp/do?"+query)
-	})
+	a.withWebSession(cx, host, func() { a.openWebPage(title, "https://"+host+"/mp/do?"+query) })
 }
 
 // messageRow is a three-line Material 3 list item with an unread dot.

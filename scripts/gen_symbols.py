@@ -37,6 +37,7 @@ ICONS = [
     ("Replay", "replay", False), ("KeyboardHide", "keyboard_hide", False),
     ("Flashlight", "flashlight_on", False),
     ("BugReport", "bug_report", False), ("Upload", "upload", False),
+    ("QrCode", "qr_code", False), ("QrCodeScanner", "qr_code_scanner", False),
 ]
 
 

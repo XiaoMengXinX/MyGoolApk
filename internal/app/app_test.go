@@ -153,12 +153,30 @@ func (b *fakeBackend) SessionCookie() string {
 	}
 	return "uid=" + b.uid + ";username=test;token=test"
 }
-func (b *fakeBackend) UserAgent() string { return "" }
-func (b *fakeBackend) ImportSession(context.Context, string, string, string) error {
+func (b *fakeBackend) UserAgent() string               { return "" }
+func (b *fakeBackend) SavedAccounts() []backend.Author { return nil }
+func (b *fakeBackend) ImportSession(context.Context, string, string, string) (backend.Backend, error) {
+	return b, nil
+}
+func (b *fakeBackend) SwitchAccount(string) (backend.Backend, error) { return b, nil }
+func (b *fakeBackend) RemoveAccount(string) (backend.Backend, error) { return b, nil }
+func (b *fakeBackend) RefreshSession(context.Context) error          { return nil }
+func (b *fakeBackend) OwnProfileDetails(context.Context) (backend.ProfileDetails, error) {
+	return backend.ProfileDetails{}, nil
+}
+func (b *fakeBackend) UpdateProfileDetails(context.Context, backend.ProfileField, backend.ProfileDetails) error {
 	return nil
 }
-func (b *fakeBackend) RefreshSession(context.Context) error { return nil }
-func (b *fakeBackend) Logout() error                        { return nil }
+func (b *fakeBackend) UpdateProfileImage(context.Context, backend.ProfileImage, backend.UploadImage) (string, error) {
+	return "", nil
+}
+
+func (b *fakeBackend) AccountPrivacy(context.Context) (backend.AccountPrivacy, error) {
+	return backend.AccountPrivacy{}, nil
+}
+func (b *fakeBackend) SetAccountPrivacy(context.Context, backend.PrivacySetting, string) error {
+	return nil
+}
 func (b *fakeBackend) Device() backend.DeviceInfo {
 	return backend.DeviceInfo{ID: "ID-1", Model: "iPhone 16", HardwareID: "iPhone17,3", SystemVersion: "26.7", AppDevice: "dev", AppToken: "tok"}
 }

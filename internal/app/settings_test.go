@@ -259,7 +259,12 @@ func TestAboutSettingsChecksForUpdatesOnWindows(t *testing.T) {
 }
 
 func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
-	app := start(t, newFakeBackend())
+	first := &switchingBackend{fakeBackend: newFakeBackend()}
+	second := &switchingBackend{fakeBackend: newFakeBackend()}
+	first.uid, second.uid = "10", "20"
+	first.other, second.other = second, first
+	app := start(t, first)
+	t.Cleanup(func() { applyNetwork(localState{}, false) })
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
 	settle(app)
@@ -307,9 +312,22 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	app.WaitForGone("role:button 关闭验证（1）", time.Second)
 	app.Press("role:button 关闭验证")
 	app.WaitUntil(time.Second, func() bool { return app.Find("role:switch 关闭证书验证").Props.Checked })
+	for range 2 {
+		app.Back()
+		app.FastForward(time.Second)
+	}
+	app.Press("role:button 账号管理")
+	app.WaitFor("role:button 切换到用户 20", time.Second)
+	app.Press("role:button 切换到用户 20")
+	app.WaitFor("text:用户 20", time.Second)
+	app.Press("role:button 设置")
+	app.Press("role:button 高级")
+	if !app.Find("role:switch 关闭证书验证").Props.Checked {
+		t.Fatal("switching accounts reset the certificate check switch")
+	}
+
 	app.Press("role:switch 关闭证书验证")
 	app.WaitUntil(time.Second, func() bool { return !app.Find("role:switch 关闭证书验证").Props.Checked })
-	applyNetwork(localState{}, false)
 }
 
 func TestTextSizeSliderScalesTextAndPersists(t *testing.T) {

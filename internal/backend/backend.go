@@ -45,6 +45,11 @@ type Backend interface {
 	SearchSuggestions(ctx context.Context, keyword string) ([]string, error)
 	// User returns a public user profile.
 	User(ctx context.Context, uid string) (UserProfile, error)
+	OwnProfileDetails(ctx context.Context) (ProfileDetails, error)
+	UpdateProfileDetails(ctx context.Context, field ProfileField, details ProfileDetails) error
+	UpdateProfileImage(ctx context.Context, kind ProfileImage, image UploadImage) (string, error)
+	AccountPrivacy(ctx context.Context) (AccountPrivacy, error)
+	SetAccountPrivacy(ctx context.Context, setting PrivacySetting, value string) error
 	// CastVote votes for options of the vote of a post.
 	CastVote(ctx context.Context, feedID string, optionIDs []string) error
 	// PublishVoteOpinion publishes a post attached to a vote.
@@ -72,16 +77,20 @@ type Backend interface {
 	BrowseHistory(ctx context.Context, page int) (BrowseHistoryPage, error)
 	// UserAgent is the app identity the web login page sees.
 	UserAgent() string
-	// ImportSession validates the credentials the web login set, requests
-	// CDID and persists the session.
-	ImportSession(ctx context.Context, uid, username, token string) error
-	// RefreshSession checks the saved session, as the official clients do at
-	// every launch, and keeps the token the server rotates to. It returns
-	// ErrSignedOut after signing out when the server no longer takes the
-	// session.
+	// SavedAccounts lists local account profiles, including the active account.
+	SavedAccounts() []Author
+	// ImportSession validates the web credentials and activates the account.
+	ImportSession(ctx context.Context, uid, username, token string) (Backend, error)
+	// SwitchAccount activates a saved account without changing its credentials.
+	SwitchAccount(uid string) (Backend, error)
+	// RemoveAccount forgets the credentials. Removing the active account returns
+	// a guest backend. Removing another account returns the current backend.
+	RemoveAccount(uid string) (Backend, error)
+	// Account changes return a new backend when the active account changes.
+	// In-flight requests on the previous backend retain their original identity.
+	// RefreshSession keeps rotated credentials and returns ErrSignedOut if the
+	// server no longer accepts the active account.
 	RefreshSession(ctx context.Context) error
-	// Logout clears the account's credentials; the device stays as it is.
-	Logout() error
 	// Device returns the identity requests carry now.
 	Device() DeviceInfo
 	// SetDeviceProfile changes the model fields; a blank one is kept.

@@ -15,6 +15,16 @@ import (
 )
 
 func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPair)) core.Node {
+	return a.qrScanner(cx, "扫描草稿二维码", dismiss, func(text string) error {
+		pair, err := parseDraftPair(text)
+		if err == nil {
+			receive(pair)
+		}
+		return err
+	})
+}
+
+func (a *App) qrScanner(cx *core.Scope, title string, dismiss func(), receive func(string) error) core.Node {
 	permission := core.NewSignal(cx, core.PermissionUnknown)
 	picking := core.NewSignal(cx, false)
 	torch := core.NewSignal(cx, false)
@@ -26,24 +36,18 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 		if accepted {
 			return
 		}
-		pair, err := parseDraftPair(text)
-		if err != nil {
-			// The camera reports a code it keeps seeing on every frame.
-			if hint.GetUntracked() != err.Error() {
-				diaglog.Infof("draft scan: not a pairing code: %v", err)
-			}
+		if err := receive(text); err != nil {
 			hint.Set(err.Error())
 			return
 		}
-		diaglog.Infof("draft scan: pairing code with %d addresses", len(pair.addresses))
 		accepted = true
-		receive(pair)
+		diaglog.Infof("qr scan: code recognized")
 	}
-	diaglog.Infof("nav: open draft scanner")
-	cx.Cleanup(func() { diaglog.Infof("nav: close draft scanner") })
+	diaglog.Infof("nav: open QR scanner")
+	cx.Cleanup(func() { diaglog.Infof("nav: close QR scanner") })
 	cx.Post(func() {
 		cx.RequestPermission(core.PermissionCamera, func(status core.PermissionStatus) {
-			diaglog.Infof("draft scan: camera permission %v", status)
+			diaglog.Infof("qr scan: camera permission %v", status)
 			permission.Set(status)
 		})
 	})
@@ -64,11 +68,11 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 				return
 			}
 			go func() {
-				code, err := draftCodeFromImage(files[0].Data)
+				code, err := qrCodeFromImage(files[0].Data)
 				cx.Post(func() {
 					picking.Set(false)
 					if err != nil {
-						diaglog.Infof("draft scan: no code in the picked image: %v", err)
+						diaglog.Infof("qr scan: no code in the picked image: %v", err)
 						hint.Set("这张图片里没有识别到二维码")
 						return
 					}
@@ -114,21 +118,21 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 						on, _ := payload.(bool)
 						hasTorch.Set(on)
 					case "cameraError", "onCameraError":
-						diaglog.Warnf("draft scan: camera error %v", payload)
+						diaglog.Warnf("qr scan: camera error %v", payload)
 						cameraError.Set(true)
 						hasTorch.Set(false)
 					}
 				},
 				OnError: func(err error) {
-					diaglog.Warnf("draft scan: camera: %v", err)
+					diaglog.Warnf("qr scan: camera: %v", err)
 					cameraError.Set(true)
 					hasTorch.Set(false)
 				},
 			}
 		}}
 	header := row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(0, 8)}, "",
-		iconButton(&symbols.Back, "返回", "text-white", dismiss), label("扫一扫", textTitle, 500, "text-white"))
-	return core.Modal{Label: "扫描草稿二维码", Presentation: core.ModalFullScreen,
+		iconButton(&symbols.Back, "返回", "text-white", dismiss), label(title, textTitle, 500, "text-white"))
+	return core.Modal{Label: title, Presentation: core.ModalFullScreen,
 		Android: core.AndroidModalProps{StatusBarTranslucent: true}, StatusBar: core.StatusBarSetting{Foreground: core.StatusBarLight},
 		OnRequestClose: func(string) { dismiss() },
 		Children: []core.Node{core.View{Class: "bg-black", Style: fill,
@@ -213,7 +217,7 @@ func draftScanGuide(cx *core.Scope) core.Node {
 	}}
 }
 
-func draftCodePNG(code string) ([]byte, error) {
+func qrCodePNG(code string) ([]byte, error) {
 	pixels, err := qrcode.NewQRCodeWriter().Encode(code, gozxing.BarcodeFormat_QR_CODE, 496, 496,
 		map[gozxing.EncodeHintType]any{gozxing.EncodeHintType_ERROR_CORRECTION: "M"})
 	if err != nil {
@@ -232,7 +236,7 @@ func draftCodePNG(code string) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-func draftCodeFromImage(data []byte) (string, error) {
+func qrCodeFromImage(data []byte) (string, error) {
 	picture, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return "", err

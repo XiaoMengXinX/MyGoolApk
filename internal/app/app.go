@@ -46,52 +46,87 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 				diaglog.Warnf("image cache: %v", err)
 			}
 		}()
-		a := &App{
-			cx: cx, dir: cx.DataDir(), backend: b,
-			images:        images,
-			seeds:         make(map[string]backend.Feed),
-			local:         local,
-			toasts:        newNotices(cx),
-			toastLayers:   newToastLayers(cx),
-			nativeHDR:     supportsNativeHDR(cx),
-			usesRealModel: profile.HardwareID != "",
-			monetPalette:  monetPalette,
-		}
-		a.nav = a.newPageStack(cx)
-		a.draftsChanged = core.NewSignal(cx, 0)
-		a.draftWritesPending = core.NewSignal(cx, 0)
-		cx.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), core.QuitTimeout)
-			defer cancel()
-			a.waitDraftWrites(ctx)
+		telemetry := startTelemetry(cx)
+		insecureTLS := core.NewSignal(cx, false)
+		initial := appSession{backend: b, checkSession: true}
+		session := core.NewSignalFunc(cx, initial, nil)
+		first := true
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			active := session.Get()
+			currentLocal := local
+			if !first {
+				currentLocal = loadLocalState(cx.DataDir())
+			}
+			node := core.Untracked(cx, func() core.Node {
+				return sessionView(cx, active, currentLocal, images, telemetry, insecureTLS, profile.HardwareID != "", first, session.Set)
+			})
+			first = false
+			return node
 		})
-		a.publishingDrafts = core.NewSignalFunc[map[string]bool](cx, nil, nil)
-		a.size = a.newSize(cx)
-		a.viewing = core.NewSignalFunc(cx, (*viewer)(nil), nil)
-		a.viewerShown = core.NewSignal(cx, false)
-		a.searchHistory = core.NewSignalFunc(cx, a.local.Searches, nil)
-		a.searchKeyword = core.NewSignal(cx, "")
-		a.history = core.NewSignalFunc(cx, a.local.History, nil)
-		a.insecureTLS = core.NewSignal(cx, false)
-		a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
-		a.officialAISummary = core.NewSignal(cx, a.local.OfficialAISummary)
-		a.officialAIRawMode = core.NewSignal(cx, a.local.OfficialAIRawMode)
-		a.topics = a.newTopicHome(cx)
-		a.monetAvailable = core.NewSignal(cx, false)
-		a.textScale = core.NewSignal(cx, a.local.TextScale)
-		a.hdrDisplay = core.NewSignal(cx, a.local.HDRDisplay)
-		a.summaryCacheBusy = core.NewSignal(cx, false)
-		a.applyAppearance()
-		a.holdAppearanceAway(cx)
-		a.placeWindow(cx)
-		a.telemetry = startTelemetry(cx)
-		a.diagnostics = a.newDiagnostics(cx)
-		a.handleIncomingLinks(cx)
-		a.newAccountState(cx)
-		a.messages = a.newMessageCenter(cx)
-		a.refreshSession()
-		return a.textScaled(cx, a.view)
 	}
+}
+
+func sessionView(cx *core.Scope, active appSession, local localState, images *imageStore, telemetry *telemetryControl, insecureTLS *core.Signal[bool], usesRealModel, first bool, setSession func(appSession)) core.Node {
+	monetPalette := monetRoles(local.MonetPalette)
+	a := &App{
+		cx: cx, dir: cx.DataDir(), backend: active.backend, setSession: setSession,
+		images:        images,
+		seeds:         make(map[string]backend.Feed),
+		local:         local,
+		toasts:        newNotices(cx),
+		toastLayers:   newToastLayers(cx),
+		nativeHDR:     supportsNativeHDR(cx),
+		usesRealModel: usesRealModel,
+		monetPalette:  monetPalette,
+	}
+	a.sessionBusy = core.NewSignal(cx, false)
+	a.tab = core.NewSignal(cx, active.tab)
+	a.nav = a.newPageStack(cx)
+	a.draftsChanged = core.NewSignal(cx, 0)
+	a.draftWritesPending = core.NewSignal(cx, 0)
+	cx.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), core.QuitTimeout)
+		defer cancel()
+		a.waitDraftWrites(ctx)
+	})
+	a.publishingDrafts = core.NewSignalFunc[map[string]bool](cx, nil, nil)
+	a.size = a.newSize(cx)
+	a.viewing = core.NewSignalFunc(cx, (*viewer)(nil), nil)
+	a.viewerShown = core.NewSignal(cx, false)
+	a.searchHistory = core.NewSignalFunc(cx, a.local.Searches, nil)
+	a.searchKeyword = core.NewSignal(cx, "")
+	a.history = core.NewSignalFunc(cx, a.local.History, nil)
+	a.insecureTLS = insecureTLS
+	a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
+	a.officialAISummary = core.NewSignal(cx, a.local.OfficialAISummary)
+	a.officialAIRawMode = core.NewSignal(cx, a.local.OfficialAIRawMode)
+	a.topics = a.newTopicHome(cx)
+	a.monetAvailable = core.NewSignal(cx, false)
+	a.textScale = core.NewSignal(cx, a.local.TextScale)
+	a.hdrDisplay = core.NewSignal(cx, a.local.HDRDisplay)
+	a.summaryCacheBusy = core.NewSignal(cx, false)
+	a.applyAppearance()
+	a.holdAppearanceAway(cx)
+	a.placeWindow(cx, first)
+	a.telemetry = telemetry
+	a.diagnostics = a.newDiagnostics(cx)
+	a.handleIncomingLinks(cx, first)
+	a.newAccountState(cx)
+	a.messages = a.newMessageCenter(cx)
+	if active.checkSession {
+		a.refreshSession()
+	}
+	if active.notice != "" {
+		a.notice(active.notice)
+	}
+	return a.textScaled(cx, a.view)
+}
+
+type appSession struct {
+	backend      backend.Backend
+	tab          int
+	notice       string
+	checkSession bool
 }
 
 // App owns the state the pages share.
@@ -99,6 +134,8 @@ type App struct {
 	cx                *core.Scope
 	dir               string
 	backend           backend.Backend
+	setSession        func(appSession)
+	sessionBusy       *core.Signal[bool]
 	images            *imageStore
 	nav               *pageStack
 	tab               *core.Signal[int]
@@ -126,7 +163,6 @@ type App struct {
 	diagnostics       *diagnostics
 	insecureTLS       *core.Signal[bool] // certificate checks are off until the next launch
 	topics            *topicHome
-	loginOpening      bool
 	usesRealModel     bool
 	monetAvailable    *core.Signal[bool]
 	textScale         *core.Signal[float32]
@@ -205,6 +241,18 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.userPage(cx, r.id)
 	case routeUserInfo:
 		return a.userInfoPage(cx, *r.profile)
+	case routeAccountShortcuts:
+		return a.accountShortcutsPage(cx)
+	case routeAccounts:
+		return a.accountsPage(cx)
+	case routeProfileQR:
+		return a.profileQRPage(cx, r.id)
+	case routeQRScanner:
+		return a.scannerPage(cx)
+	case routeProfileEdit:
+		return a.profileEditPage(cx)
+	case routeAccountPrivacy:
+		return a.accountPrivacyPage(cx)
 	case routeFollows:
 		return a.peoplePage(cx, r.id, r.title, backend.UserFollowing)
 	case routeFans:

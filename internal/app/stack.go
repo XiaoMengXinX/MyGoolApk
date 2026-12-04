@@ -36,7 +36,7 @@ type route struct {
 	title    string
 	topic    *backend.TopicDetail
 	profile  *backend.UserProfile
-	share    *backend.SharedFeed
+	share    *backend.MessageDraft
 	board    backend.LinkTarget
 	draft    *composeDraft
 	edit     *postEdit

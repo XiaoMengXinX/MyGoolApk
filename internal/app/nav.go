@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/base64"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -73,6 +74,34 @@ func showsInApp(raw string) bool {
 // page's own title without one.
 func (a *App) openWebPage(title, raw string) {
 	a.push(routeWeb, base64.RawURLEncoding.EncodeToString([]byte(title+"\x00"+raw)))
+}
+
+func (a *App) withWebSession(cx *core.Scope, host string, open func()) {
+	header := a.backend.SessionCookie()
+	if header == "" {
+		a.openLogin()
+		return
+	}
+	session, err := http.ParseCookie(header)
+	if err != nil {
+		diaglog.Warnf("web view: could not parse session cookies")
+		a.notice("无法同步网页登录状态")
+		return
+	}
+	cookies := make([]core.WebCookie, 0, len(session))
+	for _, cookie := range session {
+		cookies = append(cookies, core.WebCookie{
+			Name: cookie.Name, Value: cookie.Value, Domain: host, Secure: true, HTTPOnly: true, Path: "/",
+		})
+	}
+	cx.SetWebCookies(cookies, func(err error) {
+		if err != nil {
+			diaglog.Warnf("web view: could not set session cookies for %s", host)
+			a.notice("无法同步网页登录状态")
+			return
+		}
+		open()
+	})
 }
 
 const accountAppealTitle = "账号申诉"

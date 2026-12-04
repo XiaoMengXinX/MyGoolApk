@@ -12,7 +12,7 @@ import (
 
 func TestCustomSummaryCacheEvictsOldestAndClearsWhenDisabled(t *testing.T) {
 	dir := t.TempDir()
-	b := &coolapkBackend{summaryCache: summaryCache{dir: dir}}
+	b := &coolapkBackend{summaryCache: &summaryCache{dir: dir}}
 	for i := range summaryCacheLimit {
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%04d.json", i)), nil, 0o600); err != nil {
 			t.Fatal(err)

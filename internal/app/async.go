@@ -15,8 +15,9 @@ import (
 // background runs work off the graph, then done on it with what work
 // returned.
 func background[T any](a *App, work func(context.Context) (T, error), done func(T, error)) {
+	ctx := a.cx.Context()
 	go func() {
-		v, err := work(context.Background())
+		v, err := work(ctx)
 		a.cx.Post(func() { done(v, err) })
 	}()
 }

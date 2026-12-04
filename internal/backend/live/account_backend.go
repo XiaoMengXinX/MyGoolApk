@@ -3,7 +3,6 @@ package live
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"slices"
@@ -19,58 +18,6 @@ func (b *coolapkBackend) SessionUID() string { return b.client.Session().UID }
 func (b *coolapkBackend) SessionCookie() string { return b.client.Session().Cookie() }
 
 func (b *coolapkBackend) UserAgent() string { return b.client.Device.UserAgent() }
-
-func (b *coolapkBackend) ImportSession(ctx context.Context, uid, username, token string) error {
-	previous := b.client.Session()
-	err := b.importSession(ctx, coolapk.Session{
-		UID: uid, Username: username, Token: token,
-		CDID: previous.CDID, IDFV: previous.IDFV, InstallID: previous.InstallID,
-	})
-	if err != nil {
-		// The device keeps the IDs this attempt made, so that the next one is
-		// the same installation.
-		failed := b.client.Session()
-		previous.IDFV, previous.InstallID = failed.IDFV, failed.InstallID
-		b.client.SetSession(previous)
-		_ = b.saveIdentity()
-	}
-	return err
-}
-
-func (b *coolapkBackend) importSession(ctx context.Context, session coolapk.Session) error {
-	b.client.SetSession(session)
-	if _, err := b.client.CheckLoginInfoWithCtx(ctx); err != nil {
-		return err
-	}
-	if _, err := b.client.EnsureCDIDWithCtx(ctx); err != nil {
-		return err
-	}
-	return b.saveIdentity()
-}
-
-func (b *coolapkBackend) RefreshSession(ctx context.Context) error {
-	if b.SessionUID() == "" {
-		return nil
-	}
-	// checkLoginInfo answers with a new refreshToken now and then, which the
-	// session takes in place of the one it sent.
-	if _, err := b.client.CheckLoginInfoWithCtx(ctx); err != nil {
-		var apiErr *coolapk.APIError
-		if errors.As(err, &apiErr) && apiErr.Message == "登录信息有误" {
-			if err := b.Logout(); err != nil {
-				return err
-			}
-			return backend.ErrSignedOut
-		}
-		return err
-	}
-	return b.saveIdentity()
-}
-
-func (b *coolapkBackend) Logout() error {
-	b.client.Logout()
-	return b.saveIdentity()
-}
 
 func (b *coolapkBackend) Device() backend.DeviceInfo {
 	d := b.client.DeviceInfo()
@@ -96,15 +43,6 @@ func (b *coolapkBackend) ResetDeviceID(ctx context.Context) error {
 		err = saveErr
 	}
 	return err
-}
-
-func (b *coolapkBackend) saveIdentity() error {
-	return saveCoolapkIdentity(b.dir, coolapkIdentity{
-		Device:        b.client.DeviceInfo().Device,
-		InstallTime:   b.installTime,
-		Session:       b.client.Session(),
-		SystemProfile: b.systemProfile,
-	})
 }
 
 func (b *coolapkBackend) UnreadCounts(ctx context.Context) (backend.UnreadCounts, error) {
@@ -285,26 +223,27 @@ func (b *coolapkBackend) DeleteConversations(ctx context.Context, ukeys []string
 }
 
 func (b *coolapkBackend) ReplyNotificationSubscription(ctx context.Context) (bool, error) {
+	cfg, err := b.systemConfig(ctx)
+	return apiInt(cfg, "subscribe_reply_notify") == 1, err
+}
+
+func (b *coolapkBackend) systemConfig(ctx context.Context) (map[string]any, error) {
 	response, err := b.client.GetNotificationSettingsWithCtx(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	data, err := decodeAPIObject(response.Data)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	raw, ok := data["system_config"].(string)
 	if !ok {
-		return false, fmt.Errorf("服务器没有返回通知设置")
+		return nil, fmt.Errorf("服务器没有返回账号设置")
 	}
 	if raw == "" {
-		return false, nil
+		return nil, nil
 	}
-	cfg, err := decodeAPIObject([]byte(raw))
-	if err != nil {
-		return false, err
-	}
-	return apiInt(cfg, "subscribe_reply_notify") == 1, nil
+	return decodeAPIObject([]byte(raw))
 }
 
 func (b *coolapkBackend) SetReplyNotificationSubscription(ctx context.Context, enabled bool) error {

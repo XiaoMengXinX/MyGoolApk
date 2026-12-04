@@ -161,9 +161,10 @@ func (p *pager[T]) load(more bool) {
 	fetch := p.start(page)
 	name := p.name
 	diaglog.Debugf("list %s: load page %d", name, page)
+	ctx := p.cx.Context()
 	go func() {
 		started := time.Now()
-		batch, err := fetch(context.Background())
+		batch, err := fetch(ctx)
 		elapsed := time.Since(started)
 		diaglog.ObserveNamed("list", name, elapsed, err == nil)
 		switch {

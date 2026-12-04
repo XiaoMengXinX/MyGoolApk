@@ -13,14 +13,16 @@ var minWindow = core.Size{Width: 360, Height: 560}
 
 // placeWindow restores the saved frame in the initial mount batch, before
 // the desktop backend presents the window.
-func (a *App) placeWindow(cx *core.Scope) {
+func (a *App) placeWindow(cx *core.Scope, restore bool) {
 	if !cx.Env().Desktop() {
 		return
 	}
-	desktop.SetWindowConstraints(cx, desktop.WindowConstraints{MinWidth: minWindow.Width, MinHeight: minWindow.Height})
-	if f := a.local.Window; f.Width >= minWindow.Width && f.Height >= minWindow.Height {
-		f.Move = true
-		desktop.SetWindowFrame(cx, f)
+	if restore {
+		desktop.SetWindowConstraints(cx, desktop.WindowConstraints{MinWidth: minWindow.Width, MinHeight: minWindow.Height})
+		if f := a.local.Window; f.Width >= minWindow.Width && f.Height >= minWindow.Height {
+			f.Move = true
+			desktop.SetWindowFrame(cx, f)
+		}
 	}
 	a.setMenu(cx)
 	// A frame is kept once the window has rested a moment, not on each step

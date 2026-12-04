@@ -23,7 +23,11 @@ type coolapkBackend struct {
 	dir           string // where identity.json lives
 	installTime   int64
 	systemProfile bool
-	summaryCache  summaryCache
+	summaryCache  *summaryCache
+
+	identityMu sync.Mutex
+	accounts   []coolapk.Session
+	retired    bool
 
 	mu          sync.Mutex
 	cursors     map[string]apiCursor
@@ -108,18 +112,22 @@ func New(dir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, 
 	client.OnResponse = logResponse
 	client.Device = identity.Device
 	client.SetSession(identity.Session)
-	summaries := filepath.Join(cacheDir, "ai-summaries")
+	return newCoolapkBackend(client, dir, &summaryCache{dir: filepath.Join(cacheDir, "ai-summaries")}, identity), nil
+}
+
+func newCoolapkBackend(client *coolapk.Coolapk, dir string, summaries *summaryCache, identity coolapkIdentity) *coolapkBackend {
 	return &coolapkBackend{
 		client:        client,
 		dir:           dir,
-		summaryCache:  summaryCache{dir: summaries},
+		summaryCache:  summaries,
 		installTime:   identity.InstallTime,
 		systemProfile: identity.SystemProfile,
+		accounts:      identity.Accounts,
 		cursors:       make(map[string]apiCursor),
 		productTags:   make(map[string]string),
 		feedTypes:     make(map[string]string),
 		configs:       make(map[string][]map[string]any),
-	}, nil
+	}
 }
 
 func (b *coolapkBackend) Feed(ctx context.Context, q backend.FeedQuery) (backend.FeedPage, error) {

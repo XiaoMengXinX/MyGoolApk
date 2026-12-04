@@ -66,7 +66,7 @@ type detail struct {
 	menu      *core.Signal[*backend.Reply]
 	composer  *composer
 	favorites *favorites
-	share     *core.Signal[postShareStage]
+	share     *shareSheet
 }
 
 func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *detail {
@@ -83,7 +83,6 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		voteBusy:         core.NewSignal(cx, false),
 		deleted:          core.NewSignal(cx, false),
 		menu:             core.NewSignalFunc[*backend.Reply](cx, nil, nil),
-		share:            core.NewSignal(cx, shareClosed),
 		summary:          core.NewSignal(cx, ""),
 		summaryModel:     core.NewSignal(cx, ""),
 		summaryError:     core.NewSignal(cx, false),
@@ -94,6 +93,10 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		documents:        core.NewSignal(cx, new(postDocuments)),
 		markdown:         core.NewSignal(cx, true),
 	}
+	d.share = newShareSheet(cx, a, "https://www.coolapk1s.com/feed/"+id, func() backend.MessageDraft {
+		feed := sharedFeedFromPost(d.feed.GetUntracked())
+		return backend.MessageDraft{SharedFeed: &feed}
+	})
 	keyOfReply := func(r backend.Reply) string { return r.ID }
 	d.replies = newQueryPager(cx, func() detailReplyQuery {
 		feed := d.feed.GetUntracked()
@@ -517,7 +520,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		}
 		var action core.Node = markdown
 		if isVote.Get() {
-			action = iconAction(&symbols.Share, "分享投票", d.openShare)
+			action = iconAction(&symbols.Share, "分享投票", d.share.open)
 		}
 		var items []core.Node
 		feed := d.feed.Get()
@@ -556,7 +559,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 			return "投票"
 		}
 		return "帖子"
-	}, trailing, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu(), d.shareActions(), d.shareRecipients())
+	}, trailing, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu(), d.share.view())
 }
 
 func (d *detail) deletePost() {
@@ -1043,7 +1046,7 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 			}
 			return barAction(&symbols.BookmarkOutline, "text-on-surface-variant", func() int { return feed().Stats.Favorites }, "收藏", d.favorites.open)
 		}),
-		barAction(&symbols.Share, "text-on-surface-variant", func() int { return feed().Stats.Forwards }, "转发", d.openShare),
+		barAction(&symbols.Share, "text-on-surface-variant", func() int { return feed().Stats.Forwards }, "转发", d.share.open),
 	))
 }
 

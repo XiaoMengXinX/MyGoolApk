@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -27,9 +26,11 @@ type accountState struct {
 	gen          int
 	unreadGen    int
 	profilePins  *core.Signal[int]
+	profileEdit  *core.Signal[func(*backend.UserProfile)]
 	collections  *core.Signal[int]
 	cards        *core.Signal[[]backend.AccountCard]
 	cardLayout   *core.Signal[accountCardLayout]
+	shortcuts    *core.Signal[[]string]
 	cardsLoading bool
 	cardsGen     int
 }
@@ -43,10 +44,19 @@ func (a *App) newAccountState(cx *core.Scope) {
 		err:         core.NewSignal(cx, ""),
 		unread:      core.NewSignal(cx, backend.UnreadCounts{}),
 		profilePins: core.NewSignal(cx, 0),
+		profileEdit: core.NewSignalFunc[func(*backend.UserProfile)](cx, nil, nil),
 		collections: core.NewSignal(cx, 0),
 		cards:       core.NewSignalFunc(cx, []backend.AccountCard(nil), nil),
 		cardLayout:  core.NewSignalFunc(cx, a.local.AccountCards[uid], nil),
+		shortcuts:   core.NewSignalFunc(cx, a.local.AccountShortcuts[uid], nil),
 	}
+}
+
+func (a *App) applyProfileEdit(edit func(*backend.UserProfile)) {
+	public := a.account.profile.GetUntracked()
+	edit(&public)
+	a.account.profile.Set(public)
+	a.account.profileEdit.Set(edit)
 }
 
 // requireLogin sends a guest to the login page and reports whether a
@@ -109,24 +119,6 @@ func (a *App) refreshUnread() {
 	})
 }
 
-// resetAccount forgets the signed-in profile after signing in or out.
-func (a *App) resetAccount() {
-	s := &a.account
-	s.gen++
-	s.loading = false
-	uid := a.backend.SessionUID()
-	s.uid.Set(uid)
-	s.cardsGen++
-	s.cardsLoading = false
-	s.cards.Set(nil)
-	s.cardLayout.Set(a.local.AccountCards[uid])
-	s.profile.Set(backend.UserProfile{})
-	s.loaded.Set(false)
-	s.err.Set("")
-	s.unread.Set(backend.UnreadCounts{})
-	a.messages.reset()
-}
-
 // accountAvatar is the signed-in user's picture, or a gray disc for a guest.
 func (a *App) accountAvatar(cx *core.Scope, size core.Points) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -144,39 +136,6 @@ func guestAvatar(size core.Points) core.Node {
 	return column(core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, AlignItems: core.AlignCenter,
 		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "bg-surface-container-highest",
 		icon(&symbols.Person, size*0.6, "text-on-surface-variant"))
-}
-
-// refreshSession checks the saved session at launch, alongside the first
-// pages, as the official clients do.
-func (a *App) refreshSession() {
-	if a.account.uid.GetUntracked() == "" {
-		return
-	}
-	backgroundErr(a, a.backend.RefreshSession, func(err error) {
-		if errors.Is(err, backend.ErrSignedOut) {
-			a.signedOut()
-			a.notice("登录已失效，请重新登录")
-		}
-	})
-}
-
-func (a *App) logout() {
-	if err := a.backend.Logout(); err != nil {
-		a.notice("退出失败：" + err.Error())
-		return
-	}
-	a.signedOut()
-}
-
-// signedOut shows the app as a guest's after the session ended.
-func (a *App) signedOut() {
-	a.resetAccount()
-	a.home.GetUntracked().reload(tabFollow, tabHeadline)
-	a.cx.ClearWebsiteData(func(err error) {
-		if err != nil {
-			a.notice("清除网页登录状态失败：" + err.Error())
-		}
-	})
 }
 
 const meCardGap core.Points = 16
@@ -221,33 +180,14 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 		a.topBar(
 			core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
 			core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }},
+			iconAction(&symbols.QrCodeScanner, "扫一扫", func() { a.push(routeQRScanner, "") }),
+			iconAction(&symbols.Person, "账号管理", func() { a.push(routeAccounts, "") }),
 			iconAction(&symbols.Settings, "设置", a.openSettings)),
 		core.Scroll{Style: fill, Children: []core.Node{
 			column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
 				head, column(core.Style{}, "", shortcuts, a.accountCardSection())),
 		}},
 	)
-}
-
-func (a *App) myShortcuts() core.Node {
-	item := func(glyph *symbol, name string, open func()) core.Node {
-		return tap(name, open, fill.Merge(core.Style{AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(14, 2), CornerRadius: 16}), "",
-			icon(glyph, 24, "text-on-surface-variant"),
-			core.Text{Content: name, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 500)})
-	}
-	list := func(title, url string) func() { return func() { a.openList(title, url) } }
-	articles := func() { a.push(routeAccountArticles, a.account.uid.GetUntracked()) }
-	return listGroup(
-		row(core.Style{Padding: core.Edges{Top: 4, Left: 4, Right: 4}}, "",
-			item(&symbols.FavoriteOutline, "我的赞", list("我的赞", backend.MyLikesURL)),
-			item(&symbols.Comment, "我的回复", list("我的回复", accountReplies)),
-			item(&symbols.Article, "我的图文", articles),
-			item(&symbols.History, "浏览历史", a.openHistory)),
-		row(core.Style{Padding: core.Edges{Bottom: 4, Left: 4, Right: 4}}, "",
-			item(&symbols.Tag, "我的关注", list("我的关注", accountFollows)),
-			item(&symbols.Folder, "我的收藏", list("我的收藏", accountCollections)),
-			item(&symbols.Star, "我的点评", list("我的点评", accountRatings)),
-			item(&symbols.Block, "黑名单", list("黑名单", backend.MyBlocksURL))))
 }
 
 const routeAccountArticles = "account-articles"

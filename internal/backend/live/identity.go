@@ -13,10 +13,11 @@ import (
 )
 
 type coolapkIdentity struct {
-	Device        token.Device    `json:"device"`
-	InstallTime   int64           `json:"installTime"`
-	Session       coolapk.Session `json:"session,omitempty"`
-	SystemProfile bool            `json:"systemProfile,omitempty"`
+	Device        token.Device      `json:"device"`
+	InstallTime   int64             `json:"installTime"`
+	Session       coolapk.Session   `json:"session,omitempty"`
+	Accounts      []coolapk.Session `json:"accounts,omitempty"`
+	SystemProfile bool              `json:"systemProfile,omitempty"`
 }
 
 func loadCoolapkIdentity(dir string, profile backend.DeviceProfile) (coolapkIdentity, error) {

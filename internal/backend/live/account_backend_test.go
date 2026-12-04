@@ -344,8 +344,12 @@ func TestRefreshSessionTakesTheRotatedToken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := b.RefreshSession(t.Context()); err != backend.ErrSignedOut || b.SessionUID() != "" {
-		t.Fatalf("a refused session returned %v and kept uid %q", err, b.SessionUID())
+	if err := b.RefreshSession(t.Context()); err != backend.ErrSignedOut {
+		t.Fatalf("a refused session returned %v", err)
+	}
+	guest, err := b.RemoveAccount(b.SessionUID())
+	if err != nil || guest.SessionUID() != "" {
+		t.Fatalf("remove refused session: %v", err)
 	}
 	tokens := []string{"token=old", "token=new", "token=new"}
 	for i, want := range tokens {
