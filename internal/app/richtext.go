@@ -11,14 +11,15 @@ import (
 
 // richOptions styles one rich paragraph.
 type richOptions struct {
-	size       core.Points
-	lineHeight core.Points // of the size's own without one
-	class      string      // text color
-	maxLines   int
-	selectable bool
-	preview    bool   // a card opens as one target, including the text in its preview
-	press      func() // runs on a press outside the links, which the text would otherwise take
-	hold       func() // runs on a long press
+	size              core.Points
+	lineHeight        core.Points // of the size's own without one
+	class             string      // text color
+	maxLines          int
+	selectable        bool
+	preview           bool // a card opens as one target, including the text in its preview
+	alignAuthorBadges bool
+	press             func() // runs on a press outside the links, which the text would otherwise take
+	hold              func() // runs on a long press
 }
 
 // richText renders what get reads as one paragraph, falling back to the
@@ -37,7 +38,16 @@ func (a *App) richText(cx *core.Scope, get func() ([]backend.RichSpan, string), 
 
 func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, string), o richOptions, style core.Style) core.Node {
 	emoji := map[string][]*core.Image{}
-	var authorBadge *core.Text
+	var authorBadges []*inlineAuthorBadge
+	var onTextLayout func([]core.TextLine)
+	if o.alignAuthorBadges {
+		onTextLayout = func([]core.TextLine) {
+			ratio := cx.Env().PixelRatio()
+			for _, badge := range authorBadges {
+				badge.alignToPixel(ratio)
+			}
+		}
+	}
 	// Only a text with something to do on a long press hears one: a text
 	// that listens takes the drags over it from the pages that swipe.
 	// A hold is a touch's way to a menu; a desktop's is a secondary click.
@@ -55,9 +65,11 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 				o.press()
 			}
 		},
-		OnLongPress: hold,
+		OnLongPress:  hold,
+		OnTextLayout: onTextLayout,
 		SpansFunc: func() []core.Span {
 			used := map[string]int{}
+			badgeCount := 0
 			spans, fallback := get()
 			if len(spans) == 0 {
 				return []core.Span{{Content: fallback}}
@@ -67,16 +79,13 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 				sp := sp
 				switch sp.Kind {
 				case backend.SpanAuthor:
-					if authorBadge == nil {
-						badge := tonalPill(func() string { return sp.Text }).(core.Text)
-						badge.Style.FontSize = style.FontSize
-						badge.Style.LineHeight = style.LineHeight
-						badge.Style.Padding = core.Symmetric(1, 5)
-						badge.Style.CornerRadius = 6
-						authorBadge = &badge
+					if badgeCount == len(authorBadges) {
+						authorBadges = append(authorBadges, newInlineAuthorBadge(cx, o.size))
 					}
-					out = append(out, core.Span{Content: "\u202f"}, core.Span{Content: sp.Text, Attachment: authorBadge,
-						Style: core.Style{VerticalAlign: core.VerticalAlignBaseline}})
+					badge := authorBadges[badgeCount]
+					badgeCount++
+					out = append(out, core.Span{Content: "\u202f"}, core.Span{Content: sp.Text, Attachment: &badge.view,
+						Style: core.Style{VerticalAlign: core.VerticalAlignMiddle}})
 				case backend.SpanEmoji:
 					if sp.Name != "" {
 						size := zoomed(o.size) * 1.25

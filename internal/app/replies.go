@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -18,6 +19,50 @@ type replyShape struct {
 	images int
 }
 
+func replyAuthorBadge(cx *core.Scope) core.Text {
+	padding := core.Symmetric(0, 3)
+	switch cx.Env().OS() {
+	case core.OSIOS, core.OSMacOS:
+		// PingFang's glyphs leave more visual weight on the left.
+		shift := zoomed(0.5)
+		padding.Left += shift
+		padding.Right -= shift
+	}
+	return core.Text{Content: "楼主", Class: "border-primary text-primary", MaxLines: 1, PointerEvents: core.PointerEventsNone,
+		Style: core.Style{FontSize: zoomed(10), LineHeight: zoomed(12), FontWeight: 500,
+			BorderWidth: 1, CornerRadius: 4, Padding: padding, FlexShrink: core.NoShrink}}
+}
+
+type inlineAuthorBadge struct {
+	view   core.View
+	label  core.Ref
+	offset *core.Signal[core.Points]
+}
+
+func newInlineAuthorBadge(cx *core.Scope, size core.Points) *inlineAuthorBadge {
+	b := &inlineAuthorBadge{offset: core.NewSignal(cx, core.Points(0))}
+	label := replyAuthorBadge(cx)
+	label.Ref = &b.label
+	label.StyleFunc = func() core.Style {
+		return core.Style{Transform: core.Transform{TranslateX: b.offset.Get()}}
+	}
+	// Middle aligns to the font's x-height. Lift the badge to the Chinese text's ink center.
+	b.view = core.View{PointerEvents: core.PointerEventsNone,
+		Style:    core.Style{Padding: core.Edges{Top: 1, Right: 1, Bottom: 1 + 2*inkShift(cx, size), Left: 1}},
+		Children: []core.Node{label},
+	}
+	return b
+}
+
+func (b *inlineAuthorBadge) alignToPixel(ratio float32) {
+	if frame, ok := b.label.Bounds(); ok {
+		// The text engine places attachments at fractional advances. Align the
+		// native border without moving the placeholder or rewrapping the line.
+		x := float64(frame.Origin.X) * float64(ratio)
+		b.offset.Set(core.Points((math.Round(x) - x) / float64(ratio)))
+	}
+}
+
 func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 	a := d.a
 	author := func() backend.Author { return get().Author }
@@ -25,7 +70,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 		link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.NoShrink, CornerRadius: 18, AlignSelf: core.AlignStart},
 			a.avatar(cx, author, 36)),
 		column(fill.Merge(core.Style{Gap: 6}), "",
-			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+			row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 				// The name opens the author, as the avatar does.
 				link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					authorName(cx, author, textSecondary)),
@@ -33,7 +78,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 					if !owner {
 						return core.Group{}
 					}
-					return tonalPill(func() string { return "楼主" })
+					return replyAuthorBadge(cx)
 				}),
 				dynamicShape(cx, func() bool { return get().Pinned }, func(cx *core.Scope, pinned bool) core.Node {
 					if !pinned {
@@ -350,6 +395,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 		for _, child := range r.Children {
 			child := child
 			spans := threadReplyLead(r.ID, d.feed.Get().Author.ID, child)
+			hasAuthorBadge := slices.ContainsFunc(spans, func(s backend.RichSpan) bool { return s.Kind == backend.SpanAuthor })
 			body := child.Rich
 			if len(body) == 0 && child.Content != "" {
 				body = []backend.RichSpan{{Kind: backend.SpanText, Text: child.Content}}
@@ -362,7 +408,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 			spans = append(spans, body...)
 			// A press on a reply answers it, and a long one opens its menu.
 			kids = append(kids, a.richText(cx, func() ([]backend.RichSpan, string) { return spans, "" },
-				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface",
+				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface", alignAuthorBadges: hasAuthorBadge,
 					press: func() { d.openComposer(child.ID, displayName(child.Author.Name)) },
 					hold:  func() { d.menu.Set(&child) }}))
 			if len(child.Images) > 0 {
