@@ -285,6 +285,6 @@ func (a *articleComposer) cropView(showError func(string)) core.Node {
 			row(core.Style{AlignItems: core.AlignCenter}, "", core.View{Style: core.Style{Width: core.Pt(48)}}, percentage, reset),
 			coverZoomRuler(cx, zoom, busy.Get, setZoom))
 		return core.Modal{Label: "裁剪封面", Presentation: core.ModalFullScreen, Android: core.AndroidModalProps{StatusBarTranslucent: true},
-			OnRequestClose: func(string) { close() }, Children: []core.Node{column(fill, "bg-background", header, canvas, controls)}}
+			OnRequestClose: func(string) { close() }, Children: []core.Node{column(fill, "bg-background", header, canvas, controls), a.app.shownModalToasts()}}
 	})
 }

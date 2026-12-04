@@ -53,6 +53,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 			seeds:         make(map[string]backend.Feed),
 			local:         local,
 			toasts:        ui.NewToaster(cx),
+			toastLayers:   newToastLayers(cx),
 			usesRealModel: profile.HardwareID != "",
 			monetPalette:  monetPalette,
 		}
@@ -106,6 +107,7 @@ type App struct {
 	seeds             map[string]backend.Feed // posts a card shows, until the page loads the full post
 	local             localState
 	toasts            *ui.Toaster
+	toastLayers       *core.Signal[[]*toastLayer] // the layers that can show toasts, oldest first
 	account           accountState
 	messages          *messageCenter
 	viewing           *core.Signal[*viewer] // the open viewer's pictures, nil when it is closed
@@ -182,7 +184,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{body, a.monetReader(), a.videoBrowser(), a.viewerLayer(), ui.Toasts{Toaster: a.toasts, Placement: ui.ToastBottom, Inset: 72}}
+	return core.Group{body, a.monetReader(), a.videoBrowser(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.

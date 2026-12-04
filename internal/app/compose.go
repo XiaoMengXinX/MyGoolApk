@@ -435,7 +435,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 					OnRequestClose: func(string) { close() }, Children: []core.Node{column(fill, "bg-background",
 						a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter}, "",
 							iconAction(&symbols.Back, "关闭预览", close), label("预览", textTitle, 500, "text-on-surface"))),
-						article.preview(cx))}}
+						article.preview(cx)), a.shownModalToasts()}}
 			}
 			return nil
 		})
@@ -682,7 +682,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	held := core.NewHolder(cx, func(*core.Scope) core.Node { return page })
 	return core.Group{held.Place(), core.Show{When: full, Then: func(*core.Scope) core.Node {
 		return core.Modal{Label: "全屏编辑", Presentation: core.ModalFullScreen, Android: core.AndroidModalProps{StatusBarTranslucent: true},
-			OnRequestClose: func(string) { article.fullscreen.Set(false) }, Children: []core.Node{held.Place()}}
+			OnRequestClose: func(string) { article.fullscreen.Set(false) }, Children: []core.Node{held.Place(), a.shownModalToasts()}}
 	}}}
 }
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -47,7 +48,7 @@ func (a *App) sheet(open func() bool, onClose func(), class string, side core.Po
 			}
 			return a.sheetDialog(open, onClose, class, side, content...)
 		}
-		return bottomSheetOf(cx, open, onClose, class, side, dragArea, header, children)
+		return bottomSheetOf(cx, open, onClose, class, side, dragArea, header, append(slices.Clone(children), a.modalToasts(open)))
 	})
 }
 
@@ -66,6 +67,7 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 		PopupStyle: core.Style{Width: core.Pt(dialogWidth), MaxWidth: core.Pct(90), MaxHeight: core.Pct(85), CornerRadius: 28, Overflow: core.Hidden,
 			Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12},
 		Children: children,
+		After:    []core.Node{a.modalToasts(open)},
 	}
 }
 

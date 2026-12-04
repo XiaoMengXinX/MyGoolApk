@@ -114,7 +114,7 @@ func (p *homeChannelPicker) view() core.Node {
 				p.close()
 			}
 		},
-		Label: "全部频道", Animation: core.ModalNone,
+		Label: "全部频道", Animation: core.ModalNone, After: []core.Node{p.a.modalToasts(p.open.Get)},
 		StartingStyle: collapsed, EndingStyle: collapsed,
 		Android:           core.AndroidModalProps{StatusBarTranslucent: true},
 		LayerStyle:        core.Style{JustifyContent: core.JustifyStart},

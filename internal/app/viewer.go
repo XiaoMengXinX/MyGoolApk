@@ -117,7 +117,7 @@ func (a *App) viewerLayer() core.Node {
 					return core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}}
 				},
 				Children: []core.Node{a.viewerPage(cx, v)},
-			}},
+			}, a.modalToasts(a.viewerShown.Get)},
 		}
 	})
 }

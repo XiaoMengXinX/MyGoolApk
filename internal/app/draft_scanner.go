@@ -170,7 +170,7 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 							return column(core.Style{AlignItems: core.AlignCenter, Gap: 8, Width: core.Pt(112)}, "", light, label("手电筒", textCaption, 400, "text-white"))
 						}},
 						column(core.Style{AlignItems: core.AlignCenter, Gap: 8, Width: core.Pt(112)}, "", album, label("从相册读取", textCaption, 400, "text-white")))),
-			}}}}
+			}}, a.shownModalToasts()}}
 }
 
 func draftScanGuide(cx *core.Scope) core.Node {
