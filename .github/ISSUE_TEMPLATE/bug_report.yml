@@ -9,7 +9,7 @@ body:
         感谢反馈！提交前请先注意：
         - 请先搜索已有 Issue，确认没有重复反馈，并尽量在[最新版本](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest)复现。
         - **请勿在截图或日志中暴露账号 Cookie、Token、代理账号密码等敏感信息。**
-        - Bot会将公开的Issue内容交给AI服务（ai.neko.center）分析并公开回复。填写诊断回执码后，默认还会从PostHog读取报告，把版本、崩溃栈中的应用函数和错误统计等摘要交给该服务。可在「AI诊断」中勾选退出。
+        - Bot会将公开的Issue内容交给AI服务（ai.neko.center）分析并公开回复。填写诊断回执码后，默认还会从PostHog读取报告，把版本、崩溃栈中的应用函数、错误统计、内存采样和导航次数等摘要交给该服务。可在「AI诊断」中勾选退出。
         - 项目专注酷安社区功能，不包含应用市场（应用/游戏/APK 页面）。
 
   - type: dropdown

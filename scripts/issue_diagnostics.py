@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract diagnostic facts for the GitHub Issue analysis prompt."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 import os
 from pathlib import Path
@@ -36,6 +36,8 @@ APP_FRAME = re.compile(
     r"[A-Za-z_][A-Za-z0-9_.]*)\(",
     re.MULTILINE,
 )
+HEAP_SAMPLE = re.compile(r"^perf: (?:sample=[a-z_]+ )?heap=(\d+(?:\.\d+)?)MB\b", re.ASCII)
+NAV_TARGET = re.compile(r"^nav: (feed|topic|user) target (.+)$")
 
 
 def receipt_from(body):
@@ -51,12 +53,63 @@ def receipt_from(body):
     return receipt.upper() if RECEIPT.fullmatch(receipt) else None
 
 
+def summarize_process(lines):
+    heap_samples, backs = [], []
+    destinations = defaultdict(list)
+    for ts, line in lines:
+        if match := HEAP_SAMPLE.match(line):
+            heap_samples.append((ts, float(match[1])))
+        elif match := NAV_TARGET.fullmatch(line):
+            destinations[match[1], match[2]].append(ts)
+        elif line == "nav: back":
+            backs.append(ts)
+
+    result = {}
+    if heap_samples:
+        first_ts, first_heap = heap_samples[0]
+        peak_ts, peak_heap = max(heap_samples, key=lambda sample: sample[1])
+        result["go_heap"] = {
+            "samples": len(heap_samples),
+            "first_mib": first_heap,
+            "peak_mib": peak_heap,
+            "seconds_from_first_to_peak": round((peak_ts - first_ts) / 1e9, 1),
+        }
+    if destinations:
+        (route, _), opens = max(destinations.items(), key=lambda entry: len(entry[1]))
+        if len(opens) > 1:
+            first, last = opens[0], opens[-1]
+            result["most_repeated_destination"] = {
+                "route": route,
+                "opens": len(opens),
+                "span_seconds": round((last - first) / 1e9, 1),
+                "back_events_in_span": sum(first <= ts <= last for ts in backs),
+            }
+    return result
+
+
+def summarize_runtime(rows):
+    lines = [(ts, line) for ts, kind, level, line in rows if kind == "log" and level in {"INFO", "DEBUG"}]
+    # Keep the last two process windows so a restart cannot hide an earlier peak.
+    starts = [index for index, (_, line) in enumerate(lines) if line.startswith("launch: ")]
+    current_start = starts[-1] if starts else 0
+    previous_start = starts[-2] if len(starts) > 1 else 0
+    return {
+        name: activity
+        for name, window in (
+            ("previous_process", lines[previous_start:current_start]),
+            ("current_process", lines[current_start:]),
+        )
+        if (activity := summarize_process(window))
+    }
+
+
 def summarize(rows):
     # Select fields and counters instead of forwarding free-form notes,
     # exception text, URLs, request parameters, or any raw log lines.
     environment, frames, api_results, warnings = {}, {}, Counter(), Counter()
     crashes = 0
-    for _, kind, level, line in sorted(rows):
+    rows = sorted(rows)
+    for _, kind, level, line in rows:
         if kind == "summary":
             for field in line.splitlines():
                 name, _, value = field.partition(": ")
@@ -79,6 +132,7 @@ def summarize(rows):
         "app_stack_frames": list(frames)[:8],
         "warnings_by_module": dict(warnings),
         "api_failures": dict(api_results.most_common(8)),
+        "runtime": summarize_runtime(rows),
     }
 
 
