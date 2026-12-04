@@ -53,7 +53,7 @@ def review_report(report, issue, endpoint, model, token, session):
             ],
             "response_format": {"type": "json_object"},
         }
-        for max_tokens in (4096, 8192):
+        for max_tokens in (8192, 16384):
             payload["max_tokens"] = max_tokens
             request = Request(
                 f"{endpoint}/chat/completions",
