@@ -48,7 +48,11 @@ func (a *App) sheet(open func() bool, onClose func(), class string, side core.Po
 			}
 			return a.sheetDialog(open, onClose, class, side, content...)
 		}
-		return bottomSheetOf(cx, open, onClose, class, side, dragArea, header, append(slices.Clone(children), a.modalToasts(open)))
+		requestClose := func() {
+			cx.DismissKeyboard()
+			onClose()
+		}
+		return bottomSheetOf(cx, open, requestClose, class, side, dragArea, header, append(slices.Clone(children), a.modalToasts(open)))
 	})
 }
 
@@ -57,6 +61,9 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 		Open: open,
 		OnOpenChange: func(isOpen bool, _ base.Reason) {
 			if !isOpen {
+				if !a.cx.Env().Desktop() {
+					a.cx.DismissKeyboard()
+				}
 				onClose()
 			}
 		},

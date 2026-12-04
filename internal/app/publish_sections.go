@@ -57,7 +57,7 @@ func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarg
 		return a.bottomSheetWithHeader(open.Get, close, label("子板块", textTitle, 500, "text-on-surface"),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				if loading.Get() {
-					return spinner()
+					return topLoading()
 				}
 				if err := failure.Get(); err != "" {
 					return statusBlock("加载失败", err, "重试", load)

@@ -422,7 +422,7 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 						searchChipSection("热门搜索", chips, iconAction(&symbols.Refresh, "刷新热门搜索", s.loadHot)),
 						s.rankings(hot.HotRanks))
 				case s.hotLoading.Get():
-					return spinner()
+					return topLoading()
 				case s.hotErr.Get() != "":
 					return row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 						core.Text{Content: "热门搜索加载失败", Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 400))},
