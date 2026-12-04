@@ -303,14 +303,11 @@ func (a *articleComposer) nodeView(cx *core.Scope, props richeditor.NodeProps) c
 		photo := thumbnailButton("编辑图片说明", func() { a.editor.Blur(); a.editCaption.Set(&props) },
 			fillAbs.Merge(core.Style{CornerRadius: 8}), "bg-surface-container-low", a.app.articleThumbnail(cx, item, fit),
 			a.app.inlinePhotoBadges(func() backend.Image { return item.Image }))
-		remove := tap("移除正文图片", func() {
+		remove := removeBadge("移除正文图片", 44, 24, 10, func() {
 			pos := props.Pos()
 			tr := richeditor.CloseHistory(a.editor.State().Tr())
 			a.editor.Dispatch(tr.DeleteRange(pos, pos+props.Node().NodeSize()))
-		}, core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Width: core.Pt(44), Height: core.Pt(44),
-			CornerRadius: 22, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
-			core.View{Class: "bg-black/60", Style: core.Style{Width: core.Pt(24), Height: core.Pt(24), CornerRadius: 12,
-				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{icon(&symbols.Close, 16, "text-white")}})
+		})
 		photo.Disabled = func() bool { a.revision.Get(); return !a.editor.Editable() }
 		remove.Disabled = photo.Disabled
 		return column(core.Style{Gap: 2}, "", core.View{Style: frame, Children: []core.Node{photo, remove}},

@@ -93,7 +93,7 @@ func pickComposerPictures(t *testing.T, app *nsgotest.App, names ...string) {
 		return files
 	}
 	app.Press("role:button 添加图片")
-	app.Find("role:button 第2张图片")
+	app.Find("role:button 查看第2张图片")
 }
 
 func TestComposePublishesPicturesInSelectedOrderAndKeepsEmoji(t *testing.T) {
@@ -103,7 +103,7 @@ func TestComposePublishesPicturesInSelectedOrderAndKeepsEmoji(t *testing.T) {
 	app.WaitFor("role:radio 大封面", time.Second)
 	pickComposerPictures(t, app, "first.png", "second.png", "third.png", "fourth.png")
 	app.FastForward(time.Second)
-	const first, second = "role:button 第1张图片", "role:button 第2张图片"
+	const first, second = "role:button 查看第1张图片", "role:button 查看第2张图片"
 	size := app.Find(first).Frame.Size
 	start, neighbor := app.Find(first).WindowFrame().Origin, app.Find(second).WindowFrame().Origin
 	drag := app.Touch(first, core.Point{X: size.Width / 2, Y: size.Height / 2})
@@ -122,8 +122,8 @@ func TestComposePublishesPicturesInSelectedOrderAndKeepsEmoji(t *testing.T) {
 	if got := app.Find(second).WindowFrame().Origin; got != neighbor {
 		t.Fatalf("second picture is at %v after the drag returned, want %v", got, neighbor)
 	}
-	third := app.Find("role:button 第3张图片").WindowFrame().Origin
-	fourth := app.Find("role:button 第4张图片")
+	third := app.Find("role:button 查看第3张图片").WindowFrame().Origin
+	fourth := app.Find("role:button 查看第4张图片")
 	last := fourth.WindowFrame().Origin
 	if last.Y != start.Y {
 		t.Fatalf("post pictures should be in one row: first at %v, fourth at %v", start, last)
@@ -135,7 +135,7 @@ func TestComposePublishesPicturesInSelectedOrderAndKeepsEmoji(t *testing.T) {
 	}
 	drag.Lift()
 	app.Press("role:radio 九宫格")
-	gridFirst, gridLast := app.Find(first).WindowFrame(), app.Find("role:button 第4张图片").WindowFrame()
+	gridFirst, gridLast := app.Find(first).WindowFrame(), app.Find("role:button 查看第4张图片").WindowFrame()
 	if gridLast.Origin.X != gridFirst.Origin.X || gridLast.Origin.Y <= gridFirst.Origin.Y || gridFirst.Size.Width != gridFirst.Size.Height {
 		t.Fatalf("expected square thumbnails in a three-column grid, got first %v and fourth %v", gridFirst, gridLast)
 	}
@@ -444,10 +444,10 @@ func TestComposerInsertsSelectedUserAndTopicInReply(t *testing.T) {
 	app.Press("role:button 测试影像")
 	pickComposerPictures(t, app, "first.png", "second.png")
 	app.FastForward(time.Second)
-	first := app.Find("role:button 第1张图片")
+	first := app.Find("role:button 查看第1张图片")
 	start := first.WindowFrame().Origin
 	size := first.Frame.Size
-	drag := app.Touch("role:button 第1张图片", core.Point{X: size.Width / 2, Y: size.Height / 2})
+	drag := app.Touch("role:button 查看第1张图片", core.Point{X: size.Width / 2, Y: size.Height / 2})
 	app.Advance(600 * time.Millisecond)
 	drag.Move(core.Point{X: size.Width * 1.5, Y: size.Height * 1.5})
 	if moved := first.WindowFrame().Origin; moved.X <= start.X || moved.Y != start.Y {

@@ -74,11 +74,29 @@ func (p composerPictures) view(add func(), grid bool) core.Node {
 		motion := core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionTransform}
 		for i, file := range items {
 			name := fmt.Sprintf("第%d张图片", i+1)
-			thumb := thumbnailButton(name, func() { p.edit(i, name) },
+			thumb := thumbnailButton("查看"+name, func() { p.preview(i) },
 				insetAbs(3).Merge(core.Style{CornerRadius: 12}), "bg-surface-container-highest",
 				p.app.composerPicture(cx, file, core.Cover, fillAbs))
 			thumb.Disabled = p.disabled
-			thumb.StyleFunc = func() core.Style {
+			if i > 0 {
+				thumb.AccessibilityActions = append(thumb.AccessibilityActions, core.AccessibilityAction{Name: "move-earlier", Label: "向前移动"})
+			}
+			if i+1 < len(items) {
+				thumb.AccessibilityActions = append(thumb.AccessibilityActions, core.AccessibilityAction{Name: "move-later", Label: "向后移动"})
+			}
+			thumb.OnAccessibilityAction = func(name string) {
+				switch name {
+				case "move-earlier":
+					p.move(i, i-1)
+				case "move-later":
+					p.move(i, i+1)
+				}
+			}
+			remove := removeBadge("移除"+name, 36, 18, 6, func() { p.items.Set(slices.Delete(slices.Clone(items), i, i+1)) })
+			remove.Disabled = p.disabled
+			// The picture and its button move as one while it is dragged.
+			tile := core.View{Style: fillAbs, Children: []core.Node{thumb, remove}}
+			tile.StyleFunc = func() core.Style {
 				d := drag.Get()
 				if d.from == i {
 					at := offset.Get()
@@ -90,7 +108,7 @@ func (p composerPictures) view(add func(), grid bool) core.Node {
 					TranslateY: core.Points(to/columns-i/columns) * step.Height,
 				}}
 			}
-			zone := core.View{Style: cell, Children: []core.Node{thumb},
+			zone := core.View{Style: cell, Children: []core.Node{tile},
 				StyleFunc: func() core.Style {
 					if drag.Get().from == i {
 						return core.Style{ZIndex: 1}
@@ -206,27 +224,24 @@ func (p composerPictures) move(from, to int) {
 	p.items.Set(slices.Insert(items, to, file))
 }
 
-func (p composerPictures) edit(i int, name string) {
+// preview opens the picked pictures in the viewer at the one at i.
+func (p composerPictures) preview(i int) {
 	picked := p.items.GetUntracked()
-	actions := []core.AlertAction{{Label: "移除图片", Role: core.AlertDestructive}}
-	destinations := []int{-1}
-	if i > 0 {
-		actions = append(actions, core.AlertAction{Label: "向前移动"})
-		destinations = append(destinations, i-1)
+	images := make([]viewerImage, len(picked))
+	for j, file := range picked {
+		images[j] = draftPicture(file)
 	}
-	if i+1 < len(picked) {
-		actions = append(actions, core.AlertAction{Label: "向后移动"})
-		destinations = append(destinations, i+1)
-	}
-	actions = append(actions, core.AlertAction{Label: "取消", Role: core.AlertCancel})
-	p.cx.ShowAlert(core.AlertConfig{Title: name, Sheet: true, Actions: actions}, func(choice int) {
-		if choice < 0 || choice >= len(destinations) {
-			return
-		}
-		if to := destinations[choice]; to >= 0 {
-			p.move(i, to)
-		} else {
-			p.items.Set(slices.Delete(slices.Clone(picked), i, i+1))
-		}
-	})
+	p.cx.DismissKeyboard()
+	p.app.openViewer(images, i)
+}
+
+// removeBadge is the round close button in the top right corner of a
+// picture being edited: a disc points wide, margin from the corner, in a
+// press target that reaches the corner.
+func removeBadge(label string, target, disc, margin core.Points, remove func()) core.View {
+	return tap(label, remove, core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0),
+		Width: core.Pt(target), Height: core.Pt(target), CornerRadius: target / 2,
+		AlignItems: core.AlignEnd, Padding: core.Edges{Top: margin, Right: margin}}, "",
+		core.View{Class: "bg-black/60", Style: core.Style{Width: core.Pt(disc), Height: core.Pt(disc), CornerRadius: disc / 2,
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{icon(&symbols.Close, disc*2/3, "text-white")}})
 }
