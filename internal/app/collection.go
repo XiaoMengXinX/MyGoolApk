@@ -149,7 +149,7 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 		}
 		next := !detail.GetUntracked().Followed
 		busy.Set(true)
-		backgroundErr(a, func(ctx context.Context) error {
+		a.changeFollow(next, detail.GetUntracked().Title, func(ctx context.Context) error {
 			return a.backend.SetCollectionFollow(ctx, id, next)
 		}, func(err error) {
 			busy.Set(false)
@@ -169,7 +169,7 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 				detail.Set(d)
 			}
 			a.collectionsChanged()
-		})
+		}, func() { busy.Set(false) })
 	}
 	remove := func() {
 		cx.ShowAlert(core.AlertConfig{

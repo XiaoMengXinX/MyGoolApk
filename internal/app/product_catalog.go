@@ -22,18 +22,21 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 		}
 		pending.GetUntracked()[e.ID] = true
 		pending.Set(pending.GetUntracked())
-		backgroundErr(a, func(ctx context.Context) error {
-			return a.backend.SetTopicFollow(ctx, "", e.ID, !isFollowed)
-		}, func(err error) {
+		clear := func() {
 			delete(pending.GetUntracked(), e.ID)
 			pending.Set(pending.GetUntracked())
+		}
+		a.changeFollow(!isFollowed, e.Title, func(ctx context.Context) error {
+			return a.backend.SetTopicFollow(ctx, "", e.ID, !isFollowed)
+		}, func(err error) {
+			clear()
 			if err != nil {
 				a.notice(err.Error())
 				return
 			}
 			followed.GetUntracked()[e.ID] = !isFollowed
 			followed.Set(followed.GetUntracked())
-		})
+		}, clear)
 	}
 	lists := map[string]*pageList{}
 	return core.Dynamic(func(body *core.Scope) core.Node {

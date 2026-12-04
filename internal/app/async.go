@@ -27,6 +27,25 @@ func backgroundErr(a *App, work func(context.Context) error, done func(error)) {
 		func(_ struct{}, err error) { done(err) })
 }
 
+func (a *App) changeFollow(follow bool, name string, write func(context.Context) error, done func(error), cancel func()) {
+	if follow {
+		backgroundErr(a, write, done)
+		return
+	}
+	diaglog.Infof("follow: opened unfollow confirmation")
+	a.cx.ShowAlert(core.AlertConfig{
+		Title: "取消关注？", Message: name, Cancelable: true,
+		Actions: []core.AlertAction{{Label: "保留关注", Role: core.AlertCancel}, {Label: "取消关注", Role: core.AlertDestructive}},
+	}, func(choice int) {
+		diaglog.Infof("follow: unfollow confirmed=%t", choice == 1)
+		if choice == 1 {
+			backgroundErr(a, write, done)
+		} else {
+			cancel()
+		}
+	})
+}
+
 const (
 	noticeLimit    = 3
 	noticeLifetime = 3 * time.Second

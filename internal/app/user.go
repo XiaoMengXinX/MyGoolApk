@@ -404,7 +404,7 @@ func (u *userPageState) toggleFollow() {
 	}
 	follow := !u.profile.GetUntracked().IsFollowed
 	u.followBusy = true
-	backgroundErr(a, func(ctx context.Context) error { return a.backend.SetUserFollow(ctx, u.uid, follow) },
+	a.changeFollow(follow, u.profile.GetUntracked().Author.Name, func(ctx context.Context) error { return a.backend.SetUserFollow(ctx, u.uid, follow) },
 		func(err error) {
 			u.followBusy = false
 			if err != nil {
@@ -419,7 +419,7 @@ func (u *userPageState) toggleFollow() {
 				p.FansCount--
 			}
 			u.profile.Set(p)
-		})
+		}, func() { u.followBusy = false })
 }
 
 func (a *App) personRow(cx *core.Scope, get func() backend.UserConnection) core.Node {

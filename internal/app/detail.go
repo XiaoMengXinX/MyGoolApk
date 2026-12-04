@@ -719,7 +719,7 @@ func (d *detail) toggleAuthorFollow() {
 	f := d.feed.GetUntracked()
 	follow := !f.AuthorFollowed
 	d.followBusy = true
-	backgroundErr(d.a, func(ctx context.Context) error { return d.a.backend.SetUserFollow(ctx, f.Author.ID, follow) }, func(err error) {
+	d.a.changeFollow(follow, f.Author.Name, func(ctx context.Context) error { return d.a.backend.SetUserFollow(ctx, f.Author.ID, follow) }, func(err error) {
 		d.followBusy = false
 		if err != nil {
 			d.a.notice("关注失败：" + err.Error())
@@ -729,7 +729,7 @@ func (d *detail) toggleAuthorFollow() {
 		f.AuthorFollowed = follow
 		d.feed.Set(f)
 		d.a.feedChanged(f)
-	})
+	}, func() { d.followBusy = false })
 }
 
 func (d *detail) summaryCard(cx *core.Scope) core.Node {

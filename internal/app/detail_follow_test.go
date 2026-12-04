@@ -37,6 +37,16 @@ func TestDetailAuthorFollow(t *testing.T) {
 		t.Fatalf("the author is not shown as followed:\n%s", app.Dump())
 	}
 	app.Press("role:button 取消关注")
+	if alerts := app.Alerts(); len(alerts) != 1 || alerts[0].Title != "取消关注？" {
+		t.Fatalf("unfollow confirmation = %+v", alerts)
+	}
+	app.Answer(0)
+	settle(app)
+	if !shows(app, "role:button 取消关注") {
+		t.Fatal("cancelling changed the follow state")
+	}
+	app.Press("role:button 取消关注")
+	app.Answer(1)
 	settle(app)
 	if !shows(app, "role:button 关注") {
 		t.Fatal("the author is still shown as followed")

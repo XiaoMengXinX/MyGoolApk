@@ -70,7 +70,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		}
 		busy = true
 		to := !detail.GetUntracked().Followed
-		backgroundErr(a, func(ctx context.Context) error { return a.backend.SetTopicFollow(ctx, name, productID, to) },
+		a.changeFollow(to, detail.GetUntracked().Title, func(ctx context.Context) error { return a.backend.SetTopicFollow(ctx, name, productID, to) },
 			func(err error) {
 				busy = false
 				if err != nil {
@@ -85,7 +85,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 					d.Followers--
 				}
 				detail.Set(d)
-			})
+			}, func() { busy = false })
 	}
 	// A product a link named by its id alone is titled once loaded.
 	shown := func() string {
