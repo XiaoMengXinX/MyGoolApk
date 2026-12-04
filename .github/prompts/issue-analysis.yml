@@ -29,4 +29,4 @@ messages:
       可能相关的开放Issue
       {{open_issues}}
 modelParameters:
-  maxCompletionTokens: 8192
+  maxCompletionTokens: 16384
