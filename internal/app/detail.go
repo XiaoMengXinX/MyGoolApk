@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"app/internal/backend"
 )
@@ -934,6 +935,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) })
+	list.HideIndicator = true
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
 	list.Header = column(core.Style{}, "",
 		core.View{
@@ -967,6 +969,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 			ScrollTarget: func() *core.Ref { return &d.replies.list },
 			Children:     []core.Node{d.commentsHeader()},
 		},
+		ui.Scrollbar{Scroll: func() *core.Ref { return &d.replies.list }},
 	}}
 }
 
