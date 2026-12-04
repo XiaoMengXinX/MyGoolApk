@@ -1,6 +1,9 @@
 package app
 
 import (
+	"io"
+	"math"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -13,11 +16,153 @@ import (
 	"app/internal/backend"
 )
 
+func TestViewerOriginalProgressWaitsForHDRDecode(t *testing.T) {
+	im := backend.Image{URL: "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg", Width: 900, Height: 600}
+	store := newImageStore(t.TempDir(), "")
+	if err := os.WriteFile(store.pathOf(thumbURL(im, thumbSmall)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body, writer := io.Pipe()
+	t.Cleanup(func() { body.Close(); writer.Close() })
+	store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != im.URL {
+			t.Errorf("unexpected image download %s", req.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 256, Body: body}, nil
+	})
+	go func() { _, _ = writer.Write(make([]byte, 128)) }()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
+			hdrDisplay: core.NewSignal(cx, true), nativeHDR: true}
+		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
+	})
+	const ring = "id:viewer-original-progress"
+	app.WaitUntil(time.Second, func() bool {
+		return shows(app, ring) && app.Find(ring).Props.Value.Now == 50
+	})
+	go func() {
+		_, _ = writer.Write(make([]byte, 128))
+		_ = writer.Close()
+	}()
+	var hdr *nsgotest.View
+	app.WaitUntil(time.Second, func() bool {
+		hdr = findViewerNode(app.Find("id:image-pager"), func(v *nsgotest.View) bool {
+			return v.Component == hdrPhotoComponent && v.NativeProps["path"] == store.pathOf(im.URL)
+		})
+		return hdr != nil
+	})
+	if !app.Find(ring).Props.Value.NoNow {
+		t.Fatal("original should keep spinning while the HDR decoder has the file")
+	}
+	app.Report(nsgotest.Event{Kind: nsgotest.EventNative, ID: hdr.ID, Text: "decoded", Data: true})
+	if shows(app, ring) {
+		t.Fatal("progress ring stayed visible after HDR decode succeeded")
+	}
+}
+
+func TestViewerOriginalFailureClearsProgress(t *testing.T) {
+	im := backend.Image{URL: "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg", Width: 900, Height: 600}
+	store := newImageStore(t.TempDir(), "")
+	preview := store.pathOf(thumbURL(im, thumbSmall))
+	if err := os.WriteFile(preview, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+	})
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
+			hdrDisplay: core.NewSignal(cx, true), nativeHDR: true}
+		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
+	})
+	app.WaitFor("text:原图加载失败", time.Second)
+	if shows(app, "id:viewer-original-progress") {
+		t.Fatal("progress ring stayed visible after download failed")
+	}
+	app.WaitUntil(time.Second, func() bool {
+		return findViewerNode(app.Find("id:image-pager"), func(v *nsgotest.View) bool { return v.Image.Source.URI == preview }) != nil
+	})
+}
+
+func findViewerNode(view *nsgotest.View, match func(*nsgotest.View) bool) *nsgotest.View {
+	if match(view) {
+		return view
+	}
+	for _, child := range view.Children {
+		if found := findViewerNode(child, match); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func TestViewerIOSDragMovesThePageBeforeRelease(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact })}
+		im := viewerImage{Image: backend.Image{Width: 900, Height: 600}}
+		return a.viewerPage(cx, &viewer{images: []viewerImage{im, im, im}, index: 1})
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}), nsgotest.ManualFrames())
+	pager := app.Find("id:image-pager")
+	row := pager.Children[0]
+	w := pager.Frame.Size.Width
+	assertX := func(want core.Points) {
+		t.Helper()
+		if got := row.Animated.TranslateX; math.Abs(float64(got-want)) > 1 {
+			t.Fatalf("pager translation = %v, want %v", got, want)
+		}
+	}
+	assertX(-w)
+	at := core.Point{X: w / 2, Y: pager.Frame.Size.Height / 2}
+	finger := app.Touch("id:image-viewer", at)
+	finger.Move(core.Point{X: at.X - 12, Y: at.Y})
+	assertX(-w - 12)
+	finger.Move(core.Point{X: at.X - 50, Y: at.Y})
+	assertX(-w - 50)
+	finger.Lift()
+	app.Advance(300 * time.Millisecond)
+	if row.Animated.TranslateX > -2*w+3 {
+		t.Fatalf("flick is still more than 3pt from the next page: %v", row.Animated.TranslateX)
+	}
+	app.Advance(400 * time.Millisecond)
+	assertX(-2 * w)
+	if !shows(app, "text:3 / 3") || len(pager.Scrolls) != 0 {
+		t.Fatalf("expected a native flick to the third page:\n%s", app.Dump())
+	}
+
+	zoom := row.Children[2].Children[0]
+	zoom.ZoomScale = 2.5
+	app.Report(nsgotest.Event{Kind: nsgotest.EventScroll, ID: zoom.ID, Value: zoom.ZoomScale})
+	app.Advance(200 * time.Millisecond)
+	if moved := zoom.WindowFrame().Origin.X; math.Abs(float64(moved)) > 1 {
+		t.Fatalf("zoom changed page x=%v", moved)
+	}
+	finger = app.Touch("id:image-viewer", at)
+	finger.Move(core.Point{X: at.X - 80, Y: at.Y})
+	if moved := zoom.WindowFrame().Origin.X; math.Abs(float64(moved)) > 1 || zoom.Offset.X <= 0 {
+		t.Fatalf("zoomed drag should pan inside the photo only, page x=%v, scroll x=%v", moved, zoom.Offset.X)
+	}
+	finger.Lift()
+	if !shows(app, "text:3 / 3") {
+		t.Fatal("zoomed drag changed pages")
+	}
+}
+
 func TestViewerBackdropTapCloses(t *testing.T) {
-	b := newFakeBackend()
-	b.feed.Images = []backend.Image{{Width: 120, Height: 650}, {Width: 120, Height: 650}}
-	app := start(t, b)
-	app.Press("role:button 查看第 1 张图片 >> nth=1")
+	for _, os := range []core.OS{core.OSAndroid, core.OSIOS} {
+		t.Run(string(os), func(t *testing.T) { checkViewerBackdropTap(t, os) })
+	}
+}
+
+func checkViewerBackdropTap(t *testing.T, os core.OS) {
+	t.Helper()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		im := viewerImage{Image: backend.Image{Width: 120, Height: 650}}
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }),
+			viewing: core.NewSignal(cx, &viewer{images: []viewerImage{im, im}}), viewerShown: core.NewSignal(cx, true),
+			toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
+		return core.Group{core.View{Style: fill}, a.viewerLayer()}
+	}, nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
 	app.FastForward(time.Second)
 	view := app.Find("image-viewer")
 	at := core.Point{X: 10, Y: view.Frame.Size.Height / 2}
@@ -36,57 +181,50 @@ func TestViewerBackdropTapCloses(t *testing.T) {
 	}
 }
 
-func TestViewerWaitsForScrollEndBeforeMountingHDR(t *testing.T) {
+func TestViewerKeepsHDRViewWhilePaging(t *testing.T) {
 	store := newImageStore(t.TempDir(), "")
-	hdr := backend.Image{URL: "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg", Width: 900, Height: 600}
-	original, preview := store.pathOf(hdr.URL), store.pathOf(thumbURL(hdr, thumbSmall))
-	for _, file := range []string{original, preview} {
-		if err := os.WriteFile(file, nil, 0o600); err != nil {
-			t.Fatal(err)
+	hdr := []backend.Image{
+		{URL: "https://image.coolapk.com/feed/first-uhdr@900x600.jpg", Width: 900, Height: 600},
+		{URL: "https://image.coolapk.com/feed/second-uhdr@900x600.jpg", Width: 900, Height: 600},
+	}
+	for _, im := range hdr {
+		for _, url := range []string{im.URL, thumbURL(im, thumbSmall)} {
+			if err := os.WriteFile(store.pathOf(url), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }),
-			hdrDisplay: core.NewSignal(cx, true)}
-		return a.viewerPage(cx, &viewer{images: []viewerImage{
-			{Image: backend.Image{Width: 900, Height: 600}}, {Image: hdr},
-		}})
+			hdrDisplay: core.NewSignal(cx, true), nativeHDR: true}
+		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: hdr[0]}, {Image: hdr[1]}}})
 	})
 	const pager = "id:image-pager"
 	width := app.Find(pager).Frame.Size.Width
-	var contains func(*nsgotest.View, func(*nsgotest.View) bool) bool
-	contains = func(view *nsgotest.View, match func(*nsgotest.View) bool) bool {
-		if match(view) {
-			return true
-		}
-		for _, child := range view.Children {
-			if contains(child, match) {
-				return true
-			}
-		}
-		return false
-	}
-	hasHDR := func() bool {
-		return contains(app.Find(pager), func(v *nsgotest.View) bool {
-			return v.Component == hdrPhotoComponent || v.Image.Source.URI == original
+	findHDR := func(im backend.Image) *nsgotest.View {
+		path := store.pathOf(im.URL)
+		return findViewerNode(app.Find(pager), func(v *nsgotest.View) bool {
+			return v.Component == hdrPhotoComponent && v.NativeProps["path"] == path
 		})
 	}
-	assertNoHDR := func() {
+	app.WaitUntil(time.Second, func() bool { return findHDR(hdr[0]) != nil })
+	first := findHDR(hdr[0]).ID
+	assertFirst := func() {
 		t.Helper()
-		if hasHDR() {
-			t.Fatalf("HDR original is present during scrolling:\n%s", app.Dump())
+		if view := findHDR(hdr[0]); view == nil || view.ID != first {
+			t.Fatalf("first page lost its HDR view during paging:\n%s", app.Dump())
 		}
 	}
-	app.ScrollTo(pager, core.Point{X: width})
-	app.WaitUntil(time.Second, func() bool {
-		return contains(app.Find(pager), func(v *nsgotest.View) bool { return v.Image.Source.URI == preview })
-	})
-	assertNoHDR()
 	app.ScrollTo(pager, core.Point{X: width / 2})
+	assertFirst()
 	app.Scroll(pager, width/2)
-	app.WaitUntil(time.Second, hasHDR)
+	app.WaitUntil(time.Second, func() bool { return findHDR(hdr[1]) != nil })
+	second := findHDR(hdr[1]).ID
+	assertFirst()
 	app.ScrollTo(pager, core.Point{X: width / 2})
-	assertNoHDR()
+	if view := findHDR(hdr[1]); view == nil || view.ID != second {
+		t.Fatalf("second page lost its HDR view on the return drag:\n%s", app.Dump())
+	}
 }
 
 func TestViewerMountsOnlyTheSelectedAnimation(t *testing.T) {
@@ -101,7 +239,8 @@ func TestViewerMountsOnlyTheSelectedAnimation(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		current := core.NewSignal(cx, false)
 		a := &App{images: store}
-		return core.View{TestID: "media", Style: fill, Children: append(a.viewerPictures(cx, viewerImage{Image: im}, current.Get, nil, nil),
+		pictures, _ := a.viewerPictures(cx, viewerImage{Image: im}, current.Get, nil, nil)
+		return core.View{TestID: "media", Style: fill, Children: append(pictures,
 			core.View{TestID: "select", Role: core.RoleButton, Style: core.Style{Height: core.Pt(48)}, OnPress: func(core.PressEvent) { current.Set(!current.Get()) }})}
 	})
 	var countImages func(*nsgotest.View, string) int
@@ -161,7 +300,8 @@ func TestViewerShowsAdjacentWebPWithoutASeparateThumbnail(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		a := &App{images: store}
 		inactive := func() bool { return false }
-		return core.View{TestID: "adjacent", Style: fill, Children: a.viewerPictures(cx, viewerImage{Image: im}, inactive, inactive, nil)}
+		pictures, _ := a.viewerPictures(cx, viewerImage{Image: im}, inactive, inactive, nil)
+		return core.View{TestID: "adjacent", Style: fill, Children: pictures}
 	})
 	for _, child := range app.Find("adjacent").Children {
 		if child.Image.Source.URI == original {

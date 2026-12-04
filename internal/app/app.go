@@ -53,6 +53,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 			local:         local,
 			toasts:        newNotices(cx),
 			toastLayers:   newToastLayers(cx),
+			nativeHDR:     supportsNativeHDR(cx),
 			usesRealModel: profile.HardwareID != "",
 			monetPalette:  monetPalette,
 		}
@@ -106,6 +107,7 @@ type App struct {
 	seeds             map[string]backend.Feed // posts a card shows, until the page loads the full post
 	local             localState
 	toasts            *core.Signal[[]*appNotice]
+	nativeHDR         bool
 	toastLayers       *core.Signal[[]*toastLayer] // the layers that can show toasts, oldest first
 	account           accountState
 	messages          *messageCenter

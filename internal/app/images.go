@@ -45,12 +45,18 @@ type imageStore struct {
 }
 
 type download struct {
-	done chan struct{}
-	err  error
+	done            chan struct{}
+	err             error
+	received, total atomic.Int64
 	// waiters are the fetches that wait for it; when the last gives up, the
 	// download stops and frees its slot for the pictures still on screen.
 	waiters int
 	cancel  context.CancelFunc
+}
+
+func (d *download) Write(p []byte) (int, error) {
+	d.received.Add(int64(len(p)))
+	return len(p), nil
 }
 
 func newImageStore(dir, userAgent string) *imageStore {
@@ -87,8 +93,8 @@ func (s *imageStore) cached(url string) (string, bool) {
 // fetch returns the file of url, downloading it unless it is on disk. Calls
 // for one url share a download, which stops once every call's ctx is done.
 func (s *imageStore) fetch(ctx context.Context, url string) (string, error) {
-	return s.fetchMedia(ctx, s.pathOf(url), func(ctx context.Context, path string) error {
-		return s.download(ctx, url, path, "")
+	return s.fetchMedia(ctx, s.pathOf(url), func(ctx context.Context, path string, d *download) error {
+		return s.download(ctx, url, path, "", d)
 	})
 }
 
@@ -107,7 +113,7 @@ func (s *imageStore) fetchPicture(ctx context.Context, url string) (string, erro
 		return path, nil
 	}
 	key := s.pathOf("upright:" + url)
-	return s.fetchMedia(ctx, key, func(context.Context, string) error {
+	return s.fetchMedia(ctx, key, func(context.Context, string, *download) error {
 		temp, err := uprightJPEG(path)
 		if err != nil {
 			return err
@@ -118,16 +124,34 @@ func (s *imageStore) fetchPicture(ctx context.Context, url string) (string, erro
 }
 
 func (s *imageStore) fetchLivePhoto(ctx context.Context, cover string, resolve func(context.Context, string) (string, error)) (string, error) {
-	return s.fetchMedia(ctx, s.pathOf("live-video:"+cover)+".mp4", func(ctx context.Context, path string) error {
+	return s.fetchMedia(ctx, s.pathOf("live-video:"+cover)+".mp4", func(ctx context.Context, path string, d *download) error {
 		url, err := resolve(ctx, cover)
 		if err != nil {
 			return err
 		}
-		return s.download(ctx, url, path, "video/mp4")
+		return s.download(ctx, url, path, "video/mp4", d)
 	})
 }
 
-func (s *imageStore) fetchMedia(ctx context.Context, path string, downloadFile func(context.Context, string) error) (string, error) {
+// downloadPercent returns -1 while there is no known byte total or the
+// download has handed the remaining work to the file writer or decoder.
+func (s *imageStore) downloadPercent(url string) (int, bool) {
+	key := s.pathOf(url)
+	if !s.mu.TryLock() {
+		return 0, false // a cache trim may be in progress
+	}
+	d := s.inflight[key]
+	s.mu.Unlock()
+	if d != nil {
+		total, received := d.total.Load(), d.received.Load()
+		if total > 0 && received < total {
+			return int(100 * float64(received) / float64(total)), true
+		}
+	}
+	return -1, true
+}
+
+func (s *imageStore) fetchMedia(ctx context.Context, path string, downloadFile func(context.Context, string, *download) error) (string, error) {
 	s.mu.Lock()
 	if _, err := os.Stat(path); err == nil {
 		s.mu.Unlock()
@@ -139,7 +163,7 @@ func (s *imageStore) fetchMedia(ctx context.Context, path string, downloadFile f
 		d = &download{done: make(chan struct{}), cancel: cancel}
 		s.inflight[path] = d
 		go func() {
-			d.err = downloadFile(downloadCtx, path)
+			d.err = downloadFile(downloadCtx, path, d)
 			cancel()
 			s.mu.Lock()
 			if s.inflight[path] == d {
@@ -170,7 +194,7 @@ func (s *imageStore) fetchMedia(ctx context.Context, path string, downloadFile f
 	}
 }
 
-func (s *imageStore) download(ctx context.Context, url, path, media string) (err error) {
+func (s *imageStore) download(ctx context.Context, url, path, media string, d *download) (err error) {
 	select {
 	case s.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -224,7 +248,8 @@ func (s *imageStore) download(ctx context.Context, url, path, media string) (err
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if size, err = io.Copy(tmp, resp.Body); err != nil {
+	d.total.Store(resp.ContentLength)
+	if size, err = io.Copy(tmp, io.TeeReader(resp.Body, d)); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -371,41 +396,51 @@ func (a *App) pic(cx *core.Scope, url func() string, fit core.ResizeMode, class 
 }
 
 func (a *App) imageFile(cx *core.Scope, url func() string) func() string {
-	return a.loadImageFile(cx, url, false)
+	file := a.loadImageFile(cx, url, nil)
+	return func() string { return file().path }
 }
 
-func (a *App) loadImageFile(cx *core.Scope, url func() string, original bool) func() string {
-	src := core.NewSignal(cx, "")
+type imageFileResult struct {
+	path            string
+	loading, failed bool
+}
+
+func (a *App) loadImageFile(cx *core.Scope, url func() string, raw func() bool) func() imageFileResult {
+	type source struct {
+		url string
+		raw bool
+	}
+	src := core.NewSignal(cx, imageFileResult{})
 	// Callers' url funcs may read signals that leave the address unchanged,
 	// as a pager reads its page; loading again would blank an HDR photo.
-	key := core.NewMemo(cx, url)
+	key := core.NewMemo(cx, func() source { return source{url(), raw != nil && raw()} })
 	cx.Effect(func() {
-		u := key.Get()
-		if u == "" {
-			src.Set("")
+		k := key.Get()
+		if k.url == "" {
+			src.Set(imageFileResult{})
 			return
 		}
 		load := a.images.fetch
-		if !original && isHDRPhoto(u) {
+		if !k.raw && isHDRPhoto(k.url) {
 			load = a.images.fetchPicture
 		} else {
-			if p, ok := a.images.cached(u); ok {
-				src.Set(p)
+			if p, ok := a.images.cached(k.url); ok {
+				src.Set(imageFileResult{path: p})
 				return
 			}
 		}
-		src.Set("")
+		src.Set(imageFileResult{loading: true})
 		// A row the list rebinds, or a page that closes, stops waiting.
 		ctx, cancel := context.WithCancel(context.Background())
 		cx.Cleanup(cancel)
 		go func() {
-			p, err := load(ctx, u)
-			if err != nil {
+			p, err := load(ctx, k.url)
+			if ctx.Err() != nil {
 				return
 			}
 			cx.Post(func() {
-				if key.GetUntracked() == u {
-					src.Set(p)
+				if ctx.Err() == nil && key.GetUntracked() == k {
+					src.Set(imageFileResult{path: p, failed: err != nil})
 				}
 			})
 		}()

@@ -16,7 +16,7 @@ func hdrViewClass() objc.ID {
 	return objc.ID(objc.GetClass("NSImageView"))
 }
 
-func supportsNativeHDR() bool {
+func supportsNativeHDR(*core.Scope) bool {
 	return objc.Send[bool](hdrViewClass(), objc.RegisterName("instancesRespondToSelector:"),
 		objc.RegisterName("setPreferredImageDynamicRange:"))
 }

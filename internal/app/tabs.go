@@ -331,7 +331,8 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 	slide := newPageSlide(cx, g.width, len(g.tabs))
 	g.slide = slide
 	if slide.byPan {
-		slide.still = func() { g.rest.Set(g.pos.GetUntracked()) }
+		slide.onRest = func() { g.rest.Set(g.pos.GetUntracked()) }
+		slide.onPanStart = func(float64) { slide.onRest() }
 	} else {
 		cx.Effect(func() { g.rest.Set(g.pos.Get()) })
 	}

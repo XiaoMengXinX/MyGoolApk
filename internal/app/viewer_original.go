@@ -1,0 +1,96 @@
+package app
+
+import (
+	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"app/internal/diaglog"
+)
+
+type originalDecode uint8
+
+const (
+	originalPending originalDecode = iota
+	originalReady
+	originalFailed
+)
+
+type viewerOriginal struct {
+	url     string
+	store   *imageStore
+	file    func() imageFileResult
+	decoded *core.Signal[originalDecode]
+}
+
+func (a *App) loadViewerOriginal(cx *core.Scope, url string, wanted, raw func() bool) *viewerOriginal {
+	o := &viewerOriginal{url: url, store: a.images, decoded: core.NewSignal(cx, originalPending)}
+	o.file = a.loadImageFile(cx, func() string {
+		if wanted() {
+			return url
+		}
+		return ""
+	}, raw)
+	cx.Effect(func() {
+		if o.path() == "" {
+			o.decoded.Set(originalPending)
+		}
+	})
+	return o
+}
+
+func (o *viewerOriginal) path() string { return o.file().path }
+
+func (o *viewerOriginal) picture() core.Image {
+	picture := cachedPicture(o.path, core.Contain, "", fillAbs)
+	picture.OnLoad = func(core.Size) { o.decoded.Set(originalReady) }
+	picture.OnError = func(err error) {
+		diaglog.Warnf("viewer: original %s decode failed: %v", imageLabel(o.url), err)
+		o.decoded.Set(originalFailed)
+	}
+	return picture
+}
+
+func (o *viewerOriginal) indicator(visible func() bool) core.Node {
+	failed := func() bool { return o.file().failed || o.decoded.Get() == originalFailed }
+	return core.Show{
+		When: func() bool {
+			return visible() && (failed() || o.decoded.Get() == originalPending && (o.file().loading || o.path() != ""))
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.View{PointerEvents: core.PointerEventsNone,
+				Style: fillAbs.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}),
+				Children: []core.Node{core.Show{
+					When: failed,
+					Then: func(*core.Scope) core.Node {
+						return core.Text{Content: "原图加载失败", Class: "bg-black/60 text-white", Role: core.RoleStatus,
+							Style: textStyle(textCaption, 500).Merge(core.Style{Padding: core.Symmetric(6, 12), CornerRadius: 16})}
+					},
+					Else: o.progressRing,
+				}},
+			}
+		},
+	}
+}
+
+func (o *viewerOriginal) progressRing(cx *core.Scope) core.Node {
+	percent := core.NewSignal(cx, -1)
+	var sample func()
+	sample = func() {
+		if o.file().loading {
+			if value, ok := o.store.downloadPercent(o.url); ok {
+				percent.Set(value)
+			}
+			cx.AfterFunc(100*time.Millisecond, sample)
+		}
+	}
+	sample()
+	return core.View{Class: "bg-black/60", Style: core.Style{
+		Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+	}, Children: []core.Node{ui.ProgressRing{
+		TestID: "viewer-original-progress", Label: "加载原图", Size: 28, LineWidth: 3, Tint: func() core.Color { return core.RGB(0xffffff) },
+		Value: func() float32 { return float32(percent.Get()) }, Indeterminate: func() bool { return !o.file().loading || percent.Get() < 0 },
+	}}}
+}

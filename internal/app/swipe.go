@@ -7,22 +7,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// swipePager moves a paged horizontal Scroll by a pan on its content: on iOS
-// a paged scroll view with scroll views inside its pages never gets a
-// horizontal drag, which the inner ones keep waiting on, and on Android it
-// takes any drag that goes sideways a little, a slanting scroll of a list
-// included. The pan follows the finger, and letting go settles on the page
-// nearest where a throw would carry it, at most one page on.
-type swipePager struct {
-	ref   *core.Ref
-	width func() core.Points
-	count int
-	// at is the page shown; goTo is called with the page a throw settles on.
-	at   func() int
-	goTo func(i int)
-	from core.Points
-}
-
 // swipesByPan reports whether pages swipe by the pan rather than by the scroll view.
 func swipesByPan(cx *core.Scope) bool {
 	os := cx.Env().OS()
@@ -32,30 +16,6 @@ func swipesByPan(cx *core.Scope) bool {
 // swipeActivation starts a pan that goes clearly sideways, and leaves a drag
 // that goes down or up first to the scroll views in the pages.
 var swipeActivation = core.PanActivation{ActiveOffsetX: 24, FailOffsetY: 12}
-
-func (p *swipePager) pan(e core.PanEvent) {
-	w := p.width()
-	if w <= 0 {
-		return
-	}
-	switch e.Phase {
-	case core.GestureBegan:
-		p.from = core.Points(p.at()) * w
-	case core.GestureChanged:
-		x := max(0, min(p.from-e.Translation.X, core.Points(p.count-1)*w))
-		p.ref.ScrollTo(core.Point{X: x}, false)
-	case core.GestureEnded, core.GestureCancelled:
-		start := int(p.from/w + 0.5)
-		to := (p.from - e.Translation.X - e.Velocity.X*0.2) / w
-		i := int(to + 0.5)
-		if to < 0 {
-			i = 0
-		}
-		i = max(start-1, min(i, start+1))
-		i = max(0, min(i, p.count-1))
-		p.goTo(i)
-	}
-}
 
 // headed keeps a head and a bar over lists that swipe sideways: the head
 // scrolls away with the shown list while the bar stays at the top. Each list
@@ -339,9 +299,10 @@ type pageSlide struct {
 	shift  *core.Memo[core.AnimatedNode] // the row's translation, resisting past the ends
 	run    *core.AnimationRun
 	from   float64 // the value as a drag began
-	// still, when set, is called as a drag begins and as a spring ends
-	// with the row on its page.
-	still func()
+	spring core.SpringConfig
+	// onPanStart hears the position a drag grabbed, before its translation.
+	onPanStart func(float64)
+	onRest     func()
 	// On iOS a drag loops an animation of clock, a value no view shows,
 	// as hold. NSGo moves the row from the touches themselves and runs its
 	// frame clock only while an animation does, and without a display
@@ -361,7 +322,7 @@ type pageSlide struct {
 var pageSpring = core.SpringConfig{Stiffness: 320, Damping: 36}
 
 func newPageSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *pageSlide {
-	s := &pageSlide{cx: cx, byPan: swipesByPan(cx), width: width, count: count, value: core.NewAnimatedValue(cx, 0)}
+	s := &pageSlide{cx: cx, byPan: swipesByPan(cx), width: width, count: count, value: core.NewAnimatedValue(cx, 0), spring: pageSpring}
 	s.offset = s.value
 	if s.byPan {
 		s.offset = core.Mul(s.value, core.Constant(-1))
@@ -403,27 +364,31 @@ func (s *pageSlide) pan(settle func(i int)) func(core.PanEvent) {
 		}
 		switch e.Phase {
 		case core.GestureBegan:
-			s.from = float64(e.Values.X)
-			if s.still != nil {
-				s.still()
+			s.from = float64(e.Values.X - e.Translation.X)
+			if s.onPanStart != nil {
+				s.onPanStart(s.from)
 			}
 			if s.clock != nil && s.hold == nil {
 				s.hold = s.cx.StartAnimation(core.Loop(core.Timing(s.clock, 1, core.TimingConfig{Duration: time.Second}), 0), nil)
 			}
 		case core.GestureEnded, core.GestureCancelled:
-			if s.hold != nil {
-				s.hold.Stop()
-				s.hold = nil
-			}
+			s.releasePan()
 			start := int(math.Round(-s.from / w))
 			to := -(float64(e.Values.X) + float64(e.Velocity.X)*0.2) / w
 			i := max(start-1, min(int(math.Round(to)), start+1))
 			i = max(0, min(i, s.count-1))
-			spring := pageSpring
+			spring := s.spring
 			spring.Velocity = float64(e.Velocity.X)
 			s.slide(i, &spring)
 			settle(i)
 		}
+	}
+}
+
+func (s *pageSlide) releasePan() {
+	if s.hold != nil {
+		s.hold.Stop()
+		s.hold = nil
 	}
 }
 
@@ -439,8 +404,7 @@ func (s *pageSlide) show(ref *core.Ref, i int, animated bool) {
 		s.slide(i, nil)
 		return
 	}
-	spring := pageSpring
-	s.slide(i, &spring)
+	s.slide(i, &s.spring)
 }
 
 func (s *pageSlide) slide(i int, spring *core.SpringConfig) {
@@ -454,8 +418,8 @@ func (s *pageSlide) slide(i int, spring *core.SpringConfig) {
 		return
 	}
 	s.run = s.cx.StartAnimation(core.Spring(s.value, to, *spring), func(finished bool) {
-		if finished && s.still != nil {
-			s.still()
+		if finished && s.onRest != nil {
+			s.onRest()
 		}
 	})
 }

@@ -8,7 +8,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-func supportsNativeHDR() bool { return runtime.GOOS == "android" }
+func supportsNativeHDR(cx *core.Scope) bool {
+	return runtime.GOOS == "android" && cx.Env().OSVersion().Major >= 34
+}
 
 func newHDRPhotoView(*core.NativeContext) core.NativeComponent {
 	return androidHDRPhotoView{}
