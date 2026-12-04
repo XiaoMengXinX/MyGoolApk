@@ -55,6 +55,10 @@ func TestThumbURLPicksTheVariant(t *testing.T) {
 	if got := thumbURL(other, thumbMedium); got != other.URL {
 		t.Errorf("a picture off the CDN should be used as it is, got %q", got)
 	}
+	hdr := backend.Image{URL: "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg", Width: 900}
+	if got, want := inlineImageURL(hdr, thumbMedium), hdr.URL+".m.jpg"; got != want {
+		t.Errorf("inline HDR photo = %q, want the variant without its gain map %q", got, want)
+	}
 	gif := backend.Image{URL: "https://image.coolapk.com/feed/animation.GIF", Width: 496}
 	if got, want := thumbURL(gif, thumbSmall), gif.URL+".s.jpg"; got != want {
 		t.Errorf("preview for GIF = %q, want %q", got, want)

@@ -95,7 +95,9 @@ var thumbWidths = map[string]int{thumbSquare: 480, thumbSmall: 720, thumbMedium:
 
 // thumbURL returns the variant of a Coolapk image at size, or the original
 // when it is no wider or is not a Coolapk upload. Variants are upscaled
-// past the original's width, which only adds bytes.
+// past the original's width, which only adds bytes. An HDR photo always
+// takes the variant, which has no gain map, so it shows HDR only in the
+// viewer.
 func thumbURL(im backend.Image, size string) string {
 	path, coolapk := strings.CutPrefix(im.URL, "https://image.coolapk.com/")
 	// The goods_cover directory serves the original URL supplied by the API.
@@ -113,7 +115,7 @@ func thumbURL(im backend.Image, size string) string {
 		return im.URL
 	}
 	// Coolapk's GIF variants are still frames even when the GIF is narrower.
-	if ext != ".gif" && size != thumbSquare && im.Width > 0 && im.Width <= thumbWidths[size] {
+	if ext != ".gif" && size != thumbSquare && !isHDRPhoto(im.URL) && im.Width > 0 && im.Width <= thumbWidths[size] {
 		return im.URL
 	}
 	return im.URL + "." + size + ".jpg"
