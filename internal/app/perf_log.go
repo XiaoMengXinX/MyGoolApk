@@ -19,30 +19,10 @@ const (
 	perfSampleEvery = 30 * time.Second
 )
 
-// watchPerf runs the sampler while the performance log is on and the app
-// is in the foreground.
+// watchPerf keeps one sampling window until the app goes into the background.
 func (d *diagnostics) watchPerf(cx *core.Scope) {
 	env := cx.Env()
-	var (
-		stop         context.CancelFunc
-		platformStop func()
-	)
-	stopAll := func() {
-		if stop != nil {
-			stop()
-			stop = nil
-		}
-		if platformStop != nil {
-			platformStop()
-			platformStop = nil
-		}
-		d.raf.setActive(cx, false)
-		setFrameActivityHook(nil)
-	}
-	cx.Cleanup(func() {
-		stopAll()
-		d.perfActive.Set(false)
-	})
+	foreground := core.NewMemo(cx, func() bool { return env.Lifecycle() != core.LifecycleBackground })
 	var currentBudget time.Duration
 	cx.Effect(func() {
 		currentBudget = displayFrameBudget(env.Display())
@@ -50,57 +30,99 @@ func (d *diagnostics) watchPerf(cx *core.Scope) {
 	})
 	cx.Effect(func() {
 		until := d.perfUntil.Get()
-		active := env.Lifecycle() == core.LifecycleActive
-		stopAll()
 		on := !until.IsZero() && time.Now().Before(until)
 		if on != diaglog.PerfEnabled() {
 			diaglog.SetPerf(on)
 		}
-		d.perfActive.Set(on && active)
-		if on && active {
-			var samplePlatform func()
-			platformStop, samplePlatform = startPlatformFrameMonitor(cx, currentBudget)
-			if env.OS() != core.OSAndroid {
-				d.raf.setActive(cx, true)
-				setFrameActivityHook(d.raf.noteActivity)
-			}
-			ctx, cancel := context.WithDeadline(context.Background(), until)
-			stop = cancel
-			go d.samplePerf(ctx, samplePlatform)
+		if on {
+			cx.AfterFunc(time.Until(until), func() { d.setPerf(false) })
 		}
+	})
+	cx.Cleanup(func() { diaglog.SetPerf(false) })
+
+	var wasForeground bool
+	cx.Effect(func() {
+		until := d.perfUntil.Get()
+		on := time.Now().Before(until)
+		inForeground := foreground.Get()
+		d.perfActive.Set(on && inForeground)
+		if wasForeground && !inForeground && on {
+			flush := core.Untracked(cx, func() func() { return d.preparePerfFlush("background") })
+			go flush()
+		}
+		d.samplePlatform = nil
+		wasForeground = on && inForeground
+		if !wasForeground {
+			return
+		}
+		platformStop, samplePlatform := startPlatformFrameMonitor(cx, currentBudget)
+		d.samplePlatform = samplePlatform
+		if env.OS() != core.OSAndroid {
+			d.raf.setActive(cx, true)
+			setFrameActivityHook(d.raf.noteActivity)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cx.Cleanup(func() {
+			cancel()
+			if platformStop != nil {
+				platformStop()
+			}
+			d.raf.setActive(cx, false)
+			setFrameActivityHook(nil)
+		})
+		var sample func()
+		sample = func() {
+			flush := d.preparePerfFlush("periodic")
+			go flush()
+			cx.AfterFunc(perfSampleEvery, sample)
+		}
+		cx.AfterFunc(perfSampleEvery, sample)
+		go probePerf(cx, ctx)
 	})
 }
 
-func (d *diagnostics) samplePerf(ctx context.Context, samplePlatform func()) {
-	cx := d.a.cx
+func probePerf(cx *core.Scope, ctx context.Context) {
 	probe := time.NewTicker(perfProbeEvery)
 	defer probe.Stop()
-	next := time.Now().Add(perfSampleEvery)
 	for {
 		select {
 		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
-				cx.Post(func() { d.setPerf(false) })
-			}
 			return
 		case now := <-probe.C:
-			cx.Post(func() { diaglog.Observe("graph_lag", time.Since(now), true) })
-			if now.Before(next) {
-				continue
-			}
-			next = now.Add(perfSampleEvery)
-			if samplePlatform != nil {
-				samplePlatform()
-			}
-			// ReadMemStats briefly stops the world; it stays off the graph.
-			stats, timings := diaglog.RuntimeStats(), diaglog.TakeTimings()
 			cx.Post(func() {
-				env := cx.Env()
-				battery := env.Battery()
-				diaglog.Infof("perf: %s thermal=%s low_power=%t battery=%s display=%s %s", stats,
-					pick(env.ThermalState(), "unknown", "nominal", "fair", "serious", "critical"),
-					env.LowPowerMode() == core.LowPowerOn, batteryLevel(battery), displayRate(env.Display()), timings)
+				if ctx.Err() == nil {
+					diaglog.Observe("graph_lag", time.Since(now), true)
+				}
 			})
+		}
+	}
+}
+
+// preparePerfFlush reads the environment on the graph. Run the returned work
+// off the graph, before reading the log for a user-requested report.
+func (d *diagnostics) preparePerfFlush(reason string) func() {
+	if !diaglog.PerfEnabled() {
+		return func() {}
+	}
+	env := d.a.cx.Env()
+	thermal := pick(env.ThermalState(), "unknown", "nominal", "fair", "serious", "critical")
+	lowPower := env.LowPowerMode() == core.LowPowerOn
+	battery, display := batteryLevel(env.Battery()), displayRate(env.Display())
+	samplePlatform := d.samplePlatform
+	return func() {
+		// Another flush may already have taken the timings. Wait until it has
+		// written them so an export or upload still includes that window.
+		d.perfFlushMu.Lock()
+		defer d.perfFlushMu.Unlock()
+		if !diaglog.PerfEnabled() {
+			return
+		}
+		if samplePlatform != nil {
+			samplePlatform()
+		}
+		if timings := diaglog.TakeTimings(); timings != "" {
+			diaglog.Infof("perf: sample=%s %s thermal=%s low_power=%t battery=%s display=%s %s",
+				reason, diaglog.RuntimeStats(), thermal, lowPower, battery, display, timings)
 		}
 	}
 }

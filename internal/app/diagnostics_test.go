@@ -1,10 +1,12 @@
 package app
 
 import (
+	"archive/zip"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
 	"app/internal/diaglog"
@@ -136,6 +139,76 @@ func TestDiagnosticUploadSendsTheLogWithTelemetryOff(t *testing.T) {
 	waitFor(t, app, "text:刚刚已上传")
 	if len(*bodies) != 1 {
 		t.Fatal("the cooldown let a second upload through")
+	}
+}
+
+func TestPerformanceLogFlushesBeforeUpload(t *testing.T) {
+	bodies := withUpload(t, http.StatusOK)
+	app := openDiagnostics(t)
+	app.Press("role:switch 性能记录")
+	app.Press("role:button 上传诊断日志")
+	settle(app)
+	diaglog.Observe("upload_tail", time.Millisecond, true)
+	app.Press(`role:button "上传"`)
+	waitFor(t, app, "text:已上传")
+	if len(*bodies) != 1 || !strings.Contains(string((*bodies)[0]), "upload_tail[n=1") {
+		t.Fatal("the upload lacked the pending performance sample")
+	}
+}
+
+func TestPerformanceLogKeepsItsWindowAndFlushesOnBackgroundAndExport(t *testing.T) {
+	app := openDiagnostics(t)
+	app.Press("role:switch 性能记录")
+	diaglog.Observe("periodic_tail", time.Millisecond, true)
+	app.FastForward(perfSampleEvery - 2*time.Second)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.FastForward(time.Second)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	app.FastForward(2 * time.Second)
+	waitForPerfLog := func(mark string) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+			log, err := diaglog.Default().Contents()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(log), mark+"[n=1") {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("missing performance sample %s", mark)
+	}
+	waitForPerfLog("periodic_tail")
+	diaglog.Observe("background_tail", time.Millisecond, true)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
+	waitForPerfLog("background_tail")
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	diaglog.Observe("export_tail", time.Millisecond, true)
+	app.Press("role:button 导出日志")
+	for deadline := time.Now().Add(2 * time.Second); len(app.Saves) == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		app.Settle()
+	}
+	if len(app.Saves) != 1 {
+		t.Fatalf("%d save requests, want one", len(app.Saves))
+	}
+	z, err := zip.OpenReader(app.Saves[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	if len(z.File) != 1 {
+		t.Fatalf("%d exported files, want one log", len(z.File))
+	}
+	log, err := fs.ReadFile(&z.Reader, z.File[0].Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range []string{"periodic_tail", "background_tail", "export_tail"} {
+		if n := strings.Count(string(log), mark+"[n=1"); n != 1 {
+			t.Errorf("sample %s appears %d times in the export, want once", mark, n)
+		}
 	}
 }
 

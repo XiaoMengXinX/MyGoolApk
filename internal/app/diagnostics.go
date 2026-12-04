@@ -201,15 +201,17 @@ func logUpdater(cx *core.Scope) {
 
 // diagnostics is the state the diagnostics page shares with the app.
 type diagnostics struct {
-	a          *App
-	debugUntil *core.Signal[time.Time]
-	perfUntil  *core.Signal[time.Time]
-	perfActive *core.Signal[bool]
-	logSize    *core.Signal[int64]
-	crashes    *core.Signal[int]
-	busy       *core.Signal[bool] // an export or a clearing is running
-	lastUpload time.Time
-	raf        rafFrameSampler
+	a              *App
+	debugUntil     *core.Signal[time.Time]
+	perfUntil      *core.Signal[time.Time]
+	perfActive     *core.Signal[bool]
+	logSize        *core.Signal[int64]
+	crashes        *core.Signal[int]
+	busy           *core.Signal[bool] // an export or a clearing is running
+	lastUpload     time.Time
+	raf            rafFrameSampler
+	samplePlatform func()
+	perfFlushMu    sync.Mutex
 }
 
 func (a *App) newDiagnostics(cx *core.Scope) *diagnostics {
@@ -320,7 +322,9 @@ func (d *diagnostics) export() {
 	environment, env := d.environment(), cx.Env()
 	reported := env.OSVersion()
 	dir := filepath.Join(cx.LogsDir(), exportsDir)
+	flushPerf := d.preparePerfFlush("export")
 	go func() {
+		flushPerf()
 		path, err := func() (string, error) {
 			b, _, err := d.collect(withPlatformFacts(environment, reported), "", "")
 			if err != nil {
@@ -466,7 +470,14 @@ func (d *diagnostics) newReport(cx *core.Scope, note string, automatic bool) fun
 	reported := env.OSVersion()
 	resource := diaglog.Resource{Version: core.App().Version, Build: displayBuild(cx), Platform: string(env.OS()),
 		DebugEnabled: diaglog.Default().DebugEnabled(), Automatic: automatic}
+	var flushPerf func()
+	if !automatic {
+		flushPerf = d.preparePerfFlush("upload")
+	}
 	return func(ctx context.Context) (string, error) {
+		if flushPerf != nil {
+			flushPerf()
+		}
 		id := diaglog.NewReportID()
 		environment := withPlatformFacts(environment, reported)
 		for _, f := range environment {
