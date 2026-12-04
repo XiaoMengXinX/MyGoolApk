@@ -31,9 +31,12 @@ jobs:
           contains(github.event.issue.labels.*.name, 'needs-info'))
       )
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       ISSUE_AI_CONFIGURED: ${{ secrets.ISSUE_AI_API_KEY != '' }}
+      ISSUE_AI_ENDPOINT: https://ai.neko.center/v1
+      ISSUE_AI_MODEL: group/deepseek-v4.1-flash
+      ISSUE_AI_SESSION: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.ISSUE_AI_CONFIGURED == 'true'
@@ -49,7 +52,16 @@ jobs:
           POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
         shell: bash
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" | python3 scripts/issue_diagnostics.py
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" > "$RUNNER_TEMP/issue.json"
+          python3 scripts/issue_diagnostics.py < "$RUNNER_TEMP/issue.json"
+
+      - name: Review diagnostic report
+        if: env.ISSUE_AI_CONFIGURED == 'true'
+        env:
+          ISSUE_AI_API_KEY: ${{ secrets.ISSUE_AI_API_KEY }}
+        shell: bash
+        run: |
+          ISSUE_AI_SESSION="$ISSUE_AI_SESSION-$GITHUB_RUN_ID" python3 scripts/review_issue_diagnostics.py
           ruby -ryaml -e '
             prompt = YAML.safe_load(File.read(".github/prompts/issue-analysis.yml"))
             diagnostics = File.read(File.join(ENV.fetch("RUNNER_TEMP"), "issue-diagnostics.json"))
@@ -64,12 +76,12 @@ jobs:
         with:
           github-token: ${{ github.token }}
           prompt-file: ${{ runner.temp }}/issue-analysis.prompt.yml
-          model: group/deepseek-v4.1-flash
-          openai-compatible-endpoint: https://ai.neko.center/v1
+          model: ${{ env.ISSUE_AI_MODEL }}
+          openai-compatible-endpoint: ${{ env.ISSUE_AI_ENDPOINT }}
           openai-compatible-token: ${{ secrets.ISSUE_AI_API_KEY }}
           openai-compatible-response-format: json_object
           openai-compatible-headers: |
-            x-opencode-session: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number }}
+            x-opencode-session: ${{ env.ISSUE_AI_SESSION }}
             User-Agent: MyGoolApk-IssueBot/1.0
 
       - name: Format analysis comment

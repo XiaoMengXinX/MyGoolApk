@@ -44,15 +44,17 @@ def query(key, report_id, start_ns, end_ns):
 def fetch(key, report_id):
     end = time.time_ns()
     start = end - RETENTION_DAYS * 86400 * 10**9
-    seen, rows = set(), []
+    rows = []
     while True:
         page = query(key, report_id, start, end)
-        fresh = [r for r in page if r not in seen]
-        seen.update(fresh)
-        rows.extend(fresh)
-        if len(page) < PAGE or not fresh:
-            return rows
-        start = max(r[0] for r in page)
+        if len(page) < PAGE:
+            return rows + page
+        boundary = max(r[0] for r in page)
+        if boundary == start:
+            raise ValueError("PostHog page limit reached at a single log timestamp")
+        # Query the boundary again so records that share its timestamp stay together.
+        rows.extend(r for r in page if r[0] < boundary)
+        start = boundary
 
 
 def render(rows):
