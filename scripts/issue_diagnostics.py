@@ -13,7 +13,10 @@ import fetch_diagnostic
 
 
 RECEIPT = re.compile(r"MGA-[23456789A-HJ-NP-Z]{6}", re.IGNORECASE | re.ASCII)
-OPT_OUT = "不允许将诊断摘要交给AI分析"
+DIAGNOSTIC_OPTIONS = {
+    "AI诊断（可选）": "不允许将诊断摘要交给AI分析",
+    "AI诊断日志（可选）": "不允许将诊断日志交给AI分析",
+}
 ENVIRONMENT = {
     "version": r"\d+(?:\.\d+){1,3}",
     "build": r"\d+",
@@ -40,17 +43,18 @@ HEAP_SAMPLE = re.compile(r"^perf: (?:sample=[a-z_]+ )?heap=(\d+(?:\.\d+)?)MB\b",
 NAV_TARGET = re.compile(r"^nav: (feed|topic|user) target (.+)$")
 
 
-def receipt_from(body):
+def diagnostic_request(body):
     sections = re.split(r"^### ([^\r\n]+)\r?\n", body, flags=re.MULTILINE)
     receipt = ""
+    full_report = False
     for title, value in zip(sections[1::2], sections[2::2]):
-        if title == "AI诊断（可选）" and re.search(
-            rf"^- \[[xX]\] {re.escape(OPT_OUT)}[ \t]*\r?$", value, flags=re.MULTILINE
-        ):
-            return None
         if title == "诊断回执码（可选）":
             receipt = value.strip()
-    return receipt.upper() if RECEIPT.fullmatch(receipt) else None
+        if opt_out := DIAGNOSTIC_OPTIONS.get(title):
+            if re.search(rf"^- \[[xX]\] {re.escape(opt_out)}[ \t]*\r?$", value, flags=re.MULTILINE):
+                return None, False
+            full_report |= title == "AI诊断日志（可选）"
+    return (receipt.upper(), full_report) if RECEIPT.fullmatch(receipt) else (None, False)
 
 
 def summarize_process(lines):
@@ -139,9 +143,10 @@ def summarize(rows):
 def main():
     issue = json.load(sys.stdin)
     labels = {label["name"].lower() for label in issue["labels"]}
-    receipt = None
+    receipt, full_report = None, False
+    temp = Path(os.environ["RUNNER_TEMP"])
     if issue["state"] == "open" and "bug" in labels and "ai-ignore" not in labels:
-        receipt = receipt_from(issue["body"] or "")
+        receipt, full_report = diagnostic_request(issue["body"] or "")
     key = os.environ.get("POSTHOG_PERSONAL_API_KEY")
     if not receipt or not key:
         result = {"status": "not_requested" if not receipt else "unavailable"}
@@ -153,7 +158,9 @@ def main():
             result = {"status": "unavailable"}
         else:
             result = {"status": "found", **summarize(rows)} if rows else {"status": "not_found"}
-    Path(os.environ["RUNNER_TEMP"], "issue-diagnostics.json").write_text(
+            if rows and full_report:
+                (temp / "issue-diagnostics.log").write_text(fetch_diagnostic.render(rows), encoding="utf-8")
+    (temp / "issue-diagnostics.json").write_text(
         json.dumps(result, ensure_ascii=False), encoding="utf-8"
     )
     print(f"Diagnostic lookup: {result['status']}")
