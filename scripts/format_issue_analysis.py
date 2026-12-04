@@ -20,9 +20,11 @@ def format_comment(result, original, run_id):
     if f"<!-- issue-ai-analyze-run:{run_id} -->" not in footer.splitlines():
         raise ValueError("Analysis comment metadata does not match this run")
 
-    sections = ["**初步排查**", plain_text(result["summary"])]
+    sections = ["## 初步排查", plain_text(result["summary"])]
     if result["duplicateOf"]:
         sections.append(f"**可能重复** #{result['duplicateOf']}")
+    elif result["infoAssessment"] not in ("无补充依据", "当前信息基本足够进行初步分析。"):
+        sections.append(plain_text(result["infoAssessment"]))
     return "\n\n".join([*sections, footer])
 
 
