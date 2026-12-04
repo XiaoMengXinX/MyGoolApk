@@ -116,6 +116,13 @@ var loggedTargets = map[string]bool{
 }
 
 func (s *pageStack) Push(r route) {
+	if r.kind == routeTopic {
+		current := s.currentRoute()
+		if current.kind == r.kind && current.id == r.id {
+			diaglog.Debugf("nav: ignored duplicate topic")
+			return
+		}
+	}
 	diaglog.Infof("nav: open %s", r.kind)
 	if loggedTargets[r.kind] {
 		diaglog.Debugf("nav: %s target %s", r.kind, r.id)
@@ -140,6 +147,18 @@ func (s *pageStack) Push(r route) {
 		// The page comes in on the next frame, after it was laid out in place.
 		s.cx.AfterFunc(16*time.Millisecond, func() { l.shown.Set(true) })
 	})
+}
+
+func (s *pageStack) currentRoute() route {
+	if s.native() {
+		routes := s.nav.Routes()
+		return routes[len(routes)-1]
+	}
+	_, top := s.top(s.layers.GetUntracked(), func(l *pageLayer) bool { return l.leaving.GetUntracked() })
+	if top == nil {
+		return route{}
+	}
+	return top.route
 }
 
 // Pop takes the top page away. iOS animates a pop itself; the app's own
