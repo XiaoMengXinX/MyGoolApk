@@ -58,6 +58,7 @@ jobs:
           '
 
       - name: Analyze and reply
+        id: analysis
         if: env.ISSUE_AI_CONFIGURED == 'true'
         uses: mingzaily/issue-ai-analyze@2713d5d641c3b8d47b94b4b11ce74d613b7f2daa # v1.2.1
         with:
@@ -70,3 +71,11 @@ jobs:
           openai-compatible-headers: |
             x-opencode-session: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number }}
             User-Agent: MyGoolApk-IssueBot/1.0
+
+      - name: Format analysis comment
+        if: ${{ !cancelled() && steps.analysis.outputs.comment-status == 'analysis' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANALYSIS_RESULT: ${{ steps.analysis.outputs.result-json }}
+          COMMENT_ID: ${{ steps.analysis.outputs.comment-id }}
+        run: python3 scripts/format_issue_analysis.py
