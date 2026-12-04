@@ -482,11 +482,10 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 		control(format{"行内代码", "toggleCode", "code", nil}), control(format{"代码块", "toggleCodeBlock", "codeBlock", nil}),
 		control(format{"分隔线", "setHorizontalRule", "", nil}), control(format{"表格", "insertTable", "", richeditor.Attrs{"rows": 2, "cols": 2, "withHeaderRow": true}}))
 	panel := base.Collapsible{
-		Open:   groupOpen.Get,
-		TestID: "article-format-options",
-		Children: []core.Node{
-			base.CollapsiblePanel{Reveal: true, Children: []core.Node{submenus}},
-		},
+		Open:    groupOpen.Get,
+		Reveal:  func() bool { return true },
+		TestID:  "article-format-options",
+		Content: submenus,
 	}
 	return core.Group{panel, toolbar, core.Dynamic(func(cx *core.Scope) core.Node {
 		if !linkOpen.Get() {

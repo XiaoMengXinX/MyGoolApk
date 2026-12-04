@@ -88,24 +88,23 @@ func iconActionPopup(name string, face core.Node, items func() []base.MenuItem) 
 		button.Ref, button.Expanded, button.ShowsExpanded = &anchor, open.Get, true
 		return core.Group{button, core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
 			choices := items()
-			for i := range choices {
-				choices[i].Ref = new(core.Ref)
-			}
+			refs := make([]core.Ref, len(choices))
 			moveFocus := func(step int) {
 				start := -1
 				if step < 0 {
 					start = 0
 				}
-				for i, item := range choices {
-					if item.Ref.HoldsFocus() {
+				for i := range refs {
+					if refs[i].HoldsFocus() {
 						start = i
 						break
 					}
 				}
 				for n := range choices {
-					item := choices[(start+step*(n+1)+len(choices))%len(choices)]
+					i := (start + step*(n+1) + len(choices)) % len(choices)
+					item := choices[i]
 					if item.Disabled == nil || !item.Disabled() {
-						item.Ref.Focus()
+						refs[i].Focus()
 						return
 					}
 				}
@@ -114,21 +113,30 @@ func iconActionPopup(name string, face core.Node, items func() []base.MenuItem) 
 				cx.Post(func() { moveFocus(1) })
 			}
 			rows := make([]core.Node, 0, len(choices))
-			for _, item := range choices {
-				selectItem := item.OnSelect
-				item.OnSelect = func() { close(); selectItem() }
-				item.OnKeyDown = func(event core.KeyEvent) bool {
-					switch event.Key {
-					case "down":
-						moveFocus(1)
-					case "up":
-						moveFocus(-1)
-					default:
-						return false
+			for i, item := range choices {
+				role := item.Role
+				if role == core.RoleNone {
+					role = core.RoleMenuItem
+					if item.Checked != nil {
+						role = core.RoleMenuItemCheckbox
 					}
-					return true
 				}
-				rows = append(rows, item)
+				rows = append(rows, core.View{
+					Ref: &refs[i], Role: role, Label: item.Label, Style: item.Style,
+					Disabled: item.Disabled, Checked: item.Checked, Children: item.Children,
+					OnPress: func(core.PressEvent) { close(); item.OnSelect() },
+					OnKeyDown: func(event core.KeyEvent) bool {
+						switch event.Key {
+						case "down":
+							moveFocus(1)
+						case "up":
+							moveFocus(-1)
+						default:
+							return false
+						}
+						return true
+					},
+				})
 			}
 			style := core.Style{CornerRadius: 12, Padding: core.Symmetric(4, 0),
 				ShadowRadius: 3, ShadowColor: core.RGBA(0, 0.25),

@@ -1,7 +1,7 @@
-From 916fad6a2807931a3e4dff83a484740d2aace963 Mon Sep 17 00:00:00 2001
+From fb68154ddb9db38b748192ec1a1595c2ab774ebd Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 27 Nov 2026 12:32:29 +0800
-Subject: [PATCH 2/5] feat(ios): hand scrolls that start on a view to its
+Subject: [PATCH 2/3] feat(ios): hand scrolls that start on a view to its
  scroll target
 
 ---
@@ -14,12 +14,12 @@ Subject: [PATCH 2/5] feat(ios): hand scrolls that start on a view to its
  create mode 100644 internal/platform/ios/scrolltarget.go
 
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index fff1d5e68..fa2e9a3ba 100644
+index e249a4031..29d6e1b60 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
-@@ -31,7 +31,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
- | Rich text by touch | `rich-editor.md`, #1368, [#1338](https://github.com/nsgo-dev/nsgo/issues/1338) | A `RichEditor` selects by touch with handles and the system edit menu on iOS and Android. Headless tests cover gestures and edit actions; an iOS 27 simulator checks native long-press selection, handle dragging, visible menu actions changing with editability and Copy through the input responder. Android’s wire protocol and Java runtime compile against API 36. Physical iOS and Android acceptance remains open (2026-11-22). |
+@@ -32,7 +32,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
  | Nearest-neighbor sampling | [#1209](https://github.com/nsgo-dev/nsgo/issues/1209) | Verify each host's pixels, HarmonyOS's and mini programs' included |
+ | Geometric-precision canvas text everywhere | [#2953](https://github.com/nsgo-dev/nsgo/issues/2953), [canvas](architecture/canvas.md) | `TextRenderingGeometricPrecision` moves text smoothly on HarmonyOS, whose ArkUI 2D context has no such setting, and in mini programs, whose canvases may ignore `textRendering`; check the web's browsers, iOS, Windows and Linux on screen, as headless renders on macOS, Windows and Linux do |
  | Pixel buffers everywhere | [Pixel buffers](architecture/images.md#pixel-buffers), [#107](https://github.com/nsgo-dev/nsgo/issues/107), [#1101](https://github.com/nsgo-dev/nsgo/issues/1101) | Measure frame continuity and cost at 960×540 and 1920×1080 at 60 fps on macOS, Windows and Linux, and at 1920×1080 on Android. Skip copies for hidden and minimized windows. Give QQ, Douyin and Alipay a canvas binding for image views. Verify that a `Shader` shows each version of a 960×540 texture rewritten at 60 fps without blank frames on macOS, iOS, Windows, Linux, Android and the web. Android and the web have 960×540 frame captures and timing measurements. Headless checks cover Apple image views, Metal texture uploads and Linux drawing. WeChat Developer Tools verified pixel images and draws of offscreen buffers. A HarmonyOS device showed each version of a buffer rewritten each frame in an image view and a canvas, and its per-frame cost is recorded. Shader frames at 960×540 were checked on macOS, an iOS simulator, Android, Chrome, Linux's llvmpipe and Windows CI (#1115), and the Pixel 3 XL's pipe cost for them is recorded. [Performance](architecture/performance.md#keeping-frames-cheap) |
 -| Scroll targets everywhere | — | `View.ScrollTarget` hands scrolls that start on a view to the scroll view it names on macOS (the wheel and touchpad) and Android (a drag along the scroll view's axis); iOS, Windows, Linux and the web hand nothing yet, where a view over a list scrolls it only through its own pan |
 +| Scroll targets everywhere | — | `View.ScrollTarget` hands scrolls that start on a view to the scroll view it names on macOS (the wheel and touchpad), Android and iOS (a drag along the scroll view's axis); Windows, Linux and the web hand nothing yet, where a view over a list scrolls it only through its own pan |
@@ -41,7 +41,7 @@ index 4047af86d..1aeb92ce2 100644
  		return true
  	}
 diff --git a/internal/platform/ios/ios.go b/internal/platform/ios/ios.go
-index bc55a1584..582cb6696 100644
+index e2dd42483..da5698316 100644
 --- a/internal/platform/ios/ios.go
 +++ b/internal/platform/ios/ios.go
 @@ -107,6 +107,7 @@ type view struct {
@@ -337,6 +337,3 @@ index 000000000..ff9836383
 +	}
 +	return y
 +}
--- 
-2.54.0 (Apple Git-157)
-
