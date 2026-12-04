@@ -156,6 +156,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		if i := a.tab.Get(); i != shown {
 			shown = i
 			diaglog.Infof("nav: destination %s", pick(i, "首页", "数码", "发现", "我的"))
+			noteFrameActivity()
 		}
 	})
 	a.channels = newHomeChannelPicker(cx, a)
@@ -184,7 +185,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{body, a.monetReader(), a.videoBrowser(), a.viewerLayer(), a.rootToasts()}
+	return core.Group{body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.

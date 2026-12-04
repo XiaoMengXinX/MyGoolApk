@@ -521,6 +521,9 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 		},
 		OnScrollDragStart: func(core.ScrollEvent) { glide = false },
 		OnScroll: func(e core.ScrollEvent) {
+			if !e.Stale {
+				noteFrameActivity()
+			}
 			if slide.byPan || glide || e.Stale || e.Size.Width == 0 {
 				return
 			}

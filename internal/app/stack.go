@@ -120,6 +120,7 @@ func (s *pageStack) Push(r route) {
 	if loggedTargets[r.kind] {
 		diaglog.Debugf("nav: %s target %s", r.kind, r.id)
 	}
+	noteFrameActivity()
 	// How long until the frame after the push: the page's build and layout.
 	pushed := time.Now()
 	s.cx.RequestAnimationFrame(func(time.Time) { diaglog.ObserveNamed("page_open", r.kind, time.Since(pushed), true) })
@@ -145,6 +146,7 @@ func (s *pageStack) Push(r route) {
 // page slides out first.
 func (s *pageStack) Pop() bool {
 	diaglog.Infof("nav: back")
+	noteFrameActivity()
 	if s.native() {
 		if s.nav.Depth() == 0 {
 			return false

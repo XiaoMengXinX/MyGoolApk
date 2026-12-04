@@ -485,6 +485,7 @@ func scrollReport(cx *core.Scope, spec listSpec) func(core.ScrollEvent) {
 	}
 	return func(e core.ScrollEvent) {
 		if !e.Stale {
+			noteFrameActivity()
 			under.Set(e.Offset.Y > 0)
 		}
 		if spec.onScroll != nil {

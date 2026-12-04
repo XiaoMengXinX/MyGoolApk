@@ -437,3 +437,67 @@ func TestTimings(t *testing.T) {
 		t.Fatalf("RuntimeStats = %q", stats)
 	}
 }
+
+func TestFrameStats(t *testing.T) {
+	SetPerf(false)
+	ObserveFrame(FrameSample{Duration: 10 * time.Millisecond, Jank: true, Hitch: 2 * time.Millisecond})
+	ObserveMainLoop(20*time.Millisecond, 8*time.Millisecond)
+	ObserveDWM(DWMDelta{RefreshHz: 60, Displayed: 60, Dropped: 1})
+	if got := TakeTimings(); got != "" {
+		t.Fatalf("frame stats kept while off: %q", got)
+	}
+
+	SetPerf(true)
+	t.Cleanup(func() { SetPerf(false) })
+	ObserveFrameBatch(FrameBatch{
+		Count:           10,
+		Jank:            2,
+		Lost:            1,
+		Hitch:           15 * time.Millisecond,
+		ActiveSpan:      100 * time.Millisecond,
+		ActiveIntervals: 10,
+		MaxDuration:     24 * time.Millisecond,
+		MaxUI:           9 * time.Millisecond,
+		MaxSync:         12 * time.Millisecond,
+		MaxGPU:          4 * time.Millisecond,
+		Durations: []time.Duration{
+			4 * time.Millisecond, 5 * time.Millisecond, 6 * time.Millisecond,
+			7 * time.Millisecond, 8 * time.Millisecond, 24 * time.Millisecond,
+		},
+		UIs: []time.Duration{
+			2 * time.Millisecond, 3 * time.Millisecond, 9 * time.Millisecond,
+		},
+	})
+	ObserveMainLoop(2*time.Millisecond, 8333*time.Microsecond)
+	ObserveMainLoop(15*time.Millisecond, 8333*time.Microsecond)
+	ObserveDWM(DWMDelta{RefreshHz: 120, Displayed: 300, Dropped: 2, Missed: 1, Late: 0})
+
+	got := TakeTimings()
+	for _, want := range []string{
+		"frames[n=10 fps=100 jank=2(20.0%) unreported=1 hitch=15.0ms",
+		"max=24.0ms",
+		"ui_p95=9.0ms ui_max=9.0ms sync_max=12.0ms gpu_max=4.0ms]",
+		"main_loop[n=2 jank=1(50.0%) hitch=6.7ms",
+		"max=15.0ms]",
+		"dwm_desktop[hz=120 displayed=300 dropped=2 missed=1 late=0]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("TakeTimings = %q, missing %q", got, want)
+		}
+	}
+	if after := TakeTimings(); after != "" {
+		t.Fatalf("frame stats not reset: %q", after)
+	}
+
+	for i := range frameSampleCap + 200 {
+		ObserveFrame(FrameSample{
+			Duration: time.Duration(4+(i%5)) * time.Millisecond,
+			Interval: 8333 * time.Microsecond,
+		})
+	}
+	ObserveFrame(FrameSample{Duration: 150 * time.Millisecond, Jank: true, Hitch: 141 * time.Millisecond})
+	got = TakeTimings()
+	if !strings.Contains(got, fmt.Sprintf("frames[n=%d ", frameSampleCap+201)) || !strings.Contains(got, "max=150ms") {
+		t.Fatalf("bounded frame stats lost count or max: %q", got)
+	}
+}

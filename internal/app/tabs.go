@@ -180,6 +180,7 @@ func (a *App) newTabGroup(cx *core.Scope, tabs []pageTab, selected int) *tabGrou
 		if i := g.selected.Get(); i != shown {
 			shown = i
 			diaglog.Infof("nav: tab %s", g.tabs[i].Title)
+			noteFrameActivity()
 		}
 	})
 	return g

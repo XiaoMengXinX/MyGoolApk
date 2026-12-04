@@ -18,5 +18,5 @@ func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 func main() {
 	diaglog.Install()
 	netconf.Install()
-	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), app.MonetComponent(), app.HDRPhotoComponent(), app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent())
+	nsgo.Run(app.Root(live.New), nsgo.WindowSize(1200, 800), app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(), app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent())
 }

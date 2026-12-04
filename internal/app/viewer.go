@@ -64,6 +64,7 @@ func (a *App) openViewer(images []viewerImage, index int) {
 		go a.images.fetch(context.Background(), thumbURL(im.Image, thumbSmall))
 	}
 	diaglog.Infof("nav: open viewer at picture %d of %d", index+1, len(images))
+	noteFrameActivity()
 	a.viewerShown.Set(false)
 	v := &viewer{images: images, index: index}
 	a.viewing.Set(v)
@@ -403,8 +404,8 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				hdrPage.Set(page)
 			}
 		},
-		OnScroll:          func(e core.ScrollEvent) { reportPage(e, false) },
-		OnScrollDragStart: func(core.ScrollEvent) { beginPaging() },
+		OnScroll:          func(e core.ScrollEvent) { noteFrameActivity(); reportPage(e, false) },
+		OnScrollDragStart: func(core.ScrollEvent) { noteFrameActivity(); beginPaging() },
 		OnScrollEnd:       func(e core.ScrollEvent) { reportPage(e, true) },
 		Children:          []core.Node{row},
 	}

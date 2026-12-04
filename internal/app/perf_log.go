@@ -23,32 +23,55 @@ const (
 // is in the foreground.
 func (d *diagnostics) watchPerf(cx *core.Scope) {
 	env := cx.Env()
-	var stop context.CancelFunc
-	cx.Cleanup(func() {
-		if stop != nil {
-			stop()
-		}
-	})
-	cx.Effect(func() {
-		until := d.perfUntil.Get()
-		active := env.Lifecycle() == core.LifecycleActive
+	var (
+		stop         context.CancelFunc
+		platformStop func()
+	)
+	stopAll := func() {
 		if stop != nil {
 			stop()
 			stop = nil
 		}
+		if platformStop != nil {
+			platformStop()
+			platformStop = nil
+		}
+		d.raf.setActive(cx, false)
+		setFrameActivityHook(nil)
+	}
+	cx.Cleanup(func() {
+		stopAll()
+		d.perfActive.Set(false)
+	})
+	var currentBudget time.Duration
+	cx.Effect(func() {
+		currentBudget = displayFrameBudget(env.Display())
+		updatePlatformFrameBudget(currentBudget)
+	})
+	cx.Effect(func() {
+		until := d.perfUntil.Get()
+		active := env.Lifecycle() == core.LifecycleActive
+		stopAll()
 		on := !until.IsZero() && time.Now().Before(until)
 		if on != diaglog.PerfEnabled() {
 			diaglog.SetPerf(on)
 		}
+		d.perfActive.Set(on && active)
 		if on && active {
+			var samplePlatform func()
+			platformStop, samplePlatform = startPlatformFrameMonitor(cx, currentBudget)
+			if env.OS() != core.OSAndroid {
+				d.raf.setActive(cx, true)
+				setFrameActivityHook(d.raf.noteActivity)
+			}
 			ctx, cancel := context.WithDeadline(context.Background(), until)
 			stop = cancel
-			go d.samplePerf(ctx)
+			go d.samplePerf(ctx, samplePlatform)
 		}
 	})
 }
 
-func (d *diagnostics) samplePerf(ctx context.Context) {
+func (d *diagnostics) samplePerf(ctx context.Context, samplePlatform func()) {
 	cx := d.a.cx
 	probe := time.NewTicker(perfProbeEvery)
 	defer probe.Stop()
@@ -66,17 +89,30 @@ func (d *diagnostics) samplePerf(ctx context.Context) {
 				continue
 			}
 			next = now.Add(perfSampleEvery)
+			if samplePlatform != nil {
+				samplePlatform()
+			}
 			// ReadMemStats briefly stops the world; it stays off the graph.
 			stats, timings := diaglog.RuntimeStats(), diaglog.TakeTimings()
 			cx.Post(func() {
 				env := cx.Env()
 				battery := env.Battery()
-				diaglog.Infof("perf: %s thermal=%s low_power=%t battery=%s %s", stats,
+				diaglog.Infof("perf: %s thermal=%s low_power=%t battery=%s display=%s %s", stats,
 					pick(env.ThermalState(), "unknown", "nominal", "fair", "serious", "critical"),
-					env.LowPowerMode() == core.LowPowerOn, batteryLevel(battery), timings)
+					env.LowPowerMode() == core.LowPowerOn, batteryLevel(battery), displayRate(env.Display()), timings)
 			})
 		}
 	}
+}
+
+// displayRate is the rate the display refreshes at now over the highest it
+// can, which tells a display the system holds at a lower rate from frames
+// the app renders late.
+func displayRate(d core.DisplayInfo) string {
+	if d.RefreshRate < 1 {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.0f/%.0fhz", d.RefreshRate, max(d.RefreshRate, d.MaxRefreshRate))
 }
 
 // batteryLevel describes the battery, or says it is unknown where the

@@ -39,6 +39,9 @@ var perf struct {
 	mu       sync.Mutex
 	timings  map[string]*timing
 	counters map[string]int64
+	frames   *frameBucket
+	mainLoop *mainLoopBucket
+	dwm      *DWMDelta
 	gcCount  uint32
 }
 
@@ -48,6 +51,7 @@ func SetPerf(on bool) {
 	perf.mu.Lock()
 	defer perf.mu.Unlock()
 	perf.timings, perf.counters = nil, nil
+	perf.frames, perf.mainLoop, perf.dwm = nil, nil, nil
 }
 
 func PerfEnabled() bool { return perf.on.Load() }
@@ -106,7 +110,9 @@ func Count(kind string, n int64) {
 func TakeTimings() string {
 	perf.mu.Lock()
 	timings, counters := perf.timings, perf.counters
+	frames, mainLoop, dwm := perf.frames, perf.mainLoop, perf.dwm
 	perf.timings, perf.counters = nil, nil
+	perf.frames, perf.mainLoop, perf.dwm = nil, nil, nil
 	perf.mu.Unlock()
 	kinds := make([]string, 0, len(timings))
 	for kind := range timings {
@@ -114,6 +120,18 @@ func TakeTimings() string {
 	}
 	slices.Sort(kinds)
 	var s strings.Builder
+	writePart := func(part string) {
+		if part == "" {
+			return
+		}
+		if s.Len() > 0 {
+			s.WriteString(" ")
+		}
+		s.WriteString(part)
+	}
+	writePart(formatFrames(frames))
+	writePart(formatMainLoop(mainLoop))
+	writePart(formatDWM(dwm))
 	for _, kind := range kinds {
 		t := timings[kind]
 		d := t.durations

@@ -204,10 +204,12 @@ type diagnostics struct {
 	a          *App
 	debugUntil *core.Signal[time.Time]
 	perfUntil  *core.Signal[time.Time]
+	perfActive *core.Signal[bool]
 	logSize    *core.Signal[int64]
 	crashes    *core.Signal[int]
 	busy       *core.Signal[bool] // an export or a clearing is running
 	lastUpload time.Time
+	raf        rafFrameSampler
 }
 
 func (a *App) newDiagnostics(cx *core.Scope) *diagnostics {
@@ -218,6 +220,7 @@ func (a *App) newDiagnostics(cx *core.Scope) *diagnostics {
 	d := &diagnostics{a: a,
 		debugUntil: core.NewSignal(cx, diaglog.Default().DebugUntil()),
 		perfUntil:  core.NewSignal(cx, perfUntil),
+		perfActive: core.NewSignal(cx, false),
 		logSize:    core.NewSignal(cx, int64(0)),
 		crashes:    core.NewSignal(cx, 0),
 		busy:       core.NewSignal(cx, false),
@@ -597,7 +600,7 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
 				windowed("调试日志", "记录更详细的过程，开启 24 小时后自动关闭", d.debugUntil, d.setDebug),
-				windowed("性能记录", "每 30 秒记录内存、界面响应和加载耗时，开启 24 小时后自动关闭", d.perfUntil, d.setPerf),
+				windowed("性能记录", "每 30 秒记录内存、帧率、界面响应和加载耗时，开启 24 小时后自动关闭", d.perfUntil, d.setPerf),
 			),
 			settingsLabel("反馈"),
 			listGroup(
