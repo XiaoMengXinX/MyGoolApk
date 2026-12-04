@@ -46,6 +46,7 @@ func (a *App) handleIncomingLinks(cx *core.Scope) {
 	})
 
 	env := cx.Env()
+	skipStartupRead := env.OS() == core.OSIOS
 	var lastClipboardLink backend.LinkTarget
 	promptOpen := false
 	cx.Effect(func() {
@@ -59,7 +60,12 @@ func (a *App) handleIncomingLinks(cx *core.Scope) {
 		if checkedForeground == foreground {
 			return
 		}
+		firstForeground := checkedForeground == 0
 		checkedForeground = foreground
+		// iOS can ask for paste permission before the first UI batch finishes.
+		if firstForeground && skipStartupRead {
+			return
+		}
 		if !a.local.OpenClipboardLink || systemLinkForeground == foreground || promptOpen {
 			return
 		}

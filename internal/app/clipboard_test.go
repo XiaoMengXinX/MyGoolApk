@@ -105,3 +105,25 @@ func TestForegroundClipboardLink(t *testing.T) {
 		})
 	}
 }
+
+func TestIOSColdStartSkipsClipboardRead(t *testing.T) {
+	const link = "https://www.coolapk.com/feed/123"
+	env := core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, Lifecycle: core.LifecycleInactive}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetClipboard(link)
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return newFakeBackend(), nil })(cx)
+	}, nsgotest.Environment(env), nsgotest.PendingAlerts())
+	setLifecycle := func(state core.Lifecycle) {
+		env.Lifecycle = state
+		app.SetEnvironment(env)
+	}
+	setLifecycle(core.LifecycleActive)
+	if alerts := app.Alerts(); len(alerts) != 0 {
+		t.Fatalf("cold start read the clipboard: %v", alerts)
+	}
+	setLifecycle(core.LifecycleBackground)
+	setLifecycle(core.LifecycleActive)
+	if alerts := app.Alerts(); len(alerts) != 1 || alerts[0].Message != link {
+		t.Fatalf("foreground alerts = %v, want a prompt to open %q", alerts, link)
+	}
+}
