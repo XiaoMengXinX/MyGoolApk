@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base/toast"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"app/internal/diaglog"
 )
@@ -26,11 +27,17 @@ func backgroundErr(a *App, work func(context.Context) error, done func(error)) {
 		func(_ struct{}, err error) { done(err) })
 }
 
-const noticeLimit = 3
+const (
+	noticeLimit    = 3
+	noticeLifetime = 3 * time.Second
+)
+
+var noticeMotion = toast.SonnerMotion()
 
 type appNotice struct {
-	text string
-	stop func() bool
+	text   string
+	status *core.Signal[toast.Status]
+	stop   func() bool
 }
 
 // notice shows a transient message, such as a failed write.
@@ -42,50 +49,103 @@ func (a *App) notice(text string) {
 	if i >= 0 {
 		n = notices[i]
 		n.stop()
+		if n.status.GetUntracked() == toast.Ending {
+			n.status.Set(toast.Present)
+		}
 		notices = slices.Delete(notices, i, i+1)
 	} else {
-		n = &appNotice{text: text}
+		n = &appNotice{text: text, status: core.NewSignal(a.cx, toast.Starting)}
 		if len(notices) == noticeLimit {
 			notices[0].stop()
 			notices = notices[1:]
 		}
 	}
 	a.cx.Run(func() {
-		n.stop = a.cx.AfterFunc(3*time.Second, func() { a.dismissNotice(n) })
+		expiry := a.cx.AfterFunc(noticeLifetime, func() { a.dismissNotice(n) })
+		n.stop = expiry
+		if n.status.GetUntracked() == toast.Starting && !a.cx.Env().ReduceMotion() {
+			entrance := a.cx.AfterFunc(noticeMotion.Duration, func() { n.status.Set(toast.Present) })
+			n.stop = func() bool {
+				stoppedEntrance := entrance()
+				return expiry() || stoppedEntrance
+			}
+			return
+		}
+		n.status.Set(toast.Present)
 	})
 	a.toasts.Set(append(notices, n))
 }
 
 func (a *App) dismissNotice(n *appNotice) {
+	if n.status.GetUntracked() == toast.Ending || !slices.Contains(a.toasts.GetUntracked(), n) {
+		return
+	}
 	n.stop()
-	notices := slices.Clone(a.toasts.GetUntracked())
-	a.toasts.Set(slices.DeleteFunc(notices, func(current *appNotice) bool { return current == n }))
+	remove := func() {
+		notices := slices.Clone(a.toasts.GetUntracked())
+		a.toasts.Set(slices.DeleteFunc(notices, func(current *appNotice) bool { return current == n }))
+	}
+	if a.cx.Env().ReduceMotion() {
+		remove()
+		return
+	}
+	n.status.Set(toast.Ending)
+	a.cx.Run(func() { n.stop = a.cx.AfterFunc(noticeMotion.ExitDuration, remove) })
 }
 
 func (a *App) noticeStack() core.Node {
+	motion := noticeMotion
+	motion.ExpandedGap, motion.CollapsedVisible = 8, noticeLimit
 	return core.Overlay{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{
 		Left: core.Pt(0), Bottom: core.Pt(0), Width: core.Pct(100), AlignItems: core.AlignCenter,
 		Padding: core.Edges{Left: 16, Right: 16, Bottom: 88}, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea},
 	}, Children: []core.Node{toast.Stack[*appNotice, *appNotice]{
 		Toasts: a.toasts.Get, Key: func(n *appNotice) *appNotice { return n },
 		Placement: toast.AnchorBottomCenter, Style: core.Style{Width: core.Pt(360), MaxWidth: core.Pct(100)},
-		Motion: toast.Motion{CollapsedPeek: 14, ExpandedGap: 8, CollapsedVisible: noticeLimit},
+		Motion: motion,
 		OnCancel: func() {
-			if notices := a.toasts.GetUntracked(); len(notices) > 0 {
-				a.dismissNotice(notices[len(notices)-1])
+			notices := a.toasts.GetUntracked()
+			for i := len(notices) - 1; i >= 0; i-- {
+				if notices[i].status.GetUntracked() != toast.Ending {
+					a.dismissNotice(notices[i])
+					return
+				}
 			}
 		},
 		Toast: func(cx *core.Scope, get func() *appNotice) core.Node {
 			n := core.Untracked(cx, get)
 			close := func() { a.dismissNotice(n) }
-			return toast.Toast{Label: n.text, Class: "bg-surface-container-high", SwipeDirection: toast.SwipeDown,
-				Status: func() toast.Status { return toast.Present }, OnDismissRequest: close,
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, CornerRadius: 12,
-					Padding: core.Edges{Left: 16, Right: 4, Top: 4, Bottom: 4}, Gap: 8},
-				Children: []core.Node{
-					core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))},
-					iconAction(&symbols.Close, "关闭提示", close),
-				}}
+			// Android clips translucent views to their bounds while compositing.
+			// Leave room for the shadow without changing the stack's layout.
+			const shadowOutset = 20 // 16dp blur plus 4dp offset
+			return toast.Toast{Label: n.text, SwipeDirection: toast.SwipeDown,
+				Status: n.status.Get, OnDismissRequest: close,
+				StartingStyle: core.Style{Opacity: core.Alpha(0), Transform: core.Transform{TranslateY: 16}},
+				EndingStyle:   core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}},
+				StyleFunc: func() core.Style {
+					duration := motion.Duration
+					if n.status.Get() == toast.Ending {
+						duration = motion.ExitDuration
+					}
+					if cx.Env().ReduceMotion() {
+						duration = 0
+					}
+					return core.Style{
+						Transition: core.Transition{Duration: duration, Easing: core.EaseOut,
+							Properties: core.TransitionOpacity | core.TransitionTransform},
+					}
+				},
+				Style: core.Style{Margin: core.All(-shadowOutset), Padding: core.All(shadowOutset)},
+				Children: []core.Node{core.View{
+					Class: "bg-surface-container-high",
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, CornerRadius: 12,
+						Padding: core.Edges{Left: 16, Right: 4, Top: 4, Bottom: 4}, Gap: 8},
+					StyleFunc: func() core.Style { return core.Style{Shadows: ui.FinOf(cx).Glass().Shadows} },
+					Children: []core.Node{
+						core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))},
+						iconAction(&symbols.Close, "关闭提示", close),
+					},
+				}}}
 		},
 	}}}
 }

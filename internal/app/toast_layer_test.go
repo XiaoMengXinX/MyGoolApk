@@ -24,13 +24,29 @@ func TestNoticeKeepsNewestThreeAndCloses(t *testing.T) {
 	if shows(app, "text:第一条") || !shows(app, "text:第二条") || !shows(app, "text:第三条") || len(app.Query("text:第四条")) != 1 {
 		t.Fatalf("notice stack does not contain the newest three distinct notices:\n%s", app.Dump())
 	}
+	notice := app.Find("role:alert 第四条")
+	if notice.Style.Transition.Duration != noticeMotion.Duration {
+		t.Fatal("notice is missing its entrance transition")
+	}
+	card := app.Find("text:第四条").Parent
+	if card.Style.Effects == nil || len(card.Style.Effects.Shadows) == 0 {
+		t.Fatal("notice is missing its shadow")
+	}
+	cardBounds, motionBounds := card.Bounds(), notice.Bounds()
+	if cardBounds.Origin.Y <= motionBounds.Origin.Y || cardBounds.Origin.Y+cardBounds.Size.Height >= motionBounds.Origin.Y+motionBounds.Size.Height {
+		t.Fatal("notice shadow has no room above or below the card during the transition")
+	}
 	app.Press("role:alert 第四条 >> role:button 关闭提示")
 	if shows(app, "text:第四条") {
 		t.Fatal("closing a notice left it visible")
 	}
 	app.Post(func() { a.notice("第五条") })
 	app.Settle()
-	app.FastForward(4 * time.Second)
+	app.FastForward(3 * time.Second)
+	if got := app.Find("role:alert 第五条").Style.Transition.Duration; got != noticeMotion.ExitDuration {
+		t.Fatalf("notice exit transition = %v, want %v", got, noticeMotion.ExitDuration)
+	}
+	app.Advance(noticeMotion.ExitDuration)
 	if shows(app, "text:第五条") {
 		t.Fatal("notice did not expire")
 	}
