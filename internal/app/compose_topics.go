@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,23 +45,51 @@ func composeTopicMatches(line string) [][]int {
 	return topics
 }
 
-// Editor positions count UTF-16 units. Inline attachments occupy one position.
+type topicMatch struct {
+	tag        string
+	start, end int
+}
+
+// Indexed text keeps each inline leaf at its document width. Its label is
+// tracked separately so a mention's contents cannot be mistaken for a topic.
+func paragraphTopics(block *richeditor.Node, excludeCode bool) (string, []topicMatch) {
+	var text strings.Builder
+	var matches []topicMatch
+	for _, node := range block.Content.Content {
+		switch {
+		case node.Type.Name == composerTag && node.AttrStr("kind") == "topic":
+			matches = append(matches, topicMatch{node.AttrStr("label"), text.Len(), text.Len() + len("\ufffc")})
+			text.WriteString("\ufffc")
+		case node.Type.Name == "hardBreak":
+			text.WriteByte('\n')
+		case node.IsText() && (!excludeCode || !slices.ContainsFunc(node.Marks, func(m *richeditor.Mark) bool { return m.Type.Name == "code" })):
+			text.WriteString(node.Text)
+		default:
+			text.WriteString(strings.Repeat("\ufffc", node.NodeSize()))
+		}
+	}
+	line := text.String()
+	for _, m := range composeTopicMatches(line) {
+		matches = append(matches, topicMatch{line[m[0]:m[1]], m[0], m[1]})
+	}
+	slices.SortFunc(matches, func(a, b topicMatch) int { return cmp.Compare(a.start, b.start) })
+	return line, matches
+}
+
+func (m topicMatch) documentRange(line string, start int) composeTopicRange {
+	from := start + textUnits(line[:m.start])
+	return composeTopicRange{m.tag, from, from + textUnits(line[m.start:m.end])}
+}
+
 func composeTopicRanges(doc *richeditor.Node) []composeTopicRange {
 	var topics []composeTopicRange
 	doc.Descendants(func(n *richeditor.Node, pos int, _ *richeditor.Node, _ int) bool {
 		if !n.IsTextblock() || n.Type.Name == "codeBlock" {
 			return true
 		}
-		line := n.TextBetween(0, n.Content.Size, "", "\ufffc")
-		start := 0
-		cursor := pos + 1
-		for _, m := range composeTopicMatches(line) {
-			tag := line[m[0]:m[1]]
-			cursor += textUnits(line[start:m[0]])
-			end := cursor + textUnits(tag)
-			topics = append(topics, composeTopicRange{tag, cursor, end})
-			cursor = end
-			start = m[1]
+		line, matches := paragraphTopics(n, false)
+		for _, match := range matches {
+			topics = append(topics, match.documentRange(line, pos+1))
 		}
 		return false
 	})
@@ -75,28 +104,14 @@ func trailingArticleTopics(doc *richeditor.Node) []composeTopicRange {
 		if block.Type.Name != "paragraph" {
 			break
 		}
-		// Preserve offsets while keeping inline code and attachments out of topic names.
-		var paragraph strings.Builder
-		for _, node := range block.Content.Content {
-			switch {
-			case node.Type.Name == "hardBreak":
-				paragraph.WriteByte('\n')
-			case node.IsText() && !slices.ContainsFunc(node.Marks, func(m *richeditor.Mark) bool { return m.Type.Name == "code" }):
-				paragraph.WriteString(node.Text)
-			default:
-				paragraph.WriteString(strings.Repeat("\ufffc", node.NodeSize()))
-			}
-		}
-		line := paragraph.String()
+		line, matches := paragraphTopics(block, true)
 		end := len(line)
-		for _, m := range slices.Backward(composeTopicMatches(line)) {
-			if strings.TrimSpace(line[m[1]:end]) != "" {
+		for _, match := range slices.Backward(matches) {
+			if strings.TrimSpace(line[match.end:end]) != "" {
 				break
 			}
-			tag := line[m[0]:m[1]]
-			from := pos + 1 + textUnits(line[:m[0]])
-			topics = append(topics, composeTopicRange{tag, from, from + textUnits(tag)})
-			end = m[0]
+			topics = append(topics, match.documentRange(line, pos+1))
+			end = match.start
 		}
 		if strings.TrimSpace(line[:end]) != "" {
 			break
@@ -110,11 +125,7 @@ func removeTrailingArticleTopic(editor *richeditor.Session, topics []composeTopi
 	tr := editor.State().Tr()
 	for _, topic := range slices.Backward(topics) {
 		if topic.tag == tag {
-			end := topic.to
-			if end < tr.Doc.Content.Size && tr.Doc.TextBetween(end, end+1, "\n", "") == " " {
-				end++
-			}
-			tr.Delete(topic.from, end)
+			deleteComposerTagRange(tr, topic.from, topic.to)
 		}
 	}
 	if !tr.DocChanged() {
@@ -124,48 +135,25 @@ func removeTrailingArticleTopic(editor *richeditor.Session, topics []composeTopi
 	return true
 }
 
-func deleteComposeTopic(editor *richeditor.Session, key string) bool {
-	state := editor.State()
-	if key != "Backspace" || !state.Selection.Empty() {
-		return false
-	}
-	at := state.Selection.From()
-	for _, topic := range composeTopicRanges(state.Doc) {
-		if at == topic.to || (at == topic.to+1 && state.Doc.TextBetween(topic.to, at, "\n", "") == " ") {
-			tr := state.Tr()
-			tr.Delete(topic.from, at)
-			editor.Dispatch(tr.ScrollIntoView())
-			return true
-		}
-	}
-	return false
-}
-
 func toggleComposeTopic(editor *richeditor.Session, name string) bool {
 	tag := "#" + name + "#"
 	state := editor.State()
 	topics := composeTopicRanges(state.Doc)
 	for _, t := range topics {
 		if t.tag == tag {
-			end := t.to
-			if end < state.Doc.Content.Size && state.Doc.TextBetween(end, end+1, "\n", "") == " " {
-				end++
-			}
-			tr := state.Tr()
-			tr.Delete(t.from, end)
-			editor.Dispatch(tr.ScrollIntoView())
+			editor.Dispatch(deleteComposerTagRange(state.Tr(), t.from, t.to).ScrollIntoView())
 			return true
 		}
 	}
 	if len(topics) >= composeTopicLimit {
 		return false
 	}
-	editor.Dispatch(state.Tr().InsertText(tag+" ", -1, -1).ScrollIntoView())
+	insertComposerTags(editor, "topic", tag)
 	return true
 }
 
 func newPostTextEditor(plugins ...*richeditor.Plugin) *richeditor.Session {
-	return newComposerEditor(chatEditorSchema, append(plugins, &richeditor.Plugin{Key: "post-topic", HandleKeyDown: deleteComposeTopic},
+	return newComposerEditor(postEditorSchema, append(plugins, &richeditor.Plugin{Key: "composer-tag", HandleKeyDown: deleteComposerTag},
 		richeditor.History(richeditor.HistoryOptions{}), richeditor.Keymap("post-history", map[string]richeditor.Command{
 			"Mod-z": richeditor.Undo, "Shift-Mod-z": richeditor.Redo, "Mod-y": richeditor.Redo,
 		}))...)

@@ -523,7 +523,7 @@ type composer struct {
 
 func newComposer(a *App, cx *core.Scope) *composer {
 	c := &composer{
-		isOpen: core.NewSignal(cx, false), editor: newChatEditor(),
+		isOpen: core.NewSignal(cx, false), editor: newComposerEditor(postEditorSchema, &richeditor.Plugin{Key: "composer-tag", HandleKeyDown: deleteComposerTag}),
 		text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
 		submitting: core.NewSignal(cx, false), err: core.NewSignal(cx, ""),
 		forward: core.NewSignal(cx, false),

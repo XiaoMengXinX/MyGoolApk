@@ -59,7 +59,10 @@ func composerSchema(extra ...richeditor.NodeSpec) *richeditor.Schema {
 	return schema
 }
 
-var chatEditorSchema = composerSchema()
+var (
+	chatEditorSchema = composerSchema()
+	postEditorSchema = composerSchema(composerTagSpec)
+)
 
 func newChatEditor() *richeditor.Session {
 	return newComposerEditor(chatEditorSchema)
@@ -106,7 +109,8 @@ func emojiEditorView(editor *richeditor.Session, name, placeholder string, paddi
 	return richeditor.View{
 		Editor: editor, Label: name, Placeholder: placeholder,
 		Classes: richeditor.Classes{Content: "text-on-surface", Placeholder: "text-on-surface-variant",
-			Caret: "bg-primary", Selection: "bg-primary-container", SelectionHandle: "bg-primary"},
+			Caret: "bg-primary", Selection: "bg-primary-container", SelectionHandle: "bg-primary",
+			Marks: map[string]string{composerTag: "text-primary"}},
 		Styles: richeditor.Styles{
 			Content: textStyle(textBody, 400).Merge(core.Style{Padding: padding}),
 			Marks:   map[string]core.Style{"emoji": {VerticalAlign: core.VerticalAlignMiddle}},

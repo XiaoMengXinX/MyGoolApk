@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -89,9 +90,10 @@ func (p *composerPicker) view() core.Node {
 		if kind == composerPickerClosed {
 			return nil
 		}
-		title, searchLabel, mark, searchKind := "选择话题", "搜索话题", "#", backend.SearchTopics
-		if kind == composerPickerUser {
-			title, searchLabel, mark, searchKind = "@用户", "搜索用户", "@", backend.SearchUsers
+		title, searchLabel, searchKind := "选择话题", "搜索话题", backend.SearchTopics
+		mention := kind == composerPickerUser
+		if mention {
+			title, searchLabel, searchKind = "@用户", "搜索用户", backend.SearchUsers
 		}
 		board := kind == composerPickerBoard
 		recentBoards := p.a.local.RecentPostBoards
@@ -104,6 +106,26 @@ func (p *composerPicker) view() core.Node {
 		searchType := core.NewSignal(cx, searchKind)
 		query := core.NewSignal(cx, "")
 		uid := p.a.account.uid.GetUntracked()
+		var selected *core.Signal[[]backend.PageEntry]
+		var confirm core.Node
+		if mention {
+			selected = core.NewSignalFunc[[]backend.PageEntry](cx, nil, nil)
+			confirm = row(core.Style{AlignItems: core.AlignCenter}, "",
+				core.Text{Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400), ContentFunc: func() string {
+					return fmt.Sprintf("已选%d人", len(selected.Get()))
+				}},
+				spacer,
+				filledButton("确定", func() bool { return len(selected.Get()) != 0 }, func() {
+					picked := selected.GetUntracked()
+					labels := make([]string, len(picked))
+					for i, user := range picked {
+						labels[i] = "@" + user.Title
+					}
+					p.close()
+					insertComposerTags(p.editor(), "mention", labels...)
+					diaglog.Infof("composer: inserted %d mentions", len(labels))
+				}))
+		}
 		selectEntry := func(entry backend.PageEntry) {
 			if kind == composerPickerTopic && p.selectTopic != nil {
 				if p.selectTopic(entry.Title) {
@@ -121,11 +143,7 @@ func (p *composerPicker) view() core.Node {
 				}
 				return
 			}
-			text := mark + entry.Title + " "
-			if mark == "#" {
-				text = "#" + entry.Title + "# "
-			}
-			p.insert(text)
+			insertComposerTags(p.editor(), "topic", "#"+entry.Title+"#")
 		}
 		var boardTypes core.Node
 		if board {
@@ -179,10 +197,14 @@ func (p *composerPicker) view() core.Node {
 						if kind == composerPickerTopic {
 							return p.a.selectSearchMatch(cx, false, get, func() { selectEntry(get()) })
 						}
+						if mention {
+							return p.a.mentionPickerRow(cx, get, selected)
+						}
 						return p.a.personOrTopicPickerRow(cx, get, func() { selectEntry(get()) })
 					})
 				}),
 			}},
+			confirm,
 		)
 	})
 }
@@ -221,7 +243,7 @@ func (p composerPicker) results(ctx context.Context, kind backend.SearchKind, ui
 	entries := make([]backend.PageEntry, 0, len(result.Users))
 	for _, user := range result.Users {
 		author := user.Author
-		entries = append(entries, backend.PageEntry{Kind: backend.EntryLink, ID: author.ID, Title: author.Name, LogoURL: author.AvatarURL})
+		entries = append(entries, backend.PageEntry{Kind: backend.EntryLink, ID: "user:" + author.ID, Title: author.Name, LogoURL: author.AvatarURL})
 	}
 	return entries, result.HasMore, err
 }
@@ -277,11 +299,45 @@ func (a *App) searchPickerEntries(ctx context.Context, kind backend.SearchKind, 
 	return entries, result.HasMore, err
 }
 
-func (a *App) personOrTopicPickerRow(cx *core.Scope, get func() backend.PageEntry, choose func()) core.View {
-	item := tap("", choose, core.Style{Direction: core.Row, Padding: core.Symmetric(8, 4), Gap: 12, AlignItems: core.AlignCenter}, "",
+func (a *App) personOrTopicPickerRow(cx *core.Scope, get func() backend.PageEntry, choose func(), trailing ...core.Node) core.View {
+	children := []core.Node{
 		a.pic(cx, func() string { return get().LogoURL }, core.Cover, "bg-surface-container-highest",
 			core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, Overflow: core.Hidden}),
-		core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))})
+		core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
+	}
+	item := tap("", choose, core.Style{Direction: core.Row, Padding: core.Symmetric(8, 4), Gap: 12, AlignItems: core.AlignCenter}, "", append(children, trailing...)...)
 	item.LabelFunc = func() string { return get().Title }
+	return item
+}
+
+func (a *App) mentionPickerRow(cx *core.Scope, get func() backend.PageEntry, selected *core.Signal[[]backend.PageEntry]) core.View {
+	index := func(users []backend.PageEntry) int {
+		id := get().ID
+		return slices.IndexFunc(users, func(user backend.PageEntry) bool { return user.ID == id })
+	}
+	checked := func() bool { return index(selected.Get()) >= 0 }
+	choice := core.View{
+		Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), BorderWidth: 2, CornerRadius: 3,
+			FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+		ClassFunc: func() string {
+			if checked() {
+				return "bg-primary border-primary"
+			}
+			return "border-outline"
+		},
+		Children: []core.Node{core.Show{When: checked, Then: func(*core.Scope) core.Node {
+			return icon(&symbols.Check, 14, "text-on-primary")
+		}}},
+	}
+	item := a.personOrTopicPickerRow(cx, get, func() {
+		users := slices.Clone(selected.GetUntracked())
+		if at := index(users); at >= 0 {
+			users = slices.Delete(users, at, at+1)
+		} else {
+			users = append(users, get())
+		}
+		selected.Set(users)
+	}, choice)
+	item.Role, item.Checked = core.RoleCheckbox, checked
 	return item
 }

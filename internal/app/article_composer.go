@@ -24,7 +24,7 @@ type articleComposer struct {
 	fullscreen    *core.Signal[bool]
 	revision      *core.Signal[int]
 	modeDoc       *richeditor.Node
-	modeSource    string
+	modeSource    *richeditor.Node
 	title         *core.Signal[string]
 	cover         *core.Signal[*backend.UploadImage]
 	count         *core.Signal[int]
@@ -46,9 +46,10 @@ func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
 	})
 	extensions := append(starter,
 		richeditor.TableKit(richeditor.TableOptions{}),
-		richeditor.Extension{Name: "post-topic", Priority: 1000, Plugins: func(*richeditor.Schema) []*richeditor.Plugin {
-			return []*richeditor.Plugin{{Key: "post-topic", HandleKeyDown: deleteComposeTopic}}
-		}},
+		richeditor.Extension{Name: "composer-tag", Nodes: []richeditor.NodeSpec{composerTagSpec}, Priority: 1000,
+			Plugins: func(*richeditor.Schema) []*richeditor.Plugin {
+				return []*richeditor.Plugin{{Key: "composer-tag", HandleKeyDown: deleteComposerTag}}
+			}},
 		richeditor.Extension{Name: "emoji", Nodes: []richeditor.NodeSpec{chatEditorSchema.Nodes["emoji"].Spec}})
 	editor, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: extensions, Plugins: []*richeditor.Plugin{{Key: "delete-character", HandleKeyDown: deleteChatCharacter}}})
 	if err != nil {
@@ -116,8 +117,9 @@ func (a *articleComposer) activeEditor() *richeditor.Session {
 	return a.editor
 }
 
-func (a *articleComposer) sourceText() string {
-	doc := a.source.State().Doc
+func (a *articleComposer) sourceText() string { return markdownSourceText(a.source.State().Doc) }
+
+func markdownSourceText(doc *richeditor.Node) string {
 	return doc.TextBetween(0, doc.Content.Size, "\n", "")
 }
 
@@ -141,22 +143,42 @@ func markdownParagraphs(schema *richeditor.Schema, text string) *richeditor.Frag
 
 func (a *articleComposer) changeMode(markdown bool) error {
 	if markdown {
-		if a.modeDoc != a.editor.State().Doc {
+		if doc := a.editor.State().Doc; a.modeDoc != doc {
 			parts, err := a.parts()
 			if err != nil {
 				return err
 			}
-			a.setSource(joinArticleParts(parts))
+			sourceText := joinArticleParts(parts)
+			marked, markers := markArticleTags(doc)
+			if len(markers.tags) == 0 {
+				a.setSource(sourceText)
+			} else {
+				schema := a.source.State().Schema
+				source := schema.TopNode.Create(nil, markdownParagraphs(schema, joinArticleParts(richArticleParts(marked))), nil)
+				if source, ok := markers.restore(source); ok {
+					a.source.SetContent(source)
+				} else {
+					a.setSource(sourceText)
+				}
+			}
 		}
-		a.modeDoc, a.modeSource = a.editor.State().Doc, a.sourceText()
-	} else if source := a.sourceText(); source != a.modeSource {
-		doc, err := richeditor.ParseMarkdown(a.editor.State().Schema, source)
+	} else if source := a.source.State().Doc; a.modeSource == nil || !source.Eq(a.modeSource) {
+		marked, markers := markArticleTags(source)
+		doc, err := richeditor.ParseMarkdown(a.editor.State().Schema, markdownSourceText(marked))
 		if err != nil {
 			return err
 		}
-		a.editor.SetContent(restoreArticleCaptions(doc, source))
-		a.modeDoc, a.modeSource = a.editor.State().Doc, source
+		if restored, ok := markers.restore(doc); ok {
+			doc = restored
+		} else {
+			doc, err = richeditor.ParseMarkdown(a.editor.State().Schema, a.sourceText())
+			if err != nil {
+				return err
+			}
+		}
+		a.editor.SetContent(restoreArticleCaptions(doc, a.sourceText()))
 	}
+	a.modeDoc, a.modeSource = a.editor.State().Doc, a.source.State().Doc
 	moveArticleCursor(a.source, a.editor, markdown)
 	a.markdown.Set(markdown)
 	a.trackImages()
@@ -173,7 +195,14 @@ func (a *articleComposer) saveState() *articleDraftState {
 		source := a.sourceText()
 		state.Markdown = &source
 		state.MarkdownActive = a.markdown.GetUntracked()
-		state.MarkdownNeedsConversion = state.MarkdownActive && source != a.modeSource
+		sourceDoc := a.source.State().Doc
+		state.MarkdownNeedsConversion = state.MarkdownActive && (a.modeSource == nil || !sourceDoc.Eq(a.modeSource))
+		sourceDoc.Descendants(func(node *richeditor.Node, _ int, _ *richeditor.Node, _ int) bool {
+			if node.Type.Name == composerTag && state.MarkdownDocument == "" {
+				state.MarkdownDocument = a.source.JSON()
+			}
+			return state.MarkdownDocument == ""
+		})
 	}
 	a.editor.State().Doc.Descendants(func(n *richeditor.Node, _ int, _ *richeditor.Node, _ int) bool {
 		if n.Type.Name == "image" {
@@ -197,11 +226,17 @@ func (a *articleComposer) saveState() *articleDraftState {
 func (a *articleComposer) restoreState(dir string, state *articleDraftState) error {
 	a.title.Set(state.Title)
 	if state.Markdown != nil {
-		a.setSource(*state.Markdown)
-		a.modeDoc = a.editor.State().Doc
-		a.modeSource = *state.Markdown
-		if state.MarkdownNeedsConversion {
-			a.modeSource = strings.TrimSuffix(writeArticleMarkdown(a.editor.State().Doc), "\n")
+		if state.MarkdownDocument != "" {
+			doc, err := richeditor.DocFromJSONString(a.source.State().Schema, state.MarkdownDocument)
+			if err != nil {
+				return err
+			}
+			a.source.SetContent(doc)
+		} else {
+			a.setSource(*state.Markdown)
+		}
+		if !state.MarkdownNeedsConversion {
+			a.modeDoc, a.modeSource = a.editor.State().Doc, a.source.State().Doc
 		}
 		a.markdown.Set(state.MarkdownActive)
 	}

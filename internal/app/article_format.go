@@ -379,7 +379,8 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 		"horizontalRule": postDocumentClasses[textview.PartRule],
 		"tableHeader":    postDocumentClasses[textview.PartTableHead],
 	}
-	field.Classes.Marks = map[string]string{"link": postDocumentClasses[textview.PartLink], "code": postDocumentClasses[textview.PartCode]}
+	field.Classes.Marks["link"] = postDocumentClasses[textview.PartLink]
+	field.Classes.Marks["code"] = postDocumentClasses[textview.PartCode]
 	return field
 }
 

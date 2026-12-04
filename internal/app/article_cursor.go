@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
@@ -83,32 +84,44 @@ func correspondingArticleCursor(source string, doc *richeditor.Node, from int, t
 	}
 	var consumedBytes, consumedRunes int
 	doc.Descendants(func(node *richeditor.Node, pos int, _ *richeditor.Node, _ int) bool {
-		if !node.IsText() || distance == 0 {
-			return distance != 0
+		if distance == 0 {
+			return false
+		}
+		label := node.Text
+		if node.Type.Name == composerTag {
+			label = node.AttrStr("label")
+		} else if !node.IsText() {
+			return true
 		}
 		text := strings.Map(func(r rune) rune {
 			if articleCursorRune(r) {
 				return r
 			}
 			return -1
-		}, node.Text)
+		}, label)
 		match := strings.Index(visible[consumedBytes:], text)
 		if text == "" || match < 0 {
 			return false
 		}
 		index := consumedRunes + utf8.RuneCountInString(visible[consumedBytes:consumedBytes+match])
-		for _, r := range node.Text {
-			width := 1
-			if r > 0xffff {
-				width = 2
+		if node.Type.Name == composerTag {
+			at := offsets[index]
+			index += utf8.RuneCountInString(text)
+			end := offsets[index-1]
+			_, width := utf8.DecodeRuneInString(source[end:])
+			consider(at, pos)
+			consider(end+width, pos+node.NodeSize())
+		} else {
+			for _, r := range label {
+				width := utf16.RuneLen(r)
+				if articleCursorRune(r) {
+					at := offsets[index]
+					consider(at, pos)
+					consider(at+utf8.RuneLen(r), pos+width)
+					index++
+				}
+				pos += width
 			}
-			if articleCursorRune(r) {
-				at := offsets[index]
-				consider(at, pos)
-				consider(at+utf8.RuneLen(r), pos+width)
-				index++
-			}
-			pos += width
 		}
 		consumedBytes += match + len(text)
 		consumedRunes = index

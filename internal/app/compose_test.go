@@ -46,7 +46,10 @@ func (b *editorTestBackend) Search(ctx context.Context, q backend.SearchQuery) (
 		return backend.SearchPage{Entries: []backend.PageEntry{{Kind: backend.EntryLink, ID: "topic:测试影像", Title: "测试影像"}}}, nil
 	}
 	if q.Kind == backend.SearchUsers && q.Keyword == "新联系人" {
-		return backend.SearchPage{Entries: []backend.PageEntry{{Kind: backend.EntryLink, ID: "user:16", Title: "新联系人"}}}, nil
+		return backend.SearchPage{Entries: []backend.PageEntry{
+			{Kind: backend.EntryLink, ID: "user:16", Title: "新联系人"},
+			{Kind: backend.EntryLink, ID: "user:12", Title: "测试关注"},
+		}}, nil
 	}
 	return b.fakeBackend.Search(ctx, q)
 }
@@ -433,14 +436,45 @@ func TestComposePublishesProductReviewWithAllScores(t *testing.T) {
 	}
 }
 
-func TestComposerInsertsSelectedUserAndTopicInReply(t *testing.T) {
+func TestComposerInsertsSelectedUsersAndTopicInReply(t *testing.T) {
 	app, b := newEditorTestApp(t)
 	app.OpenLinks("coolmarket://feed/1")
 	app.WaitFor("role:button 写评论", time.Second)
 	app.Press("role:button 写评论")
+	app.Type("role:textbox 内容", "前文")
 	app.Press("role:button @用户")
-	app.WaitFor("role:button 测试关注", time.Second)
-	app.Press("role:button 测试关注")
+	if app.Find("role:textbox 内容").Focused {
+		t.Fatal("opening the mention picker left the comment focused")
+	}
+	app.WaitFor("role:checkbox 测试关注", time.Second)
+	app.Press("role:checkbox 测试关注")
+	app.Type("role:textbox 搜索用户", "新联系人")
+	app.Press("role:button 搜索用户")
+	app.WaitFor("role:checkbox 新联系人", time.Second)
+	if !app.Find("role:checkbox 测试关注").Props.Checked {
+		t.Fatal("the same user lost its selection in search results")
+	}
+	app.Press("role:checkbox 新联系人")
+	app.FindMounted("text:已选2人")
+	if app.Find("role:textbox 内容").Focused {
+		t.Fatal("checking users dismissed the picker")
+	}
+	app.Press("role:button 确定")
+	if !app.Find("role:textbox 内容").Focused {
+		t.Fatal("confirming the selection did not return focus to the comment")
+	}
+	app.Press("role:button 选择话题")
+	if app.Find("role:textbox 内容").Focused {
+		t.Fatal("opening the topic picker left the comment focused")
+	}
+	app.Type("role:textbox 搜索话题", "影像")
+	app.Press("role:button 搜索话题")
+	app.WaitFor("role:button 测试影像", time.Second)
+	app.Press("role:button 测试影像")
+	if !app.Find("role:textbox 内容").Focused {
+		t.Fatal("choosing a search result did not return the focus to the comment")
+	}
+	app.Key("Backspace")
 	app.Press("role:button 选择话题")
 	app.Type("role:textbox 搜索话题", "影像")
 	app.Press("role:button 搜索话题")
@@ -463,7 +497,7 @@ func TestComposerInsertsSelectedUserAndTopicInReply(t *testing.T) {
 	app.Press("role:button 发送")
 	select {
 	case draft := <-b.replies:
-		if draft.Message != "@测试关注 #测试影像#" || len(draft.Images) != 2 || !draft.Forward ||
+		if draft.Message != "前文 @测试关注 @新联系人 #测试影像#" || len(draft.Images) != 2 || !draft.Forward ||
 			draft.Images[0].Name != "second.png" || draft.Images[1].Name != "first.png" {
 			t.Fatalf("unexpected comment draft: %+v", draft)
 		}
@@ -715,6 +749,87 @@ func TestComposeTopicsAndInlineAttachments(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing submission")
 	}
+}
+
+func TestComposerTagsDeleteOnlyMenuEntries(t *testing.T) {
+	editor := newPostTextEditor()
+	editor.TypeText("🙂前文", nil)
+	insertComposerTags(editor, "mention", "@测试关注")
+	if got := editor.Text(); got != "🙂前文 @测试关注 " {
+		t.Fatalf("inserting a mention after text: %q", got)
+	}
+	if !editor.HandleKey("Backspace") || editor.Text() != "🙂前文" {
+		t.Fatalf("deleting a selected mention: %q", editor.Text())
+	}
+	editor.TypeText(" @测试关注", nil)
+	editor.HandleKey("Backspace")
+	if got := editor.Text(); got != "🙂前文 @测试关" {
+		t.Fatalf("deleting from a typed mention: %q", got)
+	}
+
+	editor.Paste(" #测试影像#", "")
+	editor.HandleKey("Backspace")
+	if got := editor.Text(); got != "🙂前文 @测试关 #测试影像" {
+		t.Fatalf("deleting from a pasted topic: %q", got)
+	}
+
+	editor = newPostTextEditor()
+	editor.TypeText("前文 光标 后文", nil)
+	state := editor.State()
+	editor.Dispatch(state.Tr().SetSelection(richeditor.TextSelectionAt(state.Doc, 4, 6)))
+	insertComposerTags(editor, "topic", "#测试影像#")
+	if got := editor.Text(); got != "前文 #测试影像# 后文" {
+		t.Fatalf("replacing a selection with existing separators: %q", got)
+	}
+	editor.HandleKey("Backspace")
+	if got := editor.Text(); got != "前文 后文" {
+		t.Fatalf("deleting the selected topic between words: %q", got)
+	}
+}
+
+func TestArticlePickerTagSurvivesMarkdownAndDraft(t *testing.T) {
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := newArticleComposer(&App{cx: cx}, cx)
+		a.editor.TypeText("🙂前文 @测试关注", nil)
+		insertComposerTags(a.editor, "mention", "@测试关注")
+		if err := a.changeMode(true); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(a.sourceText()); got != "🙂前文 @测试关注 @测试关注" {
+			t.Fatalf("Markdown source: %q", got)
+		}
+		source := a.source.State()
+		a.source.Dispatch(source.Tr().SetSelection(richeditor.SelectionAtEnd(source.Doc)))
+		insertComposerTags(a.source, "topic", "#测试影像#")
+
+		restored := newArticleComposer(&App{cx: cx}, cx)
+		restored.editor.SetContent(a.editor.State().Doc)
+		if err := restored.restoreState(t.TempDir(), a.saveState()); err != nil {
+			t.Fatal(err)
+		}
+		if err := restored.changeMode(false); err != nil {
+			t.Fatal(err)
+		}
+		visual := restored.editor
+		if got := strings.TrimSpace(visual.Text()); got != "🙂前文 @测试关注 @测试关注 #测试影像#" {
+			t.Fatalf("restored editor text: %q", got)
+		}
+		state := visual.State()
+		visual.Dispatch(state.Tr().SetSelection(richeditor.SelectionAtEnd(state.Doc)))
+		visual.HandleKey("Backspace")
+		if got := strings.TrimSpace(visual.Text()); got != "🙂前文 @测试关注 @测试关注" {
+			t.Fatalf("deleting the restored topic: %q", got)
+		}
+		visual.HandleKey("Backspace")
+		if got := strings.TrimSpace(visual.Text()); got != "🙂前文 @测试关注" {
+			t.Fatalf("deleting the restored mention: %q", got)
+		}
+		visual.HandleKey("Backspace")
+		if got := visual.Text(); got != "🙂前文 @测试关" {
+			t.Fatalf("deleting from the typed mention: %q", got)
+		}
+		return nil
+	})
 }
 
 func TestArticleDetectsTrailingTopicsBeyondPickerLimit(t *testing.T) {

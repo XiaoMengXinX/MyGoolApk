@@ -41,6 +41,7 @@ type composeDraft struct {
 type articleDraftState struct {
 	Title                   string
 	Markdown                *string
+	MarkdownDocument        string `json:",omitempty"`
 	MarkdownActive          bool
 	MarkdownNeedsConversion bool
 	Cover                   *draftFile
