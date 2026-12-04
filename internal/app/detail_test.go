@@ -11,7 +11,6 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"github.com/nsgo-dev/nsgo/ui"
 
 	"app/internal/backend"
 )
@@ -259,7 +258,7 @@ func TestCustomSummaryFailureStaysVisibleAndAllowsRetry(t *testing.T) {
 func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
-		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: ui.NewToaster(cx), toastLayers: newToastLayers(cx)}
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
 		c := newComposer(a, cx)
 		d := &detail{a: a, cx: cx, feed: core.NewSignalFunc(cx, backend.Feed{}, nil), composer: c}
 		return column(fill, "bg-background", textButton("写评论", func() { c.isOpen.Set(true) }), c.sheet(d))

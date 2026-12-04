@@ -6,14 +6,13 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"github.com/nsgo-dev/nsgo/ui"
 )
 
 func TestAndroidSheetDragLeavesTheListScrollable(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		open := core.NewSignal(cx, true)
-		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: ui.NewToaster(cx), toastLayers: newToastLayers(cx)}
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
 		return a.bottomSheetWithHeader(open.Get, func() { open.Set(false) },
 			core.Text{TestID: "sheet-title", Content: "收藏到", Style: textStyle(textBody, 500)},
 			core.Scroll{TestID: "sheet-list", Style: core.Style{Height: core.Pt(220)}, Children: []core.Node{
@@ -37,7 +36,7 @@ func TestAndroidActionSheetFollowsDragFromItsContent(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		open := core.NewSignal(cx, true)
-		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: ui.NewToaster(cx), toastLayers: newToastLayers(cx)}
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
 		return a.sheet(open.Get, func() { open.Set(false) }, "bg-surface-container-low", sheetSidePadding, sheetDragSurface, nil,
 			core.View{TestID: "action", Style: core.Style{Height: core.Pt(200)}})
 	}, nsgotest.Environment(core.Environment{OS: core.OSAndroid}), nsgotest.Size(360, 760), nsgotest.ManualFrames())

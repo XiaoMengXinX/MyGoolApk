@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/ui"
 
 	"app/internal/backend"
 	"app/internal/diaglog"
@@ -52,7 +51,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 			images:        images,
 			seeds:         make(map[string]backend.Feed),
 			local:         local,
-			toasts:        ui.NewToaster(cx),
+			toasts:        newNotices(cx),
 			toastLayers:   newToastLayers(cx),
 			usesRealModel: profile.HardwareID != "",
 			monetPalette:  monetPalette,
@@ -106,7 +105,7 @@ type App struct {
 	lists             []*pageList             // the server lists shown, which a post's page keeps current
 	seeds             map[string]backend.Feed // posts a card shows, until the page loads the full post
 	local             localState
-	toasts            *ui.Toaster
+	toasts            *core.Signal[[]*appNotice]
 	toastLayers       *core.Signal[[]*toastLayer] // the layers that can show toasts, oldest first
 	account           accountState
 	messages          *messageCenter

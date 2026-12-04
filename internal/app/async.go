@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/base/toast"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/ui"
 
 	"app/internal/diaglog"
 )
@@ -26,10 +26,68 @@ func backgroundErr(a *App, work func(context.Context) error, done func(error)) {
 		func(_ struct{}, err error) { done(err) })
 }
 
+const noticeLimit = 3
+
+type appNotice struct {
+	text string
+	stop func() bool
+}
+
 // notice shows a transient message, such as a failed write.
 func (a *App) notice(text string) {
 	diaglog.Infof("notice: %s", text)
-	a.toasts.Show(ui.ToastContent{Title: text, Duration: 3 * time.Second})
+	notices := slices.Clone(a.toasts.GetUntracked())
+	i := slices.IndexFunc(notices, func(n *appNotice) bool { return n.text == text })
+	var n *appNotice
+	if i >= 0 {
+		n = notices[i]
+		n.stop()
+		notices = slices.Delete(notices, i, i+1)
+	} else {
+		n = &appNotice{text: text}
+		if len(notices) == noticeLimit {
+			notices[0].stop()
+			notices = notices[1:]
+		}
+	}
+	a.cx.Run(func() {
+		n.stop = a.cx.AfterFunc(3*time.Second, func() { a.dismissNotice(n) })
+	})
+	a.toasts.Set(append(notices, n))
+}
+
+func (a *App) dismissNotice(n *appNotice) {
+	n.stop()
+	notices := slices.Clone(a.toasts.GetUntracked())
+	a.toasts.Set(slices.DeleteFunc(notices, func(current *appNotice) bool { return current == n }))
+}
+
+func (a *App) noticeStack() core.Node {
+	return core.Overlay{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{
+		Left: core.Pt(0), Bottom: core.Pt(0), Width: core.Pct(100), AlignItems: core.AlignCenter,
+		Padding: core.Edges{Left: 16, Right: 16, Bottom: 88}, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea},
+	}, Children: []core.Node{toast.Stack[*appNotice, *appNotice]{
+		Toasts: a.toasts.Get, Key: func(n *appNotice) *appNotice { return n },
+		Placement: toast.AnchorBottomCenter, Style: core.Style{Width: core.Pt(360), MaxWidth: core.Pct(100)},
+		Motion: toast.Motion{CollapsedPeek: 14, ExpandedGap: 8, CollapsedVisible: noticeLimit},
+		OnCancel: func() {
+			if notices := a.toasts.GetUntracked(); len(notices) > 0 {
+				a.dismissNotice(notices[len(notices)-1])
+			}
+		},
+		Toast: func(cx *core.Scope, get func() *appNotice) core.Node {
+			n := core.Untracked(cx, get)
+			close := func() { a.dismissNotice(n) }
+			return toast.Toast{Label: n.text, Class: "bg-surface-container-high", SwipeDirection: toast.SwipeDown,
+				Status: func() toast.Status { return toast.Present }, OnDismissRequest: close,
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, CornerRadius: 12,
+					Padding: core.Edges{Left: 16, Right: 4, Top: 4, Bottom: 4}, Gap: 8},
+				Children: []core.Node{
+					core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))},
+					iconAction(&symbols.Close, "关闭提示", close),
+				}}
+		},
+	}}}
 }
 
 // toastLayer shows the app's toasts in the root or in a modal. A toast
@@ -63,8 +121,12 @@ func (l toastLayer) Render(cx *core.Scope) core.Node {
 		}
 		return false
 	}, Then: func(*core.Scope) core.Node {
-		return ui.Toasts{Toaster: a.toasts, Placement: ui.ToastBottom, Inset: 72}
+		return a.noticeStack()
 	}}
+}
+
+func newNotices(cx *core.Scope) *core.Signal[[]*appNotice] {
+	return core.NewSignalFunc(cx, []*appNotice(nil), func(a, b []*appNotice) bool { return slices.Equal(a, b) })
 }
 
 func newToastLayers(cx *core.Scope) *core.Signal[[]*toastLayer] {
