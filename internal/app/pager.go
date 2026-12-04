@@ -93,6 +93,18 @@ func (p *pager[T]) ensure() {
 
 func (p *pager[T]) reload() { p.load(false) }
 
+func (p *pager[T]) refresh(reload func()) {
+	if p.refreshing.GetUntracked() {
+		return
+	}
+	p.refreshing.Set(true)
+	if reload == nil {
+		p.reload()
+		return
+	}
+	reload()
+}
+
 // restart loads the first page again even while one is on the way, as after
 // its source changed: the answer to the old one is dropped.
 func (p *pager[T]) restart() {
@@ -294,6 +306,8 @@ type listSpec struct {
 	// onRefresh runs on a pull to refresh; nil reloads the pager.
 	onRefresh func()
 	noRefresh bool
+	// refreshTop leaves room for a header over the list's viewport.
+	refreshTop func() core.Points
 	// onScroll hears the list scroll.
 	onScroll func(core.ScrollEvent)
 	// offset follows the list's offset on the platform's main thread.
@@ -308,13 +322,13 @@ type listSpec struct {
 // pagerList shows a pager as a virtual list with its loading, empty, error
 // and paging states. item builds the content of a row: get reads the item
 // the row shows now, so the content updates as the list reuses the row.
-func pagerList[T any](cx *core.Scope, p *pager[T], spec listSpec, item func(cx *core.Scope, get func() T, row core.ListRow) core.Node) core.List {
+func pagerList[T any](cx *core.Scope, p *pager[T], spec listSpec, item func(cx *core.Scope, get func() T, row core.ListRow) core.Node) pagerListView {
 	return pagerRows(cx, p, func(items []T) []T { return items }, p.id, spec, item)
 }
 
 // pagerRows is pagerList over the rows rows makes of the pager's items, as
 // several items side by side; key names a row.
-func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key func(R) string, spec listSpec, item func(cx *core.Scope, get func() R, row core.ListRow) core.Node) core.List {
+func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key func(R) string, spec listSpec, item func(cx *core.Scope, get func() R, row core.ListRow) core.Node) pagerListView {
 	if !spec.manualStart {
 		p.ensure()
 	}
@@ -386,20 +400,13 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	var refresh func()
 	// In chat the top edge loads older pages through OnLoadMore.
 	if !spec.inverted && !spec.noRefresh {
-		refresh = func() {
-			p.refreshing.Set(true)
-			if spec.onRefresh != nil {
-				spec.onRefresh()
-			} else {
-				p.reload()
-			}
-		}
+		refresh = func() { p.refresh(spec.onRefresh) }
 	}
 	estimatedSize := spec.estimatedSize
 	if estimatedSize == 0 {
 		estimatedSize = 220
 	}
-	return core.List{
+	list := core.List{
 		Ref:           &p.list,
 		TestID:        "list",
 		Count:         count,
@@ -449,6 +456,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Refreshing:        p.refreshing.Get,
 		Style:             fill,
 	}
+	return pagerListView{list: list, refreshTop: spec.refreshTop}
 }
 
 // pagerFooter ends the list: a spinner while more is coming, a retry after

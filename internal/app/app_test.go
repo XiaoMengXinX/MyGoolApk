@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -622,4 +623,26 @@ func TestDoublePressingTheBarGoesBackToTheHeadlineTab(t *testing.T) {
 	if got := page(); got != headlineTab {
 		t.Errorf("a double press on 首页 shows page %d, want the headline tab's %d", got, headlineTab)
 	}
+}
+
+type headlineRefreshBackend struct {
+	*fakeBackend
+	headlineLoads atomic.Int32
+}
+
+func (b *headlineRefreshBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	if q.URL != backend.HeadlineURL || q.Page != 1 {
+		return b.fakeBackend.PageEntries(ctx, q)
+	}
+	f := b.feed
+	f.Content = fmt.Sprintf("头条第%d次加载", b.headlineLoads.Add(1))
+	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: f.ID, Feed: &f}}}, nil
+}
+
+func TestPressingHomeOnHeadlineRefreshesIt(t *testing.T) {
+	b := &headlineRefreshBackend{fakeBackend: newFakeBackend()}
+	app := start(t, b)
+	app.WaitFor("text:头条第1次加载", time.Second)
+	app.Press("role:tab 首页")
+	app.WaitFor("text:头条第2次加载", time.Second)
 }

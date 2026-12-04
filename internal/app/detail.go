@@ -931,10 +931,11 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	headerOffset := core.NewSignal(cx, core.Points(0))
 	var video videoViewport
 	listVideoViewport.Provide(cx, &video)
-	list := pagerList(cx, d.replies, listSpec{pushed: true,
+	view := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) })
+	list := &view.list
 	list.HideIndicator = true
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
 	list.Header = column(core.Style{}, "",
@@ -957,7 +958,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 			ExtrapolateLeft: core.ExtrapolateExtend, ExtrapolateRight: core.ExtrapolateClamp})
 	}, nil)
 	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
-		list,
+		view,
 		core.View{
 			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
 			StyleFunc: func() core.Style {

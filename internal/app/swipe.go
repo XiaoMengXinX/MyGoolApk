@@ -139,6 +139,7 @@ func (h *headed) fit(i int, ref *core.Ref) bool {
 // under the head, which a list that grew short would bring back.
 func (h *headed) under(cx *core.Scope, i int, spec listSpec, rows func()) listSpec {
 	spec.header = core.View{Ref: &h.ends[i][0], StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.top.Get())} }}
+	spec.refreshTop = h.top.Get
 	spec.footer = core.View{
 		Ref:       &h.ends[i][1],
 		StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.rests[i].Get())} },

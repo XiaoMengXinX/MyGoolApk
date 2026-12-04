@@ -138,8 +138,14 @@ func (g *tabGroup) refresh() {
 		if l.catalogSelection != nil {
 			l = l.catalogSelection
 		}
-		l.p.refreshing.Set(true)
-		l.p.reload()
+		l.p.refresh(nil)
+	}
+}
+
+func (g *tabGroup) refreshHeadline() {
+	if l := g.lists[g.selected.GetUntracked()]; l != nil {
+		l.p.refresh(nil)
+		l.p.list.ScrollTo(core.Point{Y: -listRefreshRoom}, true)
 	}
 }
 

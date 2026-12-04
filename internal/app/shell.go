@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
 // The shell animates as Material 3 asks: a section fades through when the
@@ -162,23 +164,28 @@ func (a *App) navItem(i int, d destination, rail bool) core.Node {
 }
 
 // selectDestination shows destination i, or its first row when it is shown,
-// or on a double press the tab it opens on. Pages over the destinations of a
-// medium window go, as the rail beside them leads elsewhere.
+// or on a double press the tab it opens on. Pressing Home on Headline
+// returns to its top and refreshes. The rail clears pages over a medium window.
 func (a *App) selectDestination(i int) {
 	if a.size.GetUntracked() == medium {
 		a.nav.Clear()
 	}
 	now := time.Now()
 	again := a.lastPress.dest == i && now.Sub(a.lastPress.at) < doublePress
+	selected := a.tab.GetUntracked() == i
+	g := a.destinationTabs(i)
 	a.lastPress.dest, a.lastPress.at = i, now
-	if a.tab.GetUntracked() == i {
-		// A second press soon after goes back to the tab the destination
-		// opens on.
-		if g := a.destinationTabs(i); again && g != nil {
+	if selected {
+		switch {
+		case i == 0 && g != nil && g.tabs[g.selected.GetUntracked()].Kind == tabHeadline:
+			a.lastPress.at = time.Time{}
+			diaglog.Infof("nav: refresh headline on home press")
+			g.refreshHeadline()
+		case again && g != nil:
 			g.home()
-			return
+		case g != nil:
+			g.scrollToTop()
 		}
-		a.scrollDestinationToTop(i)
 		return
 	}
 	a.tab.Set(i)
@@ -188,14 +195,6 @@ func (a *App) selectDestination(i int) {
 // doublePress is how soon a second press on a destination of the bar makes
 // a double press.
 const doublePress = 350 * time.Millisecond
-
-// scrollDestinationToTop shows the first row of the destination's list: the
-// bar's tap on the destination already shown.
-func (a *App) scrollDestinationToTop(i int) {
-	if g := a.destinationTabs(i); g != nil {
-		g.scrollToTop()
-	}
-}
 
 // refreshDestination loads the shown destination's list again.
 func (a *App) refreshDestination() {
