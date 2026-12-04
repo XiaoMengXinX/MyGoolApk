@@ -70,11 +70,11 @@ jobs:
           '
 
       - name: Analyze and reply
-        id: analysis
         if: env.ISSUE_AI_CONFIGURED == 'true'
-        uses: mingzaily/issue-ai-analyze@2713d5d641c3b8d47b94b4b11ce74d613b7f2daa # v1.2.1
+        uses: XiaoMengXinX/issue-ai-analyze@6dbf01501b6ebf89b4065043e9a227915d1fdcc3
         with:
           github-token: ${{ github.token }}
+          comment-format: compact
           prompt-file: ${{ runner.temp }}/issue-analysis.prompt.yml
           model: ${{ env.ISSUE_AI_MODEL }}
           openai-compatible-endpoint: ${{ env.ISSUE_AI_ENDPOINT }}
@@ -83,11 +83,3 @@ jobs:
           openai-compatible-headers: |
             x-opencode-session: ${{ env.ISSUE_AI_SESSION }}
             User-Agent: MyGoolApk-IssueBot/1.0
-
-      - name: Format analysis comment
-        if: ${{ !cancelled() && steps.analysis.outputs.comment-status == 'analysis' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ANALYSIS_RESULT: ${{ steps.analysis.outputs.result-json }}
-          COMMENT_ID: ${{ steps.analysis.outputs.comment-id }}
-        run: python3 scripts/format_issue_analysis.py
