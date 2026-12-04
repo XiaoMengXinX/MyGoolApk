@@ -14,6 +14,7 @@ messages:
       返回一个JSON对象，字段为summary（字符串）、infoAssessment（字符串）、category（bug）、disposition（duplicate或none）、
       needsInfo（布尔值）、supplementSuggestions（字符串数组）、duplicateOf（Issue编号或null）。
       兼容字段titleSuggestion填空字符串，confidence填0。
+      JSON格式示例：{"summary":"初步判断。","infoAssessment":"支持判断的依据。","category":"bug","disposition":"none","needsInfo":false,"supplementSuggestions":[],"duplicateOf":null,"titleSuggestion":"","confidence":0}
   - role: user
     content: |-
       Issue标题
@@ -28,4 +29,4 @@ messages:
       可能相关的开放Issue
       {{open_issues}}
 modelParameters:
-  maxCompletionTokens: 1800
+  maxCompletionTokens: 8192
