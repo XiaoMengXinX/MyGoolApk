@@ -199,6 +199,14 @@ func logUpdater(cx *core.Scope) {
 	})
 }
 
+type diagnosticFileAction uint8
+
+const (
+	diagnosticFilesIdle diagnosticFileAction = iota
+	diagnosticExporting
+	diagnosticClearing
+)
+
 // diagnostics is the state the diagnostics page shares with the app.
 type diagnostics struct {
 	a              *App
@@ -207,7 +215,7 @@ type diagnostics struct {
 	perfActive     *core.Signal[bool]
 	logSize        *core.Signal[int64]
 	crashes        *core.Signal[int]
-	busy           *core.Signal[bool] // an export or a clearing is running
+	fileAction     *core.Signal[diagnosticFileAction]
 	lastUpload     time.Time
 	raf            rafFrameSampler
 	samplePlatform func()
@@ -225,7 +233,7 @@ func (a *App) newDiagnostics(cx *core.Scope) *diagnostics {
 		perfActive: core.NewSignal(cx, false),
 		logSize:    core.NewSignal(cx, int64(0)),
 		crashes:    core.NewSignal(cx, 0),
-		busy:       core.NewSignal(cx, false),
+		fileAction: core.NewSignal(cx, diagnosticFilesIdle),
 	}
 	d.watchPerf(cx)
 	d.reportCrashes(cx)
@@ -314,11 +322,11 @@ func (d *diagnostics) environment() []diaglog.Field {
 // export writes the redacted log to a file of its own and hands it to the
 // system: the share sheet on phones, a save dialog on desktops.
 func (d *diagnostics) export() {
-	if d.busy.GetUntracked() {
+	if d.fileAction.GetUntracked() != diagnosticFilesIdle {
 		return
 	}
 	a, cx := d.a, d.a.cx
-	d.busy.Set(true)
+	d.fileAction.Set(diagnosticExporting)
 	environment, env := d.environment(), cx.Env()
 	reported := env.OSVersion()
 	dir := filepath.Join(cx.LogsDir(), exportsDir)
@@ -351,7 +359,7 @@ func (d *diagnostics) export() {
 			return path, f.Close()
 		}()
 		cx.Post(func() {
-			d.busy.Set(false)
+			d.fileAction.Set(diagnosticFilesIdle)
 			if err != nil {
 				diaglog.Warnf("diaglog: export: %v", err)
 				a.notice("导出失败：" + err.Error())
@@ -380,11 +388,11 @@ func (d *diagnostics) export() {
 
 // clear removes the log, the exports and the crash reports.
 func (d *diagnostics) clear() {
-	if d.busy.GetUntracked() {
+	if d.fileAction.GetUntracked() != diagnosticFilesIdle {
 		return
 	}
 	a, cx := d.a, d.a.cx
-	d.busy.Set(true)
+	d.fileAction.Set(diagnosticClearing)
 	dir := filepath.Join(cx.LogsDir(), exportsDir)
 	go func() {
 		err := diaglog.Default().Clear()
@@ -395,7 +403,7 @@ func (d *diagnostics) clear() {
 			err = errors.Join(err, r.Acknowledge())
 		}
 		cx.Post(func() {
-			d.busy.Set(false)
+			d.fileAction.Set(diagnosticFilesIdle)
 			d.measure()
 			if err != nil {
 				diaglog.Warnf("diaglog: clear: %v", err)
@@ -589,15 +597,12 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 			}
 		})
 	}
-	busyLabel := func(idle string) core.Node {
+	busyLabel := func(action diagnosticFileAction) core.Node {
 		return core.Dynamic(func(*core.Scope) core.Node {
-			if d.busy.Get() {
+			if d.fileAction.Get() == action {
 				return label("处理中", textSecondary, 400, "text-on-surface-variant")
 			}
-			if idle == "" {
-				return core.Group{}
-			}
-			return label(idle, textSecondary, 400, "text-on-surface-variant")
+			return core.Group{}
 		})
 	}
 	summary := func() string {
@@ -616,9 +621,9 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 			settingsLabel("反馈"),
 			listGroup(
 				listItem(&symbols.Upload, "上传诊断日志", nil, func() { sheetOpen.Set(true) }),
-				listItem(&symbols.Share, "导出日志文件", busyLabel(""), d.export),
-				listItem(&symbols.Delete, "清空本地日志", busyLabel(""), func() {
-					if !d.busy.GetUntracked() {
+				listItem(&symbols.Share, "导出日志文件", busyLabel(diagnosticExporting), d.export),
+				listItem(&symbols.Delete, "清空本地日志", busyLabel(diagnosticClearing), func() {
+					if d.fileAction.GetUntracked() == diagnosticFilesIdle {
 						confirmClear()
 					}
 				}),
