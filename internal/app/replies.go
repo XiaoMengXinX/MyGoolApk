@@ -560,7 +560,8 @@ func (d *detail) openComposer(parentID, replyTo string) {
 }
 
 func (c *composer) sheet(d *detail) core.Node {
-	picker := newComposerPicker(d.cx, d.a, func() *richeditor.Session { return c.editor })
+	var focus composerFocus
+	picker := newComposerPicker(d.cx, d.a, func() *richeditor.Session { return c.editor }, &focus)
 	emojiOpen, emojiMounted := core.NewSignal(d.cx, false), core.NewSignal(d.cx, false)
 	setEmojiOpen := func(open bool) {
 		if emojiOpen.GetUntracked() == open {
@@ -578,6 +579,8 @@ func (c *composer) sheet(d *detail) core.Node {
 	d.cx.Effect(func() {
 		if !c.isOpen.Get() {
 			c.editor.Blur()
+			focus.discard()
+			picker.reset()
 			emojiOpen.Set(false)
 			emojiMounted.Set(false)
 		}
@@ -597,20 +600,33 @@ func (c *composer) sheet(d *detail) core.Node {
 		view := emojiEditorView(c.editor, "内容", hint.Get(), core.Symmetric(8, 4))
 		view.AutoFocus = true
 		view.Style = core.Style{Height: core.Pt(82), FlexShrink: core.NoShrink}
-		view.OnFocus = func() { setEmojiOpen(false) }
+		view.OnFocus = func() {
+			picker.reset()
+			focus.discard()
+			setEmojiOpen(false)
+		}
 		return view
 	})
 	emoji := iconAction(&symbols.Mood, "表情", func() {
-		c.editor.Blur()
-		setEmojiOpen(!emojiOpen.GetUntracked())
+		if emojiOpen.GetUntracked() {
+			setEmojiOpen(false)
+			focus.restore()
+			return
+		}
+		picker.reset()
+		focus.suspend(d.cx)
+		setEmojiOpen(true)
 	})
 	emoji.Disabled = c.submitting.Get
 	blur := func() {
+		focus.discard()
+		picker.reset()
 		c.editor.Blur()
 		setEmojiOpen(false)
 	}
 	mention, tags := composerPickerActions(func(kind composerPickerKind) {
 		setEmojiOpen(false)
+		emojiMounted.Set(false)
 		picker.open(kind)
 	}, c.submitting.Get)
 	acceptsPictures := func() bool { return d.feed.Get().Vote == nil }
@@ -625,7 +641,10 @@ func (c *composer) sheet(d *detail) core.Node {
 			}
 			return popupAction(&symbols.Forward, name, func() { c.forward.Set(!on) })
 		}))
-	panelHeight := func() core.Points { return min(192, d.cx.Env().Window().Height/3) }
+	panelHeight := func() core.Points {
+		env := d.cx.Env()
+		return min(192, (env.Window().Height-env.KeyboardHeight())/3)
+	}
 	panelGap := func() core.Points {
 		if d.a.wide() {
 			return dialogPadding
@@ -705,7 +724,7 @@ func (c *composer) quickEmojis(a *App) core.Node {
 		button.Disabled = c.submitting.Get
 		buttons = append(buttons, button)
 	}
-	return sideScroll{Style: core.Style{Height: core.Pt(40), FlexShrink: core.NoShrink},
+	return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(40), FlexShrink: core.NoShrink},
 		Children: []core.Node{row(core.Style{Gap: 4}, "", buttons...)}}
 }
 

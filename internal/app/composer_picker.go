@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 type composerPickerKind uint8
@@ -21,25 +22,54 @@ const (
 )
 
 type composerPicker struct {
+	cx          *core.Scope
 	a           *App
 	kind        *core.Signal[composerPickerKind]
+	focus       *composerFocus
 	editor      func() *richeditor.Session
 	selectBoard func(backend.LinkTarget)
 	selectTopic func(string) bool
 }
 
-func newComposerPicker(cx *core.Scope, a *App, editor func() *richeditor.Session) composerPicker {
-	return composerPicker{a: a, kind: core.NewSignal(cx, composerPickerClosed), editor: editor}
+func newComposerPicker(cx *core.Scope, a *App, editor func() *richeditor.Session, focus *composerFocus) *composerPicker {
+	return &composerPicker{cx: cx, a: a, kind: core.NewSignal(cx, composerPickerClosed), editor: editor, focus: focus}
 }
 
-func (p composerPicker) open(kind composerPickerKind) {
-	p.editor().Blur()
+func (p *composerPicker) open(kind composerPickerKind) {
+	if p.kind.GetUntracked() == kind {
+		p.close()
+		return
+	}
+	p.focus.suspend(p.cx)
 	p.kind.Set(kind)
+	diaglog.Infof("composer: opened %s picker", kind)
 }
 
-func (p composerPicker) close() { p.kind.Set(composerPickerClosed) }
+func (p *composerPicker) reset() {
+	if kind := p.kind.GetUntracked(); kind != composerPickerClosed {
+		diaglog.Infof("composer: closed %s picker", kind)
+		p.kind.Set(composerPickerClosed)
+	}
+}
 
-func (p composerPicker) insert(text string) {
+func (p *composerPicker) close() {
+	p.reset()
+	p.focus.restore()
+}
+
+func (k composerPickerKind) String() string {
+	switch k {
+	case composerPickerUser:
+		return "mention"
+	case composerPickerTopic:
+		return "topic"
+	case composerPickerBoard:
+		return "board"
+	}
+	return "closed"
+}
+
+func (p *composerPicker) insert(text string) {
 	editor := p.editor()
 	editor.Dispatch(editor.State().Tr().InsertText(text, -1, -1).ScrollIntoView())
 }
@@ -53,7 +83,7 @@ func composerPickerActions(choose func(composerPickerKind), disabled func() bool
 	return mention, topic
 }
 
-func (p composerPicker) view() core.Node {
+func (p *composerPicker) view() core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		kind := p.kind.Get()
 		if kind == composerPickerClosed {

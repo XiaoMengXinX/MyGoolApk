@@ -51,7 +51,6 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	video := core.NewSignal(cx, backend.PublishVideo{})
 	declaration := core.NewSignal(cx, 0)
 	moreOpen := core.NewSignal(cx, false)
-	visibility := core.NewSignal(cx, false)
 	publishing := core.NewSignal(cx, false)
 	errText := core.NewSignal(cx, "")
 	editRevision := core.NewSignal(cx, 0)
@@ -174,7 +173,9 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 		return saved, hasContent
 	})
-	picker := newComposerPicker(cx, a, activeEditor)
+	var focus composerFocus
+	visibility := core.NewSignal(cx, false)
+	picker := newComposerPicker(cx, a, activeEditor, &focus)
 	detectedTopics := core.NewMemoFunc(cx, func() []string {
 		if article == nil {
 			return nil
@@ -209,9 +210,18 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 	}
 	emojiOpen := core.NewSignal(cx, false)
-	blur := func() {
+	closeTools := func() {
+		picker.reset()
 		emojiOpen.Set(false)
 		moreOpen.Set(false)
+	}
+	beginPicker := func() {
+		closeTools()
+		focus.suspend(cx)
+	}
+	blur := func() {
+		focus.discard()
+		closeTools()
 		activeEditor().Blur()
 		cx.DismissKeyboard()
 	}
@@ -319,6 +329,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	bodyFocused := core.NewSignal(cx, false)
 	wrapBody := func(cx *core.Scope, body richeditor.View, revealOnMount bool) core.Node {
 		body.OnFocus = func() {
+			picker.reset()
+			focus.discard()
 			emojiOpen.Set(false)
 			moreOpen.Set(false)
 			bodyFocused.Set(true)
@@ -347,9 +359,14 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	}
 	emoji := iconAction(&symbols.Mood, "表情", func() {
 		moreOpen.Set(false)
-		activeEditor().Blur()
-		cx.DismissKeyboard()
-		emojiOpen.Set(!emojiOpen.GetUntracked())
+		picker.reset()
+		open := !emojiOpen.GetUntracked()
+		emojiOpen.Set(open)
+		if open {
+			focus.suspend(cx)
+		} else {
+			focus.restore()
+		}
 	})
 	emoji.Disabled = publishing.Get
 	choose := func(kind composerPickerKind) {
@@ -368,8 +385,18 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	var articleActions func(fullscreen bool) core.Node
 	var moreButton, morePanel, linkRow, linkSheet core.Node
 	if r.kind == routeCompose && !editing {
-		moreButton = iconAction(&symbols.Add, "更多", func() { open := !moreOpen.GetUntracked(); blur(); moreOpen.Set(open) })
-		morePanel, linkRow, linkSheet = a.composeAttachments(cx, moreOpen, shareLink, video, declaration, picker.insert, func() bool { return len(pictures.items.Get()) > 0 }, publishing.Get)
+		moreButton = iconAction(&symbols.Add, "更多", func() {
+			picker.reset()
+			emojiOpen.Set(false)
+			open := !moreOpen.GetUntracked()
+			moreOpen.Set(open)
+			if open {
+				focus.suspend(cx)
+			} else {
+				focus.restore()
+			}
+		})
+		morePanel, linkRow, linkSheet = a.composeAttachments(cx, moreOpen, shareLink, video, declaration, picker.insert, func() bool { return len(pictures.items.Get()) > 0 }, publishing.Get, focus.restore)
 	}
 	preview := core.NewSignal(cx, false)
 	var addImages core.Node = pictures.button(blur)
@@ -483,11 +510,15 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 		return "公开"
 	}
+	closeVisibility := func() {
+		visibility.Set(false)
+		focus.restore()
+	}
 	visibilityRow := listItem(&symbols.Visibility, "权限设置",
 		row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 			labelFunc(visibleLabel, textSecondary, 400, "text-on-surface-variant"),
 			icon(&symbols.ChevronRight, 24, "text-on-surface-variant")),
-		func() { blur(); visibility.Set(true) }).(core.View)
+		func() { beginPicker(); visibility.Set(true) }).(core.View)
 	visibilityRow.Disabled = publishing.Get
 	var destination, access, ratingFields, sectionSheet core.Node = boardRow, visibilityRow, nil, nil
 	if review != nil {
@@ -498,13 +529,10 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		destination = nil
 		access = nil
 	} else {
-		sectionRow, sheet := a.publishSectionPicker(cx, board.Get, section, publishing.Get, blur)
+		sectionRow, sheet := a.publishSectionPicker(cx, board.Get, section, publishing.Get, beginPicker, focus.restore)
 		boardRow.Style = boardRow.Style.Merge(core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)})
 		destination = row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 12}}, "", boardRow, sectionRow)
 		sectionSheet = sheet
-	}
-	chooseVisibility := func(on bool) func() {
-		return func() { private.Set(on); visibility.Set(false) }
 	}
 	// UIKit also shows the rich editor's own scroll indicator while it reflows.
 	hideFormIndicator := a.cx.Env().OS() == core.OSIOS
@@ -660,7 +688,11 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				}),
 				morePanel,
 				core.Show{When: emojiOpen.Get, Then: func(*core.Scope) core.Node {
-					return core.View{Style: core.Style{Height: core.Pt(192), FlexShrink: core.NoShrink},
+					return core.View{Style: core.Style{FlexShrink: core.NoShrink},
+						StyleFunc: func() core.Style {
+							env := cx.Env()
+							return core.Style{Height: core.Pt(min(192, (env.Window().Height-env.KeyboardHeight())/3))}
+						},
 						Children: []core.Node{a.composerEmojiPicker(activeEditor())}}
 				}},
 			},
@@ -672,9 +704,9 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		articlePreview,
 		importSheet,
 		linkSheet,
-		a.bottomSheet(visibility.Get, func() { visibility.Set(false) },
-			listGroup(radioSetting("公开", func() bool { return !private.Get() }, chooseVisibility(false)),
-				radioSetting("仅自己可见", private.Get, chooseVisibility(true)))),
+		a.bottomSheet(visibility.Get, closeVisibility,
+			listGroup(radioSetting("公开", func() bool { return !private.Get() }, func() { private.Set(false); closeVisibility() }),
+				radioSetting("仅自己可见", private.Get, func() { private.Set(true); closeVisibility() }))),
 	)
 	if article == nil {
 		return page

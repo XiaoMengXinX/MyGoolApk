@@ -16,6 +16,33 @@ const composerPanelDuration = 200 * time.Millisecond
 var composerPanelMotion = core.Transition{Duration: composerPanelDuration, Easing: emphasized, Properties: core.TransitionLayout}
 var chatPanelMotion = core.Transition{Duration: composerPanelDuration, Easing: emphasized, Properties: core.TransitionTransform}
 
+// Composer panels take the keyboard's place. Keep the field that was active
+// across panel switches so closing the tools returns to the same selection.
+type composerFocus struct {
+	previous *core.Ref
+}
+
+func (f *composerFocus) suspend(cx *core.Scope) {
+	current := core.FocusedRef(cx)
+	if current == nil {
+		return
+	}
+	env := cx.Env()
+	if f.previous == nil && (env.KeyboardHeight() > 0 || (env.OS() != core.OSAndroid && env.OS() != core.OSIOS)) {
+		f.previous = current
+	}
+	current.Blur()
+}
+
+func (f *composerFocus) restore() {
+	if f.previous != nil {
+		f.previous.Focus()
+		f.previous = nil
+	}
+}
+
+func (f *composerFocus) discard() { f.previous = nil }
+
 func composerSchema(extra ...richeditor.NodeSpec) *richeditor.Schema {
 	nodes := []richeditor.NodeSpec{
 		{Name: "doc", Content: "paragraph+"},

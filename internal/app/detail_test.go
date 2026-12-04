@@ -268,6 +268,9 @@ func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {
 	panel := app.Find("role:dialog")
 	closed := panel.ShownFrame.Origin.Y
 	app.Press("role:button 表情")
+	if app.Find("role:textbox 内容").Focused {
+		t.Fatal("opening the emoji picker left the comment focused")
+	}
 	open := panel.Frame.Origin.Y
 	if open >= closed {
 		t.Fatalf("opening did not grow the sheet: open=%v, closed=%v", open, closed)
@@ -278,6 +281,9 @@ func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {
 	}
 	app.Advance(200 * time.Millisecond)
 	app.Press("role:button 表情")
+	if !app.Find("role:textbox 内容").Focused {
+		t.Fatal("closing the emoji picker did not return focus to the comment")
+	}
 	app.Advance(50 * time.Millisecond)
 	if y := panel.ShownFrame.Origin.Y; y <= open || y >= closed {
 		t.Fatalf("closing skipped its intermediate position: open=%v, current=%v, closed=%v", open, y, closed)

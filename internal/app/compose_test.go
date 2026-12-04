@@ -165,8 +165,12 @@ func TestComposeKeepsDraftWhenChangingLayoutAndVisibility(t *testing.T) {
 	app.WaitFor("role:radio 大封面", time.Second)
 	app.Press("role:button #推荐话题")
 	app.Press("role:radio 九宫格")
+	app.Focus("role:textbox 正文")
 	app.Press("role:button 权限设置")
 	app.Press("role:radio 仅自己可见")
+	if !app.Find("role:textbox 正文").Focused {
+		t.Fatal("closing post visibility settings did not return focus to the editor")
+	}
 	app.Press("id:compose-publish")
 	select {
 	case draft := <-b.posts:

@@ -9,7 +9,7 @@ import (
 	"app/internal/backend"
 )
 
-func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], link *core.Signal[backend.Link], video *core.Signal[backend.PublishVideo], declaration *core.Signal[int], insert func(string), hasPhotos, disabled func() bool) (core.Node, core.Node, core.Node) {
+func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], link *core.Signal[backend.Link], video *core.Signal[backend.PublishVideo], declaration *core.Signal[int], insert func(string), hasPhotos, disabled func() bool, finish func()) (core.Node, core.Node, core.Node) {
 	sheet := core.NewSignal(cx, "")
 	open := func(name string) func() { return func() { expanded.Set(false); sheet.Set(name) } }
 	panel := core.Show{When: expanded.Get, Then: func(*core.Scope) core.Node {
@@ -57,7 +57,11 @@ func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], li
 		if kind == "" {
 			return nil
 		}
-		close := func() { cx.DismissKeyboard(); sheet.Set("") }
+		close := func() {
+			cx.DismissKeyboard()
+			sheet.Set("")
+			finish()
+		}
 		shown := func() bool { return sheet.Get() == kind }
 		title := label(kind, textTitle, 500, "text-on-surface")
 		switch kind {

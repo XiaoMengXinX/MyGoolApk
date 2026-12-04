@@ -87,8 +87,15 @@ func TestChatKeepsTextDraftWhileSendingPhoto(t *testing.T) {
 	app.Key("left")
 	app.Key("shift+left")
 	app.Press("role:button 表情")
+	if app.Find("role:textbox 私信").Focused {
+		t.Fatal("opening the emoji picker left the chat editor focused")
+	}
 	emoji := backend.EmojiChoices()[0].Text
 	app.Press("role:button " + emoji)
+	app.Press("role:button 表情")
+	if !app.Find("role:textbox 私信").Focused {
+		t.Fatal("closing the emoji picker did not return focus to the chat editor")
+	}
 
 	var data bytes.Buffer
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
@@ -98,6 +105,9 @@ func TestChatKeepsTextDraftWhileSendingPhoto(t *testing.T) {
 		return []core.PickedFile{{Name: "photo.png", MIME: "image/png", Data: data.Bytes(), Size: core.Size{Width: 2, Height: 3}}}
 	}
 	app.Press("role:button 更多私信操作")
+	if app.Find("role:textbox 私信").Focused {
+		t.Fatal("opening chat attachments left the chat editor focused")
+	}
 	app.WaitForGone("role:button "+emoji, time.Second)
 	app.FastForward(chatPanelMotion.Duration)
 	app.Press("role:button 选图片")

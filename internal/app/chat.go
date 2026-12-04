@@ -117,6 +117,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 	pickingFeed := core.NewSignal(cx, false)
 	panel := core.NewSignal(cx, chatPanelClosed)
 	panelContent := core.NewSignal(cx, chatPanelClosed)
+	var focus composerFocus
 	// The messages move with the bar as a panel opens or closes.
 	setPanel := func(p chatPanel) {
 		if panel.GetUntracked() != p {
@@ -134,6 +135,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 		sending.Set(true)
 		editor.SetEditable(false)
 		setPanel(chatPanelClosed)
+		focus.discard()
 		draft := backend.MessageDraft{SharedFeed: shared.GetUntracked()}
 		if picked := photo.GetUntracked(); picked != nil {
 			image := uploadImage(*picked)
@@ -171,6 +173,9 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 		cx.PickImages(core.PickOptions{}, func(files []core.PickedFile) {
 			if len(files) > 0 {
 				photo.Set(&files[0])
+				focus.discard()
+			} else {
+				focus.restore()
 			}
 		})
 	})
@@ -182,9 +187,10 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 		button := tap(name, func() {
 			if panel.GetUntracked() == target {
 				setPanel(chatPanelClosed)
+				focus.restore()
 				return
 			}
-			editor.Blur()
+			focus.suspend(cx)
 			panelContent.Set(target)
 			setPanel(target)
 		}, core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: core.NoShrink, CornerRadius: 24,
@@ -206,7 +212,10 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 	}
 	field := emojiEditorView(editor, "私信", "发私信…", core.Edges{Top: 12, Bottom: 12, Right: 12})
 	field.Style = fill.Merge(core.Style{Height: core.Pt(48)})
-	field.OnFocus = func() { setPanel(chatPanelClosed) }
+	field.OnFocus = func() {
+		focus.discard()
+		setPanel(chatPanelClosed)
+	}
 	const composerHeight = 64
 	composer := row(core.Style{Height: core.Pt(composerHeight), Padding: core.Symmetric(8, 12), Gap: 4, AlignItems: core.AlignEnd}, "",
 		row(fill.Merge(core.Style{MinHeight: core.Pt(48), AlignItems: core.AlignCenter, CornerRadius: 24}), "bg-surface-container-highest",
@@ -310,9 +319,13 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Share
 		}},
 		bar,
 		core.Show{When: pickingFeed.Get, Then: func(cx *core.Scope) core.Node {
-			close := func() { pickingFeed.Set(false) }
+			close := func() {
+				pickingFeed.Set(false)
+				focus.restore()
+			}
 			return a.chatFeedPicker(cx, pickingFeed.Get, close, func(feed backend.SharedFeed) {
 				shared.Set(&feed)
+				focus.discard()
 				close()
 			})
 		}})
@@ -418,6 +431,7 @@ func emojiGrid(choices []backend.RichSpan, insert func(backend.RichSpan)) core.N
 	const columns = 6
 	return core.List{
 		Style:         fill,
+		Behavior:      core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
 		Count:         func() int { return (len(choices) + columns - 1) / columns },
 		EstimatedSize: 48,
 		Row: func(cx *core.Scope, r core.ListRow) core.Node {

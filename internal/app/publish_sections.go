@@ -13,7 +13,7 @@ import (
 	"app/internal/backend"
 )
 
-func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarget, selected *core.Signal[backend.PublishSection], disabled func() bool, blur func()) (core.Node, core.Node) {
+func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarget, selected *core.Signal[backend.PublishSection], disabled func() bool, begin, finish func()) (core.Node, core.Node) {
 	open := core.NewSignal(cx, false)
 	row := core.Show{When: func() bool { return board().Param != "" }, Then: func(*core.Scope) core.Node {
 		title := func() string {
@@ -22,7 +22,7 @@ func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarg
 			}
 			return "选择子板块"
 		}
-		choose := tap("选择子板块", func() { blur(); open.Set(true) }, core.Style{Height: core.Pt(32), MaxWidth: core.Pt(128), Padding: core.Symmetric(0, 10), BorderWidth: 1, CornerRadius: 16, JustifyContent: core.JustifyCenter}, "border-outline-variant", core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)})
+		choose := tap("选择子板块", func() { begin(); open.Set(true) }, core.Style{Height: core.Pt(32), MaxWidth: core.Pt(128), Padding: core.Symmetric(0, 10), BorderWidth: 1, CornerRadius: 16, JustifyContent: core.JustifyCenter}, "border-outline-variant", core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)})
 		choose.Disabled = disabled
 		return choose
 	}}
@@ -35,7 +35,7 @@ func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarg
 		tabs := core.NewSignalFunc[[]backend.PublishSectionOption](cx, nil, nil)
 		loading := core.NewSignal(cx, false)
 		failure := core.NewSignal(cx, "")
-		close := func() { open.Set(false) }
+		close := func() { open.Set(false); finish() }
 		choose := func(value backend.PublishSection) { selected.Set(value); close() }
 		ctx := cx.Context()
 		load := func() {
