@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 type imageTestTransport func(*http.Request) (*http.Response, error)
@@ -169,5 +172,38 @@ func TestImageCacheLimitEvictsOldestFiles(t *testing.T) {
 	}
 	if size, err := s.cacheSize(); err != nil || size != 100*imageCacheMB {
 		t.Fatalf("cache size after a new download = %d, %v", size, err)
+	}
+}
+
+func TestPictureKeepsItsFileWhileItsAddressStays(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	url := "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg.m.jpg"
+	want := store.pathOf(url)
+	var picture bytes.Buffer
+	if err := jpeg.Encode(&picture, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, picture.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var page *core.Signal[int]
+	var seen []string
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, images: store}
+		page = core.NewSignal(cx, 0)
+		file := a.imageFile(cx, func() string { page.Get(); return url })
+		cx.Effect(func() { seen = append(seen, file()) })
+		return core.View{}
+	})
+	app.WaitUntil(time.Second, func() bool { return len(seen) > 0 && seen[len(seen)-1] == want })
+	seen = nil
+	for next := 1; next <= 3; next++ {
+		app.Post(func() { page.Set(next) })
+	}
+	app.Settle()
+	for _, file := range seen {
+		if file != want {
+			t.Fatalf("turning pages showed the picture as %q, want %q throughout", seen, want)
+		}
 	}
 }

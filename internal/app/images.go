@@ -376,8 +376,11 @@ func (a *App) imageFile(cx *core.Scope, url func() string) func() string {
 
 func (a *App) loadImageFile(cx *core.Scope, url func() string, original bool) func() string {
 	src := core.NewSignal(cx, "")
+	// Callers' url funcs may read signals that leave the address unchanged,
+	// as a pager reads its page; loading again would blank an HDR photo.
+	key := core.NewMemo(cx, url)
 	cx.Effect(func() {
-		u := url()
+		u := key.Get()
 		if u == "" {
 			src.Set("")
 			return
@@ -401,7 +404,7 @@ func (a *App) loadImageFile(cx *core.Scope, url func() string, original bool) fu
 				return
 			}
 			cx.Post(func() {
-				if url() == u {
+				if key.GetUntracked() == u {
 					src.Set(p)
 				}
 			})
