@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Extract diagnostic facts for the GitHub Issue analysis prompt."""
+
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.error import URLError
+
+import fetch_diagnostic
+
+
+RECEIPT = re.compile(r"MGA-[23456789A-HJ-NP-Z]{6}", re.IGNORECASE | re.ASCII)
+OPT_OUT = "不允许将诊断摘要交给AI分析"
+ENVIRONMENT = {
+    "version": r"\d+(?:\.\d+){1,3}",
+    "build": r"\d+",
+    "build_type": r"development|debug|release",
+    "platform": r"android|ios|macos|windows|linux",
+    "arch": r"arm64|amd64|386",
+    "os_version": r"\d+(?:\.\d+){0,3}",
+    "hdr_display": r"true|false",
+}
+MODULES = {
+    "api", "image", "hdr photo", "viewer", "video", "login", "web view",
+    "update", "diaglog", "notice", "crash reports",
+}
+API_RESULT = re.compile(
+    r"^api: (GET|POST|PUT|DELETE|PATCH|HEAD) (/v6/[A-Za-z]+/[A-Za-z]+)"
+    r"(?: \{[^\n]*\})? HTTP (\d{3})(?: status=(-?\d+) error=(-?\d+))?"
+)
+APP_FRAME = re.compile(
+    r"^(?:created by )?(app/internal/[a-z/]+\.(?:\(\*[A-Za-z0-9_]+\)\.)?"
+    r"[A-Za-z_][A-Za-z0-9_.]*)\(",
+    re.MULTILINE,
+)
+
+
+def receipt_from(body):
+    sections = re.split(r"^### ([^\r\n]+)\r?\n", body, flags=re.MULTILINE)
+    receipt = ""
+    for title, value in zip(sections[1::2], sections[2::2]):
+        if title == "AI诊断（可选）" and re.search(
+            rf"^- \[[xX]\] {re.escape(OPT_OUT)}[ \t]*\r?$", value, flags=re.MULTILINE
+        ):
+            return None
+        if title == "诊断回执码（可选）":
+            receipt = value.strip()
+    return receipt.upper() if RECEIPT.fullmatch(receipt) else None
+
+
+def summarize(rows):
+    # Select fields and counters instead of forwarding free-form notes,
+    # exception text, URLs, request parameters, or any raw log lines.
+    environment, frames, api_results, warnings = {}, {}, Counter(), Counter()
+    crashes = 0
+    for _, kind, level, line in sorted(rows):
+        if kind == "summary":
+            for field in line.splitlines():
+                name, _, value = field.partition(": ")
+                if name in ENVIRONMENT and re.fullmatch(ENVIRONMENT[name], value, re.ASCII):
+                    environment[name] = value
+        elif kind == "crash":
+            crashes += 1
+            for match in APP_FRAME.finditer(line):
+                frames[match[1]] = None
+        elif level in {"WARN", "ERROR", "FATAL"}:
+            module = line.partition(":")[0]
+            if module in MODULES:
+                warnings[module] += 1
+            if match := API_RESULT.match(line):
+                method, path, http, status, error = match.groups()
+                api_results[f"{method} {path} HTTP {http} status={status or 0} error={error or 0}"] += 1
+    return {
+        "environment": environment,
+        "crash_reports": crashes,
+        "app_stack_frames": list(frames)[:8],
+        "warnings_by_module": dict(warnings),
+        "api_failures": dict(api_results.most_common(8)),
+    }
+
+
+def main():
+    issue = json.load(sys.stdin)
+    labels = {label["name"].lower() for label in issue["labels"]}
+    receipt = None
+    if issue["state"] == "open" and "bug" in labels and "ai-ignore" not in labels:
+        receipt = receipt_from(issue["body"] or "")
+    key = os.environ.get("POSTHOG_PERSONAL_API_KEY")
+    if not receipt or not key:
+        result = {"status": "not_requested" if not receipt else "unavailable"}
+    else:
+        try:
+            rows = fetch_diagnostic.fetch(key, receipt)
+        except (URLError, TimeoutError, ValueError, KeyError, SystemExit):
+            print("::warning::PostHog diagnostic lookup failed")
+            result = {"status": "unavailable"}
+        else:
+            result = {"status": "found", **summarize(rows)} if rows else {"status": "not_found"}
+    Path(os.environ["RUNNER_TEMP"], "issue-diagnostics.json").write_text(
+        json.dumps(result, ensure_ascii=False), encoding="utf-8"
+    )
+    print(f"Diagnostic lookup: {result['status']}")
+
+
+if __name__ == "__main__":
+    main()

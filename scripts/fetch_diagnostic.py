@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 
 HOST = os.environ.get("POSTHOG_HOST", "https://eu.posthog.com")
+PROJECT = os.environ.get("POSTHOG_PROJECT_ID", "@current")
 PAGE = 5000
 RETENTION_DAYS = 15
 
@@ -26,7 +27,7 @@ def query(key, report_id, start_ns, end_ns):
         "direction": "forward",
     })
     req = urllib.request.Request(
-        f"{HOST}/api/projects/@current/logs/loki/api/v1/query_range?{params}",
+        f"{HOST}/api/projects/{PROJECT}/logs/loki/api/v1/query_range?{params}",
         headers={"Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = json.load(resp)
