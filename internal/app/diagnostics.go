@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +20,7 @@ import (
 
 	"app/internal/diaglog"
 	"app/internal/netconf"
+	"app/internal/posthog"
 	"app/internal/telemetry"
 )
 
@@ -53,6 +53,7 @@ func startDiagnostics(cx *core.Scope, local localState) {
 		diaglog.Warnf("diaglog: %v", err)
 	}
 	logs.SetDebugUntil(local.DebugLogUntil)
+	startMobileCrashCapture(cx)
 	diaglog.Infof("perf: root built %dms after the Go runtime started", diaglog.SinceLaunch().Milliseconds())
 	env := cx.Env()
 	environment, reported := environmentFacts(cx, local, false), env.OSVersion()
@@ -500,7 +501,7 @@ func (d *diagnostics) newReport(cx *core.Scope, note string, automatic bool) fun
 		if automatic {
 			b.Log = diaglog.DefaultLevelTail(b.Log, automaticLogTail)
 		}
-		sent, err := b.Send(ctx, &http.Client{Transport: http.DefaultTransport}, diagnosticsEndpoint, posthogReleaseToken, resource)
+		sent, err := b.Send(ctx, posthog.Client(posthogIngestProxy, 0), diagnosticsEndpoint, posthogReleaseToken, resource)
 		diaglog.Infof("diaglog: report %s sent in %d requests, automatic=%t", id, sent, automatic)
 		if err != nil {
 			return id, err

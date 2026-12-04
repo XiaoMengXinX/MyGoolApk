@@ -23,6 +23,13 @@ if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${GITHUB_EVENT_NAME:-}" = push ] &&
             exit 1
             ;;
     esac
+    if [ -n "$token" ] && [ -n "${POSTHOG_INGEST_PROXY:-}" ]; then
+        case "$POSTHOG_INGEST_PROXY" in
+            *[!a-zA-Z0-9./:-]*) echo "Invalid POSTHOG_INGEST_PROXY" >&2; exit 1 ;;
+            https://*) set -- -ldflags "-X app/internal/app.posthogIngestProxy=$POSTHOG_INGEST_PROXY" "$@" ;;
+            *) echo "POSTHOG_INGEST_PROXY must be an HTTPS origin" >&2; exit 1 ;;
+        esac
+    fi
 fi
 
 case "$target" in

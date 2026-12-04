@@ -146,6 +146,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
+          POSTHOG_INGEST_PROXY: ${{ vars.POSTHOG_INGEST_PROXY }}
           NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -209,6 +210,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
+          POSTHOG_INGEST_PROXY: ${{ vars.POSTHOG_INGEST_PROXY }}
           NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
@@ -254,6 +256,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           IOS_ONLY: ${{ needs.prepare.outputs.ios_only }}
           POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
+          POSTHOG_INGEST_PROXY: ${{ vars.POSTHOG_INGEST_PROXY }}
         run: |
           if [[ "$IOS_ONLY" == true ]]; then
             VERSION="${VERSION%-ios.*}"
@@ -278,6 +281,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           MACOS_ONLY: ${{ needs.prepare.outputs.macos_only }}
           POSTHOG_EU_PROJECT_TOKEN: ${{ secrets.POSTHOG_EU_PROJECT_TOKEN }}
+          POSTHOG_INGEST_PROXY: ${{ vars.POSTHOG_INGEST_PROXY }}
           NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
         run: |
           if [[ "$MACOS_ONLY" == true ]]; then

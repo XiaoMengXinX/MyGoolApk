@@ -11,21 +11,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"app/internal/posthog"
 )
 
-const endpoint = "https://eu.i.posthog.com/i/v1/analytics/events"
+const endpoint = "https://" + posthog.Host + "/i/v1/analytics/events"
 
 type captureClient struct {
 	token, endpoint string
 	http            *http.Client
 }
 
-func newCaptureClient(token string) captureClient {
-	return captureClient{token: token, endpoint: endpoint, http: &http.Client{
-		Transport:     http.DefaultTransport,
-		Timeout:       10 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+func newCaptureClient(token, proxy string) captureClient {
+	return captureClient{token: token, endpoint: endpoint, http: posthog.Client(proxy, 10*time.Second)}
 }
 
 func validProjectToken(token string) bool {

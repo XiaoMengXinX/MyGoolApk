@@ -52,8 +52,8 @@ func Production(token, appID, platform string, development bool) bool {
 
 // Open loads the small local journal. resolveOS, if supplied, runs on the
 // worker after the first enabled foreground activation.
-func Open(dataDir, token string, metadata Metadata, resolveOS func() string) (*Client, error) {
-	return open(dataDir, newCaptureClient(token), metadata, resolveOS)
+func Open(dataDir, token, proxy string, metadata Metadata, resolveOS func() string) (*Client, error) {
+	return open(dataDir, newCaptureClient(token, proxy), metadata, resolveOS)
 }
 
 func open(dataDir string, transport captureClient, metadata Metadata, resolveOS func() string) (*Client, error) {

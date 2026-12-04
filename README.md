@@ -63,6 +63,12 @@ git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 sh nsgo/internal/platform/android/runtime/build.sh
 ```
 
+### PostHog接收备用域名
+
+备用域名通过Cloudflare Tunnel接入Caddy，Caddy再转发到`eu.i.posthog.com`。路由只接收`POST /i/v1/logs`和`POST /i/v1/analytics/events`，校验项目Bearer token，限制请求体为2 MiB，并保留Authorization和gzip请求体。服务端的运行与维护步骤见宿主机的`~/agent.md`。
+
+把该HTTPS origin设为GitHub仓库变量`POSTHOG_INGEST_PROXY`。正式构建优先直连PostHog，在连接失败或遇到常见的拦截响应时尝试备用域名。遥测、手动上传和自动崩溃上报共用这条路径及同一组隐私开关。
+
 ### 运行测试与构建
 
 Android构建通过 `scripts/build-android.sh` 生成原生组件，需安装JDK、Gradle和Android SDK 35。

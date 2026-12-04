@@ -14,6 +14,7 @@ import (
 )
 
 var posthogReleaseToken string // Set by the tagged release workflow.
+var posthogIngestProxy string  // Optional HTTPS fallback set by the tagged release workflow.
 
 type telemetryControl struct {
 	client      *telemetry.Client
@@ -33,7 +34,7 @@ func startTelemetry(cx *core.Scope) *telemetryControl {
 	} else if version := env.OSVersion(); version.Major != 0 {
 		m.SystemVersion = version.String()
 	}
-	client, err := telemetry.Open(cx.DataDir(), posthogReleaseToken, m, resolveOS)
+	client, err := telemetry.Open(cx.DataDir(), posthogReleaseToken, posthogIngestProxy, m, resolveOS)
 	if err != nil {
 		log.Printf("telemetry: could not open local state: %v", err)
 		return nil
@@ -84,7 +85,7 @@ func (a *App) telemetryOptions(cx *core.Scope) core.Node {
 			toggle("遥测数据", "匿名统计和诊断日志发送至 PostHog EU", telemetry.All, master.Get, func() bool { return t != nil }),
 			toggle("安装与活跃统计", "", telemetry.Installation, installation.Get, master.Get),
 			toggle("使用体验统计", "", telemetry.Experience, experience.Get, master.Get),
-			toggleOptionRow("自动上传崩溃日志", "",
+			toggleOptionRowWithTitle(a.crashReportTitle(), "",
 				func() bool { return master.Get() && crashes.Get() }, master.Get, func(on bool) {
 					crashes.Set(on)
 					a.local.AutoCrashReports = on

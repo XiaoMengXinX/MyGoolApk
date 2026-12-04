@@ -10,6 +10,10 @@ import (
 // spinner is an indeterminate progress ring in the primary color.
 func spinner() core.Node { return ui.Spinner{Size: 28, LineWidth: 3} }
 
+func topLoading() core.Node {
+	return column(core.Style{Padding: core.All(16), AlignItems: core.AlignCenter}, "", spinner())
+}
+
 // textButton is a Material 3 text button.
 func textButton(text string, fn func()) core.View {
 	return tap(text, fn, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
@@ -67,8 +71,11 @@ func textButtonOn(text string, fn func(), class string) core.Node {
 // listItem is a Material 3 one-line list item: a leading icon, a title and
 // a trailing node.
 func listItem(glyph *symbol, title string, trailing core.Node, fn func()) core.Node {
-	kids := []core.Node{icon(glyph, 24, "text-on-surface-variant"),
-		core.Text{Content: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))}}
+	var kids []core.Node
+	if glyph != nil {
+		kids = append(kids, icon(glyph, 24, "text-on-surface-variant"))
+	}
+	kids = append(kids, core.Text{Content: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))})
 	if trailing != nil {
 		kids = append(kids, trailing)
 	}
@@ -106,17 +113,25 @@ func toggleRow(glyph *symbol, title string, on func() bool, set func(bool)) core
 // toggleOptionRow is a switch row with supporting text and an optional enabled
 // predicate that dims the row and disables the switch when false.
 func toggleOptionRow(title, subtitle string, on, enabled func() bool, set func(bool)) core.Node {
-	sw := m3Switch(on, set, title)
+	return toggleOptionRowWithTitle(core.Text{Content: title, Class: "text-on-surface", Style: textStyle(textBody, 400)},
+		subtitle, on, enabled, set)
+}
+
+func toggleOptionRowWithTitle(title core.Text, subtitle string, on, enabled func() bool, set func(bool)) core.Node {
+	sw := m3Switch(on, set, title.Content)
 	if enabled != nil {
 		sw.Disabled = func() bool { return !enabled() }
 	}
 	style := core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(10, 16), Gap: 16, AlignItems: core.AlignCenter}
-	var text core.Node = core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))}
+	var text core.Node
 	if subtitle != "" {
 		style.MinHeight = core.Pt(64)
 		text = column(fill.Merge(core.Style{Gap: 2}), "",
-			label(title, textBody, 400, "text-on-surface"),
+			title,
 			core.Text{Content: subtitle, Class: "text-on-surface-variant", MaxLines: 3, Style: textStyle(textSecondary, 400)})
+	} else {
+		title.Style = fill.Merge(title.Style)
+		text = title
 	}
 	view := row(style, "", text, sw).(core.View)
 	if enabled != nil {
