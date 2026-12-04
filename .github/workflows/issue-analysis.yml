@@ -1,0 +1,72 @@
+name: Issue analysis
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-analysis-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    if: >-
+      github.repository == 'XiaoMengXinX/MyGoolApk' &&
+      github.event.issue.state == 'open' &&
+      !github.event.issue.pull_request &&
+      github.event.sender.type == 'User' &&
+      contains(github.event.issue.labels.*.name, 'bug') &&
+      !contains(github.event.issue.labels.*.name, 'ai-ignore') &&
+      (
+        (github.event_name == 'issues' &&
+          (github.event.action != 'labeled' || github.event.label.name == 'ai-rerun')) ||
+        (github.event_name == 'issue_comment' &&
+          github.event.comment.user.login == github.event.issue.user.login &&
+          contains(github.event.issue.labels.*.name, 'needs-info'))
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ISSUE_AI_CONFIGURED: ${{ secrets.ISSUE_AI_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.ISSUE_AI_CONFIGURED == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Prepare diagnostic context
+        if: env.ISSUE_AI_CONFIGURED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          POSTHOG_PROJECT_ID: '373065'
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" | python3 scripts/issue_diagnostics.py
+          ruby -ryaml -e '
+            prompt = YAML.safe_load(File.read(".github/prompts/issue-analysis.yml"))
+            diagnostics = File.read(File.join(ENV.fetch("RUNNER_TEMP"), "issue-diagnostics.json"))
+            prompt.fetch("messages") << { "role" => "user", "content" => "诊断摘要\n#{diagnostics}" }
+            File.write(File.join(ENV.fetch("RUNNER_TEMP"), "issue-analysis.prompt.yml"), YAML.dump(prompt))
+          '
+
+      - name: Analyze and reply
+        if: env.ISSUE_AI_CONFIGURED == 'true'
+        uses: mingzaily/issue-ai-analyze@2713d5d641c3b8d47b94b4b11ce74d613b7f2daa # v1.2.1
+        with:
+          github-token: ${{ github.token }}
+          prompt-file: ${{ runner.temp }}/issue-analysis.prompt.yml
+          model: group/deepseek-v4.1-flash
+          openai-compatible-endpoint: https://ai.neko.center/v1
+          openai-compatible-token: ${{ secrets.ISSUE_AI_API_KEY }}
+          openai-compatible-response-format: json_object
+          openai-compatible-headers: |
+            x-opencode-session: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number }}
+            User-Agent: MyGoolApk-IssueBot/1.0
