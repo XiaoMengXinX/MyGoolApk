@@ -9,7 +9,10 @@ import (
 )
 
 func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count int) core.Node {
+	env := cx.Env()
+	mac := env.OS() == core.OSMacOS
 	width := core.NewSignal(cx, core.Points(0))
+	height := core.NewSignal(cx, core.Points(0))
 	at := core.NewSignal(cx, 0)
 	settledPage := core.NewSignal(cx, 0)
 	var ref core.Ref
@@ -40,8 +43,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		image := func() backend.Image { return get()[i] }
 		badges := a.inlinePhotoBadges(image)
 		badges.StyleFunc = func() core.Style {
-			w := width.Get()
-			frame := core.Size{Width: w, Height: w / core.Points(bigCoverRatio(get()))}
+			frame := core.Size{Width: width.Get(), Height: height.Get()}
 			fitted := viewerImageSize(image(), frame)
 			x := core.Pt((frame.Width-fitted.Width)/2 + 6)
 			return core.Style{Left: x, Right: x, Top: core.Pt((frame.Height-fitted.Height)/2 + 6)}
@@ -72,12 +74,25 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		content = slide.row(pages, func(i int) { at.Set(i) })
 	}
 	pager := core.Scroll{
+		TestID:     "big-cover-gallery",
 		Ref:        &ref,
 		Horizontal: true, HideIndicator: true,
-		Behavior:  core.ScrollBehavior{Paging: true, NoScroll: count == 1 || slide != nil},
-		Style:     core.Style{Overflow: core.Hidden},
-		StyleFunc: func() core.Style { return core.Style{AspectRatio: bigCoverRatio(get())} },
+		Behavior: core.ScrollBehavior{Paging: true, NoScroll: count == 1 || slide != nil},
+		Style:    core.Style{Overflow: core.Hidden},
+		StyleFunc: func() core.Style {
+			ratio := bigCoverRatio(get())
+			if mac {
+				// Leave room for the author, gallery controls and post actions.
+				h := env.Window().Height * 0.55
+				if w := width.Get(); w > 0 {
+					h = min(h, w/core.Points(ratio))
+				}
+				return core.Style{Width: core.Pct(100), Height: core.Pt(h)}
+			}
+			return core.Style{AspectRatio: ratio}
+		},
 		OnLayout: func(b core.Bounds) {
+			height.Set(b.Size.Height)
 			was := width.GetUntracked()
 			if b.Size.Width > 0 && b.Size.Width != was {
 				width.Set(b.Size.Width)

@@ -29,7 +29,8 @@ const (
 	// railWidth is the navigation rail's.
 	railWidth core.Points = 80
 	// pageMaxWidth keeps a page's lines short enough to read in a wide pane.
-	pageMaxWidth core.Points = 760
+	pageMaxWidth    core.Points = 760
+	macPageMaxWidth core.Points = 960
 	// dialogWidth is the width of what a compact window shows as a bottom
 	// sheet, shown as a dialog in a wider one.
 	dialogWidth core.Points = 560

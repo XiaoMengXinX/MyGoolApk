@@ -353,9 +353,12 @@ func emptyPane() core.Node {
 // under is a layer of the app's own stack: the shell or a page, which
 // shifts and dims while covered and takes no touches then; ref and scrim name
 // it and its dimming for a back gesture to move. place, when not nil, is
-// where the layer is while not covered. A page keeps to pageMaxWidth in the
-// middle of a wide pane.
+// where the layer is while not covered. Pages are centered in a wide pane.
 func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content core.Node, place func() core.Style) core.Node {
+	maxWidth := pageMaxWidth
+	if s.cx.Env().OS() == core.OSMacOS {
+		maxWidth = macPageMaxWidth
+	}
 	return core.View{
 		Ref:   ref,
 		Class: "bg-background",
@@ -371,7 +374,7 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 			return st
 		},
 		Children: []core.Node{
-			core.View{Style: fill.Merge(core.Style{Width: core.Pct(100), MaxWidth: core.Pt(pageMaxWidth)}), Children: []core.Node{content}},
+			core.View{Style: fill.Merge(core.Style{Width: core.Pct(100), MaxWidth: core.Pt(maxWidth)}), Children: []core.Node{content}},
 			core.View{
 				Ref:       scrim,
 				Class:     "bg-black/10",
