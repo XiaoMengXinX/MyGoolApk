@@ -80,8 +80,11 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 
 func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class string, side core.Points, dragArea sheetDragArea, header core.Node, children []core.Node) core.Node {
 	env := cx.Env()
+	bottomInset := core.NewMemo(cx, func() core.Points {
+		return max(env.SafeArea().Bottom, env.KeyboardHeight())
+	})
 	style := func() core.Style {
-		bottom := max(env.SafeArea().Bottom, env.KeyboardHeight())
+		bottom := bottomInset.Get()
 		return core.Style{Padding: core.Edges{Top: sheetTopPadding, Right: side, Bottom: bottom + sheetBottomPadding, Left: side}, Gap: sheetGap,
 			CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
 	}
@@ -90,6 +93,9 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class strin
 	top := []core.Node{handle}
 	if header != nil {
 		top = append(top, header)
+	}
+	if env.OS() == core.OSIOS {
+		return iosSheet(open, onClose, class, style, append(top, children...))
 	}
 	sheet := base.Sheet{
 		Open: open,

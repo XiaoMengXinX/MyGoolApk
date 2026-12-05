@@ -58,3 +58,44 @@ func TestAndroidActionSheetFollowsDragFromItsContent(t *testing.T) {
 	app.Advance(300 * time.Millisecond)
 	app.WaitForGone("role:dialog", time.Second)
 }
+
+func TestIOSSheetTracksDragAndRetainsItsExit(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		open := core.NewSignal(cx, true)
+		closed := func() { open.Set(false) }
+		return core.View{TestID: "host", Style: fill, Children: []core.Node{
+			textButton("打开", func() { open.Set(true) }),
+			bottomSheetOf(cx, open.Get, closed, "bg-surface-container-low", sheetSidePadding, sheetDragHandle, nil,
+				[]core.Node{core.View{TestID: "sheet-content", Style: core.Style{Height: core.Pt(200)}}}),
+		}}
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS}), nsgotest.Size(360, 760), nsgotest.ManualFrames())
+	app.Advance(350 * time.Millisecond)
+	panel := app.Find("role:dialog")
+	atRest := panel.WindowFrame().Origin.Y
+
+	finger := app.Touch("id:sheet-content", core.Point{X: 80, Y: 40})
+	finger.Move(core.Point{X: 80, Y: 67})
+	if moved := panel.WindowFrame().Origin.Y - atRest; moved != 27 {
+		t.Fatalf("sheet followed by %vdp, want 27dp", moved)
+	}
+	finger.Move(core.Point{X: 80, Y: 67})
+	finger.Lift()
+	app.Advance(250 * time.Millisecond)
+	if panel.WindowFrame().Origin.Y != atRest {
+		t.Fatal("sheet did not return after a short drag")
+	}
+
+	app.PressAt("id:host", core.Point{X: 180, Y: 250})
+	if !shows(app, "role:dialog") {
+		t.Fatal("sheet was removed before the exit animation")
+	}
+	app.Advance(250 * time.Millisecond)
+	app.WaitForGone("role:dialog", time.Second)
+
+	app.Press("role:button 打开")
+	app.Advance(350 * time.Millisecond)
+	app.DragAt("id:sheet-content", core.Point{X: 80, Y: 40}, core.Point{Y: 30}, core.Point{Y: 130})
+	app.Advance(250 * time.Millisecond)
+	app.WaitForGone("role:dialog", time.Second)
+}
