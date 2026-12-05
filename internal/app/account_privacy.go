@@ -74,7 +74,7 @@ func (a *App) accountPrivacyPage(cx *core.Scope) core.Node {
 			}
 			actions[i+1] = core.AlertAction{Label: option.label}
 		}
-		return listItem(nil, title, label(summary, textSecondary, 400, "text-on-surface-variant"), func() {
+		return tap(title, func() {
 			if saving.GetUntracked() {
 				return
 			}
@@ -83,7 +83,9 @@ func (a *App) accountPrivacyPage(cx *core.Scope) core.Node {
 					set(key, options[choice-1].value)
 				}
 			})
-		})
+		}, core.Style{MinHeight: core.Pt(64), Padding: core.Symmetric(10, 16), Gap: 2, JustifyContent: core.JustifyCenter}, "",
+			label(title, textBody, 400, "text-on-surface"),
+			label(summary, textSecondary, 400, "text-on-surface-variant"))
 	}
 	toggle := func(key backend.PrivacySetting, title, subtitle string, confirm bool) core.Node {
 		if settings.Get()[key] == "" {

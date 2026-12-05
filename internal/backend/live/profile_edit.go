@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -111,13 +112,21 @@ func (b *coolapkBackend) UpdateProfileImage(ctx context.Context, kind backend.Pr
 	case backend.ProfileCover:
 		_, urls, err := b.uploadImages(ctx, coolapk.UploadPrepareRequest{Bucket: "avatar", Dir: "cover"}, []backend.UploadImage{image})
 		if err != nil {
-			return "", err
+			return "", profileCoverError(err)
 		}
 		_, err = b.client.ChangeAvatarCoverWithCtx(ctx, urls[0])
-		return normalizeCoolapkImage(urls[0]), err
+		return normalizeCoolapkImage(urls[0]), profileCoverError(err)
 	default:
 		return "", fmt.Errorf("unknown profile image %d", kind)
 	}
+}
+
+func profileCoverError(err error) error {
+	var apiErr *coolapk.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == -101 && apiErr.Message == "1级才能上传自定义封面" {
+		return fmt.Errorf("%w: %w", backend.ErrProfileCoverLevel, err)
+	}
+	return err
 }
 
 func (b *coolapkBackend) updateSavedAvatar(avatar string) {

@@ -17,6 +17,11 @@ const (
 	dialogPadding      = 24
 )
 
+// sheetRows offsets the rows' 16dp padding to align their content with the header.
+func sheetRows(rows ...core.Node) core.Node {
+	return column(core.Style{Margin: core.Symmetric(0, -16)}, "", rows...)
+}
+
 type sheetDragArea uint8
 
 const (

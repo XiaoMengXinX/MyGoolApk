@@ -15,7 +15,7 @@ import (
 )
 
 func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPair)) core.Node {
-	return a.qrScanner(cx, "扫描草稿二维码", dismiss, func(text string) error {
+	return a.qrScanner(cx, "扫描草稿二维码", core.ModalSlide, dismiss, func(text string) error {
 		pair, err := parseDraftPair(text)
 		if err == nil {
 			receive(pair)
@@ -24,7 +24,7 @@ func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPai
 	})
 }
 
-func (a *App) qrScanner(cx *core.Scope, title string, dismiss func(), receive func(string) error) core.Node {
+func (a *App) qrScanner(cx *core.Scope, title string, animation core.ModalAnimation, dismiss func(), receive func(string) error) core.Node {
 	permission := core.NewSignal(cx, core.PermissionUnknown)
 	picking := core.NewSignal(cx, false)
 	torch := core.NewSignal(cx, false)
@@ -132,7 +132,7 @@ func (a *App) qrScanner(cx *core.Scope, title string, dismiss func(), receive fu
 		}}
 	header := row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(0, 8)}, "",
 		iconButton(&symbols.Back, "返回", "text-white", dismiss), label(title, textTitle, 500, "text-white"))
-	return core.Modal{Label: title, Presentation: core.ModalFullScreen,
+	return core.Modal{Label: title, Presentation: core.ModalFullScreen, Animation: animation,
 		Android: core.AndroidModalProps{StatusBarTranslucent: true}, StatusBar: core.StatusBarSetting{Foreground: core.StatusBarLight},
 		OnRequestClose: func(string) { dismiss() },
 		Children: []core.Node{core.View{Class: "bg-black", Style: fill,

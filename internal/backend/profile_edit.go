@@ -1,6 +1,11 @@
 package backend
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+var ErrProfileCoverLevel = errors.New("profile cover requires account level 1")
 
 type ProfileDetails struct {
 	Name, Bio, Province, City string

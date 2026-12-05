@@ -179,8 +179,8 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 	return column(fill, "bg-background",
 		a.topBar(
 			core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
-			core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }},
 			iconAction(&symbols.QrCodeScanner, "扫一扫", func() { a.push(routeQRScanner, "") }),
+			core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }},
 			iconAction(&symbols.Person, "账号管理", func() { a.push(routeAccounts, "") }),
 			iconAction(&symbols.Settings, "设置", a.openSettings)),
 		core.Scroll{Style: fill, Children: []core.Node{
@@ -274,6 +274,8 @@ func (a *App) guestCard() core.Node {
 func (a *App) profileCard(cx *core.Scope) core.Node {
 	profile := func() backend.UserProfile { return a.account.profile.Get() }
 	author := func() backend.Author { return profile().Author }
+	name := authorName(cx, author, textTitle)
+	name.Style.FlexShrink, name.Style.MinWidth = core.Shrink(1), core.Pt(0)
 	stat := func(n func() int, name string) core.Node {
 		return column(fill.Merge(core.Style{Gap: 2, AlignItems: core.AlignCenter}), "",
 			core.Text{ContentFunc: func() string { return formatCount(n()) }, Class: "text-on-surface", Style: textStyle(textBody, 600)},
@@ -284,7 +286,7 @@ func (a *App) profileCard(cx *core.Scope) core.Node {
 			a.avatar(cx, author, 56),
 			column(fill.Merge(core.Style{Gap: 4}), "",
 				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-					authorName(cx, author, textTitle),
+					name,
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						if profile().Level <= 0 {
 							return core.Group{}

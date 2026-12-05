@@ -88,7 +88,7 @@ func badge(n func() int) core.Node {
 		if n() <= 0 {
 			return core.Group{}
 		}
-		return core.Text{ContentFunc: func() string { return formatCount(n()) }, Class: "bg-error text-on-error", Style: func() core.Style {
+		return core.Text{ContentFunc: func() string { return formatCount(n()) }, MaxLines: 1, Class: "bg-error text-on-error", Style: func() core.Style {
 			s := textStyle(textCaption, 500)
 			s.Padding, s.CornerRadius, s.MinWidth = core.Symmetric(0, 6), 8, core.Pt(16)
 			s.TextAlign = core.TextAlignCenter
@@ -274,6 +274,7 @@ func m3Switch(on func() bool, set func(bool), name string) core.View {
 		},
 		Style: core.Style{Width: core.Pt(52), Height: core.Pt(32), CornerRadius: 16, FlexShrink: core.NoShrink, Overflow: core.Hidden,
 			Transition: move},
+		HitSlop: core.Edges{Top: 8, Bottom: 8},
 		Children: []core.Node{
 			core.View{Class: "bg-surface-container-highest", Style: insetAbs(2).Merge(core.Style{CornerRadius: 14, Transition: move}),
 				StyleFunc: func() core.Style {

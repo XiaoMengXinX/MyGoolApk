@@ -144,8 +144,9 @@ func TestQRScannerOpensAnAccountFromAnAlbumImage(t *testing.T) {
 }
 
 type profileImageWrite struct {
-	kind backend.ProfileImage
-	file backend.UploadImage
+	kind   backend.ProfileImage
+	file   backend.UploadImage
+	finish chan struct{}
 }
 
 type profileImageBackend struct {
@@ -153,9 +154,15 @@ type profileImageBackend struct {
 	writes chan profileImageWrite
 }
 
-func (b *profileImageBackend) UpdateProfileImage(_ context.Context, kind backend.ProfileImage, file backend.UploadImage) (string, error) {
-	b.writes <- profileImageWrite{kind, file}
-	return "asset:emoji/微笑.png", nil
+func (b *profileImageBackend) UpdateProfileImage(ctx context.Context, kind backend.ProfileImage, file backend.UploadImage) (string, error) {
+	finish := make(chan struct{})
+	b.writes <- profileImageWrite{kind, file, finish}
+	select {
+	case <-finish:
+		return "asset:emoji/微笑.png", ctx.Err()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 
 func TestProfileImagesUploadOnlyAfterApplyingTheCrop(t *testing.T) {
@@ -186,9 +193,10 @@ func TestProfileImagesUploadOnlyAfterApplyingTheCrop(t *testing.T) {
 		default:
 		}
 		app.Press("role:button 应用裁剪")
-		app.WaitFor("text:图片已更新", 2*time.Second)
+		app.WaitForGone("role:button 应用裁剪", 2*time.Second)
 		select {
 		case write := <-b.writes:
+			close(write.finish)
 			file := write.file
 			cfg, err := jpeg.DecodeConfig(bytes.NewReader(file.Data))
 			if err != nil || write.kind != tc.kind || cfg.Width != tc.size || cfg.Height != tc.size ||
@@ -198,6 +206,7 @@ func TestProfileImagesUploadOnlyAfterApplyingTheCrop(t *testing.T) {
 		default:
 			t.Fatalf("%s was not uploaded after applying crop", tc.label)
 		}
+		app.WaitFor("text:图片已更新", 2*time.Second)
 		app.FastForward(noticeLifetime + time.Second)
 	}
 }
@@ -231,4 +240,38 @@ func TestLoadingProfileEditorKeepsProfileWhenAccountPreloadFailed(t *testing.T) 
 	app.Back()
 	app.FastForward(time.Second)
 	app.Find("text:已有个人签名")
+}
+
+type usernameReturnBackend struct {
+	*fakeBackend
+	profileReads atomic.Int32
+}
+
+func (b *usernameReturnBackend) OwnProfileDetails(context.Context) (backend.ProfileDetails, error) {
+	switch b.profileReads.Add(1) {
+	case 1:
+		return backend.ProfileDetails{Name: "旧用户名", Bio: "原签名"}, nil
+	case 2:
+		return backend.ProfileDetails{}, errors.New("Get https://api.coolapk.com/v6/user/profile?uid=10: request failed")
+	default:
+		return backend.ProfileDetails{Name: "新用户名", Bio: "原签名"}, nil
+	}
+}
+
+func TestProfileUsernameReturnKeepsDetailsWhenRefreshFails(t *testing.T) {
+	b := &usernameReturnBackend{fakeBackend: newFakeBackend()}
+	b.uid = "10"
+	app := start(t, b)
+	app.OpenLinks("coolmarket://u/10")
+	app.WaitFor("role:button 编辑资料", time.Second)
+	app.Press("role:button 编辑资料")
+	app.WaitFor("role:button 用户名 >> text:旧用户名", time.Second)
+	app.Press("role:button 用户名")
+	app.WaitFor("id:site-web", time.Second)
+	app.Back()
+	app.WaitFor("text:无法加载个人资料", time.Second)
+	app.Find("role:button 用户名 >> text:旧用户名")
+	app.Find("role:button 个人签名 >> text:原签名")
+	app.Press("role:button 重试")
+	app.WaitFor("role:button 用户名 >> text:新用户名", time.Second)
 }

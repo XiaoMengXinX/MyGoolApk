@@ -203,8 +203,8 @@ func (a *App) avatar(cx *core.Scope, get func() backend.Author, size core.Points
 		Children: []core.Node{a.pic(cx, func() string { return get().AvatarURL }, core.Cover, "", fillAbs)}}
 }
 
-func authorName(cx *core.Scope, get func() backend.Author, size core.Points) core.Node {
-	return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
+func authorName(cx *core.Scope, get func() backend.Author, size core.Points) core.View {
+	return core.View{Style: core.Style{Direction: core.Row, Gap: 4, AlignItems: core.AlignCenter}, Children: []core.Node{
 		core.Text{ContentFunc: func() string { return displayName(get().Name) }, MaxLines: 1, Class: "text-on-surface",
 			Style: func() core.Style { s := textStyle(size, 500); s.FlexShrink = core.Shrink(1); return s }()},
 		dynamicShape(cx, func() bool { return get().Verified }, func(cx *core.Scope, verified bool) core.Node {
@@ -213,7 +213,7 @@ func authorName(cx *core.Scope, get func() backend.Author, size core.Points) cor
 			}
 			return core.Group{}
 		}),
-	)
+	}}
 }
 
 // tonalPill is a small secondary-container label such as a level badge.

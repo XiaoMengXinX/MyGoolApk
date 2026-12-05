@@ -47,22 +47,24 @@ func (s *shareSheet) view() core.Node {
 func (s *shareSheet) actions() core.Node {
 	return s.a.bottomSheetWithHeader(func() bool { return s.stage.Get() == shareActions }, s.close,
 		label("分享", textBody, 500, "text-on-surface"),
-		listItem(&symbols.Link, "复制链接", nil, func() {
-			s.close()
-			s.a.cx.SetClipboard(s.link)
-			s.a.notice("链接已复制")
-		}),
-		listItem(&symbols.Mail, "私信分享", nil, func() {
-			s.close()
-			if s.a.requireLogin() {
-				s.stage.Set(shareRecipients)
-				diaglog.Infof("share: opened recipient picker")
-			}
-		}),
-		listItem(&symbols.More, "更多", nil, func() {
-			s.close()
-			s.a.cx.Share(core.ShareOptions{Text: s.link}, nil)
-		}),
+		sheetRows(
+			listItem(&symbols.Link, "复制链接", nil, func() {
+				s.close()
+				s.a.cx.SetClipboard(s.link)
+				s.a.notice("链接已复制")
+			}),
+			listItem(&symbols.Mail, "私信分享", nil, func() {
+				s.close()
+				if s.a.requireLogin() {
+					s.stage.Set(shareRecipients)
+					diaglog.Infof("share: opened recipient picker")
+				}
+			}),
+			listItem(&symbols.More, "更多", nil, func() {
+				s.close()
+				s.a.cx.Share(core.ShareOptions{Text: s.link}, nil)
+			}),
+		),
 	)
 }
 

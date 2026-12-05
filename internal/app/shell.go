@@ -146,7 +146,9 @@ func (a *App) navItem(i int, d destination, rail bool) core.Node {
 		Children: []core.Node{
 			core.View{Style: core.Style{Width: core.Pt(56), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				Children: []core.Node{pill, glyph,
-					core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(32)}, PointerEvents: core.PointerEventsNone,
+					// Let multi-digit badges extend beyond the indicator.
+					core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(32), Right: core.Pt(-32), AlignItems: core.AlignStart},
+						PointerEvents: core.PointerEventsNone,
 						Children: []core.Node{badge(func() int {
 							if d.unread == nil {
 								return 0

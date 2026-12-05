@@ -46,9 +46,9 @@ func (a *App) profileQRPage(cx *core.Scope, uid string) core.Node {
 					Class: "text-on-surface", Style: textStyle(textTitle, 500)},
 				core.Image{Source: core.ImageSource{Data: src}, ResizeMode: core.Contain,
 					Style: core.Style{Width: core.Pt(248), Height: core.Pt(248), MaxWidth: core.Pct(100)}},
-				row(core.Style{Gap: 8}, "",
+				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 					textButton("复制链接", func() { cx.SetClipboard(link); a.notice("链接已复制") }),
-					textButton("保存二维码", save))),
+					tonalButton("保存二维码", save))),
 		}})
 }
 
@@ -60,7 +60,7 @@ func (a *App) scannerPage(cx *core.Scope) core.Node {
 		pop()
 	}
 	return column(fill, "bg-background", core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
-		return a.qrScanner(cx, "扫一扫", close, func(text string) error {
+		return a.qrScanner(cx, "扫一扫", core.ModalNone, close, func(text string) error {
 			text = strings.TrimSpace(text)
 			close()
 			if target := resolveAppLink(text); target != (backend.LinkTarget{}) {
