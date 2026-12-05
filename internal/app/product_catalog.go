@@ -74,6 +74,26 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 					})
 				})
 		})
+		if isGlassUI(body) {
+			sidebar := core.View{
+				Class: "bg-surface-container-low",
+				Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
+				StyleFunc: func() core.Style {
+					return core.Style{
+						Padding: core.Edges{
+							Top:    floatingTopInset(body) + 4,
+							Left:   8,
+							Right:  2,
+							Bottom: floatingTabInset(body) + 8,
+						},
+					}
+				},
+				Children: []core.Node{
+					glassSidebarRail(body, active, rail),
+				},
+			}
+			return row(fill, "bg-surface-container-low", sidebar, column(fill, "bg-surface-container-low", content))
+		}
 		return row(fill, "",
 			core.Scroll{HideIndicator: true, Class: "bg-background", Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
 				Children: []core.Node{column(core.Style{Gap: 4, Padding: core.Symmetric(6, 6), PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", rail...)}},

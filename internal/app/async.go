@@ -164,16 +164,30 @@ func (a *App) noticeStack() core.Node {
 					}
 				},
 				Style: core.Style{Margin: core.All(-shadowOutset), Padding: core.All(shadowOutset)},
-				Children: []core.Node{core.View{
-					Class: "bg-surface-container-high",
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, CornerRadius: 12,
-						Padding: core.Edges{Left: 16, Right: 4, Top: 4, Bottom: 4}, Gap: 8},
-					StyleFunc: func() core.Style { return core.Style{Shadows: ui.FinOf(cx).Glass().Shadows} },
-					Children: []core.Node{
-						core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))},
-						iconAction(&symbols.Close, "关闭提示", close),
-					},
-				}}}
+				Children: []core.Node{func() core.Node {
+					if isGlassUI(cx) {
+						return core.View{
+							Style: glassRegular(24, false).Merge(core.Style{
+								Direction: core.Row, AlignItems: core.AlignCenter,
+								Padding: core.Edges{Left: 18, Right: 6, Top: 4, Bottom: 4}, Gap: 8, Overflow: core.Hidden,
+							}),
+							Children: []core.Node{
+								core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 500))},
+								plainIconAction(&symbols.Close, "关闭提示", close),
+							},
+						}
+					}
+					return core.View{
+						Class: "bg-surface-container-high",
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, CornerRadius: 12,
+							Padding: core.Edges{Left: 16, Right: 4, Top: 4, Bottom: 4}, Gap: 8},
+						StyleFunc: func() core.Style { return core.Style{Shadows: ui.FinOf(cx).Glass().Shadows} },
+						Children: []core.Node{
+							core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))},
+							iconAction(&symbols.Close, "关闭提示", close),
+						},
+					}
+				}()}}
 		},
 	}}}
 }

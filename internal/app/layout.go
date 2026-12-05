@@ -42,6 +42,21 @@ func listPaneWidth(width core.Points) core.Points {
 	return min(max((width-railWidth)*0.4, 360), 480)
 }
 
+// macListPaneWidth uses a fixed master-column width on macOS dual-pane
+// windows (mirroring native macOS split views) so live window resizing only
+// reflows the detail pane instead of re-wrapping every mounted root list on
+// every pixel of drag.
+func macListPaneWidth(core.Points) core.Points {
+	return 400
+}
+
+func absPoints(x core.Points) core.Points {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
 // newSize follows the window's size class. iPhone's native page stack lays
 // its pages over the whole window, so the app stays compact there.
 func (a *App) newSize(cx *core.Scope) *core.Memo[sizeClass] {

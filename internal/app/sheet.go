@@ -62,6 +62,23 @@ func (a *App) sheet(open func() bool, onClose func(), class string, side core.Po
 }
 
 func (a *App) sheetDialog(open func() bool, onClose func(), class string, side core.Points, children ...core.Node) core.Node {
+	glass := a.glass()
+	useGlassSurface := glass && !(side == 0 && class == "bg-background")
+	popupClass := class
+	popupStyle := core.Style{Width: core.Pt(dialogWidth), MaxWidth: core.Pct(90), MaxHeight: core.Pct(85), CornerRadius: 28, Overflow: core.Hidden,
+		Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12}
+	if glass {
+		popupStyle.CornerRadius = 24
+		popupStyle.BorderCurve = core.BorderCurveContinuous
+		popupStyle.Shadows = []core.BoxShadow{
+			{Offset: core.Point{Y: 10}, Blur: 32, Color: core.RGBA(0, 0.22)},
+		}
+	}
+	if useGlassSurface {
+		popupClass = ""
+		popupStyle.GlassEffect = core.GlassRegular
+		popupStyle.BackdropFilters = []core.Filter{core.Blur(24)}
+	}
 	return base.Dialog{
 		Open: open,
 		OnOpenChange: func(isOpen bool, _ base.Reason) {
@@ -75,32 +92,51 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 		// A dialog fades in where it is, scrim and all, as Material 3's do.
 		Animation:     core.ModalFade,
 		BackdropStyle: core.Style{Background: core.RGBA(0x000000, 0.32)},
-		PopupClass:    class,
-		PopupStyle: core.Style{Width: core.Pt(dialogWidth), MaxWidth: core.Pct(90), MaxHeight: core.Pct(85), CornerRadius: 28, Overflow: core.Hidden,
-			Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12},
-		Children: children,
-		After:    []core.Node{a.modalToasts(open)},
+		PopupClass:    popupClass,
+		PopupStyle:    popupStyle,
+		Children:      children,
+		After:         []core.Node{a.modalToasts(open)},
 	}
 }
 
 func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class string, side core.Points, dragArea sheetDragArea, header core.Node, children []core.Node) core.Node {
 	env := cx.Env()
+	glass := isGlassUI(cx)
+	// Tall full-bleed scrollable sheets (such as comment thread sheets) pass
+	// side==0 with class=="bg-background" and host opaque list rows; per iOS
+	// 26/27 HIG, large content sheets keep one uniform opaque surface from
+	// grabber to bottom edge instead of sandwiching rows between glass bands.
+	useGlassSurface := glass && !(side == 0 && class == "bg-background")
+	popupClass := class
+	if useGlassSurface {
+		popupClass = ""
+	}
 	bottomInset := core.NewMemo(cx, func() core.Points {
 		return max(env.SafeArea().Bottom, env.KeyboardHeight())
 	})
 	style := func() core.Style {
 		bottom := bottomInset.Get()
-		return core.Style{Padding: core.Edges{Top: sheetTopPadding, Right: side, Bottom: bottom + sheetBottomPadding, Left: side}, Gap: sheetGap,
+		st := core.Style{Padding: core.Edges{Top: sheetTopPadding, Right: side, Bottom: bottom + sheetBottomPadding, Left: side}, Gap: sheetGap,
 			CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
+		if glass {
+			st.CornerRadii = core.Corners{TopLeft: 34, TopRight: 34}
+			st.BorderCurve = core.BorderCurveContinuous
+			st.Overflow = core.Hidden
+		}
+		if useGlassSurface {
+			st.GlassEffect = core.GlassRegular
+			st.BackdropFilters = []core.Filter{core.Blur(24)}
+		}
+		return st
 	}
 	handle := core.View{Class: "bg-on-surface-variant/40", PointerEvents: core.PointerEventsNone,
-		Style: core.Style{Width: core.Pt(32), Height: core.Pt(sheetGripHeight), CornerRadius: 2, AlignSelf: core.AlignCenter, FlexShrink: core.NoShrink}}
+		Style: core.Style{Width: core.Pt(36), Height: core.Pt(sheetGripHeight), CornerRadius: 2, AlignSelf: core.AlignCenter, FlexShrink: core.NoShrink}}
 	top := []core.Node{handle}
 	if header != nil {
 		top = append(top, header)
 	}
 	if env.OS() == core.OSIOS {
-		return iosSheet(open, onClose, class, style, append(top, children...))
+		return iosSheet(open, onClose, popupClass, style, append(top, children...))
 	}
 	sheet := base.Sheet{
 		Open: open,
@@ -111,7 +147,7 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class strin
 		},
 		CloseOnSwipe:   true,
 		BackdropStyle:  core.Style{Background: core.RGBA(0x000000, 0.32)},
-		PopupClass:     class,
+		PopupClass:     popupClass,
 		PopupStyleFunc: style,
 		Children:       append(top, children...),
 	}

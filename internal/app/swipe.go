@@ -452,6 +452,7 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 			show(i, true)
 		}
 	})
+	hasWidth := core.NewMemo(cx, func() bool { return width.Get() > 0 })
 	pages := make([]core.Node, slide.count)
 	for i := range pages {
 		built := false
@@ -462,7 +463,7 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 			Children: []core.Node{core.Show{
 				When: func() bool {
 					d := selected.Get() - i
-					built = built || width.Get() > 0 && d >= -1 && d <= 1
+					built = built || hasWidth.Get() && d >= -1 && d <= 1
 					return built
 				},
 				Then: func(cx *core.Scope) core.Node { return page(cx, i) },
@@ -479,7 +480,7 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 		OffsetValues: slide.scroll(),
 		Style:        fill.Merge(core.Style{Direction: core.Row}),
 		OnLayout: func(b core.Bounds) {
-			if w := b.Size.Width; w > 0 && w != width.GetUntracked() {
+			if w := b.Size.Width; w > 0 && absPoints(w-width.GetUntracked()) >= 0.5 {
 				width.Set(w)
 				show(selected.GetUntracked(), false)
 			}

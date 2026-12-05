@@ -149,11 +149,12 @@ func (a *articleComposer) editorOptions(cx *core.Scope, publishing func() bool, 
 	menu := iconActionPopup("编辑选项", core.Show{When: busy.Get, Then: func(*core.Scope) core.Node {
 		return spinner()
 	}, Else: func(*core.Scope) core.Node { return icon(&symbols.More, 24, "text-on-surface-variant") }},
-		func() []base.MenuItem {
+		func() []popupItem {
+			item := popupItem{MenuItem: markdown, glyph: &symbols.Article}
 			if a.markdownTools.Get() {
-				return []base.MenuItem{markdown, file, link}
+				return []popupItem{item, file, link}
 			}
-			return []base.MenuItem{markdown}
+			return []popupItem{item}
 		})
 	sheet := core.Dynamic(func(cx *core.Scope) core.Node {
 		if !linkOpen.Get() {

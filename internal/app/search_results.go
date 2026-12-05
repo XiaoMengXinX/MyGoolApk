@@ -62,7 +62,7 @@ func (a *App) searchResultView(cx *core.Scope, tab searchResultTab, spec listSpe
 			options = slices.DeleteFunc(slices.Clone(options), func(o option) bool { return o.value == "rating" || o.value == "goods" })
 			options[0].label = "全部"
 		}
-		types := optionMenu(cx, "动态类型", core.AlignEnd, options, func() string { return tab.query.Get().FeedType }, func(value string) {
+		types := optionMenuCompact(cx, "动态类型", core.AlignEnd, options, func() string { return tab.query.Get().FeedType }, func(value string) {
 			tab.apply(func(q *backend.SearchQuery) { q.FeedType = value })
 		})
 		return column(fill, "bg-background", searchFilterBar(sort, types), a.entryList(cx, tab.list, spec))
@@ -77,11 +77,99 @@ func (a *App) searchResultView(cx *core.Scope, tab searchResultTab, spec listSpe
 	return a.entryList(cx, tab.list, spec)
 }
 
+const (
+	searchFilterChipFont core.Points = 13
+	searchFilterChipLine core.Points = 18
+)
+
 func searchFilterBar(children ...core.Node) core.Node {
-	return row(core.Style{Height: core.Pt(56), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
+	if !glassUI {
+		return row(core.Style{Height: core.Pt(56), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
+	}
+	return core.Func(func(cx *core.Scope) core.Node {
+		pillH := scaledPillHeight(cx, searchFilterChipLine, 32, 12)
+		barH := max(core.Points(48), pillH+14)
+		return row(core.Style{Height: core.Pt(barH), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 12), Gap: 6, AlignItems: core.AlignCenter}, "bg-background", children...)
+	})
 }
 
 func searchFilterChips(options []option, inset core.Points, selected func() string, apply func(string)) core.Node {
+	if glassUI {
+		return core.Func(func(cx *core.Scope) core.Node {
+			padX := max(inset, 10)
+			pillH := scaledPillHeight(cx, searchFilterChipLine, 32, 12)
+			pillR := pillH / 2
+			pillTextStyle := func(weight core.FontWeight) core.Style {
+				return core.Style{FontSize: zoomed(searchFilterChipFont), LineHeight: zoomed(searchFilterChipLine), FontWeight: weight}
+			}
+			chips := make([]core.Node, len(options))
+			for i, opt := range options {
+				on := func() bool { return selected() == opt.value }
+				chips[i] = dynamicShape(cx, on, func(_ *core.Scope, chosen bool) core.Node {
+					if chosen {
+						return pressable(core.View{
+							Role: core.RoleButton, Label: opt.label, Selected: on,
+							OnPress: func(core.PressEvent) {},
+							Style: core.Style{
+								Direction: core.Row, Height: core.Pt(pillH), MinWidth: core.Pt(42),
+								Padding: core.Symmetric(0, padX), CornerRadius: pillR, BorderCurve: core.BorderCurveContinuous,
+								AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+								FlexShrink: core.NoShrink, Overflow: core.Hidden,
+							},
+							HitSlop: core.Symmetric(8, 0),
+							Children: []core.Node{
+								glassProminentBackdrop(pillR),
+								core.Text{Content: opt.label, MaxLines: 1, Class: "text-on-primary", Style: pillTextStyle(600)},
+							},
+						})
+					}
+					return pressable(core.View{
+						Role: core.RoleButton, Label: opt.label, Selected: on,
+						OnPress: func(core.PressEvent) { apply(opt.value) },
+						Style: glassRegular(pillR, true).Merge(core.Style{
+							Direction: core.Row, Height: core.Pt(pillH), MinWidth: core.Pt(42),
+							Padding:    core.Symmetric(0, padX),
+							AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+							FlexShrink: core.NoShrink, Overflow: core.Hidden,
+						}),
+						HitSlop: core.Symmetric(8, 0),
+						Children: []core.Node{
+							core.Text{Content: opt.label, MaxLines: 1, Class: "text-on-surface-variant", Style: pillTextStyle(500)},
+						},
+					})
+				})
+			}
+			fadeEdge := core.View{
+				PointerEvents: core.PointerEventsNone,
+				Style: core.Style{
+					Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Right: core.Pt(0), Width: core.Pt(16),
+				},
+				StyleFunc: func() core.Style {
+					p := cx.Palette()
+					bg, _ := p.Color("background")
+					return core.Style{
+						Gradients: []core.Gradient{{
+							Kind:  core.GradientLinear,
+							Angle: 90,
+							Stops: []core.ColorStop{
+								{Color: bg.Faded(0), At: core.Pct(0)},
+								{Color: bg.Faded(1), At: core.Pct(100)},
+							},
+						}},
+					}
+				},
+			}
+			scrollH := max(core.Points(42), pillH+10)
+			return core.View{
+				Style: fill.Merge(core.Style{Height: core.Pt(scrollH), Overflow: core.Hidden}),
+				Children: []core.Node{
+					sideScroll{Style: fill,
+						Children: []core.Node{row(core.Style{Height: core.Pct(100), Gap: 6, AlignItems: core.AlignCenter, Padding: core.Edges{Left: 2, Right: 10}}, "", chips...)}},
+					fadeEdge,
+				},
+			}
+		})
+	}
 	chips := make([]core.Node, len(options))
 	for i, opt := range options {
 		chip := compactChip(opt.label, func() bool { return selected() == opt.value }, func() { apply(opt.value) })
@@ -95,7 +183,7 @@ func searchFilterChips(options []option, inset core.Points, selected func() stri
 }
 
 func (a *App) tradeSearchFilters(cx *core.Scope, tab searchResultTab) core.Node {
-	order := optionMenu(cx, "二手排序", core.AlignStart, tradeSearchOrders, func() string { return tab.query.Get().Sort }, func(value string) {
+	order := optionMenuCompact(cx, "二手排序", core.AlignStart, tradeSearchOrders, func() string { return tab.query.Get().Sort }, func(value string) {
 		tab.apply(func(q *backend.SearchQuery) { q.Sort = value })
 	})
 	cityOpen := core.NewSignal(cx, false)
@@ -106,7 +194,7 @@ func (a *App) tradeSearchFilters(cx *core.Scope, tab searchResultTab) core.Node 
 		}
 		return ""
 	}
-	area := optionMenu(cx, "二手地区", core.AlignStart, []option{{"全部地区", ""}, {"只看同城", "city"}}, currentArea, func(value string) {
+	area := optionMenuCompact(cx, "二手地区", core.AlignStart, []option{{"全部地区", ""}, {"只看同城", "city"}}, currentArea, func(value string) {
 		if value == "" {
 			tab.apply(func(q *backend.SearchQuery) { q.City = "" })
 			return

@@ -123,7 +123,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		}
 		return actionPopup(core.PlaceBottom, core.AlignEnd, "发布", trigger, actions...)
 	}}
-	trailing := row(core.Style{AlignItems: core.AlignCenter}, "", search, writer)
+	trailing := row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", search, writer)
 	return a.screen(shown, trailing, core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
 		case !loaded.Get() && errText.Get() != "":
@@ -480,6 +480,31 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 			i := i
 			rail = append(rail, categoryTab(cat.Title, func() bool { return t.selected.Get() == i }, func() { t.selected.Set(i) }))
 		}
+		if isGlassUI(cx) {
+			sidebar := core.View{
+				Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
+				StyleFunc: func() core.Style {
+					return core.Style{
+						Padding: core.Edges{
+							Top:    floatingTopInset(cx) + 4,
+							Left:   8,
+							Right:  2,
+							Bottom: floatingTabInset(cx) + 8,
+						},
+					}
+				},
+				Children: []core.Node{
+					glassSidebarRail(cx, t.selected.Get, rail),
+				},
+			}
+			return row(fill, "",
+				sidebar,
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					return column(fill, "", pagerList(cx, t.pager(t.selected.Get()), listSpec{pushed: false, empty: "暂无话题", bottom: 16},
+						func(cx *core.Scope, get func() topicRow, r core.ListRow) core.Node { return a.topicGridRow(cx, get) }))
+				}),
+			)
+		}
 		return row(fill, "",
 			core.Scroll{HideIndicator: true, Style: core.Style{Width: core.Pt(88), FlexShrink: core.NoShrink}, Class: "bg-surface-container-low",
 				Children: []core.Node{column(core.Style{Padding: core.Symmetric(8, 8), Gap: 4}, "", rail...)}},
@@ -491,7 +516,74 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 	})
 }
 
+const (
+	glassSidebarItemHeight core.Points = 40
+	glassSidebarItemGap    core.Points = 4
+	glassSidebarPadY       core.Points = 6
+	glassSidebarPadX       core.Points = 5
+)
+
+// glassSidebarRail renders the floating Liquid Glass category rail on iOS with
+// a spring-animated concentric selection pill (avoiding glass-on-glass).
+func glassSidebarRail(cx *core.Scope, selected func() int, rail []core.Node) core.Node {
+	const pitch = float64(glassSidebarItemHeight + glassSidebarItemGap)
+	pillY := core.NewAnimatedValue(cx, float64(core.Untracked(cx, selected))*pitch)
+	initialized := false
+	cx.Effect(func() {
+		idx := selected()
+		if idx < 0 {
+			idx = 0
+		}
+		target := float64(idx) * pitch
+		if !initialized || cx.Env().ReduceMotion() {
+			initialized = true
+			pillY.Set(target)
+			return
+		}
+		cx.StartAnimation(core.Spring(pillY, target, core.SpringConfig{
+			Stiffness: 420, Damping: 32, Mass: 1,
+		}), nil)
+	})
+	indicator := core.View{
+		PointerEvents: core.PointerEventsNone,
+		Class:         "bg-on-surface/10",
+		Style: core.Style{
+			Position:     core.Absolute,
+			Top:          core.Pt(glassSidebarPadY),
+			Left:         core.Pt(glassSidebarPadX),
+			Right:        core.Pt(glassSidebarPadX),
+			Height:       core.Pt(glassSidebarItemHeight),
+			CornerRadius: 19,
+			BorderCurve:  core.BorderCurveContinuous,
+			Animated:     &core.AnimatedStyle{TranslateY: pillY},
+		},
+	}
+	items := append([]core.Node{indicator}, rail...)
+	return core.View{
+		Style:     fill.Merge(core.Style{CornerRadius: 24, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}),
+		StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 24, false) },
+		Children: []core.Node{
+			core.Scroll{HideIndicator: true, Style: fill,
+				Children: []core.Node{column(core.Style{Padding: core.Symmetric(glassSidebarPadY, glassSidebarPadX), Gap: glassSidebarItemGap}, "", items...)}},
+		},
+	}
+}
+
 func categoryTab(title string, selected func() bool, pick func()) core.Node {
+	if glassUI {
+		return pressable(core.View{
+			Role: core.RoleTab, Label: title, OnPress: func(core.PressEvent) { pick() },
+			Style: core.Style{Height: core.Pt(glassSidebarItemHeight), CornerRadius: 19, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
+			Children: []core.Node{
+				core.Text{Content: title, MaxLines: 1, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
+					if selected() {
+						return "text-primary"
+					}
+					return "text-on-surface"
+				}},
+			},
+		})
+	}
 	return pressable(core.View{
 		Role: core.RoleTab, Label: title, OnPress: func(core.PressEvent) { pick() },
 		ClassFunc: func() string {

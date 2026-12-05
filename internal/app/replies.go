@@ -631,8 +631,8 @@ func (c *composer) sheet(d *detail) core.Node {
 	}, c.submitting.Get)
 	acceptsPictures := func() bool { return d.feed.Get().Vote == nil }
 	commentOptions := actionPopup(core.PlaceTop, core.AlignStart, "评论选项",
-		row(core.Style{Width: core.Pt(40), Height: core.Pt(48), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-			"", icon(&symbols.Add, 24, "text-on-surface-variant")).(core.View),
+		menuTrigger{face: row(core.Style{Width: core.Pt(40), Height: core.Pt(48), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			"", icon(&symbols.Add, 24, "text-on-surface-variant")).(core.View)},
 		core.Dynamic(func(*core.Scope) core.Node {
 			on := c.forward.Get()
 			name := "同时转发"

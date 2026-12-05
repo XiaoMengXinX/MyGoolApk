@@ -14,6 +14,36 @@ import (
 
 func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 	a := u.a
+	infoLabel := "查看他的资料"
+	if u.uid == a.account.uid.GetUntracked() {
+		infoLabel = "查看资料"
+	}
+	if isGlassUI(cx) {
+		return actionPopup(core.PlaceBottom, core.AlignEnd, "更多", menuIcon(&symbols.More, "text-on-surface"),
+			popupAction(&symbols.Share, "分享", share),
+			popupAction(&symbols.Person, infoLabel, func() {
+				profile := u.profile.GetUntracked()
+				a.nav.Push(route{kind: routeUserInfo, profile: &profile})
+			}),
+			core.Dynamic(func(*core.Scope) core.Node {
+				if u.uid == a.account.uid.Get() {
+					return core.Group{}
+				}
+				title := "加入黑名单"
+				if u.profile.Get().IsBlocked {
+					title = "移出黑名单"
+				}
+				return core.Group{
+					popupAction(&symbols.Block, title, func() { u.confirmBlock(title) }),
+					popupAction(&symbols.Flag, "举报", func() {
+						if a.requireLogin() {
+							a.openWebPage("举报用户", "https://m.coolapk.com/mp/do?c=user&m=report&id="+url.QueryEscape(u.uid))
+						}
+					}),
+				}
+			}),
+		)
+	}
 	open := core.NewSignal(cx, false)
 	center := core.Style{Width: core.Pt(48), Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
 	hidden := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.9}}
@@ -23,10 +53,6 @@ func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 			run()
 		}, core.Style{Direction: core.Row, MinHeight: core.Pt(48), Padding: core.Symmetric(0, 16), Gap: 12, AlignItems: core.AlignCenter}, "",
 			icon(glyph, 20, "text-on-surface-variant"), label(name, textBody, 400, "text-on-surface"))
-	}
-	infoLabel := "查看他的资料"
-	if u.uid == a.account.uid.GetUntracked() {
-		infoLabel = "查看资料"
 	}
 	return base.Popover{
 		Open: open.Get, OnOpenChange: func(value bool, _ base.Reason) { open.Set(value) },

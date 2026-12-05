@@ -96,10 +96,23 @@ func (p *homeChannelPicker) close() {
 
 func (p *homeChannelPicker) view() core.Node {
 	env := p.a.cx.Env()
-	top := func() core.Points { return max(env.SafeArea().Top, 8) + topBarHeight }
+	glass := p.a.glass()
+	top := func() core.Points {
+		h := topBarHeight
+		if glass {
+			h = glassTopBarHeight
+		}
+		return max(env.SafeArea().Top, 8) + h
+	}
 	panelMotion := core.Transition{Duration: 230 * time.Millisecond, Easing: emphasized, Properties: core.TransitionLayout}
 	collapsed := core.Style{MaxHeight: core.Pt(0)}
-	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Padding: core.Edges{Left: 16, Right: 4}}, "",
+	headerPad := core.Edges{Left: 16, Right: 4}
+	headerGap := core.Points(0)
+	if glass {
+		headerPad = core.Edges{Left: 16, Right: 12, Top: 4, Bottom: 8}
+		headerGap = 8
+	}
+	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Padding: headerPad, Gap: headerGap}, "",
 		core.Text{Content: "我的频道", Style: fill.Merge(textStyle(textTitle, 500)), Class: "text-on-surface"},
 		core.Dynamic(func(*core.Scope) core.Node {
 			if p.editing.Get() {
@@ -108,24 +121,21 @@ func (p *homeChannelPicker) view() core.Node {
 			return textButton("编辑", func() { p.editing.Set(true) })
 		}),
 		iconAction(&symbols.Close, "关闭全部频道", p.close))
-	return base.Dialog{
-		Open: p.open.Get, OnOpenChange: func(open bool, _ base.Reason) {
-			if !open {
-				p.close()
-			}
-		},
-		Label: "全部频道", Animation: core.ModalNone, After: []core.Node{p.a.modalToasts(p.open.Get)},
-		StartingStyle: collapsed, EndingStyle: collapsed,
-		Android:           core.AndroidModalProps{StatusBarTranslucent: true},
-		LayerStyle:        core.Style{JustifyContent: core.JustifyStart},
-		BackdropStyle:     core.Style{Background: core.RGBA(0x000000, 0.32)},
-		BackdropStyleFunc: func() core.Style { return core.Style{Top: core.Pt(top())} },
-		PopupStyle:        core.Style{Width: core.Pct(100), MaxWidth: core.Pt(640), FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: panelMotion},
-		PopupStyleFunc:    func() core.Style { return core.Style{Margin: core.Edges{Top: top()}} },
-		Children: []core.Node{core.View{
-			Class: "bg-surface-container-low",
-			Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, CornerRadii: core.Corners{BottomLeft: 24, BottomRight: 24},
-				Padding: core.Edges{Top: 4, Bottom: 16}},
+	panelClass := "bg-surface-container-low"
+	panelStyle := core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, CornerRadii: core.Corners{BottomLeft: 24, BottomRight: 24},
+		Padding: core.Edges{Top: 4, Bottom: 16}}
+	backdrop := core.RGBA(0, 0.32)
+	if glass {
+		panelClass = ""
+		panelStyle = glassRegular(28, false).Merge(core.Style{
+			FlexShrink: core.NoShrink, Overflow: core.Hidden, Padding: core.Edges{Top: 8, Bottom: 16},
+		})
+		backdrop = core.RGBA(0, 0.22)
+	}
+	panel := func() core.Node {
+		return core.View{
+			Class: panelClass,
+			Style: panelStyle,
 			StyleFunc: func() core.Style {
 				return core.Style{MaxHeight: core.Pt(max(0, env.Window().Height-top()-env.SafeArea().Bottom-12))}
 			},
@@ -142,8 +152,90 @@ func (p *homeChannelPicker) view() core.Node {
 					core.Dynamic(p.channelOptions),
 				),
 			}}},
-		}},
+		}
 	}
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if glass && p.a.wide() {
+			// Keep the picker in Home's pane so the detail pane stays accessible.
+			return core.Presence{When: p.open.Get, Wait: true, Then: func(cx *core.Scope) core.Node {
+				reduced := core.Untracked(cx, cx.Env().ReduceMotion)
+				entered := core.NewSignal(cx, reduced)
+				if !reduced {
+					cx.RequestAnimationFrame(func(time.Time) { entered.Set(true) })
+					cx.OnExit(func(done func()) { cx.AfterFunc(panelMotion.Duration, done) })
+				}
+				visible := func() bool { return entered.Get() && cx.Present() }
+				return core.View{
+					Label: "全部频道",
+					Style: fillAbs.Merge(core.Style{Overflow: core.Hidden}),
+					StyleFunc: func() core.Style {
+						if !cx.Present() {
+							return core.Style{PointerEvents: core.PointerEventsNone}
+						}
+						return core.Style{}
+					},
+					Children: []core.Node{
+						core.View{
+							Style: fillAbs.Merge(core.Style{Background: backdrop, Transition: core.Transition{
+								Duration: panelMotion.Duration, Easing: emphasized, Properties: core.TransitionOpacity,
+							}}),
+							StyleFunc: func() core.Style {
+								if visible() {
+									return core.Style{Opacity: core.Alpha(1)}
+								}
+								return core.Style{Opacity: core.Alpha(0)}
+							},
+							OnPress: func(core.PressEvent) { p.close() },
+						},
+						core.View{
+							PointerEvents: core.PointerEventsBoxNone,
+							Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+							StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: top() + 8, Left: 12, Right: 12}} },
+							Children: []core.Node{core.View{
+								Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: panelMotion,
+									CornerRadius: 28, BorderCurve: core.BorderCurveContinuous},
+								StyleFunc: func() core.Style {
+									if visible() {
+										return core.Style{}
+									}
+									return collapsed
+								},
+								Children: []core.Node{panel()},
+							}},
+						},
+					},
+				}
+			}}
+		}
+		return base.Dialog{
+			Open: p.open.Get, OnOpenChange: func(open bool, _ base.Reason) {
+				if !open {
+					p.close()
+				}
+			},
+			Label: "全部频道", Animation: core.ModalNone, After: []core.Node{p.a.modalToasts(p.open.Get)},
+			StartingStyle: collapsed, EndingStyle: collapsed,
+			Android:       core.AndroidModalProps{StatusBarTranslucent: true},
+			LayerStyle:    core.Style{JustifyContent: core.JustifyStart},
+			BackdropStyle: core.Style{Background: backdrop},
+			BackdropStyleFunc: func() core.Style {
+				if glass {
+					return core.Style{Top: core.Pt(0)}
+				}
+				return core.Style{Top: core.Pt(top())}
+			},
+			PopupStyle: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(640), FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: panelMotion},
+			PopupStyleFunc: func() core.Style {
+				m := core.Edges{Top: top()}
+				if glass {
+					m.Top = top() + 8
+					m.Left, m.Right = 12, 12
+				}
+				return core.Style{Margin: m}
+			},
+			Children: []core.Node{panel()},
+		}
+	})
 }
 
 const (
@@ -188,7 +280,11 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 		at := origin(i)
 		return core.Style{Left: core.Pt(at.X), Top: core.Pt(at.Y), Width: core.Pt(max(0, step(width.Get())-channelGap))}
 	}
-	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(channelTileHeight), CornerRadius: 12, Overflow: core.Hidden,
+	tileRadius := core.Points(12)
+	if isGlassUI(cx) {
+		tileRadius = 16
+	}
+	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(channelTileHeight), CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
 	removeStyle := core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Width: core.Pt(32), Height: core.Pt(24),
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, CornerRadius: 12, Overflow: core.Hidden}
@@ -205,8 +301,14 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 				if !editing {
 					g := p.a.home.Get()
 					if g.tabs[g.selected.Get()] == tab {
+						if isGlassUI(cx) {
+							return "bg-primary/20"
+						}
 						return "bg-secondary-container"
 					}
+				}
+				if isGlassUI(cx) {
+					return "bg-on-surface/8"
 				}
 				return "bg-surface-container-high"
 			},
@@ -332,9 +434,15 @@ func (p *homeChannelPicker) channelOptions(*core.Scope) core.Node {
 		if slices.Contains(tabs, tab) {
 			continue
 		}
+		tileRadius := core.Points(12)
+		tileClass := "bg-surface-container-high"
+		if glassUI {
+			tileRadius = 16
+			tileClass = "bg-on-surface/8"
+		}
 		children = append(children, tap("添加"+tab.Title, func() { p.setDraft(append(slices.Clone(tabs), tab)) },
 			core.Style{Direction: core.Row, Height: core.Pt(channelTileHeight), Padding: core.Symmetric(0, 10), Gap: 4, AlignItems: core.AlignCenter,
-				CornerRadius: 12, Overflow: core.Hidden}, "bg-surface-container-high",
+				CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, tileClass,
 			icon(&symbols.Add, 18, "text-on-surface-variant"), label(tab.Title, textSecondary, 500, "text-on-surface")))
 	}
 	reset := textButton("恢复默认", func() { p.setDraft(p.config.defaults) })

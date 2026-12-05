@@ -116,6 +116,33 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 					return iconAction(&symbols.Close, "清除", s.clear)
 				}),
 				iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) }))))
+	if isGlassUI(cx) {
+		pillStyle := fill.Merge(core.Style{
+			Direction: core.Row, Height: core.Pt(40), Padding: core.Edges{Left: 14, Right: 4}, Gap: 6,
+			CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, Overflow: core.Hidden,
+		})
+		bar = a.underStatusBar(
+			row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
+				glassCircleButton(&symbols.Back, "返回", "text-on-surface", func() {
+					s.cx.DismissKeyboard()
+					a.nav.Pop()
+				}),
+				core.View{
+					Style:     pillStyle,
+					StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 20, false) },
+					Children: []core.Node{
+						icon(&symbols.Search, 20, "text-on-surface-variant"),
+						input,
+						core.Dynamic(func(cx *core.Scope) core.Node {
+							if s.input.Get() == "" {
+								return core.Group{}
+							}
+							return plainIconAction(&symbols.Close, "清除", s.clear)
+						}),
+					},
+				},
+			))
+	}
 	if s.board != nil {
 		hasQuery := core.NewMemo(cx, func() bool { return s.board.query.Get().Keyword != "" })
 		return column(fill, "bg-background", bar, core.Show{When: hasQuery.Get, Then: func(cx *core.Scope) core.Node {

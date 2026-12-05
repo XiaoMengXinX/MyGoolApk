@@ -301,9 +301,18 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 			}
 			body = core.Group{}
 		case backend.CardFooterLink:
+			btnStyle := core.Style{MinHeight: core.Pt(36), MaxWidth: core.Pct(100), Padding: core.Symmetric(0, 16), CornerRadius: 18,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+			btnClass := "bg-background"
+			if isGlassUI(cx) {
+				btnStyle = glassRegular(18, true).Merge(core.Style{
+					MinHeight: core.Pt(36), MaxWidth: core.Pct(100), Padding: core.Symmetric(0, 16),
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+				})
+				btnClass = ""
+			}
 			button := tap(c.Title, func() { open(backend.CardItem{Title: c.Title, URL: c.URL}) },
-				core.Style{MinHeight: core.Pt(36), MaxWidth: core.Pct(100), Padding: core.Symmetric(0, 16), CornerRadius: 18,
-					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-background",
+				btnStyle, btnClass,
 				core.Text{Content: c.Title, MaxLines: 1, Class: "text-primary", Style: textStyle(textSecondary, 500)})
 			button.HitSlop = core.Edges{Top: 6, Bottom: 6}
 			return column(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 16)}, "bg-surface-container-low", button)
@@ -426,7 +435,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 			return core.Style{Height: core.Pt(max(width.Get()-2*margin, 0) / core.Points(ratio))}
 		},
 		OnLayout: func(b core.Bounds) {
-			if b.Size.Width > 0 && b.Size.Width != width.GetUntracked() {
+			if b.Size.Width > 0 && absPoints(b.Size.Width-width.GetUntracked()) >= 0.5 {
 				width.Set(b.Size.Width)
 				if count > 1 {
 					scrollTo(page, false)
@@ -543,7 +552,11 @@ func (a *App) topicStrip(cx *core.Scope, c *backend.Card, grouped bool) core.Nod
 		cell.StyleFunc = func() core.Style { return core.Style{Width: core.Pt(width.Get() / 4)} }
 		cells[i] = cell
 	}
-	return core.View{Style: viewport, OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) },
+	return core.View{Style: viewport, OnLayout: func(b core.Bounds) {
+		if absPoints(b.Size.Width-width.GetUntracked()) >= 0.5 {
+			width.Set(b.Size.Width)
+		}
+	},
 		Children: []core.Node{sideScroll{Children: []core.Node{
 			row(core.Style{Padding: padding}, "", cells...),
 		}}}}

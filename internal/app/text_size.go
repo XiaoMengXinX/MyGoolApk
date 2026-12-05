@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -21,11 +22,14 @@ const (
 // pages on the stack included.
 func (a *App) textScaled(cx *core.Scope, view func(*core.Scope) core.Node) core.Node {
 	env := cx.Env()
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		textZoom = 1
+	zoom := core.NewMemo(cx, func() float32 {
 		if s := a.textScale.Get(); s > 0 {
-			textZoom = s / env.FontScale()
+			return s / env.FontScale()
 		}
+		return 1
+	})
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		textZoom = zoom.Get()
 		return view(cx)
 	})
 }
@@ -41,7 +45,8 @@ func nearestTextScale(scale float32) float32 {
 // ends, as applying builds the pages again.
 func (a *App) textSizeSetting(cx *core.Scope) core.Node {
 	env := cx.Env()
-	follows := func() bool { return a.textScale.Get() == 0 }
+	following := core.NewSignal(cx, a.textScale.GetUntracked() == 0)
+	follows := following.Get
 	current := func() float32 {
 		if s := a.textScale.Get(); s > 0 {
 			return s
@@ -49,12 +54,38 @@ func (a *App) textSizeSetting(cx *core.Scope) core.Node {
 		return nearestTextScale(env.FontScale())
 	}
 	draft := core.NewSignal(cx, core.Untracked(cx, current))
-	apply := func(scale float32) {
+	var pendingStop func() bool
+	var pendingScale float32
+	cx.Cleanup(func() {
+		if pendingStop != nil {
+			pendingStop()
+			pendingStop = nil
+			a.textScale.Set(pendingScale)
+		}
+	})
+	apply := func(scale float32, deferOnIOS bool) {
+		if pendingStop != nil {
+			pendingStop()
+			pendingStop = nil
+		}
+		following.Set(scale == 0)
 		if a.local.TextScale != scale {
 			a.local.TextScale = scale
 			a.saveLocalState()
-			a.textScale.Set(scale)
 		}
+		if scale == a.textScale.GetUntracked() {
+			return
+		}
+		if deferOnIOS && isIOSGlass(cx) {
+			// Applying a different zoom rebuilds the switch. Let its motion finish.
+			pendingScale = scale
+			pendingStop = cx.AfterFunc(300*time.Millisecond, func() {
+				pendingStop = nil
+				a.textScale.Set(scale)
+			})
+			return
+		}
+		a.textScale.Set(scale)
 	}
 	sample := core.Text{Content: "拖动滑块调整帖子、评论和界面文字的大小", Class: "text-on-surface", StyleFunc: func() core.Style {
 		// The sample shows the size being chosen, whatever the pages show now.
@@ -63,7 +94,7 @@ func (a *App) textSizeSetting(cx *core.Scope) core.Node {
 	}}
 	slider := m3Slider(cx, "字体大小", func() float64 { return float64(draft.Get()) }, follows, textScaleMin, textScaleMax, textScaleStep,
 		func(v float64) { draft.Set(float32(v)) },
-		func(v float64) { apply(nearestTextScale(float32(v))) })
+		func(v float64) { apply(nearestTextScale(float32(v)), false) })
 	slider.TestID = "text-size"
 	slider.ValueText = func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 	glyph := func(size core.Points) core.Node {
@@ -72,10 +103,10 @@ func (a *App) textSizeSetting(cx *core.Scope) core.Node {
 	return listGroup(
 		toggleRow(nil, "跟随系统", follows, func(on bool) {
 			if on {
-				apply(0)
+				apply(0, true)
 				return
 			}
-			apply(nearestTextScale(env.FontScale()))
+			apply(nearestTextScale(env.FontScale()), true)
 		}),
 		column(core.Style{Padding: core.Edges{Right: 16, Bottom: 12, Left: 16}, Gap: 8}, "",
 			column(core.Style{MinHeight: core.Pt(56), JustifyContent: core.JustifyCenter, Padding: core.Symmetric(8, 0)}, "", sample),

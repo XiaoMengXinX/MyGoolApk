@@ -223,11 +223,42 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		setPanel(chatPanelClosed)
 	}
 	const composerHeight = 64
-	composer := row(core.Style{Height: core.Pt(composerHeight), Padding: core.Symmetric(8, 12), Gap: 4, AlignItems: core.AlignEnd}, "",
-		row(fill.Merge(core.Style{MinHeight: core.Pt(48), AlignItems: core.AlignCenter, CornerRadius: 24}), "bg-surface-container-highest",
-			panelButton(&symbols.Mood, "表情", chatPanelEmoji), field),
+	inputPillStyle := fill.Merge(core.Style{MinHeight: core.Pt(48), AlignItems: core.AlignCenter, CornerRadius: 24})
+	inputPillClass := "bg-surface-container-highest"
+	composerGap := core.Points(4)
+	if isGlassUI(cx) {
+		inputPillStyle = fill.Merge(core.Style{
+			Direction: core.Row, MinHeight: core.Pt(44), AlignItems: core.AlignCenter,
+			CornerRadius: 22, BorderCurve: core.BorderCurveContinuous,
+			Padding: core.Edges{Left: 4, Right: 8}, Overflow: core.Hidden,
+		})
+		inputPillClass = ""
+		composerGap = 8
+	}
+	inputPill := core.View{
+		Class: inputPillClass,
+		Style: inputPillStyle,
+		Children: []core.Node{
+			panelButton(&symbols.Mood, "表情", chatPanelEmoji), field,
+		},
+	}
+	if isGlassUI(cx) {
+		inputPill.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, 22, false) }
+	} else {
+		inputPill.Style.Direction = core.Row
+	}
+	composer := row(core.Style{Height: core.Pt(composerHeight), Padding: core.Symmetric(8, 12), Gap: composerGap, AlignItems: core.AlignEnd}, "",
+		inputPill,
 		panelButton(&symbols.Add, "更多私信操作", chatPanelAttachments),
-		core.Show{When: func() bool { return strings.TrimSpace(text.Get()) != "" }, Then: func(*core.Scope) core.Node {
+		core.Show{When: func() bool { return strings.TrimSpace(text.Get()) != "" }, Then: func(cx *core.Scope) core.Node {
+			if isGlassUI(cx) {
+				button := tap("发送", send, core.Style{
+					Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
+				}, "", glassProminentBackdrop(20), icon(&symbols.Send, 20, "text-on-primary"))
+				button.Disabled = func() bool { return !canSend() }
+				return button
+			}
 			button := iconButton(&symbols.Send, "发送", "text-on-primary", send)
 			button.Class = "bg-primary"
 			button.Disabled = func() bool { return !canSend() }
@@ -237,7 +268,11 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 	// Its keyboard inset is an env term, so the layout above it, the messages
 	// included, moves on the keyboard's own curve.
 	env := a.cx.Env()
-	bar := core.View{Class: "bg-surface-container",
+	barClass := "bg-surface-container"
+	if isGlassUI(cx) {
+		barClass = "bg-background"
+	}
+	bar := core.View{Class: barClass,
 		Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion,
 			PaddingEnv: core.EnvEdges{Bottom: core.EnvKeyboard}},
 		StyleFunc: func() core.Style {

@@ -96,14 +96,14 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 		}
 	}
 	control := actionPopup(core.PlaceBottom, core.AlignStart, "实况",
-		photoBadge("实况", core.Dynamic(func(*core.Scope) core.Node {
+		menuTrigger{face: photoBadge("实况", core.Dynamic(func(*core.Scope) core.Node {
 			glyph := &symbols.MotionPhotosOff
 			if enabled.Get() {
 				glyph = &symbols.MotionPhotosOn
 			}
 			return icon(glyph, 14, "text-white")
 		}), core.View{Style: core.Style{Width: core.Pt(14), Height: core.Pt(14),
-			Transform: core.Transform{Rotate: 90}}, Children: []core.Node{icon(&symbols.ChevronRight, 14, "text-white")}}),
+			Transform: core.Transform{Rotate: 90}}, Children: []core.Node{icon(&symbols.ChevronRight, 14, "text-white")}})},
 		core.Dynamic(func(*core.Scope) core.Node {
 			if !enabled.Get() {
 				return popupAction(&symbols.MotionPhotosOn, "开启实况", func() { enabled.Set(true) })

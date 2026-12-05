@@ -287,10 +287,20 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 	if !s.native() {
 		env := cx.Env()
 		size := s.a.size
+		paneW := core.NewMemo(cx, func() core.Points {
+			if size.Get() != expanded {
+				return 0
+			}
+			w := env.Window().Width
+			if isMacGlass(cx) {
+				return macListPaneWidth(w)
+			}
+			return listPaneWidth(w)
+		})
 		listPane := core.View{
 			StyleFunc: func() core.Style {
-				if size.Get() == expanded {
-					return core.Style{Width: core.Pt(listPaneWidth(env.Window().Width)), FlexShrink: core.NoShrink}
+				if w := paneW.Get(); w > 0 {
+					return core.Style{Width: core.Pt(w), FlexShrink: core.NoShrink}
 				}
 				return fill
 			},

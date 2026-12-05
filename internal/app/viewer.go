@@ -679,16 +679,28 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		}
 		// The counter sits above the system's bottom bar, whichever the user's
 		// navigation setting makes it.
+		counterNode := core.Node(core.Text{ContentFunc: func() string { return fmt.Sprintf("%d / %d", int(pos.Get()+0.5)+1, len(v.images)) },
+			Class: "bg-black/60 text-white", Style: func() core.Style {
+				s := textStyle(textSecondary, 500)
+				s.Padding, s.CornerRadius = core.Symmetric(4, 12), 12
+				return s
+			}()})
+		if isGlassUI(cx) {
+			counterNode = core.View{
+				Style: glassClear(16, false).Merge(core.Style{
+					Padding: core.Symmetric(5, 14), Overflow: core.Hidden,
+				}),
+				Children: []core.Node{
+					core.Text{ContentFunc: func() string { return fmt.Sprintf("%d / %d", int(pos.Get()+0.5)+1, len(v.images)) },
+						Class: "text-white", Style: textStyle(textSecondary, 600)},
+				},
+			}
+		}
 		return core.View{
 			PointerEvents: core.PointerEventsNone,
 			Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), AlignItems: core.AlignCenter,
 				Padding: core.Edges{Bottom: 16}, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}},
-			Children: []core.Node{core.Text{ContentFunc: func() string { return fmt.Sprintf("%d / %d", int(pos.Get()+0.5)+1, len(v.images)) },
-				Class: "bg-black/60 text-white", Style: func() core.Style {
-					s := textStyle(textSecondary, 500)
-					s.Padding, s.CornerRadius = core.Symmetric(4, 12), 12
-					return s
-				}()}},
+			Children: []core.Node{counterNode},
 		}
 	})
 	save := a.bottomSheet(saving.Get, func() { saving.Set(false) },

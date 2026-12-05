@@ -74,7 +74,7 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 			if !u.loaded.Get() {
 				return core.Group{}
 			}
-			return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
+			return row(core.Style{AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink}, "",
 				iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) }), u.menu(cx, share.open))
 		}),
 		core.Dynamic(func(cx *core.Scope) core.Node {
@@ -310,7 +310,15 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 				u.followButton(cx),
 				core.Show{
 					When: func() bool { return u.uid != a.account.uid.Get() },
-					Then: func(*core.Scope) core.Node {
+					Then: func(cx *core.Scope) core.Node {
+						if isGlassUI(cx) {
+							s := glassClear(profileActionHeight/2, true).Merge(core.Style{
+								Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
+								AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+								FlexShrink: core.NoShrink, Overflow: core.Hidden,
+							})
+							return tap("私信", func() { a.openProfileChat(author()) }, s, "", icon(&symbols.Mail, 20, "text-white"))
+						}
 						return tap("私信", func() {
 							a.openProfileChat(author())
 						}, core.Style{Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
@@ -325,6 +333,16 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						if p().Level <= 0 {
 							return core.Group{}
+						}
+						if isGlassUI(cx) {
+							return core.View{
+								Style: core.Style{Background: core.RGBA(0xFFFFFF, 0.22), CornerRadius: 10, BorderCurve: core.BorderCurveContinuous, Padding: core.Symmetric(2, 7)},
+								Children: []core.Node{core.Text{
+									ContentFunc: func() string { return "Lv." + formatCount(p().Level) },
+									MaxLines:    1,
+									Style:       textStyle(textCaption, 600).Merge(core.Style{Color: onCover}),
+								}},
+							}
 						}
 						return tonalPill(func() string { return "Lv." + formatCount(p().Level) })
 					})),
@@ -414,6 +432,23 @@ func (u *userPageState) followButton(cx *core.Scope) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if !u.loaded.Get() || u.uid == a.backend.SessionUID() {
 			return core.Group{}
+		}
+		if isGlassUI(cx) {
+			if followed.Get() {
+				s := glassClear(profileActionHeight/2, true).Merge(core.Style{
+					Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 16),
+					Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+				})
+				return tap("取消关注", u.toggleFollow, s, "", coverText(func() string { return "已关注" }, textSecondary, 500, onCover, 1))
+			}
+			s := core.Style{
+				Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 18),
+				CornerRadius: profileActionHeight / 2, BorderCurve: core.BorderCurveContinuous,
+				Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+			}
+			return tap("关注", u.toggleFollow, s, "",
+				glassProminentBackdrop(profileActionHeight/2),
+				icon(&symbols.Add, 18, "text-on-primary"), label("关注", textSecondary, 600, "text-on-primary"))
 		}
 		style := core.Style{Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 24),
 			CornerRadius: profileActionHeight / 2, Gap: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}

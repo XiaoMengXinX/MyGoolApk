@@ -14,7 +14,11 @@ import (
 // Root builds the app: its backend, from newBackend, and its pages.
 func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, error)) func(cx *core.Scope) core.Node {
 	return func(cx *core.Scope) core.Node {
+		provideMacResizing(cx)
 		hoverable = cx.Env().Desktop()
+		glassUI = isGlassUI(cx)
+		iosGlassUI = isIOSGlass(cx)
+		nativeSwitchUI = iosGlassUI || (isMacGlass(cx) && cx.Env().Display().Scale > 0)
 		local := loadLocalState(cx.DataDir())
 		startDiagnostics(cx, local)
 		// The palette Android last reported themes the first frame; the
@@ -203,14 +207,28 @@ func (a *App) view(cx *core.Scope) core.Node {
 	a.loadMainConfig()
 	topics := a.topics.view
 	dests := []destination{
-		{title: "首页", outline: &symbols.Home, filled: &symbols.HomeFill, content: a.homePage},
-		{title: "数码", outline: &symbols.Devices, filled: &symbols.DevicesFill, content: func(cx *core.Scope) core.Node {
+		{title: "首页", sfSymbol: "house", outline: &symbols.Home, filled: &symbols.HomeFill, content: a.homePage},
+		{title: "数码", sfSymbol: "ipad.and.iphone", outline: &symbols.Devices, filled: &symbols.DevicesFill, content: func(cx *core.Scope) core.Node {
+			if isGlassUI(cx) {
+				return core.Dynamic(func(cx *core.Scope) core.Node {
+					g := a.digital.Get()
+					g.topBar = a.rootTopBar("数码")
+					return g.view(cx, topics)
+				})
+			}
 			return column(fill, "bg-background", a.rootTopBar("数码"), core.Dynamic(func(cx *core.Scope) core.Node { return a.digital.Get().view(cx, topics) }))
 		}},
-		{title: "发现", outline: &symbols.Explore, filled: &symbols.ExploreFill, content: func(cx *core.Scope) core.Node {
+		{title: "发现", sfSymbol: "safari", outline: &symbols.Explore, filled: &symbols.ExploreFill, content: func(cx *core.Scope) core.Node {
+			if isGlassUI(cx) {
+				return core.Dynamic(func(cx *core.Scope) core.Node {
+					g := a.discovery.Get()
+					g.topBar = a.rootTopBar("发现")
+					return g.view(cx, topics)
+				})
+			}
 			return column(fill, "bg-background", a.rootTopBar("发现"), core.Dynamic(func(cx *core.Scope) core.Node { return a.discovery.Get().view(cx, topics) }))
 		}},
-		{title: "我的", outline: &symbols.Person, filled: &symbols.PersonFill, content: a.mePage,
+		{title: "我的", sfSymbol: "person", outline: &symbols.Person, filled: &symbols.PersonFill, content: a.mePage,
 			unread: func() int { return a.account.unread.Get().Total() }, eager: true},
 	}
 	stack := a.nav.view(cx, func(cx *core.Scope) core.Node {

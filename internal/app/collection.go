@@ -100,7 +100,7 @@ func (a *App) collectionEditor(cx *core.Scope, id string, draft backend.Collecti
 		field("名称", title, false, 48), field("简介", description, true, 68),
 		row(core.Style{AlignItems: core.AlignCenter}, "",
 			label("公开收藏单", textBody, 400, "text-on-surface"), spacer,
-			m3Switch(public.Get, func(on bool) {
+			appSwitch(public.Get, nil, func(on bool) {
 				if !saving.GetUntracked() {
 					public.Set(on)
 				}
@@ -233,7 +233,7 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 	})
 	l := a.newPageList(cx, backend.CollectionURLPrefix+id, title, nil, 0, "")
 	actions := core.Show{When: func() bool { return owned() && !busy.Get() }, Then: func(*core.Scope) core.Node {
-		return row(core.Style{AlignItems: core.AlignCenter}, "",
+		return row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "",
 			textButton("编辑", func() { editing.Set(true) }),
 			iconAction(&symbols.Delete, "删除收藏单", remove))
 	}}

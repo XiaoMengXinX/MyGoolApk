@@ -181,6 +181,10 @@ func pageIndicators(at func() int, count int, goTo func(int, bool)) core.Node {
 		}
 	}
 	if goTo == nil {
+		if glassUI {
+			return row(core.Style{JustifyContent: core.JustifyCenter}, "",
+				row(glassRegular(11, false).Merge(core.Style{Padding: core.Symmetric(6, 10), Gap: 6, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "", dots...))
+		}
 		return row(core.Style{JustifyContent: core.JustifyCenter, Gap: 6}, "", dots...)
 	}
 	var width core.Points

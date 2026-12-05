@@ -378,6 +378,12 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		return errorBanner(p.err.Get(), p.reload, func() { p.err.Set("") })
 	})
 	header := []core.Node{banner}
+	hideGlassBar := false
+	if !spec.inSheet && !spec.inverted && spec.refreshTop == nil && floatingTopInsetKey.Use(cx) != nil {
+		header = append([]core.Node{glassTopSpacer(cx)}, header...)
+		spec.refreshTop = func() core.Points { return floatingTopInset(cx) }
+		hideGlassBar = isGlassUI(cx)
+	}
 	if spec.header != nil {
 		header = append(header, spec.header)
 	}
@@ -414,6 +420,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Count:         count,
 		EstimatedSize: estimatedSize,
 		Inverted:      spec.inverted,
+		HideIndicator: hideGlassBar,
 		Header:        core.Group(header),
 		Footer:        footerNode,
 		Key: func(i int) any {

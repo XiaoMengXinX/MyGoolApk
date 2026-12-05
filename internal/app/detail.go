@@ -487,23 +487,31 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 	d := a.newDetail(cx, id, replyID, a.seeds[id])
 	delete(a.seeds, id)
 	isVote := core.NewMemo(cx, func() bool { return d.feed.Get().Vote != nil })
-	content := core.Dynamic(func(cx *core.Scope) core.Node {
-		switch {
-		case d.deleted.Get():
-			return statusBlock("帖子已删除", "", "", nil)
-		case !d.has.Get() && d.err.Get() != "":
-			return statusBlock("加载失败", d.err.Get(), "重试", func() { d.err.Set(""); d.load() })
-		case !d.has.Get():
-			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
-		}
-		banner := core.Show{When: func() bool { return d.err.Get() != "" }, Then: func(*core.Scope) core.Node {
-			return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
-		}}
-		if isVote.Get() {
-			return column(fill, "", banner, d.votePage(cx))
-		}
-		return column(fill, "", banner, d.commentList(cx), d.actionBar(cx))
-	})
+	content := func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			switch {
+			case d.deleted.Get():
+				return statusBlock("帖子已删除", "", "", nil)
+			case !d.has.Get() && d.err.Get() != "":
+				return statusBlock("加载失败", d.err.Get(), "重试", func() { d.err.Set(""); d.load() })
+			case !d.has.Get():
+				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+			}
+			banner := core.Show{When: func() bool { return d.err.Get() != "" }, Then: func(*core.Scope) core.Node {
+				return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
+			}}
+			if isVote.Get() {
+				return column(fill, "", glassTopSpacer(cx), banner, d.votePage(cx))
+			}
+			if isGlassUI(cx) {
+				return core.View{Style: fill, Children: []core.Node{
+					column(fill, "", banner, d.commentList(cx)),
+					d.actionBar(cx),
+				}}
+			}
+			return column(fill, "", banner, d.commentList(cx), d.actionBar(cx))
+		})
+	}
 	markdown := core.Show{
 		When: func() bool { return d.documents.Get().hasMarkdown },
 		Then: func(*core.Scope) core.Node {
@@ -550,16 +558,20 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		}
 		if len(items) != 0 {
 			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作", menuIcon(&symbols.More, "text-on-surface"), items...)
-			return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", action, more)
+			return row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "", action, more)
 		}
 		return action
 	})
-	return a.screen(func() string {
+	title := func() string {
 		if isVote.Get() {
 			return "投票"
 		}
 		return "帖子"
-	}, trailing, content, d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu(), d.share.view())
+	}
+	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu(), d.share.view()}
+	return a.glassScreen(cx, title, trailing, func(cx *core.Scope) core.Node {
+		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
+	})
 }
 
 func (d *detail) deletePost() {
@@ -703,6 +715,23 @@ func (d *detail) authorHeader(cx *core.Scope) core.Node {
 			if !state.visible {
 				return core.Group{}
 			}
+			if isGlassUI(cx) {
+				if state.followed {
+					button := tap("取消关注", d.toggleAuthorFollow, glassRegular(16, true).Merge(core.Style{
+						Height: core.Pt(32), Padding: core.Symmetric(0, 14),
+						FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+					}), "", label("已关注", textSecondary, 500, "text-on-surface-variant"))
+					button.HitSlop = core.Symmetric(8, 0)
+					return button
+				}
+				button := tap("关注", d.toggleAuthorFollow, core.Style{
+					Height: core.Pt(32), Padding: core.Symmetric(0, 14),
+					CornerRadius: 16, BorderCurve: core.BorderCurveContinuous,
+					FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+				}, "", glassProminentBackdrop(16), label("关注", textSecondary, 600, "text-on-primary"))
+				button.HitSlop = core.Symmetric(8, 0)
+				return button
+			}
 			action, text, border, foreground := "关注", "关注", "border-primary", "text-primary"
 			if state.followed {
 				action, text, border, foreground = "取消关注", "已关注", "border-outline-variant", "text-on-surface-variant"
@@ -793,9 +822,14 @@ func (d *detail) summaryCard(cx *core.Scope) core.Node {
 		label("摘要由 AI 生成，仅供参考", textCaption, 400, "text-on-surface-variant"),
 	}
 	style := core.Style{Padding: core.Symmetric(12, 16), Gap: 6, CornerRadius: 16, Overflow: core.Hidden}
+	cardClass := "bg-surface-container-high"
+	if isGlassUI(cx) {
+		style = core.Style{Padding: core.Symmetric(14, 16), Gap: 6, CornerRadius: 22, BorderCurve: core.BorderCurveContinuous, BorderWidth: 1, Overflow: core.Hidden}
+		cardClass = "bg-primary/8 border-primary/20"
+	}
 	card := func(clickable bool) core.Node {
 		if clickable {
-			v := tap("", d.tapSummaryCard, style, "bg-surface-container-high", content...)
+			v := tap("", d.tapSummaryCard, style, cardClass, content...)
 			v.LabelFunc = func() string {
 				if failed() {
 					return "重试 AI 总结"
@@ -804,7 +838,7 @@ func (d *detail) summaryCard(cx *core.Scope) core.Node {
 			}
 			return v
 		}
-		return column(style, "bg-surface-container-high", content...)
+		return column(style, cardClass, content...)
 	}
 	if action == summaryAutoCustom {
 		return dynamicShape(cx, failed, func(_ *core.Scope, retry bool) core.Node { return card(retry) })
@@ -934,8 +968,12 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	headerOffset := core.NewSignal(cx, core.Points(0))
 	var video videoViewport
 	listVideoViewport.Provide(cx, &video)
+	bottomPad := core.Points(24)
+	if isGlassUI(cx) {
+		bottomPad = 92
+	}
 	view := pagerList(cx, d.replies, listSpec{pushed: true,
-		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: 24, skeleton: skeletonCard,
+		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: bottomPad, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node { return d.replyRow(cx, get) })
 	list := &view.list
@@ -943,7 +981,11 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
 	list.Header = column(core.Style{}, "",
 		core.View{
-			OnLayout: func(b core.Bounds) { headerOffset.Set(b.Size.Height) },
+			OnLayout: func(b core.Bounds) {
+				if absPoints(b.Size.Height-headerOffset.GetUntracked()) >= 0.5 {
+					headerOffset.Set(b.Size.Height)
+				}
+			},
 			Children: []core.Node{
 				list.Header,
 				core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}},
@@ -957,13 +999,22 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 		if h <= 0 {
 			return nil
 		}
-		return core.Interpolate(y, core.Interpolation{Input: []float64{0, h}, Output: []float64{h, 0},
+		stop := float64(floatingTopInset(cx))
+		if stop >= h {
+			return core.Constant(h)
+		}
+		return core.Interpolate(y, core.Interpolation{Input: []float64{0, h - stop}, Output: []float64{h, stop},
 			ExtrapolateLeft: core.ExtrapolateExtend, ExtrapolateRight: core.ExtrapolateClamp})
 	}, nil)
+	var scrollbar core.Node = core.Group{}
+	if !isGlassUI(cx) {
+		scrollbar = ui.Scrollbar{Scroll: func() *core.Ref { return &d.replies.list }}
+	}
 	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
 		view,
 		core.View{
-			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+			PointerEvents: core.PointerEventsBoxNone,
+			Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
 			StyleFunc: func() core.Style {
 				if p := position.Get(); p != nil {
 					return core.Style{Animated: &core.AnimatedStyle{TranslateY: p}}
@@ -971,46 +1022,70 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 				return core.Style{Display: core.DisplayNone}
 			},
 			ScrollTarget: func() *core.Ref { return &d.replies.list },
-			Children:     []core.Node{d.commentsHeader()},
+			Children:     []core.Node{d.commentsHeader(cx)},
 		},
-		ui.Scrollbar{Scroll: func() *core.Ref { return &d.replies.list }},
+		scrollbar,
 	}}
 }
 
-func (d *detail) commentsHeader() core.Node {
-	return row(core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background",
-		core.Text{ContentFunc: func() string {
-			switch repliesOf(d.feed.Get()) {
-			case backend.RepliesOfQuestion:
-				return "回答"
+func (d *detail) commentsHeader(cx *core.Scope) core.Node {
+	title := core.Text{ContentFunc: func() string {
+		switch repliesOf(d.feed.Get()) {
+		case backend.RepliesOfQuestion:
+			return "回答"
+		}
+		return "评论"
+	}, Class: "text-on-surface", Style: textStyle(textBody, 600)}
+	count := core.Dynamic(func(cx *core.Scope) core.Node {
+		return core.Text{ContentFunc: func() string {
+			f := d.feed.Get()
+			n := f.Stats.Comments
+			if f.Kind == backend.PostQuestion {
+				n = f.Answers
 			}
-			return "评论"
-		}, Class: "text-on-surface", Style: textStyle(textBody, 500)},
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			return core.Text{ContentFunc: func() string {
-				f := d.feed.Get()
-				n := f.Stats.Comments
-				if f.Kind == backend.PostQuestion {
-					n = f.Answers
-				}
-				if n > 0 {
-					return formatCount(n)
-				}
-				return ""
-			}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
-		}),
-		spacer,
-		dynamicShape(d.cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
+			if n > 0 {
+				return formatCount(n)
+			}
+			return ""
+		}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
+	})
+	sortPicker := func(embedded bool) core.Node {
+		return dynamicShape(d.cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
 			// The values are backend.ReplySort's; only a post's replies can be its author's.
 			sorts := []option{{"默认", "0"}, {"最新", "1"}, {"热门", "2"}}
 			if of == backend.RepliesOfPost {
 				sorts = append(sorts, option{"楼主", "3"})
 			}
+			if embedded {
+				return optionMenuEmbedded(cx, "评论排序", core.AlignEnd, sorts, func() string { return strconv.Itoa(d.sort.Get()) }, func(v string) {
+					i, _ := strconv.Atoi(v)
+					d.setSort(i)
+				})
+			}
 			return optionMenu(cx, "评论排序", core.AlignEnd, sorts, func() string { return strconv.Itoa(d.sort.Get()) }, func(v string) {
 				i, _ := strconv.Atoi(v)
 				d.setSort(i)
 			})
-		}),
+		})
+	}
+	if isGlassUI(cx) {
+		bar := core.View{
+			Style: core.Style{
+				Direction: core.Row, Height: core.Pt(44), Padding: core.Edges{Left: 16, Right: 8}, Gap: 8,
+				CornerRadius: 22, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			},
+			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 22, false) },
+			Children:  []core.Node{title, count, spacer, sortPicker(true)},
+		}
+		return core.View{
+			PointerEvents: core.PointerEventsBoxNone,
+			Style:         core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Edges{Left: 12, Right: 12, Top: 4, Bottom: 8}, JustifyContent: core.JustifyCenter},
+			Children:      []core.Node{bar},
+		}
+	}
+	title.Style = textStyle(textBody, 500)
+	return row(core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background",
+		title, count, spacer, sortPicker(false),
 	)
 }
 
@@ -1020,6 +1095,60 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	feed := func() backend.Feed { return d.feed.Get() }
 	likes := core.NewMemo(cx, func() bool { return feed().Liked })
 	marked := core.NewMemo(cx, func() bool { return feed().Favorited })
+	if isGlassUI(cx) {
+		inputStyle := fill.Merge(core.Style{
+			Direction: core.Row, Height: core.Pt(54), CornerRadius: 27, BorderCurve: core.BorderCurveContinuous,
+			Padding: core.Symmetric(0, 18), AlignItems: core.AlignCenter, Overflow: core.Hidden,
+		})
+		replyBtn := tap("写评论", func() { d.openComposer("", "") }, inputStyle, "",
+			label("写评论", textSecondary, 400, "text-on-surface-variant"))
+		replyBtn.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, 27, true) }
+		actionsStyle := core.Style{
+			Direction: core.Row, Height: core.Pt(54),
+			CornerRadius: 27, BorderCurve: core.BorderCurveContinuous,
+			Padding: core.Symmetric(0, 8), Gap: 2,
+			AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
+		}
+		return core.View{
+			PointerEvents: core.PointerEventsBoxNone,
+			Style: core.Style{
+				Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0),
+				Padding:    core.Edges{Top: 12, Left: 12, Right: 12, Bottom: 8},
+				PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea},
+			},
+			StyleFunc: func() core.Style { return glassBottomScrim(cx) },
+			Children: []core.Node{
+				through(row(core.Style{Gap: 10, AlignItems: core.AlignCenter}, "",
+					replyBtn,
+					core.View{
+						Style:     actionsStyle,
+						StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 27, false) },
+						Children: []core.Node{
+							core.Dynamic(func(cx *core.Scope) core.Node {
+								if likes.Get() {
+									return barAction(&symbols.Favorite, "text-primary", func() int { return feed().Stats.Likes }, "取消点赞", d.toggleLike)
+								}
+								return barAction(&symbols.FavoriteOutline, "text-on-surface", func() int { return feed().Stats.Likes }, "点赞", d.toggleLike)
+							}),
+							barAction(&symbols.Comment, "text-on-surface", func() int {
+								f := feed()
+								if f.Kind == backend.PostQuestion {
+									return f.Answers
+								}
+								return f.Stats.Comments
+							}, "跳到评论区", func() { d.comments.Reveal(core.RevealOptions{Animated: true}) }),
+							core.Dynamic(func(cx *core.Scope) core.Node {
+								if marked.Get() {
+									return barAction(&symbols.Bookmark, "text-primary", func() int { return feed().Stats.Favorites }, "收藏", d.favorites.open)
+								}
+								return barAction(&symbols.BookmarkOutline, "text-on-surface", func() int { return feed().Stats.Favorites }, "收藏", d.favorites.open)
+							}),
+							barAction(&symbols.Share, "text-on-surface", func() int { return feed().Stats.Forwards }, "转发", d.share.open),
+						}},
+				)),
+			},
+		}
+	}
 	// The bar's 64dp stand above the system's bar, whose room is the padding
 	// of the view around it.
 	return column(core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container", row(
@@ -1051,7 +1180,11 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 }
 
 func barAction(glyph *symbol, class string, count func() int, name string, fn func()) core.Node {
-	return tap(name, fn, core.Style{Height: core.Pt(52), MinWidth: core.Pt(44), Padding: core.Symmetric(0, 4), Gap: 2,
+	minW := core.Points(44)
+	if glassUI {
+		minW = 40
+	}
+	return tap(name, fn, core.Style{Height: core.Pt(52), MinWidth: core.Pt(minW), Padding: core.Symmetric(0, 4), Gap: 2,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 12, FlexShrink: core.NoShrink}, class,
 		icon(glyph, 22, class), labelFunc(func() string { return formatCount(count()) }, textCaption, 400, class))
 }

@@ -248,7 +248,7 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 	if !desktop {
 		importAction := textButton("从桌面端导入", func() { scanning.Set(true) })
 		importAction.Disabled = pending
-		actions = row(core.Style{AlignItems: core.AlignCenter}, "", importAction, clear)
+		actions = row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", importAction, clear)
 	}
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		drafts := drafts.Get()

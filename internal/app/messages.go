@@ -141,7 +141,7 @@ func (a *App) replySubscription(cx *core.Scope) core.Node {
 		if !loaded.Get() {
 			return nil
 		}
-		switcher := m3Switch(active.Get, func(on bool) {
+		switcher := appSwitch(active.Get, busy.Get, func(on bool) {
 			if a.account.gen != gen {
 				return
 			}
@@ -161,7 +161,6 @@ func (a *App) replySubscription(cx *core.Scope) core.Node {
 				})
 			}()
 		}, "订阅回复提醒")
-		switcher.Disabled = busy.Get
 		return row(core.Style{Padding: core.Symmetric(8, 16), AlignItems: core.AlignCenter, Gap: 12}, "bg-surface-container-low",
 			core.Text{Content: "订阅回复提醒", Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 500))},
 			switcher)
@@ -175,7 +174,7 @@ func (a *App) notificationActions(cx *core.Scope) core.Node {
 		view.Style.Disabled = &core.Style{Opacity: core.Alpha(0.4)}
 		return view
 	}
-	return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
+	return row(core.Style{AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink}, "",
 		button(&symbols.DoneAll, "全部已读", func() { a.updateNotifications(false) }),
 		button(&symbols.Delete, "清除通知", func() {
 			cx.ShowAlert(core.AlertConfig{Title: "清除通知？", Message: "将删除通知中心的评论、回复和提及通知。", Cancelable: true,

@@ -62,9 +62,13 @@ func hoverGroup(v core.View, group string, place core.Style) core.View {
 		return v
 	}
 	v.Style.Group = group
+	hoverAlpha := float32(0.08)
+	if glassUI {
+		hoverAlpha = 0.035
+	}
 	layer := core.View{Class: "bg-on-surface", PointerEvents: core.PointerEventsNone,
-		Style: place.Merge(core.Style{CornerRadius: v.Style.CornerRadius, CornerRadii: v.Style.CornerRadii,
-			Opacity: core.Alpha(0), GroupStyle: &core.GroupStyle{Name: group, Hover: &core.Style{Opacity: core.Alpha(0.08)}}})}
+		Style: place.Merge(core.Style{CornerRadius: v.Style.CornerRadius, CornerRadii: v.Style.CornerRadii, BorderCurve: v.Style.BorderCurve,
+			Opacity: core.Alpha(0), GroupStyle: &core.GroupStyle{Name: group, Hover: &core.Style{Opacity: core.Alpha(hoverAlpha)}}})}
 	v.Children = append(v.Children[:len(v.Children):len(v.Children)], layer)
 	return v
 }
@@ -106,10 +110,19 @@ func insetAbs(d core.Points) core.Style {
 
 // bottomSpace is room below the last row of a page. A pushed page draws under
 // the system's bottom bar, so it adds the bar's room too; a destination of the
-// shell ends above its own bar.
+// shell ends above its own bar, or adds the floating Liquid Glass tab bar's
+// height on iOS so lists scroll behind it and still reach their last row.
 func bottomSpace(h core.Points, pushed bool) core.Node {
 	if !pushed {
-		return core.View{Style: core.Style{Height: core.Pt(h), FlexShrink: core.NoShrink}}
+		return core.Func(func(cx *core.Scope) core.Node {
+			if floatingTabInsetKey.Use(cx) == nil {
+				return core.View{Style: core.Style{Height: core.Pt(h), FlexShrink: core.NoShrink}}
+			}
+			return core.View{
+				Style:     core.Style{FlexShrink: core.NoShrink},
+				StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h + floatingTabInset(cx))} },
+			}
+		})
 	}
 	return column(core.Style{FlexShrink: core.NoShrink}, "",
 		core.View{Style: core.Style{Height: core.Pt(h)}},

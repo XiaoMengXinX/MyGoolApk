@@ -57,9 +57,18 @@ func (a *App) videoCardPreview(cx *core.Scope, get func() backend.Feed, openPost
 		if feed.Video == nil {
 			return nil
 		}
-		button := row(core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20,
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-black/60", icon(&symbols.More, 22, "text-white")).(core.View)
-		return actionPopup(core.PlaceBottom, core.AlignEnd, "视频操作", button, a.videoActions(cx, feed.ID, *feed.Video)...)
+		var button core.View
+		if isGlassUI(cx) {
+			buttonStyle := core.Style{
+				Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+			}
+			button = row(buttonStyle, "", glassTintedFill("", core.RGBA(0, 0.30), 1, 20, true), icon(&symbols.More, 22, "text-white")).(core.View)
+		} else {
+			button = row(core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-black/60", icon(&symbols.More, 22, "text-white")).(core.View)
+		}
+		return actionPopup(core.PlaceBottom, core.AlignEnd, "视频操作", menuTrigger{face: button}, a.videoActions(cx, feed.ID, *feed.Video)...)
 	})
 	return core.View{Style: postVideoFrame, Children: []core.Node{cover,
 		core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(4), Right: core.Pt(4)}, Children: []core.Node{menu}},

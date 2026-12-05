@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -12,21 +13,47 @@ type option struct {
 	label, value string
 }
 
-// actionPopup is a menu opened by trigger. The menu takes the press; the
-// trigger shows a button's state layer and pointing hand.
-func actionPopup(placement core.Placement, align core.Align, name string, trigger core.View, items ...core.Node) base.Menu {
+type menuTrigger struct {
+	face        core.View
+	systemImage string
+}
+
+func actionPopup(placement core.Placement, align core.Align, name string, source menuTrigger, items ...core.Node) core.Node {
+	trigger := source.face
+	if iosGlassUI {
+		var button func() nativeMenuButtonSpec
+		if source.systemImage != "" {
+			button = func() nativeMenuButtonSpec { return nativeMenuButtonSpec{Style: "glass", Icon: source.systemImage} }
+		}
+		return nativeMenuTrigger(titled(name), "", core.Style{FlexShrink: core.NoShrink}, trigger, button, func(cx *core.Scope) []nativeMenuAction {
+			return collectNativeMenuActions(cx, nil, items...)
+		})
+	}
 	trigger.Style.Overflow = core.Hidden
 	style := core.Style{FlexShrink: core.NoShrink}
 	if hoverable {
 		style.Group, style.Cursor = "menu", core.CursorPointer
 	}
+	popupClass := "bg-surface-container-high"
+	popupStyle := core.Style{CornerRadius: 12, Padding: core.Symmetric(4, 0),
+		ShadowRadius: 3, ShadowColor: core.RGBA(0, 0.25)}
+	offset := core.Points(4)
+	if glassUI {
+		popupClass = ""
+		offset = 6
+		popupStyle = glassRegular(14, false).Merge(core.Style{
+			Padding: core.Symmetric(6, 4), Overflow: core.Hidden,
+			Shadows: []core.BoxShadow{
+				{Offset: core.Point{Y: 6}, Blur: 20, Color: core.RGBA(0, 0.18)},
+			},
+		})
+	}
 	return withMenuMotion(base.Menu{
-		Placement: placement, Align: align, Offset: 4, Margin: 8, Label: name,
+		Placement: placement, Align: align, Offset: offset, Margin: 8, Label: name,
 		Style:      style,
-		PopupClass: "bg-surface-container-high",
-		PopupStyle: core.Style{CornerRadius: 12, Padding: core.Symmetric(4, 0),
-			ShadowRadius: 3, ShadowColor: core.RGBA(0, 0.25)},
-		Trigger: menuFace(trigger), Children: items,
+		PopupClass: popupClass,
+		PopupStyle: popupStyle,
+		Trigger:    menuFace(trigger), Children: items,
 	})
 }
 
@@ -38,13 +65,34 @@ func menuFace(trigger core.View) core.View {
 	return face
 }
 
-// menuIcon is the 48dp round face of an icon that opens a menu.
-func menuIcon(glyph *symbol, class string) core.View {
-	return core.View{Style: core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24,
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{icon(glyph, 24, class)}}
+// menuIcon is the 48dp round face of an icon that opens a menu, or a 40pt
+// circular interactive Liquid Glass button on iOS / macOS.
+func menuIcon(glyph *symbol, class string) menuTrigger {
+	size, iconSize := core.Points(48), core.Points(24)
+	if glassUI {
+		size, iconSize = 40, 22
+	}
+	face := core.View{
+		Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2,
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
+		Children: []core.Node{icon(glyph, iconSize, class)},
+	}
+	if glassUI && !iosGlassUI {
+		face.StyleFunc = func() core.Style { return macGlassButtonStyle(size/2, true) }
+	}
+	return menuTrigger{face: face, systemImage: menuSymbol(glyph)}
 }
 
 func withMenuMotion(menu base.Menu) base.Menu {
+	if glassUI {
+		// Mounting a Liquid Glass popup at StartingStyle Opacity 0 prevents
+		// UIKit/AppKit from compositing the glass backdrop cleanly; animate position only.
+		menu.PopupStyle.Transition = core.Transition{Duration: 140 * time.Millisecond,
+			Easing: core.Curve{X1: 0, Y1: 0, X2: 0.2, Y2: 1}, Properties: core.TransitionTransform}
+		menu.StartingStyle = core.Style{Transform: core.Transform{TranslateY: -6}}
+		menu.EndingStyle = menu.StartingStyle
+		return menu
+	}
 	origin := core.ObjectPosition{X: core.PositionStart, Y: core.PositionStart}
 	if menu.Align == core.AlignEnd {
 		origin.X = core.PositionEnd
@@ -59,17 +107,39 @@ func withMenuMotion(menu base.Menu) base.Menu {
 	return menu
 }
 
-func popupAction(glyph *symbol, name string, action func()) base.MenuItem {
-	return base.MenuItem{
+type popupItem struct {
+	base.MenuItem
+	glyph *symbol
+}
+
+func popupAction(glyph *symbol, name string, action func()) popupItem {
+	return popupItem{glyph: glyph, MenuItem: base.MenuItem{
 		Label: name, OnSelect: action,
 		Style: core.Style{Direction: core.Row, Height: core.Pt(48), MinWidth: core.Pt(144),
 			Padding: core.Symmetric(0, 12), Gap: 8, AlignItems: core.AlignCenter},
 		Children: []core.Node{icon(glyph, 20, "text-on-surface-variant"), label(name, textSecondary, 500, "text-on-surface")},
-	}
+	}}
 }
 
-func iconActionPopup(name string, face core.Node, items func() []base.MenuItem) core.Node {
+func iconActionPopup(name string, face core.Node, items func() []popupItem) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
+		if isIOSGlass(cx) {
+			trigger := core.View{
+				Style: glassRegular(20, true).Merge(core.Style{
+					Width: core.Pt(40), Height: core.Pt(40),
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+				}),
+				Children: []core.Node{face},
+			}
+			return nativeMenuTrigger(titled(name), "", core.Style{FlexShrink: core.NoShrink}, trigger, nil, func(*core.Scope) []nativeMenuAction {
+				choices := items()
+				out := make([]nativeMenuAction, len(choices))
+				for i, item := range choices {
+					out[i] = item.nativeAction()
+				}
+				return out
+			})
+		}
 		open := core.NewSignal(cx, false)
 		var anchor, panel core.Ref
 		close := func() {
@@ -147,8 +217,18 @@ func iconActionPopup(name string, face core.Node, items func() []base.MenuItem) 
 				cx.StartAnimation(core.Timing(progress, 1, core.TimingConfig{Duration: 120 * time.Millisecond,
 					Easing: core.BezierEasing(core.Curve{X2: 0.2, Y2: 1})}), nil)
 			}
-			return core.Overlay{Anchor: &anchor, Ref: &panel, Placement: core.PlaceBottom, Align: core.AlignEnd, Offset: 4, Margin: 8,
-				Class: "bg-surface-container-high", Style: style, Label: name, Role: core.RoleMenu,
+			overlayClass := "bg-surface-container-high"
+			if isGlassUI(cx) {
+				overlayClass = ""
+				style = glassRegular(14, false).Merge(core.Style{
+					Padding: core.Symmetric(6, 4), Overflow: core.Hidden,
+					Shadows: []core.BoxShadow{
+						{Offset: core.Point{Y: 6}, Blur: 20, Color: core.RGBA(0, 0.18)},
+					},
+				})
+			}
+			return core.Overlay{Anchor: &anchor, Ref: &panel, Placement: core.PlaceBottom, Align: core.AlignEnd, Offset: 6, Margin: 8,
+				Class: overlayClass, Style: style, Label: name, Role: core.RoleMenu,
 				OnCancel: close, OnPressOutside: func(core.Point) { open.Set(false) }, Children: rows}
 		}}}
 	})
@@ -160,8 +240,121 @@ func iconActionPopup(name string, face core.Node, items func() []base.MenuItem) 
 // surface-container panel at level 2, 48dp items with a 24dp leading check.
 // It scales up from the button's corner as it fades in, and fades out
 // faster, with Compose Material 3's timings.
-func optionMenu(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) base.Menu {
+type optionMenuNode struct {
+	TestID string
+	menu   base.Menu
+	ios    func(testID string) core.Node
+}
+
+func (n optionMenuNode) Render(cx *core.Scope) core.Node {
+	if n.ios != nil {
+		return n.ios(n.TestID)
+	}
+	m := n.menu
+	m.TestID = n.TestID
+	return m
+}
+
+type optionMenuVariant uint8
+
+const (
+	optionMenuDefault optionMenuVariant = iota
+	optionMenuInBar
+	optionMenuCompactPill
+)
+
+func optionMenu(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) optionMenuNode {
+	return optionMenuStyled(cx, name, align, options, selected, apply, optionMenuDefault)
+}
+
+// optionMenuEmbedded renders optionMenu inside an existing Liquid Glass bar
+// without nesting a second glass surface inside the bar.
+func optionMenuEmbedded(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) optionMenuNode {
+	return optionMenuStyled(cx, name, align, options, selected, apply, optionMenuInBar)
+}
+
+// optionMenuCompact renders optionMenu at the compact 13pt glass pill scale
+// used alongside searchFilterChips. Non-glass platforms keep the standard M3 pill.
+func optionMenuCompact(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) optionMenuNode {
+	return optionMenuStyled(cx, name, align, options, selected, apply, optionMenuCompactPill)
+}
+
+func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string), variant optionMenuVariant) optionMenuNode {
 	const press, button = 48, 32
+	value := func() string { return optionLabel(options, selected()) }
+	fontSize := textSecondary
+	lineH := lineHeight(textSecondary)
+	if variant == optionMenuCompactPill && isGlassUI(cx) {
+		fontSize = searchFilterChipFont
+		lineH = searchFilterChipLine
+	}
+	labelStyle := core.Style{FontSize: zoomed(fontSize), LineHeight: zoomed(lineH), FontWeight: 500}
+	if isIOSGlass(cx) {
+		btnStyleName := "glass"
+		sizerPadX := core.Points(16)
+		minH, padY := core.Points(34), core.Points(12)
+		pressHeight := core.Points(press)
+		switch variant {
+		case optionMenuInBar:
+			btnStyleName = "gray"
+			sizerPadX = 12
+			minH, padY = 32, 10
+			pressHeight = 40
+		case optionMenuCompactPill:
+			minH, padY = 32, 12
+		}
+		sizerHeight := scaledPillHeight(cx, lineH, minH, padY)
+		iconBox := max(core.Points(12), core.Points(math.Ceil(float64(fontSize*effectiveTextScale(cx))*0.85)))
+		// Sizer matches the native UIButton capsule width so neighboring flex
+		// layouts reserve exact room; UIButtonConfiguration draws the glass pill.
+		pill := core.View{
+			Style: core.Style{
+				Direction: core.Row, Height: core.Pt(sizerHeight), Padding: core.Symmetric(0, sizerPadX), Gap: 6,
+				CornerRadius: sizerHeight / 2, AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			},
+			Children: []core.Node{
+				core.Text{ContentFunc: value, MaxLines: 1, Class: "text-on-surface", Style: labelStyle},
+				core.View{Style: core.Style{Width: core.Pt(iconBox), Height: core.Pt(iconBox)}},
+			},
+		}
+		return optionMenuNode{
+			ios: func(testID string) core.Node {
+				btn := nativeMenuTrigger(
+					func() string { return name + "，" + value() },
+					testID,
+					core.Style{FlexShrink: core.NoShrink},
+					pill,
+					func() nativeMenuButtonSpec {
+						return nativeMenuButtonSpec{
+							Style:    btnStyleName,
+							Title:    value(),
+							Icon:     "chevron.down",
+							FontSize: float64(fontSize * effectiveTextScale(cx)),
+						}
+					},
+					func(*core.Scope) []nativeMenuAction {
+						cur := selected()
+						out := make([]nativeMenuAction, len(options))
+						for i, opt := range options {
+							v := opt.value
+							out[i] = nativeMenuAction{
+								spec: nativeMenuItemSpec{
+									Title:   opt.label,
+									Checked: cur == v,
+								},
+								onSelect: func() { apply(v) },
+							}
+						}
+						return out
+					},
+				)
+				return core.View{
+					Style:    core.Style{FlexShrink: core.NoShrink, Height: core.Pt(max(pressHeight, sizerHeight)), JustifyContent: core.JustifyCenter},
+					Children: []core.Node{btn},
+				}
+			},
+		}
+	}
 	items := make([]core.Node, len(options))
 	for i, opt := range options {
 		active := func() bool { return selected() == opt.value }
@@ -176,10 +369,18 @@ func optionMenu(cx *core.Scope, name string, align core.Align, options []option,
 				label(opt.label, textBody, 400, "text-on-surface"),
 			}}
 	}
-	value := func() string { return optionLabel(options, selected()) }
 	open := core.NewSignal(cx, false)
+	popupClass := "bg-surface-container"
 	popup := core.Style{CornerRadius: 4, Padding: core.Symmetric(8, 0)}
-	if cx.Env().OS() == core.OSAndroid {
+	if isMacGlass(cx) {
+		popupClass = ""
+		popup = glassRegular(14, false).Merge(core.Style{
+			Padding: core.Symmetric(6, 4), Overflow: core.Hidden,
+			Shadows: []core.BoxShadow{
+				{Offset: core.Point{Y: 6}, Blur: 20, Color: core.RGBA(0, 0.18)},
+			},
+		})
+	} else if cx.Env().OS() == core.OSAndroid {
 		// Android maps ShadowRadius to native elevation and composites it with the popup.
 		popup.ShadowRadius, popup.ShadowColor = 3, core.RGB(0)
 	} else {
@@ -188,29 +389,67 @@ func optionMenu(cx *core.Scope, name string, align core.Align, options []option,
 			{Offset: core.Point{Y: 2}, Blur: 6, Spread: 2, Color: core.RGBA(0, 0.15)},
 		}
 	}
-	return withMenuMotion(base.Menu{Placement: core.PlaceBottom, Align: align, Margin: 8,
+	pillStyle := core.Style{Height: core.Pt(button), Padding: core.Symmetric(0, 8), Gap: 4, AlignItems: core.AlignCenter, BorderWidth: 1, CornerRadius: 8}
+	pillClass := "border-outline-variant"
+	textClass := "text-on-surface-variant"
+	macPillH := core.Points(34)
+	if isMacGlass(cx) {
+		textClass = "text-on-surface"
+		switch variant {
+		case optionMenuInBar:
+			macPillH = scaledPillHeight(cx, lineH, 30, 10)
+			pillClass = "bg-on-surface/8"
+			pillStyle = core.Style{
+				Height: core.Pt(macPillH), Padding: core.Symmetric(0, 10), Gap: 4,
+				CornerRadius: macPillH / 2, BorderCurve: core.BorderCurveContinuous,
+				AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			}
+		case optionMenuCompactPill:
+			macPillH = scaledPillHeight(cx, lineH, 32, 12)
+			pillClass = ""
+			pillStyle = glassRegular(macPillH/2, true).Merge(core.Style{
+				Height: core.Pt(macPillH), Padding: core.Symmetric(0, 10), Gap: 4,
+				AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			})
+		default:
+			macPillH = scaledPillHeight(cx, lineH, 34, 12)
+			pillClass = ""
+			pillStyle = glassRegular(macPillH/2, true).Merge(core.Style{
+				Height: core.Pt(macPillH), Padding: core.Symmetric(0, 12), Gap: 4,
+				AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			})
+		}
+	}
+	trailingIcon := core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18),
+		Transition: core.Transition{Duration: 120 * time.Millisecond, Easing: emphasized, Properties: core.TransitionTransform}},
+		StyleFunc: func() core.Style {
+			if open.Get() {
+				return core.Style{Transform: core.Transform{Rotate: 270}}
+			}
+			return core.Style{Transform: core.Transform{Rotate: 90}}
+		},
+		Children: []core.Node{icon(&symbols.ChevronRight, 18, "text-on-surface-variant")}}
+	menuOffset := core.Points(-(press - button) / 2)
+	triggerH := core.Points(press)
+	if isMacGlass(cx) {
+		triggerH = macPillH
+		menuOffset = 8
+	}
+	return optionMenuNode{menu: withMenuMotion(base.Menu{Placement: core.PlaceBottom, Align: align, Margin: 8,
 		// The anchor is the press area; the panel meets the button's bottom.
-		Offset:       -(press - button) / 2,
+		Offset:       menuOffset,
 		Open:         open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) },
 		LabelFunc:    func() string { return name + "，" + value() },
-		Style:        core.Style{FlexShrink: core.NoShrink, Height: core.Pt(press)},
-		PopupClass:   "bg-surface-container",
+		Style:        core.Style{FlexShrink: core.NoShrink, Height: core.Pt(triggerH)},
+		PopupClass:   popupClass,
 		PopupStyle:   popup,
 		// Menu uses the bounds of its trigger content. Give the content the full touch height.
-		Trigger: core.View{Style: core.Style{Height: core.Pt(press), JustifyContent: core.JustifyCenter},
-			Children: []core.Node{row(core.Style{Height: core.Pt(button), Padding: core.Symmetric(0, 8), Gap: 4, AlignItems: core.AlignCenter, BorderWidth: 1, CornerRadius: 8}, "border-outline-variant",
-				core.Text{ContentFunc: value, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 500)},
-				core.View{Style: core.Style{Width: core.Pt(18), Height: core.Pt(18),
-					Transition: core.Transition{Duration: 120 * time.Millisecond, Easing: emphasized, Properties: core.TransitionTransform}},
-					StyleFunc: func() core.Style {
-						if open.Get() {
-							return core.Style{Transform: core.Transform{Rotate: 270}}
-						}
-						return core.Style{Transform: core.Transform{Rotate: 90}}
-					},
-					Children: []core.Node{icon(&symbols.ChevronRight, 18, "text-on-surface-variant")}})}},
-		Children: items})
+		Trigger: core.View{Style: core.Style{Height: core.Pt(triggerH), JustifyContent: core.JustifyCenter},
+			Children: []core.Node{row(pillStyle, pillClass,
+				core.Text{ContentFunc: value, MaxLines: 1, Class: textClass, Style: labelStyle},
+				trailingIcon)}},
+		Children: items})}
 }
 
 func optionLabel(options []option, value string) string {

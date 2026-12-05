@@ -1,6 +1,10 @@
 package app
 
-import "github.com/nsgo-dev/nsgo/core"
+import (
+	"math"
+
+	"github.com/nsgo-dev/nsgo/core"
+)
 
 // The type scale keeps four sizes; weight and color carry the rest of the
 // hierarchy. They are the Material 3 title-large, body-large, body-medium
@@ -45,6 +49,23 @@ var textZoom float32 = 1
 
 // zoomed is a text length at the in-app text size.
 func zoomed(p core.Points) core.Points { return p * core.Points(textZoom) }
+
+// effectiveTextScale is the combined in-app and system text scale rendered on
+// screen (zoomed(1) * env.FontScale()). Native controls that bypass core.Text
+// multiply their base font sizes by this factor to stay matched with core.Text.
+func effectiveTextScale(cx *core.Scope) core.Points {
+	scale := cx.Env().FontScale()
+	if scale <= 0 {
+		scale = 1
+	}
+	return zoomed(1) * core.Points(scale)
+}
+
+// scaledPillHeight returns a capsule height that keeps at least minH at normal
+// text sizes and grows with the effective text scale so larger text fits cleanly.
+func scaledPillHeight(cx *core.Scope, lineH, minH, padY core.Points) core.Points {
+	return max(minH, core.Points(math.Ceil(float64(lineH*effectiveTextScale(cx))))+padY)
+}
 
 // text styles a run of text of size and weight.
 func textStyle(size core.Points, weight core.FontWeight) core.Style {

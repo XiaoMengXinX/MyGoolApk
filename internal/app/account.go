@@ -171,18 +171,42 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 	messages := core.View{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{
 		iconAction(&symbols.Mail, "消息", func() { a.push(routeMessages, "") }),
 		core.View{
-			Style:         core.Style{Position: core.Absolute, Top: core.Pt(2), Right: core.Pt(2), Overflow: core.Hidden},
+			Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Overflow: core.Hidden},
 			PointerEvents: core.PointerEventsNone,
 			Children:      []core.Node{badge(func() int { return s.unread.Get().Total() })},
 		},
 	}}
+	scan := iconAction(&symbols.QrCodeScanner, "扫一扫", func() { a.push(routeQRScanner, "") })
+	manage := iconAction(&symbols.Person, "账号管理", func() { a.push(routeAccounts, "") })
+	settings := iconAction(&symbols.Settings, "设置", a.openSettings)
+	if isGlassUI(cx) {
+		env := a.cx.Env()
+		header := core.View{
+			PointerEvents: core.PointerEventsBoxNone,
+			Style:         core.Style{FlexShrink: core.NoShrink},
+			StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8), Bottom: 6}} },
+			Children: []core.Node{
+				through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Edges{Left: 16, Right: 12}, Gap: 8, AlignItems: core.AlignCenter}, "",
+					core.Text{Content: "我的", Style: fill.Merge(core.Style{FontSize: zoomed(26), LineHeight: zoomed(32), FontWeight: 700}), Class: "text-on-surface"},
+					scan, core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }}, manage, settings,
+				)),
+			},
+		}
+		return glassFloatingHeader(cx, header, func(cx *core.Scope) core.Node {
+			return core.Scroll{HideIndicator: true, Style: fill, Children: []core.Node{
+				column(core.Style{Padding: core.Edges{Top: 4, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
+					glassTopSpacer(cx),
+					head,
+					column(core.Style{}, "", shortcuts, a.accountCardSection()),
+					bottomSpace(8, false),
+				),
+			}}
+		})
+	}
 	return column(fill, "bg-background",
 		a.topBar(
 			core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
-			iconAction(&symbols.QrCodeScanner, "扫一扫", func() { a.push(routeQRScanner, "") }),
-			core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }},
-			iconAction(&symbols.Person, "账号管理", func() { a.push(routeAccounts, "") }),
-			iconAction(&symbols.Settings, "设置", a.openSettings)),
+			scan, core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }}, manage, settings),
 		core.Scroll{Style: fill, Children: []core.Node{
 			column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
 				head, column(core.Style{}, "", shortcuts, a.accountCardSection())),
@@ -264,10 +288,14 @@ func (a *App) myRatingsPage(cx *core.Scope) core.Node {
 }
 
 func (a *App) guestCard() core.Node {
-	return row(core.Style{Padding: core.All(16), Gap: 16, AlignItems: core.AlignCenter, CornerRadius: 28}, "bg-surface-container-low",
+	var action core.Node = tonalButton("登录", a.openLogin)
+	if glassUI {
+		action = filledButton("登录", func() bool { return true }, a.openLogin)
+	}
+	return row(core.Style{Padding: core.All(16), Gap: 16, AlignItems: core.AlignCenter, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous}, "bg-surface-container-low",
 		guestAvatar(56),
 		column(fill, "", label("未登录", textBody, 500, "text-on-surface")),
-		tonalButton("登录", a.openLogin),
+		action,
 	)
 }
 
@@ -281,7 +309,7 @@ func (a *App) profileCard(cx *core.Scope) core.Node {
 			core.Text{ContentFunc: func() string { return formatCount(n()) }, Class: "text-on-surface", Style: textStyle(textBody, 600)},
 			label(name, textCaption, 400, "text-on-surface-variant"))
 	}
-	return tap("我的主页", func() { a.openUser(author()) }, core.Style{Padding: core.All(16), Gap: 16, CornerRadius: 28, Overflow: core.Hidden}, "bg-surface-container-low",
+	return tap("我的主页", func() { a.openUser(author()) }, core.Style{Padding: core.All(16), Gap: 16, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, "bg-surface-container-low",
 		row(core.Style{Gap: 16, AlignItems: core.AlignCenter}, "",
 			a.avatar(cx, author, 56),
 			column(fill.Merge(core.Style{Gap: 4}), "",

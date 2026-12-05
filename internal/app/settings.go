@@ -30,7 +30,7 @@ func settingsLabel(text string) core.Node {
 }
 
 func listGroup(items ...core.Node) core.Node {
-	return column(core.Style{CornerRadius: 28, Overflow: core.Hidden}, "bg-surface-container-low", items...)
+	return column(core.Style{CornerRadius: 28, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, "bg-surface-container-low", items...)
 }
 
 func (a *App) settingsPage(cx *core.Scope) core.Node {
@@ -39,8 +39,9 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			a.push(route, "")
 		})
 	}
-	return a.screen(titled("设置"), nil,
-		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+	return a.glassScreen(cx, titled("设置"), nil, func(cx *core.Scope) core.Node {
+		return core.Scroll{HideIndicator: isGlassUI(cx), Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+			glassTopSpacer(cx),
 			listGroup(
 				entry(&symbols.Palette, "外观", routeAppearanceSettings),
 				entry(&symbols.Photo, "图片设置", routePictureSettings),
@@ -52,7 +53,8 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			),
 			listGroup(entry(&symbols.Article, "关于", routeAbout)),
 			bottomSpace(24, true),
-		)}})
+		)}}
+	})
 }
 
 func radioSetting(title string, selected func() bool, selectItem func()) core.Node {
@@ -65,16 +67,25 @@ func radioSetting(title string, selected func() bool, selectItem func()) core.No
 
 func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 	mode := core.NewSignal(cx, a.local.ThemeMode)
-	choice := func(name string, i int) core.Node {
-		chip := compactChip(name, func() bool { return mode.Get() == i }, func() {
-			mode.Set(i)
-			a.local.ThemeMode = i
-			a.applyAppearance()
-			a.saveLocalState()
-		})
-		chip.Role, chip.Checked = core.RoleRadio, chip.Selected
-		chip.Style.Padding = core.Symmetric(0, 8)
-		return chip
+	setMode := func(i int) {
+		mode.Set(i)
+		a.local.ThemeMode = i
+		a.applyAppearance()
+		a.saveLocalState()
+	}
+	names := []string{"系统", "浅色", "深色"}
+	var controls core.Node
+	if isGlassUI(cx) {
+		controls = glassSegmentedControl(cx, core.RoleRadio, names, mode.Get, setMode)
+	} else {
+		chips := make([]core.Node, len(names))
+		for i, name := range names {
+			chip := compactChip(name, func() bool { return mode.Get() == i }, func() { setMode(i) })
+			chip.Role, chip.Checked = core.RoleRadio, chip.Selected
+			chip.Style.Padding = core.Symmetric(0, 8)
+			chips[i] = chip
+		}
+		controls = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", chips...)
 	}
 	return a.screen(titled("外观"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
@@ -83,8 +94,7 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 					AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
 				Children: []core.Node{
 					label("深色模式", textBody, 400, "text-on-surface"),
-					row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
-						choice("系统", 0), choice("浅色", 1), choice("深色", 2)),
+					controls,
 				},
 			}),
 			a.monetSetting(),
@@ -303,7 +313,12 @@ func (a *App) customAISettings(cx *core.Scope, enabled, manual *core.Signal[bool
 				glyph, action = &symbols.VisibilityOff, "隐藏 API key"
 			}
 			return row(core.Style{Height: core.Pt(48), CornerRadius: 12, Overflow: core.Hidden, AlignItems: core.AlignCenter},
-				"bg-surface-container-high", key, iconAction(glyph, action, func() { showKey.Set(!visible) }))
+				"bg-surface-container-high", key, func() core.Node {
+					if isGlassUI(cx) {
+						return plainIconAction(glyph, action, func() { showKey.Set(!visible) })
+					}
+					return iconAction(glyph, action, func() { showKey.Set(!visible) })
+				}())
 		}))
 	readProvider := func() (backend.SummaryProvider, bool) {
 		v := backend.SummaryProvider{
@@ -405,7 +420,7 @@ func (a *App) customAISettings(cx *core.Scope, enabled, manual *core.Signal[bool
 		keyField,
 		row(core.Style{MinHeight: core.Pt(48), Gap: 16, AlignItems: core.AlignCenter}, "",
 			core.Text{Content: "开启思考", Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
-			m3Switch(thinking.Get, func(on bool) {
+			appSwitch(thinking.Get, nil, func(on bool) {
 				stopTest()
 				thinking.Set(on)
 				status.Set("")

@@ -582,7 +582,7 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 					}
 					return idle
 				}, Class: "text-on-surface-variant", MaxLines: 2, Style: textStyle(textSecondary, 400)}),
-			m3Switch(func() bool { return !until.Get().IsZero() }, func(on bool) {
+			appSwitch(func() bool { return !until.Get().IsZero() }, nil, func(on bool) {
 				set(on)
 				now.Set(time.Now())
 			}, title))

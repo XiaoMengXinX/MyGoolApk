@@ -16,13 +16,26 @@ func topLoading() core.Node {
 
 // textButton is a Material 3 text button.
 func textButton(text string, fn func()) core.View {
+	if glassUI {
+		return tap(text, fn, glassRegular(17, true).Merge(core.Style{
+			Height: core.Pt(34), Padding: core.Symmetric(0, 12),
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
+		}), "", label(text, textSecondary, 500, "text-primary"))
+	}
 	return tap(text, fn, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
 		label(text, textSecondary, 500, "text-primary"))
 }
 
-// tonalButton is a Material 3 filled tonal button.
+// tonalButton is a Material 3 filled tonal button, or a compact interactive
+// Liquid Glass capsule on iOS.
 func tonalButton(text string, fn func()) core.Node {
-	return tap(text, fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
+	if glassUI {
+		return tap(text, fn, glassRegular(18, true).Merge(core.Style{
+			Height: core.Pt(36), Padding: core.Symmetric(0, 16),
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
+		}), "", label(text, textSecondary, 500, "text-primary"))
+	}
+	return tap(text, fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
 		label(text, textSecondary, 500, "text-on-secondary-container"))
 }
 
@@ -97,7 +110,8 @@ func badge(n func() int) core.Node {
 	})
 }
 
-// toggleRow is a row with a Material 3 switch and an optional leading icon.
+// toggleRow is a row with a switch (native iOS UISwitch under Liquid Glass) and
+// an optional leading icon.
 func toggleRow(glyph *symbol, title string, on func() bool, set func(bool)) core.Node {
 	var children []core.Node
 	if glyph != nil {
@@ -105,7 +119,7 @@ func toggleRow(glyph *symbol, title string, on func() bool, set func(bool)) core
 	}
 	children = append(children,
 		core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
-		m3Switch(on, set, title),
+		appSwitch(on, nil, set, title),
 	)
 	return row(core.Style{Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "", children...)
 }
@@ -118,10 +132,11 @@ func toggleOptionRow(title, subtitle string, on, enabled func() bool, set func(b
 }
 
 func toggleOptionRowWithTitle(title core.Text, subtitle string, on, enabled func() bool, set func(bool)) core.Node {
-	sw := m3Switch(on, set, title.Content)
+	var disabled func() bool
 	if enabled != nil {
-		sw.Disabled = func() bool { return !enabled() }
+		disabled = func() bool { return !enabled() }
 	}
+	sw := appSwitch(on, disabled, set, title.Content)
 	style := core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(10, 16), Gap: 16, AlignItems: core.AlignCenter}
 	var text core.Node
 	if subtitle != "" {
@@ -145,16 +160,34 @@ func toggleOptionRowWithTitle(title core.Text, subtitle string, on, enabled func
 	return view
 }
 
+// appSwitch renders native Liquid Glass UISwitch/NSSwitch on iOS/macOS and
+// m3Switch elsewhere (and in headless tests without a native switch backend).
+func appSwitch(on, disabled func() bool, set func(bool), name string) core.Node {
+	if nativeSwitchUI {
+		return core.SystemSwitch{Checked: on, Disabled: disabled, OnChange: set, Label: name}
+	}
+	sw := m3Switch(on, set, name)
+	sw.Disabled = disabled
+	return sw
+}
+
 // simpleTabs shares the available width when the tabs fit and scrolls on
 // narrow screens. The indicator follows the page slide on the main thread.
 func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, titles ...string) core.Node {
+	glass := isGlassUI(cx)
 	tabs := make([]core.Node, len(titles))
 	refs := make([]core.Ref, len(titles))
 	for i, title := range titles {
 		i := i
+		tabStyle := fill.Merge(core.Style{Height: core.Pct(100), JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden})
+		if glass {
+			tabStyle.Height = core.Pt(32)
+			tabStyle.CornerRadius = 16
+			tabStyle.BorderCurve = core.BorderCurveContinuous
+		}
 		tabs[i] = pressable(core.View{
 			Ref: &refs[i], Role: core.RoleTab, Label: title,
-			Style:   fill.Merge(core.Style{Height: core.Pct(100), JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden}),
+			Style:   tabStyle,
 			OnPress: func(core.PressEvent) { selected.Set(i) },
 			Children: []core.Node{core.Text{Content: title, Style: textStyle(textSecondary, 500), Class: "text-on-surface-variant", ClassFunc: func() string {
 				if selected.Get() == i {
@@ -166,7 +199,11 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 	}
 	cx.Effect(func() { refs[selected.Get()].Reveal(core.RevealOptions{}) })
 	n := len(titles)
-	stripWidth := func() core.Points { return max(slide.width.Get()-16, core.Points(56*n)) }
+	stripMargin := core.Points(16)
+	if glass {
+		stripMargin = 32
+	}
+	stripWidth := func() core.Points { return max(slide.width.Get()-stripMargin, core.Points(56*n)) }
 	move := core.NewMemoFunc(cx, func() core.AnimatedNode {
 		w, tab := float64(slide.width.Get()), float64(stripWidth())/float64(n)
 		if n < 2 || w <= 0 || tab <= 0 {
@@ -175,6 +212,34 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 		return core.Interpolate(slide.offset, core.Interpolation{Input: []float64{0, float64(n-1) * w},
 			Output: []float64{0, float64(n-1) * tab}, Extrapolate: core.ExtrapolateClamp})
 	}, func(a, b core.AnimatedNode) bool { return false })
+	if glass {
+		pill := core.View{
+			PointerEvents: core.PointerEventsNone,
+			Style:         core.Style{Position: core.Absolute, Top: core.Pt(4), Bottom: core.Pt(4), Left: core.Pt(0), Width: core.Pct(100 / float32(n)), Padding: core.Symmetric(0, 4)},
+			StyleFunc: func() core.Style {
+				if m := move.Get(); m != nil {
+					return core.Style{Animated: &core.AnimatedStyle{TranslateX: m}}
+				}
+				return core.Style{}
+			},
+			Children: []core.Node{core.View{
+				Class: "bg-on-surface/10",
+				Style: core.Style{FlexGrow: 1, CornerRadius: 16, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
+			}},
+		}
+		strip := core.View{
+			Style:     core.Style{Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
+			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 20, false) },
+			Children: []core.Node{
+				sideScroll{Style: core.Style{Height: core.Pt(40)}, Children: []core.Node{
+					row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 4)}, "",
+						core.View{Style: core.Style{Height: core.Pct(100), Direction: core.Row, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink},
+							StyleFunc: func() core.Style { return core.Style{Width: core.Pt(stripWidth())} },
+							Children:  append([]core.Node{pill}, tabs...)})}},
+			},
+		}
+		return core.View{Class: "bg-background", Style: core.Style{FlexShrink: core.NoShrink, Padding: core.Edges{Left: 12, Right: 12, Top: 4, Bottom: 8}}, Children: []core.Node{strip}}
+	}
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
 		Style:         core.Style{Position: core.Absolute, Bottom: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100 / float32(n)), AlignItems: core.AlignCenter},
@@ -206,6 +271,37 @@ func compactChip(name string, on func() bool, fn func()) core.View { return chip
 
 func chip(name string, on func() bool, fn func(), check bool) core.View {
 	leads := func() bool { return check && on() }
+	if glassUI {
+		return pressable(core.View{
+			Role: core.RoleButton, Label: name, Selected: on, OnPress: func(core.PressEvent) { fn() },
+			StyleFunc: func() core.Style {
+				if leads() {
+					return core.Style{Padding: core.Edges{Left: 8, Right: 12}}
+				}
+				return core.Style{}
+			},
+			Style: glassRegular(16, true).Merge(core.Style{
+				Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 6,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+			}),
+			HitSlop: core.Edges{Top: 8, Bottom: 8},
+			Children: []core.Node{
+				core.Show{When: on, Then: func(*core.Scope) core.Node {
+					return core.View{
+						PointerEvents: core.PointerEventsNone,
+						Class:         "bg-primary/14",
+						Style:         fillAbs.Merge(core.Style{CornerRadius: 16, BorderCurve: core.BorderCurveContinuous}),
+					}
+				}},
+				core.Show{When: leads, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 16, "text-primary") }},
+				core.Text{Content: name, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
+					if on() {
+						return "text-primary"
+					}
+					return "text-on-surface"
+				}}},
+		})
+	}
 	return pressable(core.View{
 		Role: core.RoleButton, Label: name, Selected: on, OnPress: func(core.PressEvent) { fn() },
 		ClassFunc: func() string {
@@ -221,7 +317,7 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 			}
 			return core.Style{}
 		},
-		Style: core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 8, BorderWidth: 1, CornerRadius: 8, AlignItems: core.AlignCenter,
+		Style: core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 8, BorderWidth: 1, CornerRadius: 8, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter,
 			JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
 		// The chip takes presses over 48dp, as Material 3 asks of a target.
 		HitSlop: core.Edges{Top: 8, Bottom: 8},
@@ -236,8 +332,95 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 	})
 }
 
-// filledButton is a Material 3 filled button, dimmed while enabled says no.
+// segmentedControl renders a single-select segmented button: an iOS 26/27
+// Liquid Glass capsule with a spring-animated concentric pill on iOS, and a
+// Material Design 3 connected outlined segmented button elsewhere.
+func segmentedControl(cx *core.Scope, role core.Role, labels []string, selected func() int, onSelect func(int)) core.Node {
+	if isGlassUI(cx) {
+		return glassSegmentedControl(cx, role, labels, selected, onSelect)
+	}
+	children := make([]core.Node, 0, len(labels)*2)
+	for i, text := range labels {
+		i, text := i, text
+		if i > 0 {
+			children = append(children, core.View{
+				PointerEvents: core.PointerEventsNone,
+				Class:         "bg-outline",
+				Style:         core.Style{Width: core.Pt(1), Height: core.Pct(100), FlexShrink: core.NoShrink},
+			})
+		}
+		isSelected := func() bool { return selected() == i }
+		v := core.View{
+			Role: role, Label: text, Selected: isSelected,
+			OnPress: func(core.PressEvent) { onSelect(i) },
+			ClassFunc: func() string {
+				if isSelected() {
+					return "bg-secondary-container"
+				}
+				return ""
+			},
+			Style: core.Style{
+				Direction: core.Row, Height: core.Pct(100), MinWidth: core.Pt(48),
+				Padding: core.Symmetric(0, 10), Gap: 4,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+				FlexShrink: core.NoShrink, Overflow: core.Hidden,
+			},
+			Children: []core.Node{
+				core.Show{When: isSelected, Then: func(*core.Scope) core.Node {
+					return icon(&symbols.Check, 16, "text-on-secondary-container")
+				}},
+				core.Text{Content: text, MaxLines: 1, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
+					if isSelected() {
+						return "text-on-secondary-container"
+					}
+					return "text-on-surface"
+				}},
+			},
+		}
+		if role == core.RoleRadio {
+			v.Checked = isSelected
+		}
+		children = append(children, pressable(v))
+	}
+	return core.View{
+		Class: "border-outline",
+		Style: core.Style{
+			Direction: core.Row, Height: core.Pt(40), CornerRadius: 20, BorderWidth: 1,
+			AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
+		},
+		Children: children,
+	}
+}
+
+// filledButton is a Material 3 filled button, or a compact interactive prominent
+// capsule on iOS Liquid Glass, dimmed while enabled says no.
 func filledButton(text string, enabled func() bool, fn func()) core.Node {
+	if glassUI {
+		return pressable(core.View{
+			Role: core.RoleButton, Label: text,
+			OnPress: func(core.PressEvent) {
+				if enabled() {
+					fn()
+				}
+			},
+			StyleFunc: func() core.Style {
+				if enabled() {
+					return core.Style{}
+				}
+				return core.Style{Opacity: core.Alpha(0.4)}
+			},
+			Style: core.Style{
+				Height: core.Pt(36), Padding: core.Symmetric(0, 18),
+				CornerRadius: 18, BorderCurve: core.BorderCurveContinuous,
+				Overflow: core.Hidden, FlexShrink: core.NoShrink,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+			},
+			Children: []core.Node{
+				glassProminentBackdrop(18),
+				label(text, textSecondary, 600, "text-on-primary"),
+			},
+		})
+	}
 	return pressable(core.View{
 		Role: core.RoleButton, Label: text,
 		OnPress: func(core.PressEvent) {
@@ -252,7 +435,7 @@ func filledButton(text string, enabled func() bool, fn func()) core.Node {
 			}
 			return core.Style{Opacity: core.Alpha(0.4)}
 		},
-		Style:    core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+		Style:    core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 		Children: []core.Node{label(text, textSecondary, 500, "text-on-primary")},
 	})
 }
