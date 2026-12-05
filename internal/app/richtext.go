@@ -22,6 +22,36 @@ type richOptions struct {
 	hold              func() // runs on a long press
 }
 
+type inlineEmoji struct {
+	image   core.Image
+	ref     core.Ref
+	visible *core.Signal[bool]
+}
+
+type previewEmoji struct {
+	emoji  *inlineEmoji
+	offset int
+}
+
+// CoreText can return a position for an attachment after the ellipsis.
+// Check that it has a visible text range at the position where it was placed.
+func (e previewEmoji) showAt(text *core.Ref, origin core.Point, pixel core.Points) bool {
+	frame, ok := e.emoji.ref.Bounds()
+	if !ok {
+		return false
+	}
+	x := frame.Origin.X - origin.X
+	y := frame.Origin.Y - origin.Y + frame.Size.Height/2
+	for _, box := range text.TextRangeBoxes(e.offset, e.offset+1) {
+		if x >= box.Origin.X-pixel && x <= box.Origin.X+pixel &&
+			box.Size.Width+pixel >= frame.Size.Width &&
+			y >= box.Origin.Y && y <= box.Origin.Y+box.Size.Height {
+			return true
+		}
+	}
+	return false
+}
+
 // richText renders what get reads as one paragraph, falling back to the
 // plain content when a feed carried no markup. Topics, mentions and links
 // take the primary color and open in the app or the system browser; emoji
@@ -37,14 +67,28 @@ func (a *App) richText(cx *core.Scope, get func() ([]backend.RichSpan, string), 
 }
 
 func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, string), o richOptions, style core.Style) core.Node {
-	emoji := map[string][]*core.Image{}
+	emoji := map[string][]*inlineEmoji{}
 	var authorBadges []*inlineAuthorBadge
+	var textRef *core.Ref
+	var positioned []previewEmoji
+	os := cx.Env().OS()
+	if o.maxLines > 0 && (os == core.OSIOS || os == core.OSMacOS) {
+		textRef = &core.Ref{}
+	}
 	var onTextLayout func([]core.TextLine)
-	if o.alignAuthorBadges {
+	if o.alignAuthorBadges || textRef != nil {
 		onTextLayout = func([]core.TextLine) {
 			ratio := cx.Env().PixelRatio()
-			for _, badge := range authorBadges {
-				badge.alignToPixel(ratio)
+			if o.alignAuthorBadges {
+				for _, badge := range authorBadges {
+					badge.alignToPixel(ratio)
+				}
+			}
+			if len(positioned) > 0 {
+				frame, _ := textRef.Bounds()
+				for _, p := range positioned {
+					p.emoji.visible.Set(p.showAt(textRef, frame.Origin, 1/core.Points(ratio)))
+				}
 			}
 		}
 	}
@@ -58,6 +102,7 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 	return core.Text{
 		Class:      o.class,
 		Style:      style,
+		Ref:        textRef,
 		MaxLines:   o.maxLines,
 		Selectable: selectable(o.selectable),
 		OnPress: func(core.PressEvent) {
@@ -68,6 +113,7 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 		OnLongPress:  hold,
 		OnTextLayout: onTextLayout,
 		SpansFunc: func() []core.Span {
+			positioned = positioned[:0]
 			used := map[string]int{}
 			badgeCount := 0
 			spans, fallback := get()
@@ -75,6 +121,17 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 				return []core.Span{{Content: fallback}}
 			}
 			out := make([]core.Span, 0, len(spans))
+			offset := 0
+			add := func(span core.Span) {
+				out = append(out, span)
+				if textRef != nil {
+					if span.Attachment == nil {
+						offset += textUnits(span.Content)
+					} else {
+						offset++ // The layout uses a single U+FFFC for each attachment.
+					}
+				}
+			}
 			for _, sp := range spans {
 				sp := sp
 				switch sp.Kind {
@@ -84,7 +141,8 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 					}
 					badge := authorBadges[badgeCount]
 					badgeCount++
-					out = append(out, core.Span{Content: "\u202f"}, core.Span{Content: sp.Text, Attachment: &badge.view,
+					add(core.Span{Content: "\u202f"})
+					add(core.Span{Content: sp.Text, Attachment: &badge.view,
 						Style: core.Style{VerticalAlign: core.VerticalAlignMiddle}})
 				case backend.SpanEmoji:
 					if sp.Name != "" {
@@ -95,16 +153,31 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 						n := used[sp.Name]
 						used[sp.Name]++
 						if n >= len(emoji[sp.Name]) {
-							emoji[sp.Name] = append(emoji[sp.Name], &core.Image{
+							e := &inlineEmoji{image: core.Image{
 								Source: core.ImageSource{URI: "asset:emoji/" + sp.Name + ".png"},
 								Style:  core.Style{Width: core.Pt(size), Height: core.Pt(size)},
-							})
+							}}
+							if textRef != nil {
+								e.visible = core.NewSignal(cx, false)
+								e.image.Ref = &e.ref
+								e.image.StyleFunc = func() core.Style {
+									if !e.visible.Get() {
+										return core.Style{Visibility: core.VisibilityHidden}
+									}
+									return core.Style{}
+								}
+							}
+							emoji[sp.Name] = append(emoji[sp.Name], e)
 						}
-						out = append(out, core.Span{Content: sp.Text, Attachment: emoji[sp.Name][n],
+						e := emoji[sp.Name][n]
+						if textRef != nil {
+							positioned = append(positioned, previewEmoji{emoji: e, offset: offset})
+						}
+						add(core.Span{Content: sp.Text, Attachment: &e.image,
 							Style: core.Style{VerticalAlign: core.VerticalAlignMiddle}})
 						continue
 					}
-					out = append(out, core.Span{Content: sp.Text})
+					add(core.Span{Content: sp.Text})
 				case backend.SpanTopic, backend.SpanUser, backend.SpanLink:
 					if sp.Text == "" {
 						continue
@@ -116,10 +189,10 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 					if !o.preview && sp.URL != "" {
 						span.OnPress = func(core.PressEvent) { a.openRichSpan(cx, sp) }
 					}
-					out = append(out, span)
+					add(span)
 				default:
 					if sp.Text != "" {
-						out = append(out, core.Span{Content: sp.Text})
+						add(core.Span{Content: sp.Text})
 					}
 				}
 			}
