@@ -653,8 +653,13 @@ func (b *headlineRefreshBackend) PageEntries(ctx context.Context, q backend.Page
 		return b.fakeBackend.PageEntries(ctx, q)
 	}
 	f := b.feed
-	f.Content = fmt.Sprintf("头条第%d次加载", b.headlineLoads.Add(1))
-	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: f.ID, Feed: &f}}}, nil
+	cursor := backend.ListCursor{FirstItem: f.ID, LastItem: f.ID}
+	load := b.headlineLoads.Add(1)
+	if load > 1 && q.Cursor != cursor {
+		return backend.PageEntriesResult{}, errors.New("headlines refresh needs a cursor")
+	}
+	f.Content = fmt.Sprintf("头条第%d次加载", load)
+	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: f.ID, Feed: &f}}, Cursor: cursor}, nil
 }
 
 func TestPressingHomeOnHeadlineRefreshesIt(t *testing.T) {
@@ -663,4 +668,31 @@ func TestPressingHomeOnHeadlineRefreshesIt(t *testing.T) {
 	app.WaitFor("text:头条第1次加载", time.Second)
 	app.Press("role:tab 首页")
 	app.WaitFor("text:头条第2次加载", time.Second)
+}
+
+type topicListRefreshBackend struct {
+	*fakeBackend
+	loads atomic.Int32
+}
+
+func (b *topicListRefreshBackend) TopicList(ctx context.Context, cat backend.TopicCategory, page int, cursor backend.ListCursor) (backend.TopicPage, error) {
+	if cat.URL != "u1" {
+		return b.fakeBackend.TopicList(ctx, cat, page, cursor)
+	}
+	if page != 1 || cursor != (backend.ListCursor{}) {
+		return backend.TopicPage{}, nil
+	}
+	topic := backend.TopicItem{ID: "1", Title: fmt.Sprintf("推荐话题第%d次加载", b.loads.Add(1))}
+	return backend.TopicPage{
+		Items:  []backend.TopicItem{topic},
+		Cursor: backend.ListCursor{FirstItem: topic.ID, LastItem: topic.ID},
+	}, nil
+}
+
+func TestPullToRefreshReloadsTopicCategory(t *testing.T) {
+	app := start(t, &topicListRefreshBackend{fakeBackend: newFakeBackend()})
+	app.Press("role:tab 话题")
+	topic := app.WaitFor("text:推荐话题第1次加载", time.Second)
+	app.PullToRefresh(fmt.Sprintf("view:%d", detailList(t, topic).ID))
+	app.WaitFor("text:推荐话题第2次加载", time.Second)
 }

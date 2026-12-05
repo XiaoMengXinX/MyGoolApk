@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"app/internal/backend"
 )
@@ -128,5 +130,11 @@ func TestTopicRatingFiltersReloadTheList(t *testing.T) {
 	check(backend.NodeRatingFilter{Star: 5, Detail: backend.RatingDetailOff, Comment: backend.RatingWithoutComment}, "")
 	app.Press("role:button 只看无评语")
 	settle(app)
-	check(backend.NodeRatingFilter{Star: 5, Detail: backend.RatingDetailOff, Comment: backend.RatingCommentAll}, "3-125029-2")
+	filter := backend.NodeRatingFilter{Star: 5, Detail: backend.RatingDetailOff, Comment: backend.RatingCommentAll}
+	check(filter, "3-125029-2")
+	post := app.WaitFor("text:五星列表酷友", time.Second)
+	app.PullToRefresh(fmt.Sprintf("view:%d", detailList(t, post).ID))
+	settle(app)
+	check(filter, "")
+	app.WaitFor("text:五星列表酷友", time.Second)
 }

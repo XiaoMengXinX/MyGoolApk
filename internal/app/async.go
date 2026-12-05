@@ -15,10 +15,18 @@ import (
 // background runs work off the graph, then done on it with what work
 // returned.
 func background[T any](a *App, work func(context.Context) (T, error), done func(T, error)) {
-	ctx := a.cx.Context()
+	runBackground(a.cx, a.cx.Context(), work, done)
+}
+
+// backgroundOn keeps the request alive until its owning page or session closes.
+func backgroundOn[T any](cx *core.Scope, work func(context.Context) (T, error), done func(T, error)) {
+	cx.Run(func() { runBackground(cx, cx.Context(), work, done) })
+}
+
+func runBackground[T any](cx *core.Scope, ctx context.Context, work func(context.Context) (T, error), done func(T, error)) {
 	go func() {
 		v, err := work(ctx)
-		a.cx.Post(func() { done(v, err) })
+		cx.Post(func() { done(v, err) })
 	}()
 }
 

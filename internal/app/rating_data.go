@@ -13,13 +13,18 @@ import (
 
 func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.Node {
 	var cursor backend.ListCursor
+	var cursorFilter backend.NodeRatingFilter
 	filter := core.NewSignal(cx, backend.NodeRatingFilter{})
 	p := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.NodeRating], error) {
-		q := backend.NodeRatingQuery{TopicID: topic.ID, Page: page, Cursor: cursor, Filter: filter.GetUntracked()}
+		q := backend.NodeRatingQuery{TopicID: topic.ID, Page: page, Filter: filter.GetUntracked()}
+		// A filter change sends the outgoing cursor, as in the official request.
+		if page > 1 || q.Filter != cursorFilter {
+			q.Cursor = cursor
+		}
 		return func(ctx context.Context) (pageBatch[backend.NodeRating], error) {
 			rows, err := a.backend.TopicNodeRatings(ctx, q)
 			return pageBatch[backend.NodeRating]{items: rows.Items, hasMore: rows.HasMore,
-				apply: func() { cursor = rows.Cursor }}, err
+				apply: func() { cursor, cursorFilter = rows.Cursor, q.Filter }}, err
 		}
 	}, func(r backend.NodeRating) string { return r.ID })
 	filters := ratingFilters(filter.Get, func(next backend.NodeRatingFilter) {

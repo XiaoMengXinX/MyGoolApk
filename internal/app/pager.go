@@ -161,8 +161,9 @@ func (p *pager[T]) load(more bool) {
 	fetch := p.start(page)
 	name := p.name
 	diaglog.Debugf("list %s: load page %d", name, page)
-	ctx := p.cx.Context()
-	go func() {
+	// A footer button is replaced by a spinner as soon as loading starts.
+	// Tie the request to the pager's scope so that replacement can't cancel it.
+	backgroundOn(p.cx, func(ctx context.Context) (pageBatch[T], error) {
 		started := time.Now()
 		batch, err := fetch(ctx)
 		elapsed := time.Since(started)
@@ -175,60 +176,60 @@ func (p *pager[T]) load(more bool) {
 		default:
 			diaglog.Debugf("list %s: page %d brought %d items, more=%t, in %dms", name, page, len(batch.items), batch.hasMore, elapsed.Milliseconds())
 		}
-		p.cx.Post(func() {
-			if gen != p.gen {
+		return batch, err
+	}, func(batch pageBatch[T], err error) {
+		if gen != p.gen {
+			return
+		}
+		p.loading = false
+		p.more.Set(false)
+		p.refreshing.Set(false)
+		switch {
+		case err != nil && more:
+			p.moreErr.Set(err.Error())
+		case err != nil && p.loaded.GetUntracked():
+			p.err.Set("刷新失败：" + err.Error())
+		case err != nil:
+			p.err.Set(err.Error())
+		default:
+			if batch.apply != nil {
+				batch.apply()
+			}
+			p.err.Set("")
+			p.moreErr.Set("")
+			if batch.unchanged {
 				return
 			}
-			p.loading = false
-			p.more.Set(false)
-			p.refreshing.Set(false)
-			switch {
-			case err != nil && more:
-				p.moreErr.Set(err.Error())
-			case err != nil && p.loaded.GetUntracked():
-				p.err.Set("刷新失败：" + err.Error())
-			case err != nil:
-				p.err.Set(err.Error())
-			default:
-				if batch.apply != nil {
-					batch.apply()
-				}
-				p.err.Set("")
-				p.moreErr.Set("")
-				if batch.unchanged {
-					return
-				}
-				items, hasMore := batch.items, batch.hasMore
-				var base []T
-				if more {
-					base = p.items.GetUntracked()
-				}
-				merged := mergeByID(base, items, p.id)
-				p.items.Set(merged)
-				p.page = page
-				p.hasMore.Set(hasMore)
-				p.loaded.Set(true)
-				// A page that adds no row leaves nothing to scroll to that would
-				// ask for the next. Rows the list shows already mean the server
-				// is repeating itself, and the list ends. A page with no rows,
-				// as one a backend filtered empty, asks for the next itself, up
-				// to five on end: a filtered list kept asking otherwise, with
-				// its spinner turning for good.
-				if !more {
-					p.blank = 0
-				}
-				switch {
-				case len(merged) > len(base):
-					p.blank = 0
-				case hasMore && len(items) == 0 && p.blank < 5:
-					p.blank++
-					p.load(true)
-				default:
-					p.hasMore.Set(false)
-				}
+			items, hasMore := batch.items, batch.hasMore
+			var base []T
+			if more {
+				base = p.items.GetUntracked()
 			}
-		})
-	}()
+			merged := mergeByID(base, items, p.id)
+			p.items.Set(merged)
+			p.page = page
+			p.hasMore.Set(hasMore)
+			p.loaded.Set(true)
+			// A page that adds no row leaves nothing to scroll to that would
+			// ask for the next. Rows the list shows already mean the server
+			// is repeating itself, and the list ends. A page with no rows,
+			// as one a backend filtered empty, asks for the next itself, up
+			// to five on end: a filtered list kept asking otherwise, with
+			// its spinner turning for good.
+			if !more {
+				p.blank = 0
+			}
+			switch {
+			case len(merged) > len(base):
+				p.blank = 0
+			case hasMore && len(items) == 0 && p.blank < 5:
+				p.blank++
+				p.load(true)
+			default:
+				p.hasMore.Set(false)
+			}
+		}
+	})
 }
 
 // find returns the loaded item with key.

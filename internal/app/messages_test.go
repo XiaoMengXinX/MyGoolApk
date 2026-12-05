@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,12 +108,22 @@ func TestBatchDeleteOnlyRemovesSelectedConversationsAfterConfirmation(t *testing
 }
 
 func TestPagerCanLoadMoreAfterRefreshingToSameCount(t *testing.T) {
+	var firstPages atomic.Int32
+	finishPage := make(chan struct{})
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		p := newPager(cx, func(_ context.Context, page int) ([]string, bool, error) {
+		p := newPager(cx, func(ctx context.Context, page int) ([]string, bool, error) {
 			if page == 1 {
+				firstPages.Add(1)
 				return []string{"最新私信"}, true, nil
 			}
-			return nil, false, nil
+			if firstPages.Load() > 1 {
+				select {
+				case <-finishPage:
+				case <-t.Context().Done():
+					return nil, false, t.Context().Err()
+				}
+			}
+			return nil, false, ctx.Err()
 		}, func(s string) string { return s })
 		return pagerList(cx, p, listSpec{}, func(_ *core.Scope, get func() string, _ core.ListRow) core.Node {
 			return labelFunc(get, textBody, 400, "text-on-surface")
@@ -122,6 +133,8 @@ func TestPagerCanLoadMoreAfterRefreshingToSameCount(t *testing.T) {
 	app.PullToRefresh("id:list")
 	app.WaitFor("role:button 加载更多", time.Second)
 	app.Press("role:button 加载更多")
+	app.WaitForGone("role:button 加载更多", time.Second)
+	close(finishPage)
 	app.WaitFor("text:没有更多了", time.Second)
 }
 

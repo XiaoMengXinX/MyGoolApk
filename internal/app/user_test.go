@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,6 +85,32 @@ func TestUsernameLinkUsesResolvedUIDForProfileTabs(t *testing.T) {
 	if !shows(app, "text:UID 31042873") {
 		t.Fatal("opening a username link did not load the resolved user's timeline")
 	}
+}
+
+type profileRefreshBackend struct {
+	*fakeBackend
+	loads atomic.Int32
+}
+
+func (b *profileRefreshBackend) UserEntries(_ context.Context, _ string, kind backend.UserFeedKind, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	if kind != backend.UserFeedAll || q.Cursor != (backend.ListCursor{}) {
+		return backend.PageEntriesResult{}, nil
+	}
+	post := b.feed
+	post.Content = fmt.Sprintf("个人主页动态第%d次加载", b.loads.Add(1))
+	return backend.PageEntriesResult{
+		Entries: []backend.PageEntry{{ID: post.ID, Kind: backend.EntryFeed, Feed: &post}},
+		Cursor:  backend.ListCursor{FirstItem: post.ID, LastItem: post.ID},
+	}, nil
+}
+
+func TestProfilePullToRefreshReloadsTheTimeline(t *testing.T) {
+	app := start(t, &profileRefreshBackend{fakeBackend: newFakeBackend()})
+	app.OpenLinks("coolmarket://u/10")
+	post := app.WaitFor("text:个人主页动态第1次加载", time.Second)
+	list := fmt.Sprintf("view:%d", detailList(t, post).ID)
+	app.PullToRefresh(list)
+	app.WaitFor("text:个人主页动态第2次加载", time.Second)
 }
 
 func (b profileTabsBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {

@@ -441,7 +441,10 @@ func (t *topicHome) pager(i int) *pager[topicRow] {
 	cat := t.cats.GetUntracked()[i]
 	var cursor backend.ListCursor
 	p := newBatchPager(t.a.cx, func(page int) func(context.Context) (pageBatch[topicRow], error) {
-		current := cursor
+		var current backend.ListCursor
+		if page > 1 {
+			current = cursor
+		}
 		return func(ctx context.Context) (pageBatch[topicRow], error) {
 			r, err := t.a.backend.TopicList(ctx, cat, page, current)
 			var rows []topicRow
@@ -451,11 +454,11 @@ func (t *topicHome) pager(i int) *pager[topicRow] {
 			}
 			return pageBatch[topicRow]{
 				items: rows, hasMore: r.HasMore,
-				unchanged: page == 1 && len(rows) == 0 && current.FirstItem != "",
-				apply:     func() { cursor = r.Cursor },
+				apply: func() { cursor = r.Cursor },
 			}, err
 		}
 	}, func(r topicRow) string { return r.ID })
+	p.name = "topic list / " + cat.Title
 	t.pagers[i] = p
 	return p
 }

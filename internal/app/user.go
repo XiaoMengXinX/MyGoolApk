@@ -174,8 +174,12 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.UserFeedKind) *pager[backend.PageEntry] {
 	var cursor backend.ListCursor
 	var contentURL string
-	return newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
-		q := backend.PageQuery{Title: title, Page: page, Cursor: cursor, ContentURL: contentURL}
+	p := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
+		q := backend.PageQuery{Title: title, Page: page}
+		// A cursor on page 1 can make the server return only newer posts.
+		if page > 1 {
+			q.Cursor, q.ContentURL = cursor, contentURL
+		}
 		return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
 			r, err := a.backend.UserEntries(ctx, uid, kind, q)
 			if err != nil {
@@ -185,6 +189,8 @@ func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.U
 				apply: func() { cursor, contentURL = r.Cursor, r.ContentURL }}, nil
 		}
 	}, func(e backend.PageEntry) string { return e.ID })
+	p.name = "user list / " + title
+	return p
 }
 
 // peoplePage lists the accounts a user follows, or their followers.

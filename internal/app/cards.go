@@ -42,8 +42,13 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 		l.deviceEnvironment = core.NewSignal[*backend.Card](cx, nil)
 	}
 	device := l.deviceEnvironment
+	// These feeds refresh against the loaded range in the official client.
+	refreshWithCursor := url == backend.HeadlineURL || url == backend.DigitalHomeURL || url == backend.DigitalRankURL
 	l.p = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
-		q := backend.PageQuery{URL: url, Title: title, Page: page, Cursor: l.cursor, ContentURL: l.contentURL}
+		q := backend.PageQuery{URL: url, Title: title, Page: page}
+		if page > 1 || refreshWithCursor {
+			q.Cursor, q.ContentURL = l.cursor, l.contentURL
+		}
 		src, named, head, inlineTab := l.url, l.title, l.head, l.inlineTab
 		picked, remembered, split := l.chosen.GetUntracked(), l.onChoose != nil, l.split
 		if src != "" {

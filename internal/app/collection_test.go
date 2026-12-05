@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +49,38 @@ func TestCollectionShowsDetailsAndUpdatesFollow(t *testing.T) {
 	if !shows(app, "role:button 取消关注") {
 		t.Fatal("collection follow action did not update")
 	}
+}
+
+type collectionRefreshBackend struct {
+	collectionPageBackend
+	loads atomic.Int32
+}
+
+func (b *collectionRefreshBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	if q.URL != "collection:8" {
+		return b.collectionPageBackend.PageEntries(ctx, q)
+	}
+	if q.Page != 1 || q.Cursor != (backend.ListCursor{}) {
+		return backend.PageEntriesResult{}, nil
+	}
+	post := b.fakeBackend.feed
+	post.Content = fmt.Sprintf("收藏单第%d次加载", b.loads.Add(1))
+	return backend.PageEntriesResult{
+		Entries: []backend.PageEntry{{ID: post.ID, Kind: backend.EntryFeed, Feed: &post}},
+		Cursor:  backend.ListCursor{FirstItem: post.ID, LastItem: post.ID},
+	}, nil
+}
+
+func TestPullToRefreshReloadsCollectionEntries(t *testing.T) {
+	b := &collectionRefreshBackend{collectionPageBackend: collectionPageBackend{newFakeBackend()}}
+	b.uid = "9"
+	app := start(t, b)
+	app.Press("role:tab 我的")
+	app.Press("role:button 我的收藏")
+	app.Press("text:好文收藏")
+	post := app.WaitFor("text:收藏单第1次加载", time.Second)
+	app.PullToRefresh(fmt.Sprintf("view:%d", detailList(t, post).ID))
+	app.WaitFor("text:收藏单第2次加载", time.Second)
 }
 
 type collectionCreationBackend struct {
