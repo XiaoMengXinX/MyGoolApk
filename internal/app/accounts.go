@@ -85,8 +85,7 @@ func (a *App) accountsPage(cx *core.Scope) core.Node {
 							}, true, "已切换账号", nil)
 						}, style, "", content...)
 						switchRow.Disabled = a.sessionBusy.Get
-						removeButton := iconAction(&symbols.Close, "移除"+name, func() { remove(account) })
-						removeButton.Disabled = a.sessionBusy.Get
+						removeButton := iconActionWithDisabled(&symbols.Close, "移除"+name, func() { remove(account) }, a.sessionBusy.Get)
 						accountRow, action = switchRow, removeButton
 					}
 					items = append(items, row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", accountRow, action))
@@ -132,7 +131,7 @@ func (a *App) changeAccount(action string, work func() (backend.Backend, error),
 		background(a, func(context.Context) (backend.Backend, error) { return work() }, finish)
 	}
 	if clearWebsite && a.cx.Env().HasWebView() {
-		a.cx.ClearWebsiteData(func(err error) {
+		clearAccountWebData(a.cx, func(err error) {
 			if err != nil {
 				finish(nil, err)
 				return

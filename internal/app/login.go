@@ -18,6 +18,28 @@ import (
 // become the session once the page sets them.
 const loginPoll = time.Second
 
+// WebView2 can time out clearing the entire profile. Login and account
+// changes only need the Coolapk session cookies removed.
+func clearAccountWebData(cx *core.Scope, done func(error)) {
+	cx.Run(func() {
+		if cx.Env().OS() != core.OSWindows {
+			cx.ClearWebsiteData(done)
+			return
+		}
+		cx.WebCookies(core.WebCookieFilter{Domain: "coolapk.com"}, func(cookies []core.WebCookie, err error) {
+			if err != nil {
+				done(err)
+				return
+			}
+			for i := range cookies {
+				cookies[i].Value = ""
+				cookies[i].Expires = time.Unix(1, 0)
+			}
+			cx.SetWebCookies(cookies, done)
+		})
+	})
+}
+
 // openLogin clears the cookies of an earlier attempt, which would read as
 // this one's success, and shows the login page.
 func (a *App) openLogin() {
@@ -25,7 +47,7 @@ func (a *App) openLogin() {
 		return
 	}
 	a.sessionBusy.Set(true)
-	a.cx.ClearWebsiteData(func(err error) {
+	clearAccountWebData(a.cx, func(err error) {
 		a.sessionBusy.Set(false)
 		if err != nil {
 			diaglog.Warnf("login: clear website data: %v", err)
@@ -54,7 +76,7 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 			// A canceled web login may have written cookies for the account
 			// the user tried to add.
 			if a.nav.currentRoute().kind != routeLogin {
-				a.cx.ClearWebsiteData(func(err error) {
+				clearAccountWebData(a.cx, func(err error) {
 					if err != nil {
 						diaglog.Warnf("login: clear abandoned website data: %v", err)
 					}
@@ -146,8 +168,11 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 				diaglog.Debugf("login: loaded %s", diaglog.URL(n.URL))
 				check()
 			},
-			OnError: func(err error) { diaglog.Warnf("login: web view: %v", err) },
-			Style:   fill,
+			OnError: func(err error) {
+				diaglog.Warnf("login: web view: %v", err)
+				a.notice("登录页加载失败：" + err.Error())
+			},
+			Style: fill,
 		}, progress))
 }
 
