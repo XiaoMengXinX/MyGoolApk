@@ -169,7 +169,7 @@ func TestComposeKeepsDraftWhenChangingLayoutAndVisibility(t *testing.T) {
 	app.Press("role:button #推荐话题")
 	app.Press("role:radio 九宫格")
 	app.Focus("role:textbox 正文")
-	app.Press("role:button 权限设置")
+	app.Press("role:button 谁可以看")
 	app.Press("role:radio 仅自己可见")
 	if !app.Find("role:textbox 正文").Focused {
 		t.Fatal("closing post visibility settings did not return focus to the editor")
@@ -255,7 +255,7 @@ func TestComposeArticleUsesCoverAndInlineImage(t *testing.T) {
 	app.FindMounted(dialog + "text:/\\*\\*正文段落\\*\\*/")
 	app.Press("role:radio 发布预览")
 	checkPublished()
-	app.Press("role:button 关闭预览")
+	app.Press("label:图文预览 >> role:button 返回")
 	app.Press("id:compose-publish")
 	select {
 	case draft := <-b.posts:
@@ -310,7 +310,7 @@ func TestArticleMarkdownToolsKeepDraftWhenHidden(t *testing.T) {
 	if len(app.QueryMounted("role:radio 正文源码")) != 0 {
 		t.Fatal("source tab is visible with Markdown tools off")
 	}
-	app.Press("role:button 关闭预览")
+	app.Press("label:图文预览 >> role:button 返回")
 	app.Press("role:button 关闭")
 	app.FastForward(time.Second)
 	app.Press("role:button 发帖")
@@ -534,6 +534,62 @@ func TestPostSharePrefillsChatDraft(t *testing.T) {
 	}
 }
 
+func TestPostEditorEmojiPanelAnimatesAndTakesAndroidBack(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Size(390, 760), nsgotest.ManualFrames(),
+		nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
+	app.Press("role:button 发帖")
+	app.Advance(time.Second)
+	app.Press("role:menuitem 写图文")
+	app.Advance(time.Second)
+	panel := app.FindMounted("id:composer-emoji-panel")
+	checkBetween := func() {
+		t.Helper()
+		app.Advance(50 * time.Millisecond)
+		if h := panel.ShownFrame.Size.Height; h <= 0 || h >= 192 {
+			t.Fatalf("emoji panel skipped its intermediate height: %g", h)
+		}
+		app.Advance(200 * time.Millisecond)
+	}
+	app.Press("role:button 表情")
+	checkBetween()
+	app.Back()
+	checkBetween()
+	if h := panel.ShownFrame.Size.Height; h != 0 {
+		t.Fatalf("closed emoji panel height = %g", h)
+	}
+	app.Find("text:发布图文")
+}
+
+func TestArticleSourceEmojiPickerInsertsTheToken(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("label:Markdown")
+	app.Press("role:button 表情")
+	emoji := backend.EmojiChoices()[0].Text
+	app.Press("role:button " + emoji)
+	app.Find("id:rich-editor-content >> text:" + emoji)
+}
+
+func TestIPhoneDraftScannerReturnsToDrafts(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}))
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 草稿箱")
+	const importAction = "role:button 从桌面端导入"
+	app.Press(importAction)
+	app.Find("text:扫描草稿二维码")
+	if shows(app, "role:dialog") {
+		t.Fatal("the draft scanner is presented as a modal")
+	}
+	app.Back()
+	app.Find("text:我的草稿箱")
+	if shows(app, "text:扫描草稿二维码") {
+		t.Fatal("the draft scanner remained visible after returning")
+	}
+	app.Press(importAction)
+	app.Find("text:扫描草稿二维码")
+}
+
 func TestDraftCardOpensFromTimestampAndKeepsDeleteSeparate(t *testing.T) {
 	b := newFakeBackend()
 	b.uid = "10"
@@ -620,7 +676,7 @@ func TestComposeDraftRestoresMarkdownAndRemovesItAfterPublish(t *testing.T) {
 	restored.WaitFor("text:## 标题", time.Second)
 	restored.Press("role:button 预览")
 	restored.FindMounted("role:header 标题")
-	restored.Press("role:button 关闭预览")
+	restored.Press("label:图文预览 >> role:button 返回")
 	restored.Press("id:compose-publish")
 	select {
 	case draft := <-b.posts:
@@ -875,10 +931,10 @@ func TestComposeFieldFollowsWrappedText(t *testing.T) {
 	app.Press("role:button 发帖")
 	app.Press("role:menuitem 发动态")
 	app.FastForward(time.Second)
-	before := app.Find("label:正文 >> id:rich-editor-scroll").Frame.Size.Height
+	before := app.Find("label:正文 >> id:rich-editor-content").Frame.Size.Height
 	app.Type("role:textbox 正文", strings.Repeat("测试正文随换行增长。\n", 16))
 	app.FastForward(time.Second)
-	after := app.FindMounted("label:正文 >> id:rich-editor-scroll").Frame.Size.Height
+	after := app.FindMounted("label:正文 >> id:rich-editor-content").Frame.Size.Height
 	if after <= before {
 		t.Fatalf("editor height %v -> %v", before, after)
 	}
@@ -952,9 +1008,10 @@ func TestArticleFollowsCaretWithoutSoftwareKeyboard(t *testing.T) {
 
 			app.Scroll("id:compose-form", -10000)
 			app.Press("role:button 全屏编辑")
+			app.FastForward(pageMotion + nativePageMotion)
 			app.Press("role:radio Markdown")
 			form := app.FindMounted("id:fullscreen-body").Bounds()
-			line := app.FindMounted("id:rich-editor-content >> text:End of article").Bounds()
+			line := app.FindMounted("id:fullscreen-body >> text:End of article").Bounds()
 			if line.Origin.Y < form.Origin.Y || line.Origin.Y+line.Size.Height > form.Origin.Y+form.Size.Height {
 				t.Fatalf("converted Markdown did not show the current line: %v outside %v", line, form)
 			}

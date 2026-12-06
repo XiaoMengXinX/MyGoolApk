@@ -46,12 +46,18 @@ func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
 	})
 	extensions := append(starter,
 		richeditor.TableKit(richeditor.TableOptions{}),
+		richeditor.Extension{Name: "backspace-after-list", Keys: func(*richeditor.Schema) map[string]richeditor.Command {
+			return map[string]richeditor.Command{"Backspace": backspaceAfterArticleList, "Shift-Backspace": backspaceAfterArticleList}
+		}},
 		richeditor.Extension{Name: "composer-tag", Nodes: []richeditor.NodeSpec{composerTagSpec}, Priority: 1000,
 			Plugins: func(*richeditor.Schema) []*richeditor.Plugin {
 				return []*richeditor.Plugin{{Key: "composer-tag", HandleKeyDown: deleteComposerTag}}
 			}},
 		richeditor.Extension{Name: "emoji", Nodes: []richeditor.NodeSpec{chatEditorSchema.Nodes["emoji"].Spec}})
-	editor, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: extensions, Plugins: []*richeditor.Plugin{{Key: "delete-character", HandleKeyDown: deleteChatCharacter}}})
+	editor, err := richeditor.NewSession(richeditor.SessionConfig{Extensions: extensions, Plugins: []*richeditor.Plugin{
+		composerEmojiPaste,
+		{Key: "delete-character", HandleKeyDown: deleteChatCharacter},
+	}})
 	if err != nil {
 		panic(err)
 	}
@@ -69,6 +75,33 @@ func newArticleComposer(app *App, cx *core.Scope) *articleComposer {
 		cropSource: core.NewSignal[*backend.UploadImage](cx, nil), cropLoading: core.NewSignal(cx, false),
 		photos: make(map[string]backend.UploadImage),
 	}
+}
+
+// Joining an empty paragraph into a list recreates the item Backspace just lifted.
+func backspaceAfterArticleList(state *richeditor.State, dispatch func(*richeditor.Transaction)) bool {
+	selection, ok := state.Selection.(*richeditor.TextSelection)
+	if !ok || selection.Cursor() == nil {
+		return false
+	}
+	cursor := selection.Cursor()
+	if cursor.Parent().Type != state.Schema.Nodes["paragraph"] || cursor.Parent().Content.Size != 0 {
+		return false
+	}
+	before := state.Doc.Resolve(cursor.Before(cursor.Depth))
+	previous := before.NodeBefore()
+	if previous == nil || !slices.Contains(previous.Type.Groups, "list") {
+		return false
+	}
+	target := richeditor.SelectionFindFrom(before, -1, true)
+	if target == nil || target.Head() <= before.Pos-previous.NodeSize() {
+		return false
+	}
+	if dispatch != nil {
+		tr := state.Tr()
+		tr.Delete(before.Pos, cursor.After(cursor.Depth))
+		dispatch(tr.SetSelection(target.Map(tr.Doc, tr.Mapping)).ScrollIntoView())
+	}
+	return true
 }
 
 func newArticleSourceEditor() *richeditor.Session {
@@ -121,6 +154,20 @@ func (a *articleComposer) sourceText() string { return markdownSourceText(a.sour
 
 func markdownSourceText(doc *richeditor.Node) string {
 	return doc.TextBetween(0, doc.Content.Size, "\n", "")
+}
+
+func markdownSourceDocument(doc *richeditor.Node) *richeditor.Node {
+	paragraphs := make([]*richeditor.Node, 0, doc.ChildCount())
+	for _, paragraph := range doc.Content.Content {
+		inline := slices.Clone(paragraph.Content.Content)
+		for i, node := range inline {
+			if node.Type.Name == "emoji" {
+				inline[i] = doc.Type.Schema.Text(node.AttrStr("token"), node.Marks...)
+			}
+		}
+		paragraphs = append(paragraphs, paragraph.Copy(richeditor.FragmentFrom(inline...)))
+	}
+	return doc.Copy(richeditor.FragmentFrom(paragraphs...))
 }
 
 func (a *articleComposer) setSource(text string) {
@@ -176,7 +223,8 @@ func (a *articleComposer) changeMode(markdown bool) error {
 				return err
 			}
 		}
-		a.editor.SetContent(restoreArticleCaptions(doc, a.sourceText()))
+		doc = restoreArticleCaptions(doc, a.sourceText())
+		a.editor.SetContent(doc.Copy(recognizeComposerEmoji(doc.Content, doc.Type.Schema.Nodes["emoji"])))
 	}
 	a.modeDoc, a.modeSource = a.editor.State().Doc, a.source.State().Doc
 	moveArticleCursor(a.source, a.editor, markdown)
@@ -231,7 +279,7 @@ func (a *articleComposer) restoreState(dir string, state *articleDraftState) err
 			if err != nil {
 				return err
 			}
-			a.source.SetContent(doc)
+			a.source.SetContent(markdownSourceDocument(doc))
 		} else {
 			a.setSource(*state.Markdown)
 		}
@@ -394,9 +442,12 @@ func (a *articleComposer) header(blur func(), disabled func() bool, showError fu
 	cover.Disabled = func() bool { return disabled() || a.cropLoading.Get() }
 	return column(core.Style{Padding: core.Symmetric(0, 16), Gap: 8}, "", cover,
 		core.Show{When: func() bool { return a.cover.Get() != nil }, Then: func(*core.Scope) core.Node {
-			crop := compactChip("裁剪封面", func() bool { return false }, func() { blur(); a.prepareCrop(showError) })
-			remove := compactChip("移除封面", func() bool { return false }, func() { a.cover.Set(nil) })
-			crop.Disabled, remove.Disabled = cover.Disabled, cover.Disabled
+			crop := compactChipWithDisabled("裁剪封面", func() bool { return false }, cover.Disabled, func() {
+				blur()
+				focusPopupPane(a.cx)
+				a.prepareCrop(showError)
+			})
+			remove := compactChipWithDisabled("移除封面", func() bool { return false }, cover.Disabled, func() { a.cover.Set(nil) })
 			return row(core.Style{Gap: 8}, "", crop, remove)
 		}},
 		core.Input{Label: "标题", Placeholder: "图文标题", Value: a.title.Get, OnChange: a.title.Set,

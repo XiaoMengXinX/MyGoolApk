@@ -128,6 +128,13 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 			panel.Set(p)
 		}
 	}
+	if cx.Env().OS() == core.OSAndroid {
+		cx.OnBackPressWith(func() bool {
+			focus.discard()
+			setPanel(chatPanelClosed)
+			return true
+		}, core.BackOptions{Takes: func() bool { return panel.Get() != chatPanelClosed }})
+	}
 	editor := newChatEditor()
 	cx.Cleanup(onEditorText(editor, text.Set))
 	if initialShare.Text != "" {
@@ -251,11 +258,17 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		inputPill,
 		panelButton(&symbols.Add, "更多私信操作", chatPanelAttachments),
 		core.Show{When: func() bool { return strings.TrimSpace(text.Get()) != "" }, Then: func(cx *core.Scope) core.Node {
-			if isGlassUI(cx) {
-				button := tap("发送", send, core.Style{
-					Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+			if isIOSGlass(cx) {
+				return nativeGlassControl("发送", glassCircleStyle, func(cx *core.Scope) nativeMenuButtonSpec {
+					return nativeMenuButtonSpec{Style: "prominent", Icon: "paperplane.fill",
+						Tint: nativeGlassInk(cx, "text-primary"), Ink: nativeGlassInk(cx, "text-on-primary")}
+				}, canSend, send)
+			}
+			if isMacGlass(cx) {
+				button := tap("发送", send, glassClear(20, true).Merge(core.Style{
+					Width: core.Pt(40), Height: core.Pt(40),
 					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
-				}, "", glassProminentBackdrop(20), icon(&symbols.Send, 20, "text-on-primary"))
+				}), "bg-primary", icon(&symbols.Send, 20, "text-on-primary"))
 				button.Disabled = func() bool { return !canSend() }
 				return button
 			}
@@ -301,8 +314,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 					thumbnail = a.sharedFeedThumbnail(cx, func() *backend.SharedFeed { return f })
 					title, action = f.Title, "发送动态"
 				}
-				remove := iconAction(&symbols.Close, "移除附件", func() { photo.Set(nil); shared.Set(nil) })
-				remove.Disabled = sending.Get
+				remove := iconActionWithDisabled(&symbols.Close, "移除附件", func() { photo.Set(nil); shared.Set(nil) }, sending.Get)
 				return row(core.Style{Height: core.Pt(composerHeight), Padding: core.Symmetric(8, 12), Gap: 8, AlignItems: core.AlignCenter}, "",
 					thumbnail, core.Text{Content: title, MaxLines: 2, Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 500))},
 					remove, filledButton(action, canSend, send))

@@ -38,7 +38,7 @@ func (a *App) draftExportDialog(cx *core.Scope, root, id string, closeDialog fun
 			status.Set("二维码已过期，请重新导出")
 		}
 	})
-	return a.sheetDialog(func() bool { return true }, closeDialog, "bg-surface-container-low", dialogPadding,
+	return a.sheetDialog(cx, func() bool { return true }, closeDialog, nil, "bg-surface-container-low", dialogPadding,
 		label("导出草稿到手机", textTitle, 500, "text-on-surface"),
 		core.Dynamic(func(*core.Scope) core.Node {
 			if sent := receipt.Get(); sent.Receiver.IsValid() {

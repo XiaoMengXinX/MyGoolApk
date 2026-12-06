@@ -88,10 +88,15 @@ func correspondingArticleCursor(source string, doc *richeditor.Node, from int, t
 			return false
 		}
 		label := node.Text
-		if node.Type.Name == composerTag {
+		switch node.Type.Name {
+		case composerTag:
 			label = node.AttrStr("label")
-		} else if !node.IsText() {
-			return true
+		case "emoji":
+			label = node.AttrStr("token")
+		default:
+			if !node.IsText() {
+				return true
+			}
 		}
 		text := strings.Map(func(r rune) rune {
 			if articleCursorRune(r) {
@@ -104,7 +109,7 @@ func correspondingArticleCursor(source string, doc *richeditor.Node, from int, t
 			return false
 		}
 		index := consumedRunes + utf8.RuneCountInString(visible[consumedBytes:consumedBytes+match])
-		if node.Type.Name == composerTag {
+		if !node.IsText() {
 			at := offsets[index]
 			index += utf8.RuneCountInString(text)
 			end := offsets[index-1]

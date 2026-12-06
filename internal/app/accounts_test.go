@@ -82,13 +82,20 @@ func TestAccountShortcutsUpdateTheMyPage(t *testing.T) {
 	settle(app)
 	app.Press("role:button 更多功能")
 	app.Press("role:button 自定义")
+	if !app.Find("role:button 添加我的装备").Props.Disabled {
+		t.Fatal("adding a ninth shortcut should be disabled")
+	}
 	app.Press("role:button 移除我的赞")
+	if app.Find("role:button 添加我的装备").Props.Disabled {
+		t.Fatal("removing a shortcut should free a slot")
+	}
+	app.Press("role:button 添加我的装备")
 	app.Press("role:button 完成")
 	app.Back()
 	app.FastForward(time.Second)
 	settle(app)
-	if shows(app, "role:button 我的赞") || !shows(app, "role:button 我的回复") {
-		t.Fatalf("removing a shortcut did not update the My page: likes=%v replies=%v", shows(app, "role:button 我的赞"), shows(app, "role:button 我的回复"))
+	if shows(app, "role:button 我的赞") || !shows(app, "role:button 我的装备") {
+		t.Fatal("replacing a shortcut did not update the My page")
 	}
 	app.Press("role:button 更多功能")
 	if !shows(app, "role:button 我的赞") {
@@ -123,23 +130,71 @@ func TestProfileSharePrefillsAnUnsentLink(t *testing.T) {
 }
 
 func TestQRScannerOpensAnAccountFromAnAlbumImage(t *testing.T) {
-	b := newFakeBackend()
-	b.uid = "10"
-	app := start(t, b)
+	for _, os := range []core.OS{core.OSAndroid, core.OSIOS} {
+		t.Run(string(os), func(t *testing.T) {
+			b := newFakeBackend()
+			b.uid = "10"
+			app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+				return b, nil
+			}), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
+			settle(app)
+			app.Press("role:tab 我的")
+			app.Press("role:button 扫一扫")
+
+			png, err := qrCodePNG(profileLink("9"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			app.PickImages = func(nsgotest.ImagePick) []core.PickedFile {
+				return []core.PickedFile{{Name: "profile.png", MIME: "image/png", Data: png}}
+			}
+			app.Press("role:button 从相册读取")
+			app.WaitFor("role:button 私信", time.Second)
+			if shows(app, "role:button 从相册读取") {
+				t.Fatal("the scanner remained visible after opening the profile")
+			}
+		})
+	}
+}
+
+func TestIPhoneQRScannerUsesPageNavigation(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}))
 	app.Press("role:tab 我的")
 	app.Press("role:button 扫一扫")
-
-	png, err := qrCodePNG(profileLink("9"))
-	if err != nil {
-		t.Fatal(err)
+	app.Find("role:button 从相册读取")
+	if shows(app, "role:dialog") || shows(app, "text:从相册读取") {
+		t.Fatal("the iPhone scanner should be a page with an icon-only album button")
 	}
+	var picks int
 	app.PickImages = func(nsgotest.ImagePick) []core.PickedFile {
-		return []core.PickedFile{{Name: "profile.png", MIME: "image/png", Data: png}}
+		picks++
+		return nil
 	}
 	app.Press("role:button 从相册读取")
-	app.WaitFor("role:button 私信", time.Second)
+	app.Press("role:button 从相册读取")
+	if picks != 2 {
+		t.Fatalf("album opened %d times after cancelling twice", picks)
+	}
+	app.Back()
+	app.Find("role:button 扫一扫")
 	if shows(app, "role:button 从相册读取") {
-		t.Fatal("the scanner remained visible after opening the profile")
+		t.Fatal("the scanner remained visible after returning")
+	}
+}
+
+func TestDesktopHidesScannerEntrypoints(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	app.Press("role:tab 我的")
+	if shows(app, "role:button 扫一扫") {
+		t.Fatal("the desktop My page offers a scanner")
+	}
+	app.Press("role:button 更多功能")
+	if shows(app, "role:button 扫一扫") {
+		t.Fatal("the desktop shortcuts offer a scanner")
+	}
+	app.Press("role:button 自定义")
+	if shows(app, "text:扫一扫") {
+		t.Fatal("desktop users can add a scanner shortcut")
 	}
 }
 
@@ -208,6 +263,41 @@ func TestProfileImagesUploadOnlyAfterApplyingTheCrop(t *testing.T) {
 		}
 		app.WaitFor("text:图片已更新", 2*time.Second)
 		app.FastForward(noticeLifetime + time.Second)
+	}
+}
+
+func TestDesktopProfileCropStaysInTheDetailPane(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	const width = 1200
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return b, nil
+	}), nsgotest.Size(width, 800), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	settle(app)
+	app.OpenLinks("coolmarket://u/10")
+	app.FastForward(time.Second)
+	app.Press("role:button 编辑资料")
+	app.FastForward(time.Second)
+	app.WaitFor("role:button 头像", time.Second)
+
+	data, err := qrCodePNG(profileLink("10"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.PickImages = func(nsgotest.ImagePick) []core.PickedFile {
+		return []core.PickedFile{{Name: "profile.png", MIME: "image/png", Data: data}}
+	}
+	for _, tc := range []struct{ row, title string }{{"头像", "裁剪头像"}, {"主页背景", "裁剪主页背景"}} {
+		app.Press("role:button " + tc.row)
+		dialog := "role:dialog " + tc.title
+		app.WaitFor(dialog, time.Second)
+		bounds := app.Find(dialog).WindowFrame()
+		paneLeft := railWidth + desktopListWidth
+		if bounds.Origin.X != paneLeft || bounds.Size.Width != width-paneLeft {
+			t.Fatalf("%s bounds = %+v, want the detail pane", tc.title, bounds)
+		}
+		app.Key("escape")
+		app.WaitForGone(dialog, time.Second)
 	}
 }
 

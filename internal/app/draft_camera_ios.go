@@ -70,7 +70,9 @@ func initDraftCameraNative() {
 			for i, count := uint(0), objc.Send[uint](entries, cameraSel("count")); i < count; i++ {
 				text := entries.Send(cameraSel("objectAtIndex:"), i).Send(cameraSel("stringValue"))
 				if text != 0 {
-					camera.cx.Emit("code", objc.Send[string](text, cameraSel("UTF8String")))
+					if camera.isFrontmost() {
+						camera.cx.Emit("code", objc.Send[string](text, cameraSel("UTF8String")))
+					}
 					return
 				}
 			}
@@ -168,6 +170,15 @@ func (c *appleDraftCamera) resize() {
 	if c.preview != 0 {
 		c.preview.Send(cameraSel("setFrame:"), objc.Send[draftCameraRect](c.view, cameraSel("bounds")))
 	}
+}
+
+func (c *appleDraftCamera) isFrontmost() bool {
+	top := c.view.Send(cameraSel("window")).Send(cameraSel("rootViewController"))
+	for next := top.Send(cameraSel("presentedViewController")); next != 0; next = top.Send(cameraSel("presentedViewController")) {
+		top = next
+	}
+	view := top.Send(cameraSel("viewIfLoaded"))
+	return view != 0 && objc.Send[bool](c.view, cameraSel("isDescendantOfView:"), view)
 }
 
 func dispatchDraftCapture(fn func()) {

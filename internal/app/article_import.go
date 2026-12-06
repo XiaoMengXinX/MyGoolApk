@@ -146,9 +146,7 @@ func (a *articleComposer) editorOptions(cx *core.Scope, publishing func() bool, 
 			label(toolsLabel, textSecondary, 500, "text-on-surface"),
 		},
 	}
-	menu := iconActionPopup("编辑选项", core.Show{When: busy.Get, Then: func(*core.Scope) core.Node {
-		return spinner()
-	}, Else: func(*core.Scope) core.Node { return icon(&symbols.More, 24, "text-on-surface-variant") }},
+	menu := iconActionPopup("编辑选项", &symbols.More, busy.Get,
 		func() []popupItem {
 			item := popupItem{MenuItem: markdown, glyph: &symbols.Article}
 			if a.markdownTools.Get() {

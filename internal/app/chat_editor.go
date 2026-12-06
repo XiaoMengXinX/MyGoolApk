@@ -43,6 +43,62 @@ func (f *composerFocus) restore() {
 
 func (f *composerFocus) discard() { f.previous = nil }
 
+type composerEmojiPanel struct {
+	cx            *core.Scope
+	open, mounted *core.Signal[bool]
+}
+
+func newComposerEmojiPanel(cx *core.Scope) composerEmojiPanel {
+	return composerEmojiPanel{cx: cx, open: core.NewSignal(cx, false), mounted: core.NewSignal(cx, false)}
+}
+
+func (p composerEmojiPanel) setOpen(open bool) {
+	if p.open.GetUntracked() == open {
+		return
+	}
+	if !p.cx.Env().ReduceMotion() {
+		p.cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+	} else if !open {
+		p.mounted.Set(false)
+	}
+	if open {
+		p.mounted.Set(true)
+	}
+	p.open.Set(open)
+}
+
+func (p composerEmojiPanel) view(style core.Style, gap func() core.Points, content func() core.Node) core.Node {
+	height := func() core.Points {
+		env := p.cx.Env()
+		return min(192, (env.Window().Height-env.KeyboardHeight())/3)
+	}
+	return core.View{
+		TestID: "composer-emoji-panel",
+		Style:  style.Merge(core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion}),
+		StyleFunc: func() core.Style {
+			if p.open.Get() {
+				return core.Style{Height: core.Pt(gap() + height())}
+			}
+			return core.Style{Height: core.Pt(0), PointerEvents: core.PointerEventsNone}
+		},
+		OnTransitionEnd: func() {
+			if !p.open.GetUntracked() {
+				p.mounted.Set(false)
+			}
+		},
+		AccessibilityElementsHidden: func() bool { return !p.open.Get() },
+		Children: []core.Node{core.Show{When: p.mounted.Get, Then: func(*core.Scope) core.Node {
+			return core.View{
+				Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
+				StyleFunc: func() core.Style {
+					return core.Style{Top: core.Pt(gap()), Height: core.Pt(height())}
+				},
+				Children: []core.Node{core.Dynamic(func(*core.Scope) core.Node { return content() })},
+			}
+		}}},
+	}
+}
+
 func composerSchema(extra ...richeditor.NodeSpec) *richeditor.Schema {
 	nodes := []richeditor.NodeSpec{
 		{Name: "doc", Content: "paragraph+"},
@@ -65,7 +121,7 @@ var (
 )
 
 func newChatEditor() *richeditor.Session {
-	return newComposerEditor(chatEditorSchema)
+	return newComposerEditor(chatEditorSchema, composerEmojiPaste)
 }
 
 func newComposerEditor(schema *richeditor.Schema, extra ...*richeditor.Plugin) *richeditor.Session {
@@ -125,11 +181,49 @@ func emojiEditorView(editor *richeditor.Session, name, placeholder string, paddi
 
 func insertEditorEmoji(editor *richeditor.Session, emoji backend.RichSpan) {
 	state := editor.State()
-	node := state.Schema.Nodes["emoji"].Create(richeditor.Attrs{"name": emoji.Name, "token": emoji.Text}, nil, nil)
+	node := composerEmojiNode(state.Schema.Nodes["emoji"], emoji, nil)
 	editor.Dispatch(state.Tr().ReplaceSelectionWith(node, false).ScrollIntoView())
 }
 
-func (a *App) composerEmojiPicker(editor *richeditor.Session) core.Node {
+var composerEmojiPaste = &richeditor.Plugin{
+	Key: "composer-emoji-paste",
+	TransformPasted: func(editor *richeditor.Session, paste *richeditor.Slice) *richeditor.Slice {
+		state := editor.State()
+		if state.Selection.FromPos().Parent().Type.Spec.Code {
+			return paste
+		}
+		content := recognizeComposerEmoji(paste.Content, state.Schema.Nodes["emoji"])
+		return richeditor.NewSlice(content, paste.OpenStart, paste.OpenEnd)
+	},
+}
+
+func recognizeComposerEmoji(content *richeditor.Fragment, emoji *richeditor.NodeType) *richeditor.Fragment {
+	var nodes []*richeditor.Node
+	for _, node := range content.Content {
+		switch {
+		case node.IsText() && strings.ContainsAny(node.Text, "[#") &&
+			!slices.ContainsFunc(node.Marks, func(mark *richeditor.Mark) bool { return mark.Type.Name == "code" }):
+			for _, span := range backend.SplitEmojiSpans(node.Text) {
+				if span.Kind == backend.SpanEmoji {
+					nodes = append(nodes, composerEmojiNode(emoji, span, node.Marks))
+				} else {
+					nodes = append(nodes, node.WithText(span.Text))
+				}
+			}
+		case !node.IsLeaf() && !node.Type.Spec.Code:
+			nodes = append(nodes, node.Copy(recognizeComposerEmoji(node.Content, emoji)))
+		default:
+			nodes = append(nodes, node)
+		}
+	}
+	return richeditor.FragmentFrom(nodes...)
+}
+
+func composerEmojiNode(kind *richeditor.NodeType, emoji backend.RichSpan, marks []*richeditor.Mark) *richeditor.Node {
+	return kind.Create(richeditor.Attrs{"name": emoji.Name, "token": emoji.Text}, nil, marks)
+}
+
+func (a *App) composerEmojiPicker(insert func(backend.RichSpan)) core.Node {
 	_, recent := backend.RichTextFromAPI(strings.Join(a.local.RecentComposerEmoji, ""))
 	choices := append([]backend.RichSpan(nil), recent...)
 	for _, emoji := range backend.EmojiChoices() {
@@ -137,11 +231,15 @@ func (a *App) composerEmojiPicker(editor *richeditor.Session) core.Node {
 			choices = append(choices, emoji)
 		}
 	}
-	return emojiGrid(choices, func(emoji backend.RichSpan) { a.insertComposerEmoji(editor, emoji) })
+	return emojiGrid(choices, insert)
 }
 
-func (a *App) insertComposerEmoji(editor *richeditor.Session, emoji backend.RichSpan) {
-	insertEditorEmoji(editor, emoji)
+func (a *App) insertComposerEmoji(editor *richeditor.Session, emoji backend.RichSpan, source bool) {
+	if source {
+		editor.Dispatch(editor.State().Tr().InsertText(emoji.Text, -1, -1).ScrollIntoView())
+	} else {
+		insertEditorEmoji(editor, emoji)
+	}
 	recent := a.local.RecentComposerEmoji
 	recent = slices.DeleteFunc(recent, func(token string) bool { return token == emoji.Text })
 	recent = slices.Insert(recent, 0, emoji.Text)

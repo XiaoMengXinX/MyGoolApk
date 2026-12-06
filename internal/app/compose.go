@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
@@ -13,10 +14,16 @@ import (
 )
 
 const (
-	routeCompose        = "compose"
-	routeComposeArticle = "compose-article"
-	routeComposeReview  = "compose-review"
+	routeCompose           = "compose"
+	routeComposeArticle    = "compose-article"
+	routeComposeReview     = "compose-review"
+	routeArticlePreview    = "article-preview"
+	routeArticleFullscreen = "article-fullscreen"
 )
+
+type articleFullscreen struct {
+	render func(*core.Scope) core.Node
+}
 
 func (a *App) openCompose() { a.openTopicWriter("") }
 
@@ -61,7 +68,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		article = newArticleComposer(a, cx)
 		editor = article.editor
 	} else {
-		editor = newPostTextEditor()
+		editor = newPostTextEditor(composerEmojiPaste)
 	}
 	if r.kind == routeComposeReview {
 		if r.draft != nil {
@@ -83,7 +90,9 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			article.loadArticle(edit.Article)
 		} else {
 			state := editor.State()
-			editor.Dispatch(state.Tr().ReplaceSelection(richeditor.SliceFromText(state.Schema, edit.Message, nil)))
+			content := richeditor.SliceFromText(state.Schema, edit.Message, nil)
+			editor.Dispatch(state.Tr().ReplaceSelection(richeditor.NewSlice(
+				recognizeComposerEmoji(content.Content, state.Schema.Nodes["emoji"]), content.OpenStart, content.OpenEnd)))
 		}
 	}
 	if saved := r.draft; saved != nil {
@@ -209,10 +218,18 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			board.Set(target)
 		}
 	}
-	emojiOpen := core.NewSignal(cx, false)
+	emojiPanel := newComposerEmojiPanel(cx)
+	if cx.Env().OS() == core.OSAndroid {
+		cx.OnBackPressWith(func() bool {
+			focus.discard()
+			emojiPanel.setOpen(false)
+			moreOpen.Set(false)
+			return true
+		}, core.BackOptions{Takes: func() bool { return emojiPanel.open.Get() || moreOpen.Get() }})
+	}
 	closeTools := func() {
 		picker.reset()
-		emojiOpen.Set(false)
+		emojiPanel.setOpen(false)
 		moreOpen.Set(false)
 	}
 	beginPicker := func() {
@@ -326,12 +343,29 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	}
 	viewportHeight := core.NewSignal(cx, core.Points(0))
 	resizeViewport := func(b core.Bounds) { viewportHeight.Set(b.Size.Height) }
+	os := cx.Env().OS()
+	nativeNav := a.nav.native()
+	var formScroll, fullscreenScroll core.Ref
+	var editorEditMenu *core.Ref
+	closeEditorEditMenu := func(core.ScrollEvent) {
+		if editorEditMenu != nil {
+			editorEditMenu.CloseEditMenu()
+		}
+	}
+	floatingFormats := article != nil && isGlassUI(cx)
+	formatsVisible := func() bool { return article != nil && !publishing.Get() && article.markdownTools.Get() }
+	var formatClearance core.Node
+	if floatingFormats {
+		formatClearance = core.Show{When: formatsVisible, Then: func(*core.Scope) core.Node {
+			return core.View{Style: core.Style{Height: core.Pt(articleFormatBarHeight), FlexShrink: core.NoShrink}}
+		}}
+	}
 	bodyFocused := core.NewSignal(cx, false)
-	wrapBody := func(cx *core.Scope, body richeditor.View, revealOnMount bool) core.Node {
+	wrapBody := func(cx *core.Scope, body richeditor.View, revealOnMount bool, scroll func() *core.Ref, viewport *core.Signal[core.Points]) core.Node {
 		body.OnFocus = func() {
 			picker.reset()
 			focus.discard()
-			emojiOpen.Set(false)
+			emojiPanel.setOpen(false)
 			moreOpen.Set(false)
 			bodyFocused.Set(true)
 		}
@@ -343,51 +377,66 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			if !laidOut.Get() || (!focused && !revealOnMount) {
 				return
 			}
-			viewportHeight.Get()
+			viewport.Get()
 			// Follow the laid-out caret after wrapping or inserting a new line.
 			// The native input can still be at the previous position here.
-			caret := body.Ref.PageBounds(body.Editor.State().Selection.Head())
+			selection := body.Editor.State().Selection
+			caret := body.Ref.PageBounds(selection.Head())
+			if !selection.Empty() && !revealOnMount {
+				return
+			}
 			if bounds, ok := frame.Bounds(); ok && caret.Size.Height > 0 {
 				caret.Origin.X -= bounds.Origin.X
 				caret.Origin.Y -= bounds.Origin.Y
-				frame.RevealBox(caret, core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: core.Symmetric(12, 0)})
+				margin := core.Symmetric(12, 0)
+				if floatingFormats && formatsVisible() {
+					margin.Bottom += articleFormatBarHeight
+				}
+				frame.RevealBox(caret, core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: margin})
 				revealOnMount = false
 			}
 		})
-		return core.View{Ref: frame, Style: core.Style{FlexShrink: core.NoShrink},
-			OnLayout: func(core.Bounds) { laidOut.Set(true) }, Children: []core.Node{body}}
+		var field core.Node = body
+		if !cx.Env().Desktop() {
+			field = composedEditor(body, bodyFocused.GetUntracked, scroll, &editorEditMenu)
+		}
+		wrapped := core.View{Ref: frame, Style: core.Style{FlexShrink: core.NoShrink},
+			OnLayout: func(core.Bounds) { laidOut.Set(true) }, Children: []core.Node{field}}
+		return wrapped
 	}
-	emoji := iconAction(&symbols.Mood, "表情", func() {
+	emoji := composeToolIcon(&symbols.Mood, "表情", func() {
 		moreOpen.Set(false)
 		picker.reset()
-		open := !emojiOpen.GetUntracked()
-		emojiOpen.Set(open)
+		open := !emojiPanel.open.GetUntracked()
 		if open {
 			focus.suspend(cx)
 		} else {
 			focus.restore()
 		}
+		emojiPanel.setOpen(open)
 	})
 	emoji.Disabled = publishing.Get
 	choose := func(kind composerPickerKind) {
 		moreOpen.Set(false)
-		emojiOpen.Set(false)
+		emojiPanel.setOpen(false)
 		picker.open(kind)
 	}
-	mention, tags := composerPickerActions(choose, publishing.Get)
+	mention := composeToolIcon(&symbols.Mention, "@用户", func() { choose(composerPickerUser) })
+	tags := composeToolIcon(&symbols.Tag, "选择话题", func() { choose(composerPickerTopic) })
+	mention.Disabled, tags.Disabled = publishing.Get, publishing.Get
 	mode := func(title string, value bool) core.View {
-		chip := compactChip(title, func() bool { return bigCover.Get() == value }, func() { bigCover.Set(value) })
-		chip.Role, chip.Checked, chip.Disabled = core.RoleRadio, chip.Selected, publishing.Get
-		return chip
+		return radioChip(title, func() bool { return bigCover.Get() == value }, publishing.Get, func() { bigCover.Set(value) })
 	}
 	var center core.Node = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", mode("大封面", true), mode("九宫格", false))
 	var captionSheet, coverCrop, articlePreview, formats, importSheet core.Node
 	var articleActions func(fullscreen bool) core.Node
+	var articleTitle func() string
+	var nativeFullscreen *articleFullscreen
 	var moreButton, morePanel, linkRow, linkSheet core.Node
 	if r.kind == routeCompose && !editing {
-		moreButton = iconAction(&symbols.Add, "更多", func() {
+		moreButton = composeToolIcon(&symbols.Add, "更多", func() {
 			picker.reset()
-			emojiOpen.Set(false)
+			emojiPanel.setOpen(false)
 			open := !moreOpen.GetUntracked()
 			moreOpen.Set(open)
 			if open {
@@ -400,19 +449,33 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	}
 	preview := core.NewSignal(cx, false)
 	var addImages core.Node = pictures.button(blur)
+	articleLane := core.Style{}
+	if article != nil && cx.Env().Desktop() {
+		articleLane = core.Style{Width: core.Pct(100), MaxWidth: core.Pt(pageMaxWidth), AlignSelf: core.AlignCenter}
+	}
 	full := func() bool { return article != nil && article.fullscreen.Get() }
+	exitFullscreen := func() {
+		preview.Set(false)
+		article.fullscreen.Set(false)
+	}
+	splitPreview := func() bool { return full() && preview.Get() && a.size.Get() == expanded }
+	detailWidth := func() core.Points {
+		box, _ := a.nav.detailPane.ContentBox()
+		return box.Size.Width
+	}
+	editorWidth := func() core.Points { return cx.Env().Window().Width - detailWidth() }
 	if article != nil {
 		title := "发布图文"
 		if editing {
 			title = "编辑图文"
 		}
-		center = core.Text{ContentFunc: func() string {
+		articleTitle = func() string {
 			if full() {
 				return "编辑正文"
 			}
 			return title
-		}, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textTitle, 500))}
-		button := iconAction(&symbols.Photo, "插入正文图片", func() { article.pickImages(blur) })
+		}
+		button := composeToolIcon(&symbols.Photo, "插入正文图片", func() { article.pickImages(blur) })
 		button.Disabled = func() bool { return publishing.Get() || article.count.Get() >= articlePictureLimit }
 		addImages = button
 		toggleMarkdown := func() {
@@ -431,26 +494,52 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		captionSheet = article.captionSheet(a)
 		coverCrop = article.cropView(errText.Set)
 		formats = core.Dynamic(func(cx *core.Scope) core.Node {
-			if publishing.Get() || !article.markdownTools.Get() {
+			if !formatsVisible() {
 				return nil
 			}
 			article.markdown.Get()
-			return article.formatBar(cx, a)
+			return column(articleLane, "", article.formatBar(cx, a))
 		})
 		var editorOptions core.Node
 		editorOptions, importSheet = article.editorOptions(cx, publishing.Get, toggleMarkdown, blur, errText.Set)
+		var previewButton core.Ref
 		showPreview := tap("预览", func() {
 			blur()
+			if nativeNav || a.size.GetUntracked() == expanded && !full() {
+				a.nav.Push(route{kind: routeArticlePreview, article: article})
+				return
+			}
+			if full() && desktopPane.Use(cx) != nil {
+				previewButton.Focus()
+			}
 			preview.Set(true)
 		}, core.Style{MinWidth: core.Pt(48), Height: core.Pt(48), Padding: core.Symmetric(0, 8),
 			CornerRadius: 24, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 			"", label("预览", textSecondary, 500, "text-on-surface-variant"))
+		if !nativeNav {
+			showPreview.Ref = &previewButton
+		}
 		articleActions = func(fullscreen bool) core.Node {
 			var expand core.Node
 			if !fullscreen {
-				expand = iconAction(&symbols.Fullscreen, "全屏编辑", func() { article.fullscreen.Set(true) })
+				expand = iconAction(&symbols.Fullscreen, "全屏编辑", func() {
+					if nativeNav {
+						blur()
+						a.nav.Push(route{kind: routeArticleFullscreen, fullEditor: nativeFullscreen})
+					} else if desktopPane.Use(cx) != nil {
+						// Commit the focus request before presenting the window-wide editor.
+						focusPopupPane(cx)
+						cx.RequestAnimationFrame(func(time.Time) { article.fullscreen.Set(true) })
+					} else {
+						article.fullscreen.Set(true)
+					}
+				})
 			}
-			return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", showPreview,
+			var gap core.Points
+			if isGlassUI(cx) {
+				gap = 8
+			}
+			return row(core.Style{AlignItems: core.AlignCenter, Gap: gap, FlexShrink: core.NoShrink}, "", showPreview,
 				core.Show{When: func() bool { return !publishing.Get() }, Then: func(*core.Scope) core.Node {
 					return core.Group{expand, editorOptions}
 				}})
@@ -458,11 +547,17 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		articlePreview = core.Dynamic(func(cx *core.Scope) core.Node {
 			if preview.Get() {
 				close := func() { preview.Set(false) }
-				return core.Modal{Android: core.AndroidModalProps{StatusBarTranslucent: true},
-					OnRequestClose: func(string) { close() }, Children: []core.Node{column(fill, "bg-background",
-						a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter}, "",
-							iconAction(&symbols.Back, "关闭预览", close), label("预览", textTitle, 500, "text-on-surface"))),
-						article.preview(cx)), a.shownModalToasts()}}
+				content := a.screenBack(close, titled("预览"), nil, article.preview(cx))
+				if splitPreview() {
+					return core.Overlay{Label: "图文预览", Role: core.RoleDialog, OnCancel: close,
+						Style: fillAbs.Merge(core.Style{Height: core.Pct(100), Overflow: core.Hidden}),
+						StyleFunc: func() core.Style {
+							return core.Style{Left: core.Pt(editorWidth()), Width: core.Pt(detailWidth())}
+						},
+						Children: []core.Node{pageInputSurface(), slidingComposerContent(cx, content)},
+					}
+				}
+				return a.slidingComposerPage(cx, "图文预览", close, content)
 			}
 			return nil
 		})
@@ -474,19 +569,23 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	if editing {
 		action, busy = "保存", "保存中…"
 	}
-	publishButton := filledButton(action, canPublish, publish).(core.View)
+	publishButton := filledButton(action, canPublish, publish)
 	publishButton.TestID = "compose-publish"
-	publishButton.Disabled = func() bool { return !canPublish() }
 	closePage := iconAction(&symbols.Close, "关闭", func() { blur(); a.nav.Pop() })
 	var top core.Node
+	var articleActionGap core.Points
+	if isGlassUI(cx) {
+		articleActionGap = 8
+	}
 	if article != nil {
-		top = a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 8), AlignItems: core.AlignCenter}, "",
-			core.Show{When: full, Then: func(*core.Scope) core.Node {
-				return iconAction(&symbols.Back, "退出全屏", func() { article.fullscreen.Set(false) })
-			}, Else: func(*core.Scope) core.Node { return closePage }}, center,
+		leading := core.Show{When: full, Then: func(*core.Scope) core.Node {
+			return iconAction(&symbols.Back, "退出全屏", exitFullscreen)
+		}, Else: func(*core.Scope) core.Node { return closePage }}
+		trailing := row(core.Style{AlignItems: core.AlignCenter, Gap: articleActionGap, FlexShrink: core.NoShrink}, "",
 			core.Show{When: full, Then: func(*core.Scope) core.Node { return articleActions(true) }},
 			article.historyActions(publishing.Get),
-			core.Show{When: func() bool { return !full() }, Then: func(*core.Scope) core.Node { return publishButton }}))
+			core.Show{When: func() bool { return !full() }, Then: func(*core.Scope) core.Node { return publishButton }})
+		top = a.pageTitleBar(leading, articleTitle, trailing)
 	} else {
 		top = a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 12),
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween}, "",
@@ -514,7 +613,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		visibility.Set(false)
 		focus.restore()
 	}
-	visibilityRow := listItem(&symbols.Visibility, "权限设置",
+	visibilityRow := listItem(&symbols.Visibility, "谁可以看",
 		row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 			labelFunc(visibleLabel, textSecondary, 400, "text-on-surface-variant"),
 			icon(&symbols.ChevronRight, 24, "text-on-surface-variant")),
@@ -534,21 +633,20 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		destination = row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 12}}, "", boardRow, sectionRow)
 		sectionSheet = sheet
 	}
-	// UIKit also shows the rich editor's own scroll indicator while it reflows.
-	hideFormIndicator := a.cx.Env().OS() == core.OSIOS
-	editorBody := core.NewHolder(cx, func(cx *core.Scope) core.Node {
+	hideFormIndicator := os == core.OSIOS
+	buildEditorBody := func(cx *core.Scope, full func() bool, scroll *core.Ref, viewport *core.Signal[core.Points]) core.Node {
 		if article == nil {
 			field := emojiEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
 			if review != nil {
 				field.Placeholder = "补充使用体验…"
 			}
 			growPostEditor(cx, &field, 144)
-			return wrapBody(cx, field, false)
+			return wrapBody(cx, field, false, func() *core.Ref { return &formScroll }, viewport)
 		}
 
 		var focusNext bool
 		modeButton := func(name string, markdown bool) core.View {
-			chip := compactChip(name, func() bool { return article.markdown.Get() == markdown }, func() {
+			return radioChip(name, func() bool { return article.markdown.Get() == markdown }, publishing.Get, func() {
 				if article.markdown.GetUntracked() == markdown {
 					return
 				}
@@ -560,8 +658,6 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				}
 				updateText()
 			})
-			chip.Role, chip.Checked, chip.Disabled = core.RoleRadio, chip.Selected, publishing.Get
-			return chip
 		}
 		bodyField := core.NewHolder(cx, func(cx *core.Scope) core.Node {
 			previousMode := article.markdown.GetUntracked()
@@ -576,11 +672,16 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				body.StyleFunc = func() core.Style {
 					s := size()
 					if full() {
-						s.MinHeight = core.Pt(viewportHeight.Get())
+						s.MinHeight = core.Pt(viewport.Get())
 					}
 					return s
 				}
-				return wrapBody(cx, body, modeChanged)
+				return wrapBody(cx, body, modeChanged, func() *core.Ref {
+					if full() {
+						return scroll
+					}
+					return &formScroll
+				}, viewport)
 			})
 		})
 		return core.View{StyleFunc: func() core.Style {
@@ -597,11 +698,13 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 					core.Show{When: func() bool { return !full() }, Then: func(*core.Scope) core.Node { return articleActions(false) }})
 			}},
 			core.Show{When: full, Then: func(*core.Scope) core.Node {
-				return core.Scroll{TestID: "fullscreen-body", Style: fill, HideIndicator: hideFormIndicator, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
-					OnLayout: resizeViewport, Children: []core.Node{bodyField.Place()}}
+				return core.Scroll{Ref: scroll, TestID: "fullscreen-body", Style: fill.Merge(articleLane), HideIndicator: hideFormIndicator, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+					OnScrollDragStart: closeEditorEditMenu,
+					OnLayout:          func(b core.Bounds) { viewport.Set(b.Size.Height) }, Children: []core.Node{bodyField.Place(), formatClearance}}
 			}, Else: func(*core.Scope) core.Node { return bodyField.Place() }},
 		}}
-	})
+	}
+	editorBody := core.NewHolder(cx, func(cx *core.Scope) core.Node { return buildEditorBody(cx, full, &fullscreenScroll, viewportHeight) })
 	photoBody := core.NewHolder(cx, func(cx *core.Scope) core.Node {
 		if article != nil {
 			return article.header(blur, publishing.Get, errText.Set)
@@ -614,12 +717,62 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				return label("长按图片拖动排序", textCaption, 400, "text-on-surface-variant")
 			}})
 	})
-	keyboard := iconAction(&symbols.KeyboardHide, "收起键盘", blur)
-	actions := []core.Node{emoji, addImages, mention, tags, moreButton, keyboard}
-	toolbar := row(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 8), AlignItems: core.AlignCenter,
-		JustifyContent: core.JustifySpaceAround, FlexShrink: core.NoShrink}, "", actions...)
-	form := core.Scroll{TestID: "compose-form", Style: fill, HideIndicator: hideFormIndicator, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
-		OnLayout: resizeViewport, Children: []core.Node{column(core.Style{Gap: 8}, "",
+	keyboard := composeToolIcon(&symbols.KeyboardHide, "收起键盘", blur)
+	toolbar := row(core.Style{Padding: core.Symmetric(0, 4), AlignItems: core.AlignCenter}, "",
+		emoji, addImages, mention, tags, moreButton, keyboard)
+	glassTools := isGlassUI(cx)
+	topicInset := core.Points(7)
+	if glassTools {
+		topicInset = 5
+	}
+	topicStrip := core.Dynamic(func(*core.Scope) core.Node {
+		if full() || nativeNav && !visible() {
+			return nil
+		}
+		selectedTopics, suggested := detectedTopics.Get(), recommendations.Get()
+		if len(selectedTopics)+len(suggested) == 0 {
+			return nil
+		}
+		chips := make([]core.Node, 0, len(selectedTopics)+len(suggested))
+		appendChip := func(title string, selected func() bool) {
+			chip := composerTopicChip(cx, "#"+title, selected, func() { picker.selectTopic(title) })
+			chip.Disabled = publishing.Get
+			chips = append(chips, chip)
+		}
+		for _, title := range selectedTopics {
+			appendChip(title, func() bool { return true })
+		}
+		for _, topic := range suggested {
+			if !slices.Contains(selectedTopics, topic.Title) {
+				tag := "#" + topic.Title + "#"
+				appendChip(topic.Title, func() bool { return strings.Contains(text.Get(), tag) })
+			}
+		}
+		return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(44), FlexShrink: core.NoShrink},
+			Children: []core.Node{row(core.Style{Padding: core.Edges{Top: topicInset, Left: 12, Right: 12}, Gap: 8}, "", chips...)}}
+	})
+	var tools core.Node = column(core.Style{}, "", topicStrip, toolbar)
+	var toolDivider core.Node = core.View{Class: "bg-surface-container-highest", Style: core.Style{Height: core.Pt(1), FlexShrink: core.NoShrink}}
+	if glassTools {
+		toolDivider = nil
+		dock := core.View{TestID: "compose-tools",
+			Style: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(560), AlignSelf: core.AlignCenter,
+				FlexShrink: core.NoShrink, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous,
+				Overflow: core.Hidden, Padding: core.Symmetric(4, 0)},
+			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 28, false) },
+			Children:  []core.Node{topicStrip, toolbar}}
+		tools = column(core.Style{Padding: core.Edges{Top: 4, Right: 12, Bottom: 8, Left: 12}}, "", dock)
+	}
+	bottomTools := core.Dynamic(func(*core.Scope) core.Node {
+		if publishing.Get() {
+			return row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 8},
+				"", spinner(), label(busy, textSecondary, 400, "text-on-surface-variant"))
+		}
+		return tools
+	})
+	form := core.Scroll{Ref: &formScroll, TestID: "compose-form", Style: fill, HideIndicator: hideFormIndicator, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+		OnScrollDragStart: closeEditorEditMenu,
+		OnLayout:          resizeViewport, Children: []core.Node{column(articleLane.Merge(core.Style{Gap: 8}), "",
 			destination, access,
 			ratingFields,
 			core.Dynamic(func(*core.Scope) core.Node {
@@ -628,19 +781,31 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				}
 				return core.Group{editorBody.Place(), photoBody.Place()}
 			}),
-			linkRow,
+			linkRow, formatClearance,
 		)}}
 	var body core.Node = form
 	if article != nil {
 		body = core.Show{When: full, Then: func(*core.Scope) core.Node { return editorBody.Place() }, Else: func(*core.Scope) core.Node { return form }}
 	}
-	page := column(fill, "bg-background", top, body,
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if errText.Get() == "" {
-				return core.Group{}
-			}
-			return errorBanner(errText.Get(), nil, func() { errText.Set("") })
-		}),
+	withFloatingFormats := func(body, formats core.Node) core.Node {
+		return core.View{Style: fill, Children: []core.Node{body,
+			core.View{PointerEvents: core.PointerEventsBoxNone,
+				Style:    core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)},
+				Children: []core.Node{formats}},
+		}}
+	}
+	editorFormats := formats
+	if floatingFormats {
+		body = withFloatingFormats(body, formats)
+		formats = nil
+	}
+	errorNotice := core.Dynamic(func(cx *core.Scope) core.Node {
+		if errText.Get() == "" {
+			return core.Group{}
+		}
+		return errorBanner(errText.Get(), nil, func() { errText.Set("") })
+	})
+	chrome := core.Group{
 		core.View{Class: "bg-background",
 			Style: core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvKeyboard}},
 			StyleFunc: func() core.Style {
@@ -651,50 +816,16 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				return core.Style{}
 			},
 			Children: []core.Node{
-				core.View{Class: "bg-surface-container-highest", Style: core.Style{Height: core.Pt(1), FlexShrink: core.NoShrink}},
+				toolDivider,
 				formats,
-				core.Dynamic(func(*core.Scope) core.Node {
-					if full() {
-						return nil
-					}
-					selectedTopics, suggested := detectedTopics.Get(), recommendations.Get()
-					if len(selectedTopics)+len(suggested) == 0 {
-						return nil
-					}
-					chips := make([]core.Node, 0, len(selectedTopics)+len(suggested))
-					appendChip := func(title string, selected func() bool) {
-						chip := composerTopicChip("#"+title, selected, func() { picker.selectTopic(title) })
-						chip.Disabled = publishing.Get
-						chips = append(chips, chip)
-					}
-					for _, title := range selectedTopics {
-						appendChip(title, func() bool { return true })
-					}
-					for _, topic := range suggested {
-						if !slices.Contains(selectedTopics, topic.Title) {
-							tag := "#" + topic.Title + "#"
-							appendChip(topic.Title, func() bool { return strings.Contains(text.Get(), tag) })
-						}
-					}
-					return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(44), FlexShrink: core.NoShrink},
-						Children: []core.Node{row(core.Style{Padding: core.Edges{Top: 7, Left: 12, Right: 12}, Gap: 8}, "", chips...)}}
-				}),
-				core.Dynamic(func(*core.Scope) core.Node {
-					if publishing.Get() {
-						return row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 8},
-							"", spinner(), label(busy, textSecondary, 400, "text-on-surface-variant"))
-					}
-					return toolbar
-				}),
+				bottomTools,
 				morePanel,
-				core.Show{When: emojiOpen.Get, Then: func(*core.Scope) core.Node {
-					return core.View{Style: core.Style{FlexShrink: core.NoShrink},
-						StyleFunc: func() core.Style {
-							env := cx.Env()
-							return core.Style{Height: core.Pt(min(192, (env.Window().Height-env.KeyboardHeight())/3))}
-						},
-						Children: []core.Node{a.composerEmojiPicker(activeEditor())}}
-				}},
+				emojiPanel.view(articleLane, func() core.Points { return 0 }, func() core.Node {
+					return a.composerEmojiPicker(func(emoji backend.RichSpan) {
+						editor := activeEditor()
+						a.insertComposerEmoji(editor, emoji, article != nil && editor == article.source)
+					})
+				}),
 			},
 		},
 		picker.view(),
@@ -704,22 +835,79 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		articlePreview,
 		importSheet,
 		linkSheet,
-		a.bottomSheet(visibility.Get, closeVisibility,
-			listGroup(radioSetting("公开", func() bool { return !private.Get() }, func() { private.Set(false); closeVisibility() }),
-				radioSetting("仅自己可见", private.Get, func() { private.Set(true); closeVisibility() }))),
-	)
+		a.postVisibilitySheet(visibility.Get, closeVisibility, private.Get, func(value bool) {
+			private.Set(value)
+			closeVisibility()
+		}),
+	}
+	if article != nil && nativeNav {
+		sharedChrome := core.NewHolder(cx, func(*core.Scope) core.Node { return chrome })
+		nativeFullscreen = &articleFullscreen{render: func(cx *core.Scope) core.Node {
+			var scroll core.Ref
+			viewport := core.NewSignal(cx, core.Points(0))
+			edit := buildEditorBody(cx, func() bool { return true }, &scroll, viewport)
+			close := a.nav.popCurrent()
+			header := a.pageTitleBar(iconAction(&symbols.Back, "退出全屏", close), titled("编辑正文"),
+				row(core.Style{AlignItems: core.AlignCenter, Gap: articleActionGap, FlexShrink: core.NoShrink}, "", articleActions(true), article.historyActions(publishing.Get)))
+			if floatingFormats {
+				edit = withFloatingFormats(edit, editorFormats)
+			}
+			return column(fill, "bg-background", header, edit, errorNotice, sharedChrome.Place())
+		}}
+		return column(fill, "bg-background", top, body, errorNotice, sharedChrome.Place())
+	}
+	page := column(fill, "bg-background", top, body, errorNotice, chrome).(core.View)
 	if article == nil {
 		return page
 	}
+	page.StyleFunc = func() core.Style {
+		if splitPreview() {
+			return core.Style{Width: core.Pt(editorWidth())}
+		}
+		return core.Style{}
+	}
 	held := core.NewHolder(cx, func(*core.Scope) core.Node { return page })
-	return core.Group{held.Place(), core.Show{When: full, Then: func(*core.Scope) core.Node {
-		return core.Modal{Label: "全屏编辑", Presentation: core.ModalFullScreen, Android: core.AndroidModalProps{StatusBarTranslucent: true},
-			OnRequestClose: func(string) { article.fullscreen.Set(false) }, Children: []core.Node{held.Place(), a.shownModalToasts()}}
+	return core.Group{held.Place(), core.Show{When: full, Then: func(cx *core.Scope) core.Node {
+		return a.slidingComposerPage(cx, "全屏编辑", exitFullscreen, held.Place())
 	}}}
 }
 
-func composerTopicChip(name string, selected func() bool, insert func()) core.View {
-	chip := tap(name, insert, core.Style{Height: core.Pt(30), Padding: core.Symmetric(0, 12), CornerRadius: 15,
+func (a *App) slidingComposerPage(cx *core.Scope, title string, close func(), content core.Node) core.Node {
+	return core.Modal{Label: title, Presentation: core.ModalFullScreen, Animation: core.ModalNone,
+		Android: core.AndroidModalProps{StatusBarTranslucent: true}, OnRequestClose: func(string) { close() },
+		Children: []core.Node{slidingComposerContent(cx, content), a.shownModalToasts()}}
+}
+
+func slidingComposerContent(cx *core.Scope, content core.Node) core.View {
+	entered := core.NewSignal(cx, cx.Env().ReduceMotion())
+	if !entered.GetUntracked() {
+		cx.RequestAnimationFrame(func(time.Time) { entered.Set(true) })
+	}
+	return core.View{Style: fill, Class: "bg-background", StyleFunc: func() core.Style {
+		style := core.Style{Transition: pageTransition}
+		if !entered.Get() {
+			style.Transform.TranslateXPercent = 100
+		}
+		return style
+	}, Children: []core.Node{content}}
+}
+
+func composeTool(name string, action func(), face core.Node) core.View {
+	return tap(name, action, core.Style{Height: core.Pt(48), FlexBasis: core.Pt(0), FlexGrow: 1, CornerRadius: 24,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "", face)
+}
+
+func composeToolIcon(glyph *symbol, name string, action func()) core.View {
+	return composeTool(name, action, icon(glyph, 24, "text-on-surface-variant"))
+}
+
+func composerTopicChip(cx *core.Scope, name string, selected func() bool, insert func()) core.View {
+	glass := isGlassUI(cx)
+	height, background := core.Points(30), "bg-surface-container"
+	if glass {
+		height, background = 34, "bg-surface"
+	}
+	chip := tap(name, insert, core.Style{Height: core.Pt(height), Padding: core.Symmetric(0, 12), CornerRadius: height / 2,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "",
 		core.Text{Content: name, MaxLines: 1, Style: textStyle(textSecondary, 400), ClassFunc: func() string {
 			if selected() {
@@ -732,7 +920,14 @@ func composerTopicChip(name string, selected func() bool, insert func()) core.Vi
 		if selected() {
 			return "bg-secondary-container"
 		}
-		return "bg-surface-container"
+		return background
+	}
+	if glass {
+		chip.StyleFunc = func() core.Style {
+			palette := cx.Palette()
+			outline, _ := palette.Color("outline")
+			return core.Style{BorderWidth: 0.5, BorderColor: outline.Faded(0.45)}
+		}
 	}
 	chip.HitSlop = core.Edges{Top: 4, Bottom: 4}
 	return chip

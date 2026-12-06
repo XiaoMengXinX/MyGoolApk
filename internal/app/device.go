@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 func physicalDevice(env *core.Env) backend.DeviceProfile {
@@ -63,13 +65,24 @@ func (a *App) devicePage(cx *core.Scope) core.Node {
 		}
 		confirm.Set(false)
 		resetting.Set(true)
-		backgroundErr(a, a.backend.ResetDeviceID, func(err error) {
-			resetting.Set(false)
-			reload()
-			if err != nil {
-				a.notice("设备 ID 已更换，CDID 申请失败：" + err.Error())
-			} else {
+		before := info.GetUntracked().ID
+		backgroundOn(a.cx, func(ctx context.Context) (backend.DeviceInfo, error) {
+			err := a.backend.ResetDeviceID(ctx)
+			return a.backend.Device(), err
+		}, func(device backend.DeviceInfo, err error) {
+			if !cx.Disposed() {
+				resetting.Set(false)
+				info.Set(device)
+			}
+			if err == nil {
 				a.notice("设备 ID 已更换")
+			} else {
+				diaglog.Warnf("device: identity reset: %s", diaglog.Redact(err.Error()))
+				if device.ID != before {
+					a.notice("设备 ID 已更换，重新注册失败")
+				} else {
+					a.notice("更换设备 ID 失败")
+				}
 			}
 		})
 	}
@@ -79,15 +92,17 @@ func (a *App) devicePage(cx *core.Scope) core.Node {
 			core.Text{ContentFunc: func() string { return get(info.Get()) }, Selectable: core.SelectableOn, Class: "text-on-surface", Style: textStyle(textBody, 400)})
 	}
 	identifier := func(name string, get func(backend.DeviceInfo) string) core.Node {
-		return column(core.Style{Padding: core.Edges{Right: 16, Bottom: 8, Left: 16}}, "",
-			row(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween}, "",
-				label(name, textSecondary, 400, "text-on-surface-variant"),
-				iconAction(&symbols.Copy, "复制 "+name, func() {
-					a.cx.SetClipboard(get(info.GetUntracked()))
-					a.notice("已复制")
-				})),
-			core.Text{ContentFunc: func() string { return get(info.Get()) }, Class: "text-on-surface",
-				Style: textStyle(textSecondary, 400).Merge(core.Style{FontFamily: core.FontMonospace})})
+		copyValue := func() {
+			a.cx.SetClipboard(get(info.GetUntracked()))
+			a.notice("已复制")
+		}
+		return column(core.Style{Padding: core.Symmetric(8, 8)}, "",
+			core.Text{Content: name, Class: "text-on-surface-variant",
+				Style: textStyle(textSecondary, 400).Merge(core.Style{Padding: core.Symmetric(0, 8)})},
+			tap("复制 "+name, copyValue,
+				core.Style{MinHeight: core.Pt(32), Padding: core.Symmetric(4, 8), CornerRadius: 8, JustifyContent: core.JustifyCenter},
+				"", core.Text{ContentFunc: func() string { return get(info.Get()) }, Class: "text-on-surface",
+					Style: textStyle(textSecondary, 400).Merge(core.Style{FontFamily: core.FontMonospace})}))
 	}
 	field := func(name string, v *core.Signal[string]) core.Node {
 		return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
@@ -99,8 +114,10 @@ func (a *App) devicePage(cx *core.Scope) core.Node {
 				})})
 	}
 	outlined := func(text string, fn func()) core.Node {
-		return tap(text, fn, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 24), CornerRadius: 20, BorderWidth: 1, AlignSelf: core.AlignStart, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "border-outline",
+		button := tap(text, fn, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 24), CornerRadius: 20, BorderWidth: 1, AlignSelf: core.AlignStart, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "border-outline",
 			label(text, textSecondary, 500, "text-primary"))
+		button.Disabled = resetting.Get
+		return button
 	}
 	var profile core.Node
 	var regenerateAction core.Node = core.Group{}
@@ -128,8 +145,7 @@ func (a *App) devicePage(cx *core.Scope) core.Node {
 			profile)
 	}
 	return a.screen(titled("设备信息"), nil,
-		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8,
-			Width: core.Pct(100), MaxWidth: core.Pt(520), AlignSelf: core.AlignCenter}, "",
+		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			settingsLabel("设备标识"),
 			listGroup(
 				identifier("设备 ID", func(d backend.DeviceInfo) string { return d.ID }),

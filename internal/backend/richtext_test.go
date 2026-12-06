@@ -63,7 +63,7 @@ func TestRichTextAnchorWithoutClass(t *testing.T) {
 // Emoji tokens become pictures, and anything else stays text.
 func TestEmojiTokenParsing(t *testing.T) {
 	const text = "你好[哈哈哈]世界[不存在]结束#(滑稽)"
-	spans := splitEmojiSpans(text)
+	spans := SplitEmojiSpans(text)
 	if got := richTextPlain(spans); got != text {
 		t.Fatalf("spans read %q, want %q", got, text)
 	}
@@ -85,7 +85,7 @@ func TestEmojiTokenParsing(t *testing.T) {
 	if !strings.Contains(richTextPlain(spans), "[不存在]") {
 		t.Error("unknown bracket text was dropped")
 	}
-	if got := richTextPlain(splitEmojiSpans("[未闭合")); got != "[未闭合" {
+	if got := richTextPlain(SplitEmojiSpans("[未闭合")); got != "[未闭合" {
 		t.Fatalf("unmatched bracket read %q", got)
 	}
 }

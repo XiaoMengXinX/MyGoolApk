@@ -129,6 +129,7 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 		if kind == backend.ProfileAvatar {
 			maxDimension = 1024
 		}
+		focusPopupPane(cx)
 		cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: maxDimension}, func(files []core.PickedFile) {
 			// The system picker can return after the editor has closed.
 			if cx.Disposed() {

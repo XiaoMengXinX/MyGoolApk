@@ -299,7 +299,7 @@ func parseRichText(raw string) []RichSpan {
 		if text.Len() == 0 {
 			return
 		}
-		spans = append(spans, splitEmojiSpans(text.String())...)
+		spans = append(spans, SplitEmojiSpans(text.String())...)
 		text.Reset()
 	}
 	var anchor *richAnchor
@@ -449,9 +449,9 @@ func userSpan(label, href string) RichSpan {
 	return RichSpan{Kind: SpanUser, Text: label, URL: href}
 }
 
-// splitEmojiSpans turns the emoji tokens of plain text into emoji spans.
+// SplitEmojiSpans turns the emoji tokens of plain text into emoji spans.
 // Unmatched brackets stay text, so nothing is lost.
-func splitEmojiSpans(text string) []RichSpan {
+func SplitEmojiSpans(text string) []RichSpan {
 	if text == "" {
 		return nil
 	}
@@ -512,7 +512,7 @@ func RichTextFromAPI(raw string) (string, []RichSpan) {
 	}
 	if !strings.Contains(raw, "<") {
 		plain := strings.TrimSpace(raw)
-		return plain, splitEmojiSpans(plain)
+		return plain, SplitEmojiSpans(plain)
 	}
 	spans := normalizeRichSpans(parseRichText(raw))
 	return normalizeAPILines(richTextPlain(spans)), spans

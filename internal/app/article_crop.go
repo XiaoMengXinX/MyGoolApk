@@ -278,7 +278,7 @@ func (a *App) imageCropView(cx *core.Scope, file backend.UploadImage, ratio core
 	} else {
 		canvas.OnTouch = cropTouchGesture(move)
 	}
-	apply := iconAction(&symbols.Check, "应用裁剪", func() {
+	apply := iconActionWithDisabled(&symbols.Check, "应用裁剪", func() {
 		area := crop.GetUntracked().region(photo)
 		busy.Set(true)
 		go func() {
@@ -288,24 +288,29 @@ func (a *App) imageCropView(cx *core.Scope, file backend.UploadImage, ratio core
 				applyResult(out, err)
 			})
 		}()
-	})
-	apply.Disabled = busy.Get
+	}, busy.Get)
 	zoom := func() float64 { return float64(crop.Get().zoom) }
 	setZoom := func(v float64) {
 		s := stage.GetUntracked()
 		center := core.Point{X: s.Width / 2, Y: s.Height / 2}
 		crop.Set(crop.GetUntracked().move(photo, imageCropWindow(s, ratio), center, center, core.Points(v)))
 	}
-	reset := iconAction(&symbols.Refresh, "重置裁剪", func() { crop.Set(initial) })
-	reset.Disabled = busy.Get
-	header := a.underStatusBar(row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 8), Gap: 8, AlignItems: core.AlignCenter}, "",
-		iconAction(&symbols.Close, "取消裁剪", close),
-		core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textTitle, 500))}, apply))
+	reset := iconActionWithDisabled(&symbols.Refresh, "重置裁剪", func() { crop.Set(initial) }, busy.Get)
+	header := a.pageTitleBar(iconAction(&symbols.Close, "取消裁剪", close), titled(title), apply)
 	percentage := core.Text{ContentFunc: func() string { return fmt.Sprintf("缩放 %.0f%%", 100*zoom()) }, Class: "text-primary",
 		Style: fill.Merge(textStyle(textSecondary, 500)).Merge(core.Style{TextAlign: core.TextAlignCenter})}
 	controls := column(core.Style{Padding: core.Symmetric(4, 16), PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}, FlexShrink: core.NoShrink}, "bg-surface-container",
 		row(core.Style{AlignItems: core.AlignCenter}, "", core.View{Style: core.Style{Width: core.Pt(48)}}, percentage, reset),
 		cropZoomRuler(cx, zoom, busy.Get, setZoom))
+	content := column(fill, "bg-background", header, canvas, controls)
+	children := []core.Node{content, a.shownModalToasts()}
+	if cx.Env().Desktop() {
+		// The file picker returns asynchronously. A confined pane cannot
+		// present a window-wide modal after it has lost keyboard focus.
+		return core.Overlay{Label: title, Role: core.RoleDialog,
+			Style:    core.Style{Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100)},
+			OnCancel: close, Children: append([]core.Node{pageInputSurface()}, children...)}
+	}
 	return core.Modal{Label: title, Presentation: core.ModalFullScreen, Android: core.AndroidModalProps{StatusBarTranslucent: true},
-		OnRequestClose: func(string) { close() }, Children: []core.Node{column(fill, "bg-background", header, canvas, controls), a.shownModalToasts()}}
+		OnRequestClose: func(string) { close() }, Children: children}
 }

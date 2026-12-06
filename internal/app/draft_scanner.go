@@ -14,17 +14,39 @@ import (
 	"app/internal/diaglog"
 )
 
-func (a *App) draftScanner(cx *core.Scope, dismiss func(), receive func(draftPair)) core.Node {
-	return a.qrScanner(cx, "扫描草稿二维码", core.ModalSlide, dismiss, func(text string) error {
-		pair, err := parseDraftPair(text)
-		if err == nil {
-			receive(pair)
-		}
-		return err
-	})
+type draftImport struct {
+	cx        *core.Scope
+	root      string
+	importing *core.Signal[bool]
 }
 
-func (a *App) qrScanner(cx *core.Scope, title string, animation core.ModalAnimation, dismiss func(), receive func(string) error) core.Node {
+func (a *App) draftScanner(cx *core.Scope, dismiss func(), transfer *draftImport) core.Node {
+	const title = "扫描草稿二维码"
+	content := qrScanner(cx, title, dismiss, func(text string) error {
+		pair, err := parseDraftPair(text)
+		if err != nil {
+			return err
+		}
+		dismiss()
+		transfer.cx.Post(func() { a.importPairedDraft(transfer.cx, transfer.root, pair, transfer.importing) })
+		return nil
+	})
+	if a.nav.native() {
+		return content
+	}
+	return a.scannerModal(title, core.ModalSlide, dismiss, content)
+}
+
+func (a *App) scannerModal(title string, animation core.ModalAnimation, dismiss func(), content core.Node) core.Node {
+	return core.Modal{Label: title, Presentation: core.ModalFullScreen, Animation: animation,
+		Android: core.AndroidModalProps{StatusBarTranslucent: true}, StatusBar: core.StatusBarSetting{Foreground: core.StatusBarLight},
+		OnRequestClose: func(string) { dismiss() }, Children: []core.Node{content, a.shownModalToasts()}}
+}
+
+func qrScanner(cx *core.Scope, title string, dismiss func(), receive func(string) error) core.Node {
+	env := cx.Env()
+	appleControls := env.OS() == core.OSIOS
+	visible := pageVisible.Use(cx)
 	permission := core.NewSignal(cx, core.PermissionUnknown)
 	picking := core.NewSignal(cx, false)
 	torch := core.NewSignal(cx, false)
@@ -33,7 +55,7 @@ func (a *App) qrScanner(cx *core.Scope, title string, animation core.ModalAnimat
 	hint := core.NewSignal(cx, "")
 	var accepted bool
 	accept := func(text string) {
-		if accepted {
+		if accepted || !visible() {
 			return
 		}
 		if err := receive(text); err != nil {
@@ -60,13 +82,21 @@ func (a *App) qrScanner(cx *core.Scope, title string, animation core.ModalAnimat
 		wasBackground = background
 	})
 	pick := func() {
-		picking.Set(true)
+		if appleControls {
+			torch.Set(false)
+		} else {
+			picking.Set(true)
+		}
 		hint.Set("")
 		cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: 2048}, func(files []core.PickedFile) {
+			if cx.Disposed() {
+				return
+			}
 			if len(files) == 0 {
 				picking.Set(false)
 				return
 			}
+			picking.Set(true)
 			go func() {
 				code, err := qrCodeFromImage(files[0].Data)
 				cx.Post(func() {
@@ -81,28 +111,41 @@ func (a *App) qrScanner(cx *core.Scope, title string, animation core.ModalAnimat
 			}()
 		})
 	}
-	button := func(glyph *symbol, name string, action func()) core.View {
-		v := iconButton(glyph, name, "text-white", action)
-		v.Style = v.Style.Merge(core.Style{Width: core.Pt(56), Height: core.Pt(56), CornerRadius: 28})
-		v.Class = "bg-white/15"
-		return v
-	}
-	light := button(&symbols.Flashlight, "手电筒", func() { torch.Set(!torch.GetUntracked()) })
-	light.Selected = torch.Get
-	light.ClassFunc = func() string {
-		if torch.Get() {
-			return "bg-white/35"
+	button := func(glyph *symbol, name string, action func(), selected func() bool) core.Node {
+		var v core.View
+		if appleControls {
+			v = scanCircle(glyph, name, 56, action)
+		} else {
+			v = iconButton(glyph, name, "text-white", action)
+			v.Style = v.Style.Merge(core.Style{Width: core.Pt(56), Height: core.Pt(56), CornerRadius: 28})
+			v.Class = "bg-white/15"
 		}
-		return "bg-white/15"
+		v.Selected = selected
+		if selected == nil {
+			v.Disabled = picking.Get
+		} else {
+			v.ClassFunc = func() string {
+				if selected() {
+					return "bg-white/40"
+				}
+				return "bg-white/15"
+			}
+		}
+		if appleControls {
+			return v
+		}
+		return column(core.Style{AlignItems: core.AlignCenter, Gap: 8, Width: core.Pt(112)}, "",
+			v, label(name, textCaption, 400, "text-white"))
 	}
-	album := button(&symbols.Photo, "从相册读取", pick)
-	album.Disabled = picking.Get
+	light := button(&symbols.Flashlight, "手电筒", func() { torch.Set(!torch.GetUntracked()) }, torch.Get)
+	album := button(&symbols.Photo, "从相册读取", pick, nil)
 	preview := core.Show{When: func() bool { return permission.Get().Allowed() && !cameraError.Get() },
 		Then: func(*core.Scope) core.Node {
 			return core.Native{
-				Component: draftCameraComponent, Style: fillAbs,
+				Component: draftCameraComponent, Style: fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsNone}),
 				PropsFunc: func() map[string]any {
-					return map[string]any{"active": !picking.Get() && cx.Env().Lifecycle() != core.LifecycleBackground, "torch": torch.Get()}
+					// UIKit covers the capture view during picking. Keep its session running across that transition.
+					return map[string]any{"active": visible() && (appleControls || !picking.Get()) && env.Lifecycle() != core.LifecycleBackground, "torch": torch.Get()}
 				},
 				OnEvent: func(event string, payload any) {
 					// The Android bridge emits Java listener arguments as an array.
@@ -130,51 +173,65 @@ func (a *App) qrScanner(cx *core.Scope, title string, animation core.ModalAnimat
 				},
 			}
 		}}
-	header := row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(0, 8)}, "",
-		iconButton(&symbols.Back, "返回", "text-white", dismiss), label(title, textTitle, 500, "text-white"))
-	return core.Modal{Label: title, Presentation: core.ModalFullScreen, Animation: animation,
-		Android: core.AndroidModalProps{StatusBarTranslucent: true}, StatusBar: core.StatusBarSetting{Foreground: core.StatusBarLight},
-		OnRequestClose: func(string) { dismiss() },
-		Children: []core.Node{core.View{Class: "bg-black", Style: fill,
-			StyleFunc: func() core.Style {
-				safe := cx.Env().SafeArea()
-				return core.Style{Padding: core.Edges{Top: safe.Top, Bottom: safe.Bottom}}
-			},
-			Children: []core.Node{header,
-				core.View{Style: fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden}),
-					Children: []core.Node{preview,
-						core.Show{When: func() bool { return permission.Get().Allowed() && !cameraError.Get() },
-							Then: draftScanGuide,
-							Else: func(*core.Scope) core.Node {
-								return core.Dynamic(func(*core.Scope) core.Node {
-									switch {
-									case cameraError.Get():
-										return label("暂时无法打开相机，可从相册选择二维码", textSecondary, 400, "text-white")
-									case permission.Get() == core.PermissionDenied:
-										return column(core.Style{AlignItems: core.AlignCenter, Gap: 12}, "",
-											label("启用相机权限后即可扫码", textSecondary, 400, "text-white"),
-											textButtonOn("打开设置", func() { cx.OpenPermissionSettings(core.PermissionCamera, nil) }, "text-white"))
-									case permission.Get() == core.PermissionUnavailable:
-										return label("可从相册选择二维码", textSecondary, 400, "text-white")
-									default:
-										return spinner()
-									}
-								})
-							}},
-					}},
-				column(core.Style{AlignItems: core.AlignCenter, Gap: 20, Padding: core.Edges{Top: 8, Bottom: 24, Left: 24, Right: 24}}, "",
-					core.Text{ContentFunc: func() string {
-						if message := hint.Get(); message != "" {
-							return message
-						}
-						return "将二维码放入框内"
-					}, Style: textStyle(textSecondary, 400).Merge(core.Style{TextAlign: core.TextAlignCenter}), Class: "text-white"},
-					row(core.Style{AlignItems: core.AlignCenter, Gap: 24}, "",
-						core.Show{When: hasTorch.Get, Then: func(*core.Scope) core.Node {
-							return column(core.Style{AlignItems: core.AlignCenter, Gap: 8, Width: core.Pt(112)}, "", light, label("手电筒", textCaption, 400, "text-white"))
-						}},
-						column(core.Style{AlignItems: core.AlignCenter, Gap: 8, Width: core.Pt(112)}, "", album, label("从相册读取", textCaption, 400, "text-white")))),
-			}}, a.shownModalToasts()}}
+	var back core.View
+	gutter := core.Points(8)
+	if appleControls {
+		back, gutter = scanCircle(&symbols.Back, "返回", 40, dismiss), 16
+	} else {
+		back = iconButton(&symbols.Back, "返回", "text-white", dismiss)
+	}
+	header := row(core.Style{Height: core.Pt(topBarHeight), AlignItems: core.AlignCenter, Gap: 8, Padding: core.Symmetric(0, gutter)}, "",
+		back, label(title, textTitle, 500, "text-white"))
+	stage := core.View{Style: fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden}),
+		Children: []core.Node{preview, core.Dynamic(func(cx *core.Scope) core.Node {
+			switch {
+			case cameraError.Get():
+				return label("暂时无法打开相机，可从相册选择二维码", textSecondary, 400, "text-white")
+			case permission.Get().Allowed():
+				return draftScanGuide(cx)
+			case permission.Get() == core.PermissionDenied:
+				return column(core.Style{AlignItems: core.AlignCenter, Gap: 12}, "",
+					label("启用相机权限后即可扫码", textSecondary, 400, "text-white"),
+					textButtonOn("打开设置", func() { cx.OpenPermissionSettings(core.PermissionCamera, nil) }, "text-white"))
+			case permission.Get() == core.PermissionUnavailable:
+				return label("可从相册选择二维码", textSecondary, 400, "text-white")
+			default:
+				return spinner()
+			}
+		})}}
+	controlRow := core.Style{AlignItems: core.AlignCenter, Gap: 24, Wrap: core.Wrap, JustifyContent: core.JustifyCenter}
+	if appleControls {
+		controlRow.Width, controlRow.JustifyContent = core.Pct(100), core.JustifySpaceAround
+	}
+	controls := row(controlRow, "", core.Show{When: hasTorch.Get, Then: func(*core.Scope) core.Node { return light }}, album)
+	footer := column(core.Style{AlignItems: core.AlignCenter, Gap: 20, Padding: core.Edges{Top: 8, Bottom: 24, Left: 24, Right: 24}}, "",
+		core.Text{ContentFunc: func() string {
+			if message := hint.Get(); message != "" {
+				return message
+			}
+			if permission.Get().Allowed() && !cameraError.Get() {
+				return "将二维码放入框内"
+			}
+			return ""
+		}, Style: textStyle(textSecondary, 400).Merge(core.Style{TextAlign: core.TextAlignCenter}), Class: "text-white"},
+		controls)
+	if appleControls {
+		return core.View{Class: "bg-black", Style: fill, Children: []core.Node{stage,
+			core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0),
+				PaddingEnv: core.EnvEdges{Top: core.EnvSafeArea}}, PointerEvents: core.PointerEventsBoxNone, Children: []core.Node{header}},
+			core.View{Style: core.Style{Position: core.Absolute, Bottom: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0),
+				PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, PointerEvents: core.PointerEventsBoxNone, Children: []core.Node{footer}},
+		}}
+	}
+	return core.View{Class: "bg-black", Style: fill.Merge(core.Style{PaddingEnv: core.EnvEdges{Top: core.EnvSafeArea, Bottom: core.EnvSafeArea}}),
+		Children: []core.Node{header, stage, footer}}
+}
+
+func scanCircle(glyph *symbol, title string, size core.Points, action func()) core.View {
+	return tap(title, action, core.Style{
+		Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, BorderCurve: core.BorderCurveContinuous,
+		BorderWidth: 0.5, BorderColor: core.RGBA(0xffffff, 0.25), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+	}, "bg-white/15", icon(glyph, 24, "text-white"))
 }
 
 func draftScanGuide(cx *core.Scope) core.Node {

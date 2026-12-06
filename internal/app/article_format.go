@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -326,11 +327,14 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 		return field
 	}
 	field.NodeViews["image"] = a.nodeView
+	field.Classes.Selection = ""
 	baseStyles := field.Styles
 	field.Styles = richeditor.Styles{}
-	field.StylesFunc = func() richeditor.Styles {
+	looks := core.NewMemoFunc(a.cx, func() richeditor.Styles {
 		post := postDocumentStyles(a.cx)
 		styles := baseStyles
+		// Draw the selection above code and table fills while keeping text readable.
+		styles.Selection = core.Style{ZIndex: 1, Background: a.cx.Palette().Accent.Faded(0.24)}
 		// Keep the editor's content box open for selection handles.
 		body := post[textview.PartRoot]
 		styles.Content = styles.Content.Merge(core.Style{Gap: body.Gap, LineHeight: body.LineHeight})
@@ -370,6 +374,22 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 		styles.TaskCheckbox = task.Merge(core.Style{Left: core.Pt(-taskWidth - listGap),
 			Selected: &taskChecked})
 		return styles
+	}, nil)
+	field.StylesFunc = looks.Get
+	field.NodeViews["taskItem"] = func(_ *core.Scope, props richeditor.NodeProps) core.Node {
+		return core.View{Style: core.Style{Position: core.Relative}, Children: []core.Node{
+			props.Content,
+			core.Show{When: func() bool { return props.Node().Attrs["checked"] == true }, Then: func(*core.Scope) core.Node {
+				// The built-in marker handles presses and draws the box.
+				return core.View{TestID: "article-task-check", PointerEvents: core.PointerEventsNone,
+					StyleFunc: func() core.Style {
+						box := looks.Get().TaskCheckbox
+						return core.Style{Position: core.Absolute, Top: core.Pt(0), Left: box.Left,
+							Width: box.Width, Height: box.Height, Margin: box.Margin,
+							AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+					}, Children: []core.Node{icon(&symbols.Check, 14, "text-on-primary")}}
+			}},
+		}}
 	}
 	field.Classes.ListMarker = postDocumentClasses[textview.PartListMarker]
 	field.Classes.TaskCheckbox = postDocumentClasses[textview.PartTaskMarker]
@@ -386,91 +406,129 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 
 func (a *articleComposer) historyActions(publishing func() bool) core.Node {
 	action := func(glyph *symbol, name string, command richeditor.Command) core.Node {
-		button := iconAction(glyph, name, func() { a.activeEditor().Run(command) })
-		button.Disabled = func() bool {
+		button := iconActionWithDisabled(glyph, name, func() { a.activeEditor().Run(command) }, func() bool {
 			a.markdown.Get()
 			a.revision.Get()
 			return publishing() || !a.activeEditor().Can(command)
-		}
+		})
 		button.Style.Disabled = &core.Style{Opacity: core.Alpha(0.38)}
 		return button
 	}
-	return core.Group{action(&symbols.Undo, "撤销", richeditor.Undo), action(&symbols.Redo, "重做", richeditor.Redo)}
+	var gap core.Points
+	if isGlassUI(a.cx) {
+		gap = 8
+	}
+	return row(core.Style{Gap: gap, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
+		action(&symbols.Undo, "撤销", richeditor.Undo), action(&symbols.Redo, "重做", richeditor.Redo))
 }
+
+const articleFormatBarHeight core.Points = 44
 
 func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 	editor := a.activeEditor()
 	source := editor == a.source
+	apple := cx.Env().OS() == core.OSIOS || cx.Env().OS() == core.OSMacOS
+	glass := isGlassUI(cx)
+	formatChip := func(name string, on, disabled func() bool, press func()) core.View {
+		button := compactChipWithDisabled(name, on, disabled, press)
+		button.HitSlop = core.Edges{}
+		if apple && !glass {
+			button.Class = "bg-surface-container-low"
+		}
+		return button
+	}
 	type format struct {
 		name, command, active string
 		attrs                 richeditor.Attrs
 	}
-	groupTitle := core.NewSignal(cx, "")
-	groupOpen := core.NewSignal(cx, false)
+	openGroup := core.NewSignal(cx, "")
 	control := func(f format) core.View {
 		run := editor.Command(f.command, f.attrs)
 		if !source && f.command == "setHorizontalRule" {
 			run = insertArticleRule
 		}
-		button := compactChip(f.name, func() bool {
+		active := func() bool {
 			a.revision.Get()
 			return !source && f.active != "" && editor.IsActive(f.active, f.attrs)
-		}, func() {
+		}
+		apply := func() {
 			if source {
 				applyMarkdownFormat(editor, f.command, f.attrs)
 			} else {
 				editor.Run(run)
 			}
-			groupOpen.Set(false)
-		})
-		button.HitSlop = core.Edges{}
-		button.Disabled = func() bool { a.revision.Get(); return !source && !editor.Can(run) }
-		return button
+			openGroup.Set("")
+		}
+		disabled := func() bool {
+			a.revision.Get()
+			return !source && !editor.Can(run)
+		}
+		return formatChip(f.name, active, disabled, apply)
 	}
 	strip := func(items ...core.Node) core.Node {
-		return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(44), FlexShrink: core.NoShrink}, Children: []core.Node{
+		return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(articleFormatBarHeight), FlexShrink: core.NoShrink}, Children: []core.Node{
 			row(core.Style{Padding: core.Symmetric(6, 12), Gap: 4, AlignItems: core.AlignCenter}, "", items...),
 		}}
 	}
-	var submenus core.Group
 	group := func(title string, choices ...format) core.Node {
-		selected := func() bool { return groupTitle.Get() == title }
-		open := func() bool { return groupOpen.Get() && selected() }
-		submenus = append(submenus, core.Show{When: selected, Then: func(*core.Scope) core.Node {
-			items := make([]core.Node, 0, len(choices))
-			for _, choice := range choices {
-				items = append(items, control(choice))
+		open := func() bool { return openGroup.Get() == title }
+		setOpen := func(on bool) {
+			if on {
+				openGroup.Set(title)
+			} else if open() {
+				openGroup.Set("")
 			}
-			return strip(items...)
-		}})
-		trigger := compactChip(title, open, func() {
-			if open() {
-				groupOpen.Set(false)
-			} else {
-				groupTitle.Set(title)
-				groupOpen.Set(true)
+		}
+		items := make([]core.Node, 0, len(choices))
+		for _, choice := range choices {
+			button := control(choice)
+			if !apple && !glass {
+				button.Class = "bg-background"
 			}
-		})
-		trigger.HitSlop = core.Edges{}
-		trigger.Expanded, trigger.ShowsExpanded = open, true
-		trigger.Children = append(trigger.Children, core.View{StyleFunc: func() core.Style {
-			angle := float32(-90)
-			if open() {
-				angle = 90
-			}
-			return core.Style{Transform: core.Transform{Rotate: angle}}
-		}, Children: []core.Node{icon(&symbols.ChevronRight, 16, "text-on-surface-variant")}})
-		return trigger
+			items = append(items, button)
+		}
+		toggle := func() { setOpen(!open()) }
+		var trigger core.View
+		if isIOSGlass(cx) {
+			trigger = nativeCompactChip(title, open, nil, func() string {
+				if open() {
+					return "chevron.down"
+				}
+				return "chevron.up"
+			}, toggle)
+		} else {
+			trigger = formatChip(title, open, nil, toggle)
+			trigger.Children = append(trigger.Children, core.View{StyleFunc: func() core.Style {
+				angle := float32(-90)
+				if open() {
+					angle = 90
+				}
+				return core.Style{Transform: core.Transform{Rotate: angle}}
+			}, Children: []core.Node{icon(&symbols.ChevronRight, 16, "text-on-surface-variant")}})
+		}
+		trigger.OnPress, trigger.Role, trigger.Label = nil, core.RoleNone, ""
+		popup := base.Popover{
+			Label: title, Trigger: trigger, Open: open, OnOpenChange: func(on bool, _ base.Reason) { setOpen(on) },
+			Placement: core.PlaceTop, Align: core.AlignStart, Offset: 8, Margin: 8, Children: items,
+			PopupStyle: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4,
+				Transition: core.Transition{Duration: 140 * time.Millisecond, Easing: core.EaseOut,
+					Properties: core.TransitionOpacity | core.TransitionTransform}},
+			StartingStyle: core.Style{Opacity: core.Alpha(0.08), Transform: core.Transform{TranslateY: 4}},
+			EndingStyle:   core.Style{Opacity: core.Alpha(0.08), Transform: core.Transform{TranslateY: 4}},
+		}
+		if glass {
+			return anchoredFormatPopover(cx, popup)
+		}
+		return popup
 	}
 	linkOpen := core.NewSignal(cx, false)
-	link := compactChip("链接", func() bool {
+	link := formatChip("链接", func() bool {
 		a.revision.Get()
 		return !source && editor.IsActive("link", nil)
-	}, func() {
-		groupOpen.Set(false)
+	}, nil, func() {
+		openGroup.Set("")
 		linkOpen.Set(true)
 	})
-	link.HitSlop = core.Edges{}
 	toolbar := strip(
 		group("标题", format{"一级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 1}},
 			format{"二级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 2}},
@@ -481,13 +539,7 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 		control(format{"引用", "toggleBlockquote", "blockquote", nil}),
 		control(format{"行内代码", "toggleCode", "code", nil}), control(format{"代码块", "toggleCodeBlock", "codeBlock", nil}),
 		control(format{"分隔线", "setHorizontalRule", "", nil}), control(format{"表格", "insertTable", "", richeditor.Attrs{"rows": 2, "cols": 2, "withHeaderRow": true}}))
-	panel := base.Collapsible{
-		Open:    groupOpen.Get,
-		Reveal:  func() bool { return true },
-		TestID:  "article-format-options",
-		Content: submenus,
-	}
-	return core.Group{panel, toolbar, core.Dynamic(func(cx *core.Scope) core.Node {
+	return core.Group{toolbar, core.Dynamic(func(cx *core.Scope) core.Node {
 		if !linkOpen.Get() {
 			return nil
 		}
@@ -541,6 +593,60 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 				})
 			}})
 	})}
+}
+
+func anchoredFormatPopover(cx *core.Scope, popup base.Popover) base.Popover {
+	position := core.NewSignal(cx, core.OverlayPosition{})
+	entered := core.NewSignal(cx, false)
+	var cancelFrame func()
+	popup.OnPosition = func(p core.OverlayPosition) {
+		if position.GetUntracked().Bounds.Size.Width == 0 {
+			// The first layout can shift the menu left to fit the viewport.
+			// Commit its collapsed pose at the measured pivot before scaling.
+			cancelFrame = cx.RequestAnimationFrame(func(time.Time) { entered.Set(true) })
+		}
+		position.Set(p)
+	}
+	popup.OnClose = func() {
+		if cancelFrame != nil {
+			cancelFrame()
+			cancelFrame = nil
+		}
+		position.Set(core.OverlayPosition{})
+		entered.Set(false)
+	}
+
+	const properties = core.TransitionTransform | core.TransitionOpacity
+	popup.PopupStyle.Transition = core.Transition{}
+	popup.PopupStyleFunc = func() core.Style {
+		p := position.Get()
+		if p.Bounds.Size.Width == 0 {
+			// UIKit needs positive opacity when mounting a glass button.
+			return core.Style{Opacity: core.Alpha(0.08), Transform: core.Transform{Scale: 0.001},
+				PointerEvents: core.PointerEventsNone}
+		}
+		s := core.Style{TransformOrigin: core.ObjectPosition{
+			X: core.PositionAxis{Offset: core.Pt(p.Anchor.Origin.X + p.Anchor.Size.Width/2 - p.Bounds.Origin.X)},
+			Y: core.PositionAxis{Offset: core.Pt(p.Anchor.Origin.Y + p.Anchor.Size.Height/2 - p.Bounds.Origin.Y)},
+		}}
+		if cx.Env().ReduceMotion() {
+			return s
+		}
+		if !entered.Get() {
+			s.Transform = core.Transform{Scale: 0.24}
+			s.Opacity = core.Alpha(0.08)
+			s.PointerEvents = core.PointerEventsNone
+		} else {
+			s.Opacity = core.Alpha(1)
+			s.Transition = core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: properties}
+		}
+		return s
+	}
+	popup.StartingStyle = core.Style{}
+	popup.EndingStyle = core.Style{Transform: core.Transform{Scale: 0.18},
+		Opacity: core.Alpha(0.08), PointerEvents: core.PointerEventsNone,
+		Transition: core.Transition{Duration: 125 * time.Millisecond, Easing: core.EaseIn, Properties: properties}}
+	return popup
 }
 
 // Leave a writable paragraph after the rule, joining the rest of the
@@ -738,9 +844,7 @@ func (a *articleComposer) preview(cx *core.Scope) core.Node {
 		}
 	}
 	tab := func(name string) core.View {
-		chip := compactChip(name, func() bool { return mode.Get() == name }, func() { mode.Set(name) })
-		chip.Role, chip.Checked = core.RoleRadio, chip.Selected
-		return chip
+		return radioChip(name, func() bool { return mode.Get() == name }, nil, func() { mode.Set(name) })
 	}
 	return column(fill, "",
 		core.Show{When: a.markdownTools.Get, Then: func(*core.Scope) core.Node {

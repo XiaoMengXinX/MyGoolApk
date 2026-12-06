@@ -48,9 +48,13 @@ func (p composerPictures) add(blur func()) {
 }
 
 func (p composerPictures) button(blur func()) core.View {
-	button := iconAction(&symbols.Photo, "添加图片", func() { p.add(blur) })
-	button.Disabled = func() bool { return p.disabled() || len(p.items.Get()) >= composerPictureLimit }
+	button := composeToolIcon(&symbols.Photo, "添加图片", func() { p.add(blur) })
+	button.Disabled = p.addDisabled
 	return button
+}
+
+func (p composerPictures) addDisabled() bool {
+	return p.disabled() || len(p.items.Get()) >= composerPictureLimit
 }
 
 func (p composerPictures) view(add func(), grid bool) core.Node {

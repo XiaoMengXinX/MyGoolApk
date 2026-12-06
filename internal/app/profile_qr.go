@@ -53,18 +53,14 @@ func (a *App) profileQRPage(cx *core.Scope, uid string) core.Node {
 }
 
 func (a *App) scannerPage(cx *core.Scope) core.Node {
-	open := core.NewSignal(cx, true)
+	const title = "扫一扫"
 	pop := a.nav.popCurrent()
-	close := func() {
-		open.Set(false)
-		pop()
-	}
-	return column(fill, "bg-background", core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
-		return a.qrScanner(cx, "扫一扫", core.ModalNone, close, func(text string) error {
+	scanner := func(cx *core.Scope, close func()) core.Node {
+		return qrScanner(cx, title, close, func(text string) error {
 			text = strings.TrimSpace(text)
 			close()
 			if target := resolveAppLink(text); target != (backend.LinkTarget{}) {
-				a.openAppLink(target)
+				a.cx.Run(func() { a.openAppLink(target) })
 				return nil
 			}
 			actions := []core.AlertAction{{Label: "关闭", Role: core.AlertCancel}, {Label: "复制"}}
@@ -84,5 +80,16 @@ func (a *App) scannerPage(cx *core.Scope) core.Node {
 				})
 			return nil
 		})
+	}
+	if a.nav.native() {
+		return scanner(cx, pop)
+	}
+	open := core.NewSignal(cx, true)
+	close := func() {
+		open.Set(false)
+		pop()
+	}
+	return column(fill, "bg-background", core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
+		return a.scannerModal(title, core.ModalNone, close, scanner(cx, close))
 	}})
 }

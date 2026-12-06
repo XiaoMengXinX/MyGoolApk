@@ -46,7 +46,7 @@ func TestArticleImportsMarkdownAndPreviewsIt(t *testing.T) {
 	app.Find("role:dialog >> text:## 文件标题")
 	app.Press("role:radio 正文预览")
 	checkTypography()
-	app.Press("role:button 关闭预览")
+	app.Press("label:图文预览 >> role:button 返回")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/markdown")
 		_, _ = io.WriteString(w, "## 链接标题\n\n链接正文")
@@ -92,6 +92,183 @@ func TestArticleSourcePasteKeepsMarkdown(t *testing.T) {
 		if !composer.source.Run(richeditor.Undo) || composer.sourceText() != "" {
 			t.Fatal("undo did not remove the pasted text")
 		}
+	}
+}
+
+func TestArticlePasteRestoresEmojiAndPreservesCode(t *testing.T) {
+	const token = "[qqdoge]"
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		article := newArticleComposer(&App{cx: cx}, cx)
+		// Exercise the clipboard format emitted when copying an emoji from a composer.
+		chat := newChatEditor()
+		chat.Paste("中文 < "+token+token+" [unknown]", "")
+		state := chat.State()
+		chat.Dispatch(state.Tr().SetSelection(richeditor.NewAllSelection(state.Doc)))
+		plain, html := chat.Copy()
+		if plain != "中文 < "+token+token+" [unknown]" {
+			t.Fatalf("copied text = %q", plain)
+		}
+		article.editor.Paste(plain, html)
+		doc := article.editor.State().Doc
+		if block := doc.FirstChild(); block.ChildCount() != 4 || block.Child(1).Type.Name != "emoji" ||
+			block.Child(2).Type.Name != "emoji" || block.LastChild().Text != " [unknown]" {
+			t.Fatalf("rich paste did not restore the two emoji: %s", doc)
+		}
+
+		source := token + " **" + token + "** `" + token + "`\n\n```text\n" + token + "\n```"
+		article.source.Paste(source, "")
+		if got := article.sourceText(); got != source {
+			t.Fatalf("source paste = %q, want %q", got, source)
+		}
+		if err := article.changeMode(false); err != nil {
+			t.Fatal(err)
+		}
+		doc = article.editor.State().Doc
+		block := doc.FirstChild()
+		if block.Child(0).Type.Name != "emoji" || block.Child(2).Type.Name != "emoji" ||
+			len(block.Child(2).Marks) != 1 || block.Child(2).Marks[0].Type.Name != "bold" ||
+			!block.LastChild().IsText() || block.LastChild().Text != token ||
+			doc.Child(1).Type.Name != "codeBlock" || doc.Child(1).TextContent() != token {
+			t.Fatalf("visual conversion lost formatting or changed the code: %s", doc)
+		}
+		state = article.editor.State()
+		end := block.NodeSize() + 1 + doc.Child(1).Content.Size
+		article.editor.Dispatch(state.Tr().SetSelection(richeditor.TextSelectionAt(doc, end, end)))
+		article.editor.Paste(token, "")
+		if got := article.editor.State().Doc.Child(1).TextContent(); got != token+token {
+			t.Fatalf("code paste = %q", got)
+		}
+		return core.View{}
+	})
+}
+
+func TestArticleBackspaceLeavesAnEmptyListItem(t *testing.T) {
+	for _, prefix := range []string{"- ", "1. ", "- [x] "} {
+		t.Run(prefix, func(t *testing.T) {
+			nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				editor := newArticleComposer(&App{cx: cx}, cx).editor
+				state := editor.State()
+				doc, err := richeditor.ParseMarkdown(state.Schema, prefix+"前文")
+				if err != nil {
+					t.Fatal(err)
+				}
+				tr := state.Tr().Replace(0, state.Doc.Content.Size, richeditor.NewSlice(doc.Content, 0, 0))
+				editor.Dispatch(tr.SetSelection(richeditor.SelectionAtEnd(tr.Doc)))
+				editor.HandleKey("Enter")
+				editor.HandleKey("Backspace")
+				if sel := editor.State().Selection.HeadPos(); sel.Depth != 1 || sel.Parent().Content.Size != 0 {
+					t.Fatal("first Backspace did not lift the empty item out of the list")
+				}
+				editor.HandleKey("Backspace")
+				state = editor.State()
+				if list := state.Doc.FirstChild(); list.ChildCount() != 1 || state.Selection.HeadPos().Parent().TextContent() != "前文" {
+					t.Fatalf("second Backspace did not return to the previous item: %s", state.Doc)
+				}
+				editor.HandleKey("Backspace")
+				if got := editor.State().Doc.FirstChild().TextContent(); got != "前" {
+					t.Fatalf("third Backspace left %q", got)
+				}
+				return core.Group{}
+			})
+		})
+	}
+}
+
+func TestIPhoneComposerDragsTheCaretAcrossWords(t *testing.T) {
+	var editor *richeditor.Session
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		editor = newPostTextEditor()
+		editor.TypeText("alpha beta gamma", nil)
+		editor.MoveChar(-1, false)
+		field := emojiEditorView(editor, "正文", "", core.All(16))
+		field.Ref, field.AutoFocus = new(richeditor.Ref), true
+		field.Style = core.Style{Height: core.Pt(120)}
+		var viewport core.Ref
+		var menu *core.Ref
+		return core.Scroll{Ref: &viewport, Style: fill, Children: []core.Node{composedEditor(field, func() bool { return true }, func() *core.Ref { return &viewport }, &menu)}}
+	}, nsgotest.Size(390, 680), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}))
+	point := func(pos int) core.Point {
+		r, ok := editor.CoordsAtPos(pos)
+		if !ok {
+			t.Fatalf("no caret geometry at %d", pos)
+		}
+		return core.Point{X: core.Points(r.X), Y: core.Points(r.Y + r.Height/2)}
+	}
+	const target = 8
+	finger := app.Touch("id:rich-editor-content", point(editor.State().Selection.Head()))
+	finger.Hold(650 * time.Millisecond)
+	finger.Move(point(target))
+	finger.Lift()
+	if selection := editor.State().Selection; !selection.Empty() || selection.Head() != target {
+		t.Fatalf("drag left selection %d–%d, want caret at %d", selection.From(), selection.To(), target)
+	}
+}
+
+func TestMobileComposerSelectionExtendsAcrossCodeAndScrolls(t *testing.T) {
+	for _, os := range []core.OS{core.OSIOS, core.OSAndroid} {
+		t.Run(string(os), func(t *testing.T) {
+			var editor *richeditor.Session
+			var scroll core.Ref
+			var offset core.Points
+			var body richeditor.View
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				cx.SetTheme(newTheme())
+				article := newArticleComposer(&App{cx: cx}, cx)
+				editor = article.editor
+				doc, err := richeditor.ParseMarkdown(editor.State().Schema, "alpha bravo\n\n```go\nfirst code\nsecond code\n```\n\ncharlie delta\n\n"+strings.Repeat("later paragraph\n\n", 10))
+				if err != nil {
+					t.Fatal(err)
+				}
+				editor.SetContent(doc)
+				body = article.field(editor)
+				var editMenu *core.Ref
+				field := composedEditor(body, func() bool { return true }, func() *core.Ref { return &scroll }, &editMenu)
+				return core.Scroll{Ref: &scroll, TestID: "editor-viewport", Style: fill, OnScroll: func(e core.ScrollEvent) { offset = e.Offset.Y }, Children: []core.Node{field}}
+			}, nsgotest.Size(390, 250), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
+			app.Settle()
+			point := func(pos int) core.Point {
+				caret := body.Ref.PageBounds(pos)
+				frame := app.Find("id:rich-editor-content").Bounds()
+				return core.Point{X: caret.Origin.X - frame.Origin.X, Y: caret.Origin.Y - frame.Origin.Y + caret.Size.Height/2}
+			}
+			doc := editor.State().Doc
+			codeStart := doc.Child(0).NodeSize() + 1
+			paraStart := codeStart + doc.Child(1).NodeSize()
+			start := point(codeStart + 2)
+			finger := app.Touch("id:rich-editor-content", start)
+			finger.Hold(650 * time.Millisecond)
+			finger.Lift()
+			s := editor.State().Selection
+			if got := doc.TextBetween(s.From(), s.To(), "\n", ""); got != "first" {
+				t.Fatalf("long press selected %q, want first", got)
+			}
+			end, target := point(s.To()), point(paraStart+6)
+			app.Drag("id:rich-editor-selection-handle-end", core.Point{X: target.X - end.X, Y: target.Y - end.Y})
+			s = editor.State().Selection
+			if s.To() < paraStart+5 {
+				t.Errorf("drag to paragraph selected %d–%d (%q), need %d", s.From(), s.To(), doc.TextBetween(s.From(), s.To(), "\n", ""), paraStart+5)
+			}
+			handle := app.Find("id:rich-editor-selection-handle-end").Bounds()
+			grab := core.Point{X: handle.Size.Width / 2, Y: handle.Size.Height / 2}
+			edge := app.Touch("id:rich-editor-selection-handle-end", grab)
+			edge.Move(core.Point{X: grab.X, Y: 245 - handle.Origin.Y})
+			edge.Hold(280 * time.Millisecond)
+			edge.Lift()
+			if offset <= 0 || editor.State().Selection.To() <= s.To() {
+				t.Fatal("holding the handle at the bottom did not scroll and extend the selection")
+			}
+			before := offset
+			selected := editor.State().Selection
+			frame := app.Find("id:rich-editor-content").Bounds()
+			app.DragAt("id:rich-editor-content", core.Point{X: 340, Y: 210 - frame.Origin.Y}, core.Point{Y: -120})
+			if !editor.State().Selection.Eq(selected) {
+				t.Error("scrolling outside the handles changed the selection")
+			}
+			if offset <= before {
+				t.Error("outer editor did not scroll after selection")
+			}
+		})
 	}
 }
 
@@ -173,6 +350,36 @@ func TestArticleVisualEditorMatchesPreviewTypography(t *testing.T) {
 	}
 }
 
+func TestArticleVisualEditorShowsTaskCheck(t *testing.T) {
+	app, _ := newEditorTestApp(t)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.Press("role:radio Markdown")
+	app.Type("label:Markdown正文", "- [x] 已完成任务\n- [ ] 待完成任务")
+	app.Press("role:radio 可视编辑")
+
+	check := "id:article-task-check"
+	first := "role:checkbox >> nth=0"
+	second := "role:checkbox >> nth=1"
+	if checks := app.QueryMounted(check); len(checks) != 1 {
+		t.Fatalf("found %d checkmarks for one completed task", len(checks))
+	}
+	if got, want := app.FindMounted(check).WindowFrame(), app.FindMounted(first).WindowFrame(); got != want {
+		t.Fatalf("checkmark at %+v, checkbox at %+v", got, want)
+	}
+	app.Press(first)
+	if len(app.QueryMounted(check)) != 0 {
+		t.Fatal("the checkmark remained after unchecking the task")
+	}
+	app.Press(second)
+	if app.FindMounted(check).WindowFrame() != app.FindMounted(second).WindowFrame() {
+		t.Fatal("the checkmark should move to the newly completed task")
+	}
+	app.Press("role:radio Markdown")
+	app.FindMounted("text:- [ ] 已完成任务")
+	app.FindMounted("text:- [x] 待完成任务")
+}
+
 func TestMarkdownFormatWrapsSelectedLines(t *testing.T) {
 	composer := articleComposer{source: newChatEditor()}
 	composer.setSource("第一行\n\n第二行")
@@ -224,31 +431,42 @@ func TestMarkdownFormatToggleAndHistory(t *testing.T) {
 	}
 }
 
-func TestArticleToolbarExpandsFromBottom(t *testing.T) {
+func TestArticleHeadingOptionsFloatWithoutMovingTheToolbar(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := newArticleComposer(&App{cx: cx}, cx)
 		return column(fill, "", core.View{Style: fill}, a.formatBar(cx, a.app))
-	}, nsgotest.Size(360, 760), nsgotest.ManualFrames())
-	panel := app.FindMounted("id:article-format-options")
-	bottom := panel.ShownFrame.Origin.Y
-	checkMoving := func() {
-		t.Helper()
-		frame := panel.ShownFrame
-		if frame.Size.Height <= 0 || frame.Size.Height >= 44 || frame.Origin.Y+frame.Size.Height != bottom {
-			t.Fatalf("submenu should grow or shrink above its fixed bottom %v, got %+v", bottom, frame)
-		}
+	}, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}), nsgotest.Size(360, 760))
+	const heading = "role:button /^标题$/"
+	before := app.Find(heading).WindowFrame()
+	app.Press(heading)
+	options := app.Find("role:button 二级标题").WindowFrame()
+	if options.Origin.Y+options.Size.Height > before.Origin.Y || app.Find(heading).WindowFrame() != before {
+		t.Fatalf("heading options should float above the toolbar: options %+v, toolbar %+v", options, before)
 	}
-	app.Press("role:button 标题")
-	app.Advance(50 * time.Millisecond)
-	checkMoving()
-	app.FastForward(time.Second)
 	app.Press("role:button 二级标题")
-	app.Advance(50 * time.Millisecond)
-	checkMoving()
 	app.FastForward(time.Second)
-	if app.Exists("role:button 二级标题") || panel.ShownFrame.Size.Height != 0 {
+	if app.Exists("role:button 二级标题") {
 		t.Fatal("submenu remained visible after selecting a heading")
+	}
+}
+
+func TestArticleListOptionsAlignWithTheirTrigger(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := newArticleComposer(&App{cx: cx}, cx)
+		return column(fill, "", core.View{Style: fill}, a.formatBar(cx, a.app))
+	}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}), nsgotest.Size(760, 760))
+	const list = "role:button /^列表$/"
+	before := app.Find(list).WindowFrame()
+	app.Press(list)
+	trigger := app.Find(list).WindowFrame()
+	first := app.Find("role:button 项目列表").WindowFrame()
+	if first.Origin.X != trigger.Origin.X || first.Origin.Y >= trigger.Origin.Y {
+		t.Errorf("list options frame %+v should start above the list trigger %+v", first, trigger)
+	}
+	if trigger != before {
+		t.Errorf("opening list options moved the toolbar from %+v to %+v", before, trigger)
 	}
 }
 
@@ -312,10 +530,93 @@ func TestArticleToolbarUpdatesLinkAtCaret(t *testing.T) {
 	app.FindMounted("text:[https://example.org/first](https://example.org/second)")
 }
 
+func TestArticleTitlesAlignWithTheDraftPage(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{
+		OS: core.OSMacOS, Idiom: core.IdiomDesktop, OSVersion: core.OSVersion{Major: 27},
+	}), nsgotest.Size(360, 760))
+	gap := func(title, button string) core.Points {
+		heading := app.Find("text:" + title).WindowFrame()
+		leading := app.Find("role:button " + button).WindowFrame()
+		return heading.Origin.X - leading.Origin.X - leading.Size.Width
+	}
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 草稿箱")
+	wantGap := gap("我的草稿箱", "返回")
+	app.Back()
+	app.FastForward(time.Second)
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	if got := gap("发布图文", "关闭"); got != wantGap {
+		t.Errorf("article title gap = %v, draft page gap = %v", got, wantGap)
+	}
+	app.Press("role:button 全屏编辑")
+	app.FastForward(time.Second)
+	if got := gap("编辑正文", "退出全屏"); got != wantGap {
+		t.Errorf("fullscreen title gap = %v, draft page gap = %v", got, wantGap)
+	}
+}
+
+func TestArticlePreviewStaysInTheDetailPane(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{
+		OS: core.OSMacOS, Idiom: core.IdiomDesktop, OSVersion: core.OSVersion{Major: 27},
+	}), nsgotest.Size(1200, 760))
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	start := app.Find("role:button 关闭").WindowFrame().Origin.X
+	app.Press("role:button 预览")
+	app.FastForward(time.Second)
+	if got := app.Find("role:button 返回").WindowFrame().Origin.X; got != start {
+		t.Errorf("preview back button starts at %g, editor close button starts at %g", got, start)
+	}
+	app.Find("role:button 搜索")
+	app.Back()
+	app.FastForward(time.Second)
+	app.Press("role:button 全屏编辑")
+	app.FastForward(time.Second)
+	app.Press("role:button 预览")
+	app.FastForward(time.Second)
+	got := app.Find("label:图文预览").WindowFrame()
+	if got.Origin.X != start-glassBarGutter || got.Origin.X+got.Size.Width != 1200 {
+		t.Errorf("fullscreen editor preview frame = %+v, want right pane from x=%g to x=1200", got, start-glassBarGutter)
+	}
+	if editor := app.Find("id:fullscreen-body").WindowFrame(); editor.Origin.X+editor.Size.Width > got.Origin.X {
+		t.Errorf("fullscreen editor frame %+v overlaps preview %+v", editor, got)
+	}
+	app.Back()
+	app.Find("text:编辑正文")
+	app.Press("role:button 预览")
+	app.Press("role:button 退出全屏")
+	app.Find("text:发布图文")
+	if shows(app, "label:图文预览") {
+		t.Fatal("preview stayed open after leaving the fullscreen editor")
+	}
+}
+
+func TestArticleEditorUsesNativeBackStack(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}))
+	app.Press("role:button 发帖")
+	app.Press("role:menuitem 写图文")
+	app.FastForward(nativePageMotion)
+	app.Type("role:textbox 图文正文", "正文内容")
+	app.Press("role:button 全屏编辑")
+	app.FastForward(nativePageMotion)
+	app.Find("id:fullscreen-body >> text:正文内容")
+	app.Type("role:textbox 图文正文", "继续编辑")
+	app.Press("role:button 预览")
+	app.FastForward(nativePageMotion)
+	app.Press("role:button 返回")
+	app.FastForward(nativePageMotion)
+	app.Find("id:fullscreen-body >> text:正文内容继续编辑")
+	app.Press("role:button 退出全屏")
+	app.FastForward(nativePageMotion)
+	app.Find("id:compose-form >> text:正文内容继续编辑")
+}
+
 func TestArticleFullscreenKeepsEditorAndHistory(t *testing.T) {
 	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}), nsgotest.Size(390, 844))
 	app.Press("role:button 发帖")
 	app.Press("role:menuitem 写图文")
+	app.FastForward(pageEntryDelay + pageMotion)
 	const menu = "role:button 编辑选项"
 	if app.Find(menu).Props.Ripple == nil {
 		t.Fatal("editor options have no Android ripple")
@@ -341,6 +642,7 @@ func TestArticleFullscreenKeepsEditorAndHistory(t *testing.T) {
 	}
 	app.Type("label:图文正文", "编辑记录")
 	app.Press("role:button 全屏编辑")
+	app.FastForward(time.Second)
 	app.Find("role:button 退出全屏")
 	if app.Exists("role:button 选择封面") {
 		t.Fatal("cover still present in fullscreen")
@@ -351,7 +653,7 @@ func TestArticleFullscreenKeepsEditorAndHistory(t *testing.T) {
 	app.Find("id:rich-editor-content >> text:编辑记录")
 	app.Press("role:radio Markdown")
 	app.Press("role:button 预览")
-	app.Find("role:button 关闭预览")
+	app.Find("label:图文预览 >> role:button 返回")
 	app.Back()
 	app.Find("role:button 退出全屏")
 	if app.Find(menu).Bounds().Origin.Y != app.Find("role:button 撤销").Bounds().Origin.Y {

@@ -75,15 +75,6 @@ func (p *composerPicker) insert(text string) {
 	editor.Dispatch(editor.State().Tr().InsertText(text, -1, -1).ScrollIntoView())
 }
 
-func composerPickerActions(choose func(composerPickerKind), disabled func() bool) (core.View, core.View) {
-	mention := tap("@用户", func() { choose(composerPickerUser) },
-		core.Style{Width: core.Pt(48), Height: core.Pt(48), FlexShrink: core.NoShrink, CornerRadius: 24,
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "", label("@", textTitle, 500, "text-on-surface-variant"))
-	topic := iconAction(&symbols.Tag, "选择话题", func() { choose(composerPickerTopic) })
-	mention.Disabled, topic.Disabled = disabled, disabled
-	return mention, topic
-}
-
 func (p *composerPicker) view() core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		kind := p.kind.Get()
@@ -195,7 +186,11 @@ func (p *composerPicker) view() core.Node {
 					})
 					return pagerList(cx, items, listSpec{inSheet: true, empty: "没有匹配结果"}, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
 						if kind == composerPickerTopic {
-							return p.a.selectSearchMatch(cx, false, get, func() { selectEntry(get()) })
+							item := p.a.selectSearchMatch(cx, false, get, func() { selectEntry(get()) })
+							if isGlassUI(cx) {
+								item.Class = ""
+							}
+							return item
 						}
 						if mention {
 							return p.a.mentionPickerRow(cx, get, selected)
@@ -267,6 +262,10 @@ func pickerSearchField(cx *core.Scope, name string, query *core.Signal[string]) 
 		query.Set(strings.TrimSpace(s))
 		field.Blur()
 	}
+	fieldClass := "bg-surface-container-high text-on-surface"
+	if isGlassUI(cx) {
+		fieldClass = "bg-on-surface/6 text-on-surface"
+	}
 	return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 		core.Input{Ref: &field, Label: name, Placeholder: name,
 			Value: input.Get, OnChange: func(s string) {
@@ -276,7 +275,7 @@ func pickerSearchField(cx *core.Scope, name string, query *core.Signal[string]) 
 				}
 			},
 			ReturnKeyType: core.ReturnKeySearch, OnSubmit: search,
-			Class: "bg-surface-container-high text-on-surface",
+			Class: fieldClass,
 			Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{
 				Height: core.Pt(48), Padding: core.Symmetric(0, 16), CornerRadius: 24,
 			})},

@@ -34,8 +34,7 @@ func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], li
 		return "无需声明"
 	}
 	attachment := func(glyph *symbol, title, name string, remove func()) core.Node {
-		button := iconAction(&symbols.Close, "移除"+name, remove)
-		button.Disabled = disabled
+		button := iconActionWithDisabled(&symbols.Close, "移除"+name, remove, disabled)
 		return row(core.Style{Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "",
 			icon(glyph, 24, "text-on-surface-variant"), core.Text{Content: title, MaxLines: 1, Style: fill.Merge(textStyle(textBody, 400)), Class: "text-on-surface"}, button)
 	}
