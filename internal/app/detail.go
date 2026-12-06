@@ -976,7 +976,10 @@ func (a *App) articleThumbnail(cx *core.Scope, item viewerImage, fit core.Resize
 	return cachedPicture(a.imageFile(cx, func() string { return url }), fit, "", style)
 }
 
-const commentsHeaderHeight core.Points = 56
+const (
+	commentsHeaderHeight core.Points = 56
+	glassActionBarHeight core.Points = 46
+)
 
 func (d *detail) commentList(cx *core.Scope) core.Node {
 	y := core.NewAnimatedValue(cx, 0)
@@ -989,7 +992,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	listVideoViewport.Provide(cx, &video)
 	bottomPad := core.Points(24)
 	if isGlassUI(cx) {
-		bottomPad = 92
+		bottomPad = 82
 	}
 	view := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: bottomPad, skeleton: skeletonCard,
@@ -1126,29 +1129,32 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	}
 	writeComment := func() { d.openComposer("", "") }
 	if isGlassUI(cx) {
+		radius := glassActionBarHeight / 2
 		inputStyle := fill.Merge(core.Style{
-			Direction: core.Row, Height: core.Pt(54), CornerRadius: 27, BorderCurve: core.BorderCurveContinuous,
-			Padding: core.Symmetric(0, 18), AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			Direction: core.Row, Height: core.Pt(glassActionBarHeight), CornerRadius: radius, BorderCurve: core.BorderCurveContinuous,
+			Padding: core.Symmetric(0, 14), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden,
 		})
 		actionsStyle := core.Style{
-			Direction: core.Row, Height: core.Pt(54),
-			CornerRadius: 27, BorderCurve: core.BorderCurveContinuous,
+			Direction: core.Row, Height: core.Pt(glassActionBarHeight),
+			CornerRadius: radius, BorderCurve: core.BorderCurveContinuous,
 			Padding: core.Symmetric(0, 8), Gap: 2,
 			AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
 		}
 		var reply, actionGroup core.Node
 		if isIOSGlass(cx) {
 			reply = nativeGlassControl("写评论", inputStyle.Merge(core.Style{Overflow: core.Visible}), func(cx *core.Scope) nativeMenuButtonSpec {
-				return nativeMenuButtonSpec{Title: "写评论", Leading: true,
+				return nativeMenuButtonSpec{Title: "写评论", Icon: "pencil.line", Leading: true,
 					FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: nativeGlassInk(cx, "text-on-surface-variant")}
 			}, nil, writeComment)
 			actionGroup = nativePostActions(cx, actionsStyle.Merge(core.Style{Overflow: core.Visible}), actions)
 		} else {
-			button := tap("写评论", writeComment, inputStyle, "", label("写评论", textSecondary, 400, "text-on-surface-variant"))
-			button.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, 27, true) }
+			button := tap("写评论", writeComment, inputStyle, "",
+				icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
+				label("写评论", textSecondary, 400, "text-on-surface-variant"))
+			button.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, radius, true) }
 			reply = button
 			actionGroup = core.View{
-				Style: actionsStyle, StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 27, false) },
+				Style: actionsStyle, StyleFunc: func() core.Style { return glassSurfaceStyle(cx, radius, false) },
 				Children: actionNodes("text-on-surface"),
 			}
 		}
@@ -1168,7 +1174,8 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	// The bar's 64dp stand above the system's bar, whose room is the padding
 	// of the view around it.
 	reply := tap("写评论", writeComment, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
-		Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
+		Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
+		icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
 		label("写评论", textSecondary, 400, "text-on-surface-variant"))
 	return column(core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container", row(
 		core.Style{Height: core.Pt(64), Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter}, "",
@@ -1176,13 +1183,13 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 }
 
 func barAction(glyph *symbol, class string, count func() int, name string, fn func()) core.Node {
-	minW := core.Points(44)
+	minW, height, glyphSize, gap := core.Points(44), core.Points(52), core.Points(22), core.Points(2)
 	if glassUI {
-		minW = 40
+		minW, height, glyphSize, gap = 40, glassActionBarHeight-2, 16, 1
 	}
-	return tap(name, fn, core.Style{Height: core.Pt(52), MinWidth: core.Pt(minW), Padding: core.Symmetric(0, 4), Gap: 2,
+	return tap(name, fn, core.Style{Height: core.Pt(height), MinWidth: core.Pt(minW), Padding: core.Symmetric(0, 4), Gap: gap,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 12, FlexShrink: core.NoShrink}, class,
-		icon(glyph, 22, class), labelFunc(func() string { return formatCount(count()) }, textCaption, 400, class))
+		icon(glyph, glyphSize, class), labelFunc(func() string { return formatCount(count()) }, textCaption, 400, class))
 }
 
 func (d *detail) toggleLike() {

@@ -68,7 +68,7 @@ func nativePostActions(cx *core.Scope, style core.Style, actions [4]postBarActio
 				glyph, name, ink := act.appearance("text-on-surface")
 				specs[i] = iosPostActionSpec{label: name, button: nativeMenuButtonSpec{
 					Style: "plain", Stacked: true, Icon: postBarSymbol(glyph),
-					Title: formatCount(act.count()), FontSize: float64(textCaption * effectiveTextScale(cx)),
+					Title: formatCount(act.count()), FontSize: float64(11 * effectiveTextScale(cx)),
 					Ink: nativeGlassInk(cx, ink),
 				}}
 			}

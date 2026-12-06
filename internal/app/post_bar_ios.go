@@ -18,7 +18,7 @@ func newIOSPostActions(cx *core.NativeContext) core.NativeComponent {
 	view := objc.ID(objc.GetClass("UIVisualEffectView")).Send(glassSel("alloc")).Send(glassSel("initWithEffect:"), effect)
 	layer := view.Send(glassSel("layer"))
 	layer.Send(glassSel("setCornerCurve:"), menuNSString("continuous"))
-	layer.Send(glassSel("setCornerRadius:"), float64(27))
+	layer.Send(glassSel("setCornerRadius:"), float64(glassActionBarHeight/2))
 
 	content := view.Send(glassSel("contentView"))
 	stack := objc.ID(objc.GetClass("UIStackView")).Send(glassSel("new"))

@@ -124,7 +124,7 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 		if spec.Title != "" {
 			size, weight = spec.FontSize*0.78, 6 // UIImageSymbolWeightSemibold
 			if spec.Stacked {
-				size, weight = 16, 5
+				size, weight = 13.5, 5
 				cfg.Send(menuSel("setImagePlacement:"), uint64(1)) // NSDirectionalRectEdgeTop
 			} else if spec.Leading {
 				size, weight = 17, 5
