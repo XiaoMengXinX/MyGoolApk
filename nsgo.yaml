@@ -2,7 +2,7 @@ name: MyGoolApk
 id: com.lemonfish.mycoolapkgo
 version: 0.2.0
 # Increment for each public build, including rebuilds of the same version.
-build_number: 115
+build_number: 116
 
 icon:
   png: assets/Icon.png
@@ -18,6 +18,7 @@ url_schemes: [coolmarket, coolapk, mygoolapk]
 
 apple:
   info:
+    MinimumOSVersion: "15.0"
     NSCameraUsageDescription: 扫描桌面端草稿导入二维码
     NSLocalNetworkUsageDescription: 从同一内网的桌面端导入草稿及图片
     NSPhotoLibraryAddUsageDescription: 保存图片到相册
