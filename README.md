@@ -2,13 +2,19 @@
 
 [![Listed on Awesome NSGo](https://awesomensgo.dev/badge.svg)](https://awesomensgo.dev/apps/mygoolapk)
 
-MyGoolApk是一款独立开发的第三方酷安客户端。页面结构、交互和API以官方酷安iOS 16.7.4为基准。
+MyGoolApk是一款独立开发的第三方酷安客户端。页面结构和交互参考官方酷安Android版16.7.4，API参考iOS版16.7.4。
 
-- **技术栈：** 使用Go和[NSGo](https://github.com/nsgo-dev/nsgo)开发，界面采用Material Design 3，通过自有API库[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)连接酷安。
-- **跨平台特性：** 各端共用一套Go代码，使用原生控件。窄屏使用底部导航，宽屏使用侧边导航，窗口足够宽时可并排显示列表和详情。
-- **平台：** Android（ARM64和AMD64）、iOS、macOS（Apple Silicon和Intel）。
+- **技术栈** 使用Go和[NSGo](https://github.com/nsgo-dev/nsgo)开发，界面以Material Design 3为基础，通过自有API库[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)连接酷安。
+- **跨平台特性** 各端共用一套Go代码，使用原生控件。窄屏使用底部导航，宽屏使用侧边导航，窗口足够宽时可并排显示列表和详情。
+- **平台** Android和Windows（ARM64和x64）、iOS、macOS（Apple Silicon和Intel）。
 
 [下载最新版](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest) | [问题反馈与建议](https://github.com/XiaoMengXinX/MyGoolApk/issues/new/choose) | [更新频道](https://t.me/MyGoolApk) | [反馈群组](https://t.me/fuck_coolapk_chat)
+
+## 外观与布局
+
+iOS 26和macOS 26及以上默认启用Liquid Glass，可在「设置 → 外观」切换。Apple平台默认使用薄荷绿强调色，浅色模式为白底，深色模式为黑底。「外观」中可分别设置强调色和背景色。Android可关闭「跟随系统主题色」后自选颜色。
+
+桌面端可拖动分隔线调整列表与详情栏的宽度，应用会记住设置。
 
 ## 下载与安装
 
@@ -37,7 +43,7 @@ Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`ww
 
 - Go版本见[go.mod](go.mod)。
 - 构建iOS和macOS版需要macOS与Xcode。
-- 构建Android版需要JDK 17及以上、Android SDK Platform 36和Build Tools 36及以上。
+- 构建Android版需要JDK 17及以上、Gradle、Android SDK Platform 35及对应Build Tools。重编NSGo的Android runtime另需SDK Platform 36及Build Tools 36或更新版本。
 - 构建Android AMD64还需要Android NDK，CI使用`27.2.12479018`。本地构建APK未指定签名密钥时使用调试签名。
 
 ### 准备依赖目录
@@ -71,7 +77,7 @@ sh nsgo/internal/platform/android/runtime/build.sh
 
 ### 运行测试与构建
 
-Android构建通过 `scripts/build-android.sh` 生成原生组件，需安装JDK、Gradle和Android SDK 35。
+`scripts/build-android.sh`会先编译App的Android原生组件，再打包APK。
 
 ```sh
 cd app-nsgo
@@ -90,7 +96,7 @@ Android构建脚本接收NSGo的build选项；覆盖输出目录或签名文件�
 
 构建脚本会写入实际编译时间，供「设置 → 关于」显示。发行流程通过`scripts/build-release.sh`标记为Release，常规构建标记为Debug。直接运行`go tool nsgo build`时，编译时间显示为「未记录」。
 
-Release workflow使用annotated tag的正文作为Release说明。轻量tag沿用GitHub自动生成的说明。
+正式版的发布说明来自对应的`release-notes/<tag>.md`，例如`release-notes/v0.2.0.md`。预发行版可使用同名文件，缺少文件时由GitHub生成说明。详见[Release note格式](release-notes/README.md)。
 
 ## 免责声明与许可协议
 
