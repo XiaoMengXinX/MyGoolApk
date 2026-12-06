@@ -306,13 +306,15 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 
 	app.Press("role:switch 关闭证书验证")
 	app.WaitFor("role:button 关闭验证（3）", time.Second)
-	app.Press("role:button 关闭验证（3）")
+	if !app.Find("role:button /^关闭验证（3）$/").Props.Disabled {
+		t.Fatal("the confirmation should be disabled during the countdown")
+	}
 	if app.Find("role:switch 关闭证书验证").Props.Checked {
 		t.Fatal("certificate checks went off before the delay")
 	}
 	app.FastForward(3 * time.Second)
 	app.WaitForGone("role:button 关闭验证（1）", time.Second)
-	app.Press("role:button 关闭验证")
+	app.Press("role:button /^关闭验证$/")
 	app.WaitUntil(time.Second, func() bool { return app.Find("role:switch 关闭证书验证").Props.Checked })
 	for range 2 {
 		app.Back()

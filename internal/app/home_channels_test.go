@@ -119,7 +119,7 @@ func TestHomeChannelsStayInTheWindowsListPane(t *testing.T) {
 		t.Fatalf("scrim %+v or rightmost tile %+v left Home's pane [%g, %g]", scrim, last, railWidth, right)
 	}
 
-	app.Press("role:button 强调色")
+	app.Press("role:button /^强调色$/")
 	app.Find("role:radio 晴空蓝")
 	dialog := app.Find("role:dialog").WindowFrame()
 	if dialog.Origin.X != right || dialog.Size.Width != width-right {

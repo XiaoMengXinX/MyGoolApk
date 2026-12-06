@@ -78,13 +78,13 @@ func TestThemeColorPickerPersistsAndResets(t *testing.T) {
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
 	app.Press("role:button 外观")
-	app.Press("role:button 强调色")
+	app.Press("role:button /^强调色$/")
 	app.Press("role:radio 晴空蓝")
 	app.WaitFor("text:晴空蓝", time.Second)
 	if got := loadLocalState(dir).ThemeColor; got != core.RGB(0x4C81BA) {
 		t.Fatalf("saved preset color = %08X", got)
 	}
-	app.Press("role:button 强调色")
+	app.Press("role:button /^强调色$/")
 	app.Press("role:button 自定义色板")
 	app.Clear("role:textbox 十六进制色值")
 	app.Type("role:textbox 十六进制色值", "D71955")
@@ -93,17 +93,17 @@ func TestThemeColorPickerPersistsAndResets(t *testing.T) {
 	if got := loadLocalState(dir).ThemeColor; got != core.RGB(0xD71955) {
 		t.Fatalf("saved theme color = %08X", got)
 	}
-	app.Press("role:button 强调色")
+	app.Press("role:button /^强调色$/")
 	app.Press("role:radio 薰衣草")
 	app.WaitFor("text:薰衣草", time.Second)
-	app.Press("role:button 强调色")
+	app.Press("role:button /^强调色$/")
 	app.Press("role:button 自定义色板")
 	if got := app.Find("role:textbox 十六进制色值").Text; got != "D71955" {
 		t.Fatalf("custom color after choosing a preset = %q", got)
 	}
 	app.Press("role:button 返回色板")
 	app.Press("role:button 恢复默认")
-	app.WaitFor("role:button 强调色 >> text:默认", time.Second)
+	app.WaitFor("role:button /^强调色$/ >> text:默认", time.Second)
 	if loadLocalState(dir).ThemeColor != 0 {
 		t.Fatal("restoring the default should clear the saved theme color")
 	}
