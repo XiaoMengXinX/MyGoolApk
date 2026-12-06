@@ -66,7 +66,7 @@ func TestIOSSheetTracksDragAndRetainsItsExit(t *testing.T) {
 		closed := func() { open.Set(false) }
 		return core.View{TestID: "host", Style: fill, Children: []core.Node{
 			textButton("打开", func() { open.Set(true) }),
-			bottomSheetOf(cx, open.Get, closed, "bg-surface-container-low", sheetSidePadding, sheetDragHandle, nil,
+			bottomSheetOf(cx, open.Get, closed, nil, "bg-surface-container-low", sheetSidePadding, sheetDragHandle, nil,
 				[]core.Node{core.View{TestID: "sheet-content", Style: core.Style{Height: core.Pt(200)}}}),
 		}}
 	}, nsgotest.Environment(core.Environment{OS: core.OSIOS}), nsgotest.Size(360, 760), nsgotest.ManualFrames())

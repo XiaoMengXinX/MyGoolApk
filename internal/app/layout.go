@@ -29,8 +29,10 @@ const (
 	// railWidth is the navigation rail's.
 	railWidth core.Points = 80
 	// pageMaxWidth keeps a page's lines short enough to read in a wide pane.
-	pageMaxWidth    core.Points = 760
-	macPageMaxWidth core.Points = 960
+	pageMaxWidth        core.Points = 760
+	desktopPageMaxWidth core.Points = 960
+	// Keep the list from reflowing with every pixel of a desktop window resize.
+	desktopListWidth core.Points = 400
 	// dialogWidth is the width of what a compact window shows as a bottom
 	// sheet, shown as a dialog in a wider one.
 	dialogWidth core.Points = 560
@@ -40,14 +42,6 @@ const (
 // expanded window of width.
 func listPaneWidth(width core.Points) core.Points {
 	return min(max((width-railWidth)*0.4, 360), 480)
-}
-
-// macListPaneWidth uses a fixed master-column width on macOS dual-pane
-// windows (mirroring native macOS split views) so live window resizing only
-// reflows the detail pane instead of re-wrapping every mounted root list on
-// every pixel of drag.
-func macListPaneWidth(core.Points) core.Points {
-	return 400
 }
 
 func absPoints(x core.Points) core.Points {

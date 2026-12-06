@@ -20,7 +20,13 @@ import (
 // layer slides in from the right and out again, and what it covers, the shell
 // or a page, shifts a little. A covered page stays laid out, which keeps its
 // lists' places.
-const pageMotion = 300 * time.Millisecond
+const (
+	pageMotion     = 300 * time.Millisecond
+	pageEntryDelay = 16 * time.Millisecond
+	pageExitDelay  = pageMotion + 30*time.Millisecond
+	// NSGo disables input on the native iOS stack during its programmatic slide.
+	nativePageMotion = 350 * time.Millisecond
+)
 
 var pageTransition = core.Transition{Duration: pageMotion, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}
 
@@ -31,15 +37,18 @@ const shellShift = -22
 var pageVisible = core.NewKey[func() bool]("page-visible", func() bool { return true })
 
 type route struct {
-	kind, id string
-	replyID  string
-	title    string
-	topic    *backend.TopicDetail
-	profile  *backend.UserProfile
-	share    *backend.MessageDraft
-	board    backend.LinkTarget
-	draft    *composeDraft
-	edit     *postEdit
+	kind, id    string
+	replyID     string
+	title       string
+	topic       *backend.TopicDetail
+	profile     *backend.UserProfile
+	share       *backend.MessageDraft
+	board       backend.LinkTarget
+	draft       *composeDraft
+	edit        *postEdit
+	draftImport *draftImport
+	article     *articleComposer
+	fullEditor  *articleFullscreen
 }
 
 // pageLayer is a pushed page of the app's own stack: it comes in as shown
@@ -64,14 +73,17 @@ type pageStack struct {
 	// shell and shellScrim are the shell's layer and its scrim, which a back
 	// gesture uncovers under the first page.
 	shell, shellScrim core.Ref
+	detailPane        core.Ref
 	// settling is set as a back gesture has moved the layers where they go:
 	// they take their places without their transitions.
-	settling *core.Signal[bool]
+	settling      *core.Signal[bool]
+	transitioning *core.Signal[bool]
+	resumeInput   func() bool
 }
 
 func (a *App) newPageStack(cx *core.Scope) *pageStack {
 	return &pageStack{a: a, cx: cx, nav: base.NewNav(cx, route{}), layers: core.NewSignalFunc(cx, []*pageLayer(nil), nil),
-		settling: core.NewSignal(cx, false)}
+		settling: core.NewSignal(cx, false), transitioning: core.NewSignal(cx, false)}
 }
 
 // native reports whether the pages are the platform's own stack.
@@ -116,6 +128,10 @@ var loggedTargets = map[string]bool{
 }
 
 func (s *pageStack) Push(r route) {
+	if !core.Untracked(s.cx, pageVisible.Use(s.cx)) {
+		diaglog.Debugf("nav: ignored route %s from a covered page", r.kind)
+		return
+	}
 	if r.kind == routeTopic {
 		current := s.currentRoute()
 		if current.kind == r.kind && current.id == r.id {
@@ -132,6 +148,7 @@ func (s *pageStack) Push(r route) {
 	pushed := time.Now()
 	s.cx.RequestAnimationFrame(func(time.Time) { diaglog.ObserveNamed("page_open", r.kind, time.Since(pushed), true) })
 	if s.native() {
+		s.blockInput(nativePageMotion)
 		s.nav.Push(r)
 		return
 	}
@@ -142,10 +159,14 @@ func (s *pageStack) Push(r route) {
 	// closes as it pushes would otherwise take them away with the sheet.
 	s.cx.Run(func() {
 		s.nextID++
-		l := &pageLayer{id: s.nextID, route: r, shown: core.NewSignal(s.cx, false), leaving: core.NewSignal(s.cx, false)}
+		reduceMotion := s.cx.Env().ReduceMotion()
+		l := &pageLayer{id: s.nextID, route: r, shown: core.NewSignal(s.cx, reduceMotion), leaving: core.NewSignal(s.cx, false)}
 		s.layers.Set(append(slices.Clone(s.layers.GetUntracked()), l))
-		// The page comes in on the next frame, after it was laid out in place.
-		s.cx.AfterFunc(16*time.Millisecond, func() { l.shown.Set(true) })
+		if !reduceMotion {
+			s.blockInput(pageEntryDelay + pageMotion)
+			// Begin the slide after the page has been laid out offscreen.
+			s.cx.AfterFunc(pageEntryDelay, func() { l.shown.Set(true) })
+		}
 	})
 }
 
@@ -167,9 +188,11 @@ func (s *pageStack) Pop() bool {
 	diaglog.Infof("nav: back")
 	noteFrameActivity()
 	if s.native() {
-		if s.nav.Depth() == 0 {
+		depth := s.nav.Depth()
+		if depth == 0 {
 			return false
 		}
+		s.blockInput(nativePageMotion)
 		s.nav.Pop(1)
 		return true
 	}
@@ -241,7 +264,7 @@ func (s *pageStack) dropTop() {
 // motion is how a layer moves to where it goes: pageTransition, or at once
 // while settling.
 func (s *pageStack) motion() core.Transition {
-	if s.settling.Get() {
+	if s.settling.Get() || s.cx.Env().ReduceMotion() {
 		return core.Transition{}
 	}
 	return pageTransition
@@ -250,7 +273,10 @@ func (s *pageStack) motion() core.Transition {
 // Clear takes every page away.
 func (s *pageStack) Clear() {
 	if s.native() {
-		s.nav.Pop(s.nav.Depth())
+		if depth := s.nav.Depth(); depth > 0 {
+			s.blockInput(nativePageMotion)
+			s.nav.Pop(depth)
+		}
 		return
 	}
 	for _, l := range s.layers.GetUntracked() {
@@ -261,12 +287,45 @@ func (s *pageStack) Clear() {
 }
 
 func (s *pageStack) leave(l *pageLayer) {
+	remove := func() {
+		s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
+	}
+	if s.cx.Env().ReduceMotion() {
+		remove()
+		return
+	}
 	l.leaving.Set(true)
+	s.blockInput(pageExitDelay)
 	s.cx.Run(func() {
-		s.cx.AfterFunc(pageMotion+30*time.Millisecond, func() {
-			s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
+		s.cx.AfterFunc(pageExitDelay, remove)
+	})
+}
+
+func (s *pageStack) blockInput(duration time.Duration) {
+	if s.resumeInput != nil {
+		s.resumeInput()
+	}
+	s.transitioning.Set(true)
+	s.cx.Run(func() {
+		s.resumeInput = s.cx.AfterFunc(duration, func() {
+			s.resumeInput = nil
+			s.transitioning.Set(false)
 		})
 	})
+}
+
+// The slide moves the hit regions with the pages. Keep the affected pane
+// covered in window coordinates until the pages reach their final positions.
+func pageInputSurface() core.View {
+	return core.View{Style: fillAbs, PointerEvents: core.PointerEventsBoxOnly,
+		NoFocus: true, AccessibilityElementsHidden: func() bool { return true },
+		OnPress: func(core.PressEvent) {}}
+}
+
+func (s *pageStack) inputShield() core.Node {
+	return core.Show{When: s.transitioning.Get, Then: func(*core.Scope) core.Node {
+		return pageInputSurface()
+	}}
 }
 
 // covers reports whether a page not on its way out is over layer i, or over
@@ -287,13 +346,23 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 	if !s.native() {
 		env := cx.Env()
 		size := s.a.size
+		desktop := env.Desktop()
+		listWidth := core.NewSignal(cx, s.a.local.DesktopListWidth)
+		clampWidth := func(width core.Points) core.Points {
+			available := env.Window().Width - railWidth - env.SafeArea().Horizontal()
+			return min(max(width, 280), available-360)
+		}
 		paneW := core.NewMemo(cx, func() core.Points {
 			if size.Get() != expanded {
 				return 0
 			}
 			w := env.Window().Width
-			if isMacGlass(cx) {
-				return macListPaneWidth(w)
+			if desktop {
+				width := listWidth.Get()
+				if width == 0 {
+					width = desktopListWidth
+				}
+				return clampWidth(width)
 			}
 			return listPaneWidth(w)
 		})
@@ -306,7 +375,11 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 			},
 			OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = true },
 			OnTouchCapture: func(core.TouchEvent) { s.fromList = true },
-			Children:       []core.Node{s.under(&s.shell, &s.shellScrim, func() bool { return s.covers(-1) }, shell(cx), nil)},
+			Children: []core.Node{paneContent(func(cx *core.Scope) core.Node {
+				covered := func() bool { return s.covers(-1) }
+				pageVisible.Provide(cx, func() bool { return !covered() })
+				return s.under(&s.shell, &s.shellScrim, covered, shell(cx), nil)
+			})},
 		}
 		layers := core.Each(s.layers.Get, func(l *pageLayer) int { return l.id }, func(cx *core.Scope, item func() *pageLayer, _ func() int) core.Node {
 			l := core.Untracked(cx, item)
@@ -320,6 +393,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 			})
 		})
 		pagePane := core.View{
+			Ref: &s.detailPane,
 			StyleFunc: func() core.Style {
 				if size.Get() == expanded {
 					return fill.Merge(core.Style{Overflow: core.Hidden, Borders: core.Edges{Left: 1}})
@@ -331,10 +405,43 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 			OnTouchCapture: func(core.TouchEvent) { s.fromList = false },
 			Children: []core.Node{
 				core.Show{When: func() bool { return size.Get() == expanded && s.Depth() == 0 }, Then: func(*core.Scope) core.Node { return emptyPane() }},
-				layers,
+				paneContent(func(*core.Scope) core.Node { return layers }),
+				s.inputShield(),
 			},
 		}
-		return row(fill, "", listPane, pagePane)
+		if !desktop {
+			return row(fill, "", listPane, pagePane)
+		}
+		return row(fill, "", listPane, pagePane,
+			core.Show{When: func() bool { return size.Get() == expanded }, Then: func(cx *core.Scope) core.Node {
+				const target core.Points = 8
+				var start, before core.Points
+				return core.View{TestID: "desktop-splitter", Label: "调整列表栏宽度", PointerEvents: core.PointerEventsBoxOnly,
+					Class: "hover:bg-on-surface/8",
+					Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0),
+						Width: core.Pt(target), Cursor: core.CursorColResize},
+					StyleFunc: func() core.Style { return core.Style{Left: core.Pt(paneW.Get() - target/2)} },
+					OnPan: func(e core.PanEvent) {
+						switch e.Phase {
+						case core.GestureBegan:
+							start, before = paneW.GetUntracked(), listWidth.GetUntracked()
+						case core.GestureChanged:
+							listWidth.Set(clampWidth(start + e.Translation.X))
+						case core.GestureEnded:
+							if width := clampWidth(start + e.Translation.X); width != start {
+								listWidth.Set(width)
+								s.a.local.DesktopListWidth = width
+								s.a.saveLocalState()
+								diaglog.Infof("nav: saved desktop list width %.0f", width)
+							} else {
+								listWidth.Set(before)
+							}
+						case core.GestureCancelled:
+							listWidth.Set(before)
+						}
+					},
+				}
+			}})
 	}
 	stack := s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, depth func() int) base.NavPage {
 		if r.kind == "" {
@@ -347,10 +454,28 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		// stack before any handler, must not pop the page under it.
 		viewing := func() bool { return s.a.viewing.Get() != nil }
 		pageVisible.Provide(cx, func() bool { return depth() == s.nav.Depth() })
-		return base.NavPage{HeaderHidden: true, Class: "bg-background", NoPopOnSwipeFunc: viewing, Children: []core.Node{page(cx, r)}}
+		screen := base.NavPage{HeaderHidden: true, Class: "bg-background", NoPopOnSwipeFunc: viewing, Children: []core.Node{pageInputSurface(), page(cx, r)}}
+		if r.kind == routeQRScanner {
+			screen.Class = "bg-black"
+			screen.StatusBar.Foreground = core.StatusBarLight
+		}
+		return screen
 	})
 	// iOS's navigation controller slides the pages over it.
-	return core.Group{core.View{Class: "bg-background", Style: fillAbs, Children: []core.Node{shell(cx)}}, stack}
+	return core.Group{core.View{
+		Class: "bg-background", Style: fillAbs,
+		AccessibilityElementsHidden: func() bool { return s.nav.Depth() != 0 },
+		StyleFunc: func() core.Style {
+			if s.nav.Depth() != 0 || s.transitioning.Get() {
+				return core.Style{PointerEvents: core.PointerEventsNone}
+			}
+			return core.Style{}
+		},
+		Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
+			pageVisible.Provide(cx, func() bool { return s.nav.Depth() == 0 })
+			return shell(cx)
+		})},
+	}, stack, s.inputShield()}
 }
 
 // emptyPane is the pages' pane of an expanded window while no page is open.
@@ -366,8 +491,16 @@ func emptyPane() core.Node {
 // where the layer is while not covered. Pages are centered in a wide pane.
 func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content core.Node, place func() core.Style) core.Node {
 	maxWidth := pageMaxWidth
-	if s.cx.Env().OS() == core.OSMacOS {
-		maxWidth = macPageMaxWidth
+	if s.cx.Env().Desktop() {
+		maxWidth = desktopPageMaxWidth
+	}
+	var surface core.Node
+	if place != nil {
+		// A covered page can still contain views that opt into pointer events.
+		// Claim the foreground page's empty space before UIKit can hit those views.
+		surface = core.Show{When: func() bool { return !covered() }, Then: func(*core.Scope) core.Node {
+			return pageInputSurface()
+		}}
 	}
 	return core.View{
 		Ref:   ref,
@@ -384,6 +517,7 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 			return st
 		},
 		Children: []core.Node{
+			surface,
 			core.View{Style: fill.Merge(core.Style{Width: core.Pct(100), MaxWidth: core.Pt(maxWidth)}), Children: []core.Node{content}},
 			core.View{
 				Ref:       scrim,

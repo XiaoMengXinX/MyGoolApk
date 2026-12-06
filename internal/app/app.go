@@ -16,19 +16,8 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 	return func(cx *core.Scope) core.Node {
 		provideMacResizing(cx)
 		hoverable = cx.Env().Desktop()
-		glassUI = isGlassUI(cx)
-		iosGlassUI = isIOSGlass(cx)
-		nativeSwitchUI = iosGlassUI || (isMacGlass(cx) && cx.Env().Display().Scale > 0)
 		local := loadLocalState(cx.DataDir())
 		startDiagnostics(cx, local)
-		// The palette Android last reported themes the first frame; the
-		// native reader confirms or replaces it once it is attached.
-		monetPalette := monetRoles(local.MonetPalette)
-		if local.Monet && monetPalette != nil {
-			cx.SetTheme(themeWith(monetPalette))
-		} else {
-			cx.SetTheme(newTheme())
-		}
 		applyNetwork(local, false)
 		var profile backend.DeviceProfile
 		if cx.Env().OS() == core.OSIOS && !local.RandomDeviceModel {
@@ -105,7 +94,12 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.officialAISummary = core.NewSignal(cx, a.local.OfficialAISummary)
 	a.officialAIRawMode = core.NewSignal(cx, a.local.OfficialAIRawMode)
 	a.topics = a.newTopicHome(cx)
-	a.monetAvailable = core.NewSignal(cx, false)
+	a.monetAvailable = core.NewSignal(cx, monetPalette != nil)
+	a.followSystemColor = core.NewSignal(cx, a.local.Monet)
+	a.themeColor = core.NewSignal(cx, a.local.ThemeColor)
+	a.liquidGlass = core.NewSignal(cx, !a.local.DisableLiquidGlass)
+	liquidGlassKey.Provide(cx, a.liquidGlass)
+	a.applyColorTheme()
 	a.textScale = core.NewSignal(cx, a.local.TextScale)
 	a.hdrDisplay = core.NewSignal(cx, a.local.HDRDisplay)
 	a.summaryCacheBusy = core.NewSignal(cx, false)
@@ -169,6 +163,9 @@ type App struct {
 	topics            *topicHome
 	usesRealModel     bool
 	monetAvailable    *core.Signal[bool]
+	followSystemColor *core.Signal[bool]
+	themeColor        *core.Signal[core.Color]
+	liquidGlass       *core.Signal[bool]
 	textScale         *core.Signal[float32]
 	monetPalette      []schemeRole
 	// lastPress is the bar's last press on a destination, which a second
@@ -201,7 +198,8 @@ func (a *App) view(cx *core.Scope) core.Node {
 		}
 	})
 	a.channels = newHomeChannelPicker(cx, a)
-	a.home = core.NewSignal(cx, a.newTabGroup(cx, a.channels.config.visible(a.local.HomeChannels), headlineTab))
+	tabs := a.channels.config.visible(a.local)
+	a.home = core.NewSignal(cx, a.newTabGroup(cx, tabs, homeHeadlineIndex(tabs)))
 	a.digital = core.NewSignal(cx, a.newTabGroup(cx, digitalTabs, 1))
 	a.discovery = core.NewSignal(cx, a.newTabGroup(cx, discoveryTabs, 0))
 	a.loadMainConfig()
@@ -231,16 +229,14 @@ func (a *App) view(cx *core.Scope) core.Node {
 		{title: "我的", sfSymbol: "person", outline: &symbols.Person, filled: &symbols.PersonFill, content: a.mePage,
 			unread: func() int { return a.account.unread.Get().Total() }, eager: true},
 	}
-	stack := a.nav.view(cx, func(cx *core.Scope) core.Node {
-		return core.Group{a.rootBack(), a.shell(cx, dests)}
-	}, a.page)
+	stack := a.nav.view(cx, func(cx *core.Scope) core.Node { return a.shell(cx, dests) }, a.page)
 	// A window wider than a phone's has the destinations on a rail at its left.
 	body := row(fill, "bg-background",
 		core.Show{When: a.wide, Then: func(cx *core.Scope) core.Node { return a.rail(dests) }},
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.viewerLayer(), a.rootToasts()}
+	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.
@@ -266,6 +262,9 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	case routeProfileQR:
 		return a.profileQRPage(cx, r.id)
 	case routeQRScanner:
+		if r.draftImport != nil {
+			return a.draftScanner(cx, a.nav.popCurrent(), r.draftImport)
+		}
 		return a.scannerPage(cx)
 	case routeProfileEdit:
 		return a.profileEditPage(cx)
@@ -285,6 +284,10 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.composePage(cx, r)
 	case routeComposeDrafts:
 		return a.draftListPage(cx)
+	case routeArticlePreview:
+		return a.screen(titled("预览"), nil, r.article.preview(cx))
+	case routeArticleFullscreen:
+		return r.fullEditor.render(cx)
 	case routePostHistory:
 		return a.postHistoryPage(cx, r.id)
 	case routePostVersion:
@@ -349,14 +352,22 @@ func (a *App) rootBack() core.Node {
 // takesBack reports whether backFromRoot takes back now: a page to pop, or
 // another tab or destination to go to.
 func (a *App) takesBack() bool {
-	return a.nav.Depth() > 0 || a.tab.Get() != 0 || a.home.Get().selected.Get() != a.home.Get().first
+	return a.desktopChannelsOpen() || a.nav.Depth() > 0 || a.tab.Get() != 0 || a.home.Get().selected.Get() != a.home.Get().first
 }
 
-// headlineTab is the fallback default and the last built-in fixed home tab.
-const headlineTab = 2
+func (a *App) desktopChannelsOpen() bool {
+	return a.cx.Env().Desktop() && a.size.Get() == expanded && a.tab.Get() == 0 && a.channels.open.Get()
+}
+
+// headlineTab indexes the headline in the bundled and server default layouts.
+const headlineTab = int(tabHeadline)
 
 // backFromRoot returns to the default home tab before leaving the app.
 func (a *App) backFromRoot() bool {
+	if a.desktopChannelsOpen() {
+		a.channels.close()
+		return true
+	}
 	if a.nav.Depth() > 0 {
 		return a.nav.Pop()
 	}

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
@@ -44,8 +46,12 @@ func menuSymbol(glyph *symbol) string {
 		return "star"
 	case &symbols.History:
 		return "clock.arrow.circlepath"
+	case &postTopIcon:
+		return "arrow.up.to.line"
 	case &symbols.Visibility:
 		return "eye"
+	case &symbols.VisibilityOff:
+		return "eye.slash"
 	case &symbols.Delete:
 		return "trash"
 	case &symbols.Flag:
@@ -110,10 +116,17 @@ type nativeMenuSelection struct {
 }
 
 type nativeMenuButtonSpec struct {
-	Style    string // "", "glass", "gray"
-	Title    string
-	Icon     string  // SF Symbol name, e.g. "chevron.down", "plus", "ellipsis"
-	FontSize float64 // rendered UIFont point size (0 = UIKit default)
+	ImagePath string
+	Leading   bool
+	Stacked   bool
+	Compact   bool
+	Selected  bool
+	Style     string
+	Title     string
+	Icon      string
+	FontSize  float64
+	Tint      core.Color
+	Ink       core.Color
 }
 
 func nativeMenuTrigger(label func() string, testID string, style core.Style, trigger core.View, btnSpec func() nativeMenuButtonSpec, build func(cx *core.Scope) []nativeMenuAction) core.Node {
@@ -170,4 +183,132 @@ func nativeMenuTrigger(label func() string, testID string, style core.Style, tri
 			Children: []core.Node{trigger, overlay},
 		}
 	})
+}
+
+func nativeGlassControl(name string, style core.Style, spec func(*core.Scope) nativeMenuButtonSpec, enabled func() bool, action func()) core.View {
+	available := func() bool { return enabled == nil || enabled() }
+	press := func() {
+		if available() {
+			action()
+		}
+	}
+	v := core.View{Style: style, Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
+		return core.Native{
+			Component: iosNativeMenuComponent, Style: fillAbs,
+			PropsFunc: func() map[string]any {
+				return map[string]any{"button": spec(cx), "label": name, "enabled": available(), "action": true}
+			},
+			OnEvent: func(name string, _ any) {
+				if name == "press" {
+					press()
+				}
+			},
+		}
+	})}}
+	// Headless tests can model iOS without a UIKit button to receive presses.
+	if runtime.GOOS != "ios" {
+		v.Role, v.Label = core.RoleButton, name
+		v.OnPress = func(core.PressEvent) { press() }
+		v.Disabled = func() bool { return !available() }
+	}
+	return v
+}
+
+func nativeGlassInk(cx *core.Scope, class string) core.Color {
+	role := strings.TrimPrefix(class, "text-")
+	if role == "white" {
+		return core.RGB(0xffffff)
+	}
+	palette := cx.Palette()
+	c, _ := palette.Color(role)
+	return c
+}
+
+func nativeGlassSizedControl(name string, style core.Style, spec func(*core.Scope) nativeMenuButtonSpec, enabled func() bool, action func(), face ...core.Node) core.View {
+	style.Disabled = nil // UIKit draws the disabled state.
+	sizer := core.View{Style: core.Style{
+		Direction: style.Direction, Gap: style.Gap, Opacity: core.Alpha(0),
+	}, PointerEvents: core.PointerEventsNone, AccessibilityElementsHidden: func() bool { return true }, Children: face}
+	v := nativeGlassControl(name, style, spec, enabled, action)
+	v.Children = append([]core.Node{sizer}, v.Children...)
+	return v
+}
+
+func nativeGlassText(name, text, ink string, style core.Style, enabled func() bool, action func()) core.View {
+	return nativeGlassSizedControl(name, style, func(cx *core.Scope) nativeMenuButtonSpec {
+		return nativeMenuButtonSpec{Title: text, FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: nativeGlassInk(cx, ink)}
+	}, enabled, action, core.Text{Content: text, MaxLines: 1, Style: textStyle(textSecondary, 500)})
+}
+
+func nativeCompactChip(name string, on, disabled func() bool, symbol func() string, action func()) core.View {
+	style := core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12),
+		Gap: 6, CornerRadius: 16, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+		FlexShrink: core.NoShrink, Overflow: core.Visible}
+	face := []core.Node{core.Text{Content: name, MaxLines: 1, Style: textStyle(textSecondary, 500)}}
+	if symbol != nil {
+		face = append(face, icon(&symbols.ChevronRight, 16, ""))
+	}
+	button := nativeGlassSizedControl(name, style, func(cx *core.Scope) nativeMenuButtonSpec {
+		spec := nativeMenuButtonSpec{Title: name, Compact: true, FontSize: float64(textSecondary * effectiveTextScale(cx)),
+			Ink: nativeGlassInk(cx, "text-on-surface"), Selected: on()}
+		if spec.Selected {
+			spec.Ink = nativeGlassInk(cx, "text-primary")
+			spec.Tint = spec.Ink.Faded(0.14)
+		}
+		if symbol != nil {
+			spec.Icon = symbol()
+		}
+		return spec
+	}, func() bool { return disabled == nil || !disabled() }, action, face...)
+	button.Selected = on
+	return button
+}
+
+func nativeSizedGlassAction(name, icon string, style core.Style, enabled func() bool, action func(), face ...core.Node) core.View {
+	return nativeGlassSizedControl(name, style, func(cx *core.Scope) nativeMenuButtonSpec {
+		palette := cx.Palette()
+		tint, _ := palette.Color("primary")
+		ink, _ := palette.Color("on-primary")
+		return nativeMenuButtonSpec{Style: "prominent", Title: name, Icon: icon,
+			FontSize: float64(textSecondary * effectiveTextScale(cx)), Tint: tint, Ink: ink}
+	}, enabled, action, face...)
+}
+
+func glassActionSymbol(glyph *symbol) string {
+	switch glyph {
+	case &symbols.Back:
+		return "arrow.left"
+	case &symbols.Search:
+		return "magnifyingglass"
+	case &symbols.Tune:
+		return "slider.horizontal.3"
+	case &symbols.Settings:
+		return "gearshape"
+	case &symbols.Mail:
+		return "envelope"
+	case &symbols.Person:
+		return "person"
+	case &symbols.QrCode:
+		return "qrcode"
+	case &symbols.QrCodeScanner:
+		return "qrcode.viewfinder"
+	case &symbols.Close:
+		return "xmark"
+	case &symbols.Copy:
+		return "document.on.document"
+	case &symbols.Check:
+		return "checkmark"
+	case &symbols.Refresh:
+		return "arrow.clockwise"
+	case &symbols.DoneAll:
+		return "checkmark.circle"
+	case &symbols.Undo:
+		return "arrow.uturn.backward"
+	case &symbols.Redo:
+		return "arrow.uturn.forward"
+	case &symbols.Fullscreen:
+		return "arrow.up.left.and.arrow.down.right"
+	default:
+		return menuSymbol(glyph)
+	}
 }

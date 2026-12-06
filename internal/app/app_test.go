@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
 	"app/internal/backend"
@@ -356,6 +357,38 @@ func TestTopicChipOpensTheTopicPage(t *testing.T) {
 	}
 }
 
+type discussionOnlyBackend struct{ *fakeBackend }
+
+func (discussionOnlyBackend) Topic(context.Context, string, string) (backend.TopicDetail, error) {
+	return backend.TopicDetail{Title: "一加15", Tabs: []backend.TopicTab{{Title: "讨论", URL: "#/discussion"}}}, nil
+}
+
+func (b discussionOnlyBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	switch q.URL {
+	case "#/discussion":
+		return backend.PageEntriesResult{Entries: []backend.PageEntry{{
+			Kind: backend.EntryCard, ID: "discussion-sort", Card: &backend.Card{Kind: backend.CardSelector,
+				Items: []backend.CardItem{{Title: "默认", URL: "#/discussion"}, {Title: "最新", URL: "#/discussion/latest"}}},
+		}}}, nil
+	case "#/discussion/latest":
+		feed := backend.Feed{ID: "51", Content: "最新话题动态"}
+		return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: feed.ID, Feed: &feed}}}, nil
+	default:
+		return b.fakeBackend.PageEntries(ctx, q)
+	}
+}
+
+func TestSingleTopicDiscussionKeepsSortWithoutATab(t *testing.T) {
+	app := start(t, discussionOnlyBackend{newFakeBackend()})
+	app.Press("role:button 一加15 >> nth=1")
+	app.WaitFor("text:最新", time.Second)
+	if shows(app, "role:tab 讨论") {
+		t.Fatal("a topic with only discussion showed a tab")
+	}
+	app.Press("text:最新")
+	app.WaitFor("text:最新话题动态", time.Second)
+}
+
 func TestSearchShowsResults(t *testing.T) {
 	app := start(t, newFakeBackend())
 	app.Press("role:button 搜索")
@@ -379,6 +412,28 @@ func TestSearchShowsResults(t *testing.T) {
 	}
 	if !shows(app, "text:1.7万热度  2400讨论") || !shows(app, "text:8.6") {
 		t.Fatalf("product search metrics are missing:\n%s", app.Dump())
+	}
+}
+
+func TestGlassSearchBackdropCoversInputTabsAndFilters(t *testing.T) {
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return newFakeBackend(), nil
+	}), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}),
+		nsgotest.Size(390, 844))
+	settle(app)
+	app.Press("role:button 搜索")
+	app.Type("id:search-field", "markdown")
+	app.Submit("id:search-field")
+	const backdrop = "id:search-results-backdrop"
+	withoutFilters := app.WaitFor(backdrop, time.Second).WindowFrame()
+	app.Press("role:tab 动态")
+	sort := app.WaitFor("role:button 实时", time.Second).WindowFrame()
+	bounds := app.Find(backdrop).WindowFrame()
+	if bounds.Origin.Y != 0 || bounds.Size.Height <= withoutFilters.Size.Height || bounds.Size.Height < sort.Origin.Y+sort.Size.Height {
+		t.Fatalf("search backdrop = %v, initial = %v, filter = %v", bounds, withoutFilters, sort)
+	}
+	if got := app.Find("id:search-field").Text; got != "markdown" {
+		t.Fatalf("switching tabs changed the search input to %q", got)
 	}
 }
 
@@ -507,6 +562,59 @@ func TestTheDeviceIdentityShows(t *testing.T) {
 	if !shows(app, "text:ID-1") {
 		t.Fatalf("the device ID is not shown:\n%s", app.Dump())
 	}
+	app.Press("role:button 复制 设备 ID")
+	if app.Clipboard != "ID-1" {
+		t.Errorf("clipboard = %q, want ID-1", app.Clipboard)
+	}
+}
+
+type resetDeviceBackend struct {
+	*fakeBackend
+	started chan struct{}
+	finish  chan struct{}
+	id      atomic.Bool
+}
+
+func (b *resetDeviceBackend) ResetDeviceID(ctx context.Context) error {
+	close(b.started)
+	<-b.finish
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.id.Store(true)
+	return nil
+}
+
+func (b *resetDeviceBackend) Device() backend.DeviceInfo {
+	d := b.fakeBackend.Device()
+	if b.id.Load() {
+		d.ID = "ID-2"
+	}
+	return d
+}
+
+func TestDeviceResetSurvivesDismissedConfirmation(t *testing.T) {
+	b := &resetDeviceBackend{fakeBackend: newFakeBackend(), started: make(chan struct{}), finish: make(chan struct{})}
+	finish := sync.OnceFunc(func() { close(b.finish) })
+	defer finish()
+	app := start(t, b)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	settle(app)
+	app.Press("role:button 设备信息")
+	settle(app)
+	app.Press("role:button 重新生成设备 ID")
+	app.Press("role:button 再点一次，确认换成新的设备")
+	select {
+	case <-b.started:
+	case <-time.After(time.Second):
+		t.Fatal("device reset did not start")
+	}
+	if shows(app, "role:button 再点一次，确认换成新的设备") {
+		t.Fatal("confirmation still showing")
+	}
+	finish()
+	app.WaitFor("text:ID-2", time.Second)
 }
 
 func TestAGuestIsSentToLoginToLike(t *testing.T) {
@@ -606,6 +714,51 @@ func TestASelectorChipSwapsTheListBelowIt(t *testing.T) {
 	}
 	if !shows(app, "role:button 今日热门") {
 		t.Error("the selector went with the list it replaced")
+	}
+}
+
+type newsTabsBackend struct {
+	*fakeBackend
+	banner bool
+}
+
+func (b newsTabsBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	switch q.URL {
+	case "/page?url=fixture_news":
+		var entries []backend.PageEntry
+		if b.banner {
+			entries = append(entries, backend.PageEntry{Kind: backend.EntryCard, ID: "banner",
+				Card: &backend.Card{Kind: backend.CardTitle, Title: "今日推荐"}})
+		}
+		entries = append(entries, backend.PageEntry{Kind: backend.EntryCard, ID: "tabs", Card: &backend.Card{
+			Kind: backend.CardTabs, Items: []backend.CardItem{{Title: "全部", URL: "/page?url=fixture_news_all"}},
+		}})
+		return backend.PageEntriesResult{Title: "每日热闻", Entries: entries}, nil
+	case "/page?url=fixture_news_all":
+		feed := b.feed
+		feed.Content = "热闻列表正文"
+		return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: feed.ID, Feed: &feed}}}, nil
+	}
+	return b.fakeBackend.PageEntries(ctx, q)
+}
+
+func TestNewsListScrollsBehindTheTitleAndTabs(t *testing.T) {
+	for _, banner := range []bool{false, true} {
+		t.Run(fmt.Sprintf("banner=%t", banner), func(t *testing.T) {
+			b := newsTabsBackend{fakeBackend: newFakeBackend(), banner: banner}
+			app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+				return b, nil
+			}), nsgotest.Size(402, 874), nsgotest.Environment(core.Environment{
+				OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 27},
+				SafeArea: core.Edges{Top: 62, Bottom: 34},
+			}))
+			app.OpenLinks("coolmarket://page?url=fixture_news")
+			post := app.WaitFor("text:热闻列表正文", time.Second)
+			tab := app.Find("role:tab 全部").Bounds()
+			if list := detailList(t, post).Bounds(); list.Origin.Y > 1 || post.Bounds().Origin.Y < tab.Origin.Y+tab.Size.Height {
+				t.Fatalf("news list should extend behind its title and tabs: list %v, tabs %v, post %v", list, tab, post.Bounds())
+			}
+		})
 	}
 }
 

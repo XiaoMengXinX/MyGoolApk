@@ -2,6 +2,8 @@ package app
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -328,6 +330,31 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 
 	app.Press("role:switch 关闭证书验证")
 	app.WaitUntil(time.Second, func() bool { return !app.Find("role:switch 关闭证书验证").Props.Checked })
+}
+
+func TestIPhonePlainTabBarFitsLargestText(t *testing.T) {
+	root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return newFakeBackend(), nil
+	})
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		state := filepath.Join(cx.DataDir(), "local-state.json")
+		if err := os.WriteFile(state, []byte(`{"disableLiquidGlass":true,"textScale":1.45}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root(cx)
+	}, nsgotest.Size(402, 874), nsgotest.Environment(core.Environment{
+		OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26},
+	}))
+	settle(app)
+	for _, label := range []string{"首页", "数码", "发现", "我的"} {
+		tab := "role:tab " + label
+		bounds := app.Find(tab).Bounds()
+		text := app.Find(tab + " >> text:" + label)
+		box := text.Bounds()
+		if box.Size.Height+0.5 < text.TextStyle.LineHeight || box.Origin.Y+box.Size.Height > bounds.Origin.Y+bounds.Size.Height+0.5 {
+			t.Errorf("%s label %v with line height %v is clipped by its tab %v", label, box, text.TextStyle.LineHeight, bounds)
+		}
+	}
 }
 
 func TestTextSizeSliderScalesTextAndPersists(t *testing.T) {

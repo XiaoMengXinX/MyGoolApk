@@ -167,6 +167,7 @@ func (a *App) noticeStack() core.Node {
 				Children: []core.Node{func() core.Node {
 					if isGlassUI(cx) {
 						return core.View{
+							Class: "bg-surface-container-high/94",
 							Style: glassRegular(24, false).Merge(core.Style{
 								Direction: core.Row, AlignItems: core.AlignCenter,
 								Padding: core.Edges{Left: 18, Right: 6, Top: 4, Bottom: 4}, Gap: 8, Overflow: core.Hidden,

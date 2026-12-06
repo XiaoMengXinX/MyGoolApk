@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -30,6 +31,199 @@ func TestPageStackIgnoresRepeatedCurrentTopic(t *testing.T) {
 			app.Find("text:Depth 1")
 			app.Press("role:button open another topic")
 			app.Find("text:Depth 2")
+		})
+	}
+}
+
+func TestPageStackBlocksPressesDuringSlides(t *testing.T) {
+	var stack *pageStack
+	var shellPresses, settingsPresses, nestedPresses int
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{size: core.NewMemo(cx, func() sizeClass { return compact })}
+		stack = a.newPageStack(cx)
+		button := func(name string, count *int) core.Node {
+			return tap(name, func() { (*count)++ }, fill, "", core.Text{Content: name})
+		}
+		return core.View{TestID: "root", Style: fill, Children: []core.Node{stack.view(cx, func(*core.Scope) core.Node {
+			return button("profile", &shellPresses)
+		}, func(_ *core.Scope, r route) core.Node {
+			if r.kind == routeSettings {
+				return button("settings", &settingsPresses)
+			}
+			return button("appearance", &nestedPresses)
+		})}}
+	}, nsgotest.Size(400, 700), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
+	tapCenter := func() { app.Touch("id:root", core.Point{X: 200, Y: 65}).Lift() }
+	app.Post(func() { stack.Push(route{kind: routeSettings}) })
+	app.Settle()
+	tapCenter()
+	app.FastForward(100 * time.Millisecond)
+	tapCenter()
+	if shellPresses != 0 || settingsPresses != 0 {
+		t.Fatal("press reached a page during the first push")
+	}
+	app.FastForward(pageMotion)
+	tapCenter()
+	app.Post(func() { stack.Push(route{kind: routeAppearanceSettings}) })
+	app.Settle()
+	app.FastForward(pageEntryDelay)
+	tapCenter()
+	if settingsPresses != 1 || nestedPresses != 0 {
+		t.Fatal("press reached a page during the second push")
+	}
+	app.FastForward(pageMotion)
+	tapCenter()
+	app.Post(func() { stack.Pop() })
+	app.Settle()
+	app.FastForward(100 * time.Millisecond)
+	tapCenter()
+	if settingsPresses != 1 || nestedPresses != 1 {
+		t.Fatal("press reached a page during pop")
+	}
+	app.FastForward(pageMotion)
+	tapCenter()
+	app.Post(func() { stack.Pop() })
+	app.Settle()
+	app.FastForward(100 * time.Millisecond)
+	tapCenter()
+	if settingsPresses != 2 || shellPresses != 0 {
+		t.Fatalf("press counts during the last pop: shell=%d settings=%d nested=%d", shellPresses, settingsPresses, nestedPresses)
+	}
+	app.FastForward(pageMotion)
+	tapCenter()
+	if shellPresses != 1 {
+		t.Fatal("the shell did not regain input")
+	}
+}
+
+func TestDesktopDetailPageUsesWideContent(t *testing.T) {
+	for _, os := range []core.OS{core.OSMacOS, core.OSWindows, core.OSLinux} {
+		t.Run(string(os), func(t *testing.T) {
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				cx.SetTheme(newTheme())
+				a := &App{size: core.NewMemo(cx, func() sizeClass { return expanded })}
+				a.nav = a.newPageStack(cx)
+				a.nav.Push(route{kind: routeSettings})
+				return a.nav.view(cx, func(*core.Scope) core.Node { return core.Group{} },
+					func(*core.Scope, route) core.Node { return core.View{TestID: "settings-content", Style: fill} })
+			}, nsgotest.Size(1650, 800), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomDesktop}))
+			app.FastForward(time.Second)
+			if width := app.Find("settings-content").Frame.Size.Width; width != 960 {
+				t.Errorf("detail content width = %g, want 960", width)
+			}
+		})
+	}
+}
+
+func TestDesktopSplitterKeepsItsWidthWhenGlassChanges(t *testing.T) {
+	dir := t.TempDir()
+	var glass *core.Signal[bool]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		glass = core.NewSignal(cx, true)
+		liquidGlassKey.Provide(cx, glass)
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			glass.Get()
+			a := &App{dir: dir, local: loadLocalState(dir), size: core.NewMemo(cx, func() sizeClass { return classOf(cx.Env().Window().Width) })}
+			a.nav = a.newPageStack(cx)
+			return a.nav.view(cx, func(*core.Scope) core.Node { return core.View{TestID: "split-list", Style: fill} },
+				func(*core.Scope, route) core.Node { return nil })
+		})
+	}, nsgotest.Size(1200, 800), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, OSVersion: core.OSVersion{Major: 27}}))
+	const splitter = "id:desktop-splitter"
+	left := func() core.Points { return app.Find(splitter).WindowFrame().Origin.X }
+	initial := left()
+	app.Resize(1100, 800)
+	if got := left(); got != initial {
+		t.Fatalf("default splitter width changed during resize: %g → %g", initial, got)
+	}
+	app.Resize(1200, 800)
+	app.Post(func() { glass.Set(false) })
+	app.Settle()
+	if got := left(); got != initial {
+		t.Fatalf("splitter moved on switching off glass: %g → %g", initial, got)
+	}
+	app.Pan(splitter, core.Point{X: 40}, core.Point{X: 70})
+	if got := left(); got != initial+70 {
+		t.Fatalf("splitter position after drag = %g, want %g\n%s", got, initial+70, app.Dump())
+	}
+	app.Post(func() { glass.Set(true) })
+	app.Settle()
+	if got := left(); got != initial+70 {
+		t.Fatalf("splitter did not keep the saved width: %g", got)
+	}
+	app.Resize(900, 800)
+	if got := left(); got > 900-railWidth-360 {
+		t.Fatalf("splitter left less than 360pt for the detail pane: %g", got)
+	}
+	app.Resize(1200, 800)
+	if got := left(); got != initial+70 {
+		t.Fatalf("window resize overwrote the saved width: %g", got)
+	}
+}
+
+func TestPageStackKeepsEmptySpaceInForeground(t *testing.T) {
+	for _, os := range []core.OS{core.OSIOS, core.OSAndroid} {
+		t.Run(string(os), func(t *testing.T) {
+			var stack *pageStack
+			var shellScope *core.Scope
+			var profile, settings, nested int
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				cx.SetTheme(newTheme())
+				a := &App{
+					size:    core.NewMemo(cx, func() sizeClass { return compact }),
+					viewing: core.NewSignal[*viewer](cx, nil),
+				}
+				stack = a.newPageStack(cx)
+				return core.View{TestID: "root", Style: fill, Children: []core.Node{stack.view(cx, func(cx *core.Scope) core.Node {
+					shellScope = cx
+					button := tap("个人主页", func() { profile++ }, fill, "")
+					button.PointerEvents = core.PointerEventsOn
+					return button
+				}, func(_ *core.Scope, r route) core.Node {
+					if r.kind == routeAppearanceSettings {
+						return tap("强调色", func() { nested++ }, core.Style{Width: core.Pct(100), Height: core.Pt(56)}, "")
+					}
+					rowStyle := core.Style{Width: core.Pct(100), Height: core.Pt(56)}
+					appearance := tap("外观", func() { settings++ }, rowStyle, "")
+					pictures := tap("图片设置", func() { settings++ }, rowStyle, "")
+					appearance.PointerEvents, pictures.PointerEvents = core.PointerEventsOn, core.PointerEventsOn
+					return column(fill.Merge(core.Style{Gap: 8}), "", appearance, pictures)
+				})}}
+			}, nsgotest.Size(400, 700), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
+			point := core.Point{X: 150, Y: 60}
+			app.Touch("id:root", point).Lift()
+			if profile != 1 {
+				t.Fatalf("expected the tap to reach the profile before opening settings, got %d presses", profile)
+			}
+			app.Post(func() { stack.Push(route{kind: routeSettings}) })
+			app.Settle()
+			app.FastForward(time.Second)
+			app.Settle()
+			app.Post(func() {
+				shellScope.Run(func() { stack.Push(route{kind: routeUser, id: "profile"}) })
+			})
+			app.Settle()
+			if got := stack.currentRoute().kind; got != routeSettings {
+				t.Fatalf("covered profile card replaced settings with %q", got)
+			}
+			app.Touch("id:root", point).Lift()
+			if profile != 1 || settings != 0 {
+				t.Fatalf("tap between settings triggered profile=%d, settings=%d", profile, settings)
+			}
+			app.Touch("id:root", core.Point{X: 150, Y: 32}).Lift()
+			if settings != 1 {
+				t.Fatal("foreground setting did not receive its own tap")
+			}
+			app.Post(func() { stack.Push(route{kind: routeAppearanceSettings}) })
+			app.Settle()
+			app.FastForward(time.Second)
+			app.Settle()
+			app.Touch("id:root", core.Point{X: 150, Y: 100}).Lift()
+			if profile != 1 || settings != 1 || nested != 0 {
+				t.Fatalf("blank tap in a nested page triggered profile=%d, settings=%d, appearance=%d", profile, settings, nested)
+			}
 		})
 	}
 }

@@ -158,7 +158,7 @@ func (a *App) insecureTLSWarning(cx *core.Scope, close func()) core.Node {
 		a.setInsecureTLS(true)
 		close()
 	}
-	return a.sheetDialog(func() bool { return true }, close, "bg-surface-container-high", dialogPadding,
+	return a.sheetDialog(cx, func() bool { return true }, close, nil, "bg-surface-container-high", dialogPadding,
 		label("关闭证书验证？", textTitle, 500, "text-on-surface"),
 		core.Text{Content: "关闭后，App 不再检查服务器证书，同一网络中的任何人都可能截获你的登录凭据和浏览内容。只在用自己的设备抓包调试时开启。重新打开 App 后会自动恢复验证。",
 			Style: textStyle(textBody, 400), Class: "text-on-surface-variant"},

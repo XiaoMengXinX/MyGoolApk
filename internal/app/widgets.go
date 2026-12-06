@@ -16,24 +16,34 @@ func topLoading() core.Node {
 
 // textButton is a Material 3 text button.
 func textButton(text string, fn func()) core.View {
-	if glassUI {
-		return tap(text, fn, glassRegular(17, true).Merge(core.Style{
-			Height: core.Pt(34), Padding: core.Symmetric(0, 12),
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
-		}), "", label(text, textSecondary, 500, "text-primary"))
-	}
-	return tap(text, fn, core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
-		label(text, textSecondary, 500, "text-primary"))
+	return textButtonWithDisabled(text, fn, nil)
 }
 
-// tonalButton is a Material 3 filled tonal button, or a compact interactive
-// Liquid Glass capsule on iOS.
+func textButtonWithDisabled(text string, fn func(), disabled func() bool) core.View {
+	style := core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+	if glassUI {
+		style.Height, style.FlexShrink = core.Pt(34), core.NoShrink
+		if iosGlassUI {
+			return nativeGlassText(text, text, "text-primary", style, func() bool { return disabled == nil || !disabled() }, fn)
+		}
+		style = style.Merge(glassRegular(17, true)).Merge(core.Style{Overflow: core.Hidden})
+	}
+	button := tap(text, fn, style, "", label(text, textSecondary, 500, "text-primary"))
+	button.Disabled = disabled
+	return button
+}
+
+// tonalButton is a Material 3 filled tonal button or a glass capsule on Apple platforms.
 func tonalButton(text string, fn func()) core.Node {
 	if glassUI {
-		return tap(text, fn, glassRegular(18, true).Merge(core.Style{
-			Height: core.Pt(36), Padding: core.Symmetric(0, 16),
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
-		}), "", label(text, textSecondary, 500, "text-primary"))
+		style := core.Style{Height: core.Pt(36), Padding: core.Symmetric(0, 16),
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
+		if iosGlassUI {
+			return nativeGlassText(text, text, "text-primary", style, nil, fn)
+		}
+		return tap(text, fn, glassRegular(18, true).Merge(style).Merge(core.Style{Overflow: core.Hidden}), "",
+			label(text, textSecondary, 500, "text-primary"))
 	}
 	return tap(text, fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
 		label(text, textSecondary, 500, "text-on-secondary-container"))
@@ -238,7 +248,13 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 							Children:  append([]core.Node{pill}, tabs...)})}},
 			},
 		}
-		return core.View{Class: "bg-background", Style: core.Style{FlexShrink: core.NoShrink, Padding: core.Edges{Left: 12, Right: 12, Top: 4, Bottom: 8}}, Children: []core.Node{strip}}
+		children := []core.Node{strip}
+		if floatingTopInsetKey.Use(cx) == nil {
+			children = append([]core.Node{glassTopBackdrop(cx)}, children...)
+		}
+		return column(core.Style{
+			FlexShrink: core.NoShrink, Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: 8},
+		}, "", children...)
 	}
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
@@ -267,7 +283,26 @@ func filterChip(name string, on func() bool, fn func()) core.View { return chip(
 
 // compactChip is a filter chip without the check, for a row of choices whose
 // places must not move as one is chosen, such as a search's sort.
-func compactChip(name string, on func() bool, fn func()) core.View { return chip(name, on, fn, false) }
+func compactChip(name string, on func() bool, fn func()) core.View {
+	return compactChipWithDisabled(name, on, nil, fn)
+}
+
+func compactChipWithDisabled(name string, on, disabled func() bool, fn func()) core.View {
+	if iosGlassUI {
+		return nativeCompactChip(name, on, disabled, nil, fn)
+	}
+	button := chip(name, on, fn, false)
+	button.Disabled = disabled
+	return button
+}
+
+func radioChip(name string, on, disabled func() bool, fn func()) core.View {
+	button := compactChipWithDisabled(name, on, disabled, fn)
+	if button.Role != core.RoleNone {
+		button.Role, button.Checked = core.RoleRadio, on
+	}
+	return button
+}
 
 func chip(name string, on func() bool, fn func(), check bool) core.View {
 	leads := func() bool { return check && on() }
@@ -282,7 +317,7 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 			},
 			Style: glassRegular(16, true).Merge(core.Style{
 				Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 6,
-				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible,
 			}),
 			HitSlop: core.Edges{Top: 8, Bottom: 8},
 			Children: []core.Node{
@@ -394,50 +429,27 @@ func segmentedControl(cx *core.Scope, role core.Role, labels []string, selected 
 
 // filledButton is a Material 3 filled button, or a compact interactive prominent
 // capsule on iOS Liquid Glass, dimmed while enabled says no.
-func filledButton(text string, enabled func() bool, fn func()) core.Node {
-	if glassUI {
-		return pressable(core.View{
-			Role: core.RoleButton, Label: text,
-			OnPress: func(core.PressEvent) {
-				if enabled() {
-					fn()
-				}
-			},
-			StyleFunc: func() core.Style {
-				if enabled() {
-					return core.Style{}
-				}
-				return core.Style{Opacity: core.Alpha(0.4)}
-			},
-			Style: core.Style{
-				Height: core.Pt(36), Padding: core.Symmetric(0, 18),
-				CornerRadius: 18, BorderCurve: core.BorderCurveContinuous,
-				Overflow: core.Hidden, FlexShrink: core.NoShrink,
-				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-			},
-			Children: []core.Node{
-				glassProminentBackdrop(18),
-				label(text, textSecondary, 600, "text-on-primary"),
-			},
-		})
+func filledButton(text string, enabled func() bool, fn func()) core.View {
+	if !glassUI {
+		return solidButton(text, 24, enabled, fn)
 	}
-	return pressable(core.View{
-		Role: core.RoleButton, Label: text,
-		OnPress: func(core.PressEvent) {
-			if enabled() {
-				fn()
-			}
-		},
-		Class: "bg-primary",
-		StyleFunc: func() core.Style {
-			if enabled() {
-				return core.Style{}
-			}
-			return core.Style{Opacity: core.Alpha(0.4)}
-		},
-		Style:    core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-		Children: []core.Node{label(text, textSecondary, 500, "text-on-primary")},
-	})
+	style := core.Style{Height: core.Pt(36), Padding: core.Symmetric(0, 18), CornerRadius: 20,
+		BorderCurve: core.BorderCurveContinuous, Overflow: core.Visible, FlexShrink: core.NoShrink,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Disabled: &core.Style{Opacity: core.Alpha(0.4)}}
+	if iosGlassUI {
+		return nativeSizedGlassAction(text, "", style, enabled, fn, label(text, textSecondary, 600, ""))
+	}
+	v := tap(text, fn, style.Merge(glassClear(18, true)), "bg-primary", label(text, textSecondary, 600, "text-on-primary"))
+	v.Disabled = func() bool { return !enabled() }
+	return v
+}
+
+func solidButton(text string, horizontalPadding core.Points, enabled func() bool, fn func()) core.View {
+	v := tap(text, fn, core.Style{Padding: core.Symmetric(10, horizontalPadding), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+		Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+		Disabled: &core.Style{Opacity: core.Alpha(0.4)}}, "bg-primary", label(text, textSecondary, 500, "text-on-primary"))
+	v.Disabled = func() bool { return !enabled() }
+	return v
 }
 
 // m3Switch is a Material 3 switch: a 52x32 track whose thumb grows from 16 to

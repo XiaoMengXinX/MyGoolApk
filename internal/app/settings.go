@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 const routeDevice = "device"
@@ -39,7 +40,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			a.push(route, "")
 		})
 	}
-	return a.glassScreen(cx, titled("设置"), nil, func(cx *core.Scope) core.Node {
+	body := func(cx *core.Scope) core.Node {
 		return core.Scroll{HideIndicator: isGlassUI(cx), Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			glassTopSpacer(cx),
 			listGroup(
@@ -54,7 +55,11 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			listGroup(entry(&symbols.Article, "关于", routeAbout)),
 			bottomSpace(24, true),
 		)}}
-	})
+	}
+	if cx.Env().Desktop() {
+		return a.screen(titled("设置"), nil, body(cx))
+	}
+	return a.glassScreen(cx, titled("设置"), nil, body)
 }
 
 func radioSetting(title string, selected func() bool, selectItem func()) core.Node {
@@ -87,6 +92,15 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 		}
 		controls = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", chips...)
 	}
+	var glassSetting core.Node
+	if supportsGlass(cx) {
+		glassSetting = listGroup(toggleRow(nil, "启用液态玻璃", a.liquidGlass.Get, func(on bool) {
+			a.local.DisableLiquidGlass = !on
+			a.saveLocalState()
+			diaglog.Infof("appearance: liquid_glass=%t", on)
+			a.liquidGlass.Set(on)
+		}))
+	}
 	return a.screen(titled("外观"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(core.View{Role: core.RoleRadioGroup, Label: "深色模式",
@@ -98,6 +112,9 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 				},
 			}),
 			a.monetSetting(),
+			a.themeColorSetting(),
+			a.backgroundColorSetting(),
+			glassSetting,
 			a.predictiveBackSetting(),
 			settingsLabel("字体大小"),
 			a.textSizeSetting(cx),

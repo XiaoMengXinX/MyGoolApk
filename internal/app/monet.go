@@ -50,25 +50,21 @@ func (a *App) monetReader() core.Node {
 			a.monetPalette = roles
 			a.local.MonetPalette = raw
 			a.saveLocalState()
-			if a.local.Monet {
-				a.cx.SetTheme(themeWith(roles))
-			}
+			a.applyColorTheme()
 		},
 	}
 }
 
 func (a *App) monetSetting() core.Node {
+	if a.cx.Env().OS() != core.OSAndroid {
+		return nil
+	}
 	return core.Show{When: a.monetAvailable.Get, Then: func(cx *core.Scope) core.Node {
-		enabled := core.NewSignal(cx, a.local.Monet)
-		return listGroup(toggleRow(nil, "跟随系统主题色", enabled.Get, func(on bool) {
-			enabled.Set(on)
+		return listGroup(toggleRow(nil, "跟随系统主题色", a.followSystemColor.Get, func(on bool) {
 			a.local.Monet = on
-			if on {
-				a.cx.SetTheme(themeWith(a.monetPalette))
-			} else {
-				a.cx.SetTheme(newTheme())
-			}
 			a.saveLocalState()
+			a.followSystemColor.Set(on)
+			a.applyColorTheme()
 		}))
 	}}
 }

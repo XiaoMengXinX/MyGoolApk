@@ -22,14 +22,16 @@ var (
 // over the home indicator's 34 points, as the system's tab bar does, and
 // keeps to 54, near the system's 49.
 const navBarHeight, navBarHeightIOS core.Points = 64, 54
+const navIndicatorHeight core.Points = 32
 
 // navBar is the height of the navigation bar on this platform, and the
 // room above its indicator and below it, over its label.
 func (a *App) navBar() (height, top, gap core.Points) {
+	height, top, gap = navBarHeight, 6, 4
 	if a.cx.Env().OS() == core.OSIOS {
-		return navBarHeightIOS, 4, 2
+		height, top, gap = navBarHeightIOS, 4, 2
 	}
-	return navBarHeight, 6, 4
+	return scaledPillHeight(a.cx, lineHeight(textCaption), height, top+navIndicatorHeight+gap), top, gap
 }
 
 type destination struct {
@@ -184,12 +186,14 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	for i, d := range dests {
 		items[i] = a.navItem(i, d, false)
 	}
-	barHeight, _, _ := a.navBar()
 	return column(fill, "bg-background",
 		core.View{Style: fill, Children: sections},
 		core.Show{When: func() bool { return !a.wide() }, Then: func(*core.Scope) core.Node {
 			return row(core.Style{Padding: core.Symmetric(0, 8), FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
-				core.View{Style: core.Style{Direction: core.Row, Height: core.Pt(barHeight), FlexGrow: 1}, Role: core.RoleTabList, Label: "酷安", Children: items})
+				core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1}, StyleFunc: func() core.Style {
+					height, _, _ := a.navBar()
+					return core.Style{Height: core.Pt(height)}
+				}, Role: core.RoleTabList, Label: "酷安", Children: items})
 		}},
 	)
 }
@@ -426,7 +430,7 @@ func (a *App) navItem(i int, d destination, rail bool) core.Node {
 		OnPress: func(core.PressEvent) { a.selectDestination(i) },
 		Style:   size.Merge(core.Style{Padding: core.Edges{Top: top}, Gap: gap, AlignItems: core.AlignCenter, Overflow: core.Hidden}),
 		Children: []core.Node{
-			core.View{Style: core.Style{Width: core.Pt(56), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			core.View{Style: core.Style{Width: core.Pt(56), Height: core.Pt(navIndicatorHeight), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				Children: []core.Node{pill, glyph,
 					// Let multi-digit badges extend beyond the indicator.
 					core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(32), Right: core.Pt(-32), AlignItems: core.AlignStart},

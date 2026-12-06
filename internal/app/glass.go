@@ -12,16 +12,35 @@ var (
 	nativeSwitchUI bool
 )
 
+var liquidGlassKey = core.NewKey[*core.Signal[bool]]("liquid-glass", nil)
+
+func glassEnabled(cx *core.Scope) bool {
+	setting := liquidGlassKey.Use(cx)
+	return setting == nil || setting.GetUntracked()
+}
+
+func supportsGlass(cx *core.Scope) bool {
+	return supportsIOSGlass(cx) || supportsMacGlass(cx)
+}
+
 func isGlassUI(cx *core.Scope) bool {
-	return isIOSGlass(cx) || isMacGlass(cx)
+	return supportsGlass(cx) && glassEnabled(cx)
 }
 
 func isIOSGlass(cx *core.Scope) bool {
+	return supportsIOSGlass(cx) && glassEnabled(cx)
+}
+
+func supportsIOSGlass(cx *core.Scope) bool {
 	env := cx.Env()
 	return env.OS() == core.OSIOS && env.Idiom() != core.IdiomWatch && env.OSVersion().AtLeast(26, 0)
 }
 
 func isMacGlass(cx *core.Scope) bool {
+	return supportsMacGlass(cx) && glassEnabled(cx)
+}
+
+func supportsMacGlass(cx *core.Scope) bool {
 	env := cx.Env()
 	return env.OS() == core.OSMacOS && env.OSVersion().AtLeast(26, 0)
 }
@@ -47,7 +66,7 @@ func isMacResizing(cx *core.Scope) bool {
 // provideMacResizing tracks active macOS window resizes on cx and provides
 // macResizingKey to descendant scopes.
 func provideMacResizing(cx *core.Scope) {
-	if !isMacGlass(cx) {
+	if !supportsMacGlass(cx) {
 		return
 	}
 	env := cx.Env()
@@ -101,6 +120,9 @@ var floatingTabInsetKey = core.NewKey[func() core.Points]("floating-tab-inset", 
 // so scrollable lists extend behind it and place pull-to-refresh below it.
 var floatingTopInsetKey = core.NewKey[func() core.Points]("floating-top-inset", nil)
 
+// Headed lists draw the shared backdrop between their scrolling rows and chrome.
+var navBackdropHostedKey = core.NewKey[*core.Signal[bool]]("nav-backdrop-hosted", nil)
+
 func floatingTabInset(cx *core.Scope) core.Points {
 	if fn := floatingTabInsetKey.Use(cx); fn != nil {
 		return fn()
@@ -141,49 +163,55 @@ func glassClear(radius core.Points, interactive bool) core.Style {
 }
 
 // glassTopBarHeight is the compact floating chrome height on iOS Liquid Glass.
-const glassTopBarHeight core.Points = 52
+const (
+	glassTopBarHeight core.Points = 52
+	glassBarGutter    core.Points = 12
+	glassTabTop       core.Points = 6
+)
 
 // glassCircleButton is a circular interactive Liquid Glass button (40x40pt).
 func glassCircleButton(glyph *symbol, name, class string, fn func()) core.View {
-	return glassCircleButtonFace(name, fn, icon(glyph, 22, class))
+	return glassCircleAction(glyph, name, class, fn, nil)
+}
+
+var glassCircleStyle = core.Style{
+	Width: core.Pt(40), Height: core.Pt(40),
+	CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+	AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+	FlexShrink: core.NoShrink, Overflow: core.Visible,
+}
+
+func glassCircleAction(glyph *symbol, name, class string, fn func(), disabled func() bool) core.View {
+	if symbol := glassActionSymbol(glyph); iosGlassUI && symbol != "" {
+		return nativeGlassControl(name, glassCircleStyle, func(cx *core.Scope) nativeMenuButtonSpec {
+			return nativeMenuButtonSpec{Icon: symbol, Ink: nativeGlassInk(cx, class)}
+		}, func() bool { return disabled == nil || !disabled() }, fn)
+	}
+	v := glassCircleButtonFace(name, fn, icon(glyph, 22, class))
+	v.Disabled = disabled
+	return v
 }
 
 func glassCircleButtonFace(name string, fn func(), face core.Node) core.View {
-	base := core.Style{
-		Width: core.Pt(40), Height: core.Pt(40),
-		CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-		FlexShrink: core.NoShrink, Overflow: core.Hidden,
-	}
-	if !iosGlassUI && glassUI {
-		// On macOS, suspend NSGlassEffectView during active live window resize.
-		v := tap(name, fn, base, "", face)
-		v.StyleFunc = func() core.Style { return macGlassButtonStyle(20, true) }
-		return v
-	}
-	return tap(name, fn, glassRegular(20, true).Merge(base), "", face)
+	v := tap(name, fn, glassCircleStyle, "", face)
+	v.StyleFunc = func() core.Style { return glassSurfaceStyle(macResizingScope, 20, true) }
+	return v
 }
 
 // The root scope gives helpers that return a plain View access to resize state.
 var macResizingScope *core.Scope
 
-func macGlassButtonStyle(radius core.Points, interactive bool) core.Style {
-	return glassSurfaceStyle(macResizingScope, radius, interactive)
-}
-
-// glassTopScrim renders an airy frosted glass header backdrop behind floating
-// Liquid Glass headers so scrolling content shines through with clear frosted
-// blur while keeping chrome legible.
-func glassTopScrim(cx *core.Scope) core.Style {
-	p := cx.Palette()
-	bg, _ := p.Color("background")
-	if isMacResizing(cx) {
-		return core.Style{Background: bg.Faded(0.88)}
-	}
-	return core.Style{
-		Background:      bg.Faded(0.32),
-		BackdropFilters: []core.Filter{core.Blur(18)},
-	}
+func glassTopBackdrop(cx *core.Scope) core.View {
+	return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs, StyleFunc: func() core.Style {
+		if isMacResizing(cx) {
+			palette := cx.Palette()
+			bg, _ := palette.Color("background")
+			return core.Style{Background: bg.Faded(0.88)}
+		}
+		// A plain blur on iOS selects a tinted system material. Sampling
+		// the content keeps the header the same color as a blank page.
+		return core.Style{BackdropFilters: []core.Filter{core.Blur(18), core.Saturate(0.94)}}
+	}}
 }
 
 // glassBottomScrim returns a subtle bottom gradient behind floating bottom bars.
@@ -308,40 +336,53 @@ func glassTopSpacer(cx *core.Scope) core.Node {
 // glassFloatingHeader wraps content and a floating top chrome view so content
 // scrolls directly underneath the Liquid Glass header.
 func glassFloatingHeader(cx *core.Scope, header core.Node, content func(cx *core.Scope) core.Node) core.Node {
-	return glassHeader(cx, false, header, content)
+	return glassHeader(cx, glassTopBackdrop(cx), header, content)
 }
 
 func glassFloatingNavHeader(cx *core.Scope, header core.Node, content func(cx *core.Scope) core.Node) core.Node {
-	return glassHeader(cx, true, header, content)
+	hosted := core.NewSignal(cx, false)
+	backdrop := core.Show{When: func() bool { return !hosted.Get() }, Then: func(cx *core.Scope) core.Node {
+		return glassTopBackdrop(cx)
+	}}
+	return glassHeader(cx, backdrop, header, func(cx *core.Scope) core.Node {
+		navBackdropHostedKey.Provide(cx, hosted)
+		return content(cx)
+	})
 }
 
-func glassHeader(cx *core.Scope, hairline bool, header core.Node, content func(cx *core.Scope) core.Node) core.Node {
-	topH := core.NewSignal(cx, core.Points(0))
-	scrimView := core.View{
-		PointerEvents: core.PointerEventsNone,
-		Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)},
-		StyleFunc:     func() core.Style { return glassTopScrim(cx) },
+func glassBackdropThroughTitle(cx *core.Scope) core.View {
+	backdrop := glassTopBackdrop(cx)
+	material := backdrop.StyleFunc
+	backdrop.StyleFunc = func() core.Style {
+		style := material()
+		style.Top = core.Pt(-floatingTopInset(cx))
+		return style
 	}
-	overlayKids := []core.Node{scrimView, header}
-	if hairline {
-		overlayKids = append(overlayKids, core.View{
-			PointerEvents: core.PointerEventsNone,
-			Class:         "bg-outline-variant/45",
-			Style:         core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Height: core.Pt(0.5)},
-		})
+	return backdrop
+}
+
+func glassHeader(cx *core.Scope, backdrop, header core.Node, content func(cx *core.Scope) core.Node) core.Node {
+	topH := core.NewSignal(cx, core.Points(0))
+	parentInset := floatingTopInsetKey.Use(cx)
+	inset := func() core.Points {
+		if parentInset != nil {
+			return parentInset()
+		}
+		return 0
 	}
 	overlay := core.View{
 		PointerEvents: core.PointerEventsBoxNone,
-		Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+		Style:         core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), ZIndex: 1},
+		StyleFunc:     func() core.Style { return core.Style{Top: core.Pt(inset())} },
 		OnLayout: func(b core.Bounds) {
 			if absPoints(b.Size.Height-topH.GetUntracked()) >= 0.5 {
 				topH.Set(b.Size.Height)
 			}
 		},
-		Children: overlayKids,
+		Children: []core.Node{backdrop, header},
 	}
 	body := core.Func(func(cx *core.Scope) core.Node {
-		floatingTopInsetKey.Provide(cx, topH.Get)
+		floatingTopInsetKey.Provide(cx, func() core.Points { return inset() + topH.Get() })
 		return content(cx)
 	})
 	return core.View{

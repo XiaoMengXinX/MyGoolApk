@@ -29,6 +29,29 @@ const (
 	sheetDragSurface
 )
 
+var desktopPane = core.NewKey[*core.Ref]("desktop-pane", nil)
+
+func paneContent(content func(*core.Scope) core.Node) core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
+		if cx.Env().Desktop() {
+			cx.Confine()
+			ref := new(core.Ref)
+			desktopPane.Provide(cx, ref)
+			return core.View{Ref: ref, Style: fillAbs, PointerEvents: core.PointerEventsBoxNone,
+				Focusable: func() bool { return true }, Children: []core.Node{content(cx)}}
+		}
+		return content(cx)
+	})
+}
+
+// A mouse click on a desktop button does not move keyboard focus. Give the
+// pane focus when showing a popup so Escape and the menu keys go to that pane.
+func focusPopupPane(cx *core.Scope) {
+	if pane := desktopPane.Use(cx); pane != nil && !pane.HoldsFocus() {
+		pane.Focus()
+	}
+}
+
 // bottomSheet is a Material 3 modal bottom sheet: a 28dp rounded surface with
 // a drag handle over a scrim. It rises above the software keyboard and the
 // system's bottom bar, so a field in it stays in sight.
@@ -45,25 +68,28 @@ func (a *App) bottomSheetWithHeader(open func() bool, onClose func(), header cor
 // A window wider than a phone's shows it as a dialog in its middle, as
 // Material 3 does on larger screens.
 func (a *App) sheet(open func() bool, onClose func(), class string, side core.Points, dragArea sheetDragArea, header core.Node, children ...core.Node) core.Node {
+	return a.sheetWithBack(open, onClose, nil, class, side, dragArea, header, children...)
+}
+
+func (a *App) sheetWithBack(open func() bool, onClose func(), onBack func() bool, class string, side core.Points, dragArea sheetDragArea, header core.Node, children ...core.Node) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		if a.wide() {
+		if desktopPane.Use(cx) != nil || a.wide() {
 			content := children
 			if header != nil {
 				content = append([]core.Node{header}, children...)
 			}
-			return a.sheetDialog(open, onClose, class, side, content...)
+			return a.sheetDialog(cx, open, onClose, onBack, class, side, content...)
 		}
 		requestClose := func() {
 			cx.DismissKeyboard()
 			onClose()
 		}
-		return bottomSheetOf(cx, open, requestClose, class, side, dragArea, header, append(slices.Clone(children), a.modalToasts(open)))
+		return bottomSheetOf(cx, open, requestClose, onBack, class, side, dragArea, header, append(slices.Clone(children), a.modalToasts(open)))
 	})
 }
 
-func (a *App) sheetDialog(open func() bool, onClose func(), class string, side core.Points, children ...core.Node) core.Node {
+func (a *App) sheetDialog(cx *core.Scope, open func() bool, onClose func(), onBack func() bool, class string, side core.Points, children ...core.Node) core.Node {
 	glass := a.glass()
-	useGlassSurface := glass && !(side == 0 && class == "bg-background")
 	popupClass := class
 	popupStyle := core.Style{Width: core.Pt(dialogWidth), MaxWidth: core.Pct(90), MaxHeight: core.Pct(85), CornerRadius: 28, Overflow: core.Hidden,
 		Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12}
@@ -73,16 +99,21 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 		popupStyle.Shadows = []core.BoxShadow{
 			{Offset: core.Point{Y: 10}, Blur: 32, Color: core.RGBA(0, 0.22)},
 		}
-	}
-	if useGlassSurface {
 		popupClass = ""
 		popupStyle.GlassEffect = core.GlassRegular
 		popupStyle.BackdropFilters = []core.Filter{core.Blur(24)}
 	}
+	backdrop := core.Style{Background: core.RGBA(0x000000, 0.32)}
+	if desktopPane.Use(cx) != nil {
+		return paneDialog(open, onClose, backdrop, popupClass, popupStyle, append(slices.Clone(children), a.modalToasts(open)))
+	}
 	return base.Dialog{
 		Open: open,
-		OnOpenChange: func(isOpen bool, _ base.Reason) {
+		OnOpenChange: func(isOpen bool, reason base.Reason) {
 			if !isOpen {
+				if reason == base.ReasonCancel && onBack != nil && onBack() {
+					return
+				}
 				if !a.cx.Env().Desktop() {
 					a.cx.DismissKeyboard()
 				}
@@ -91,7 +122,7 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 		},
 		// A dialog fades in where it is, scrim and all, as Material 3's do.
 		Animation:     core.ModalFade,
-		BackdropStyle: core.Style{Background: core.RGBA(0x000000, 0.32)},
+		BackdropStyle: backdrop,
 		PopupClass:    popupClass,
 		PopupStyle:    popupStyle,
 		Children:      children,
@@ -99,16 +130,41 @@ func (a *App) sheetDialog(open func() bool, onClose func(), class string, side c
 	}
 }
 
-func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class string, side core.Points, dragArea sheetDragArea, header core.Node, children []core.Node) core.Node {
+func paneDialog(open func() bool, close func(), backdrop core.Style, class string, style core.Style, children []core.Node) core.Node {
+	return core.Presence{When: open, Wait: true, Then: func(cx *core.Scope) core.Node {
+		focusPopupPane(cx)
+		reduced := cx.Env().ReduceMotion()
+		visible := core.NewSignal(cx, reduced)
+		layer := core.Style{Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100),
+			JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
+		if !reduced {
+			const duration = 150 * time.Millisecond
+			layer.Transition = core.Transition{Properties: core.TransitionOpacity, Duration: duration, Easing: core.EaseOut}
+			cx.RequestAnimationFrame(func(time.Time) { visible.Set(true) })
+			cx.OnExit(func(done func()) { cx.AfterFunc(duration, done) })
+		}
+		return core.Overlay{
+			Style: layer, Role: core.RoleDialog, OnCancel: close,
+			StyleFunc: func() core.Style {
+				style := core.Style{Opacity: core.Alpha(shown(visible.Get() && cx.Present()))}
+				if !cx.Present() {
+					style.PointerEvents = core.PointerEventsNone
+				}
+				return style
+			},
+			Children: []core.Node{
+				core.View{Style: fillAbs.Merge(backdrop), NoFocus: true, OnPress: func(core.PressEvent) { close() }},
+				core.View{Class: class, Style: style, NoFocus: true, OnPress: func(core.PressEvent) {}, Children: children},
+			},
+		}
+	}}
+}
+
+func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), onBack func() bool, class string, side core.Points, dragArea sheetDragArea, header core.Node, children []core.Node) core.Node {
 	env := cx.Env()
 	glass := isGlassUI(cx)
-	// Tall full-bleed scrollable sheets (such as comment thread sheets) pass
-	// side==0 with class=="bg-background" and host opaque list rows; per iOS
-	// 26/27 HIG, large content sheets keep one uniform opaque surface from
-	// grabber to bottom edge instead of sandwiching rows between glass bands.
-	useGlassSurface := glass && !(side == 0 && class == "bg-background")
 	popupClass := class
-	if useGlassSurface {
+	if glass {
 		popupClass = ""
 	}
 	bottomInset := core.NewMemo(cx, func() core.Points {
@@ -122,8 +178,6 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class strin
 			st.CornerRadii = core.Corners{TopLeft: 34, TopRight: 34}
 			st.BorderCurve = core.BorderCurveContinuous
 			st.Overflow = core.Hidden
-		}
-		if useGlassSurface {
 			st.GlassEffect = core.GlassRegular
 			st.BackdropFilters = []core.Filter{core.Blur(24)}
 		}
@@ -140,8 +194,8 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), class strin
 	}
 	sheet := base.Sheet{
 		Open: open,
-		OnOpenChange: func(isOpen bool, _ base.Reason) {
-			if !isOpen {
+		OnOpenChange: func(isOpen bool, reason base.Reason) {
+			if !isOpen && (reason != base.ReasonCancel || onBack == nil || !onBack()) {
 				onClose()
 			}
 		},

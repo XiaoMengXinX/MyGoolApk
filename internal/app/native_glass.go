@@ -33,7 +33,3 @@ func glassTintedFill(token string, direct core.Color, alpha float32, radius core
 		}}
 	})
 }
-
-func glassProminentBackdrop(radius core.Points) core.Node {
-	return glassTintedFill("primary", 0, 0.90, radius, false)
-}

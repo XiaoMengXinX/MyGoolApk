@@ -40,11 +40,18 @@ type localState struct {
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`
 	MonetPalette         string                       `json:"monetPalette,omitempty"` // Android's system palette, as MonetView reports it
+	ThemeColor           core.Color                   `json:"themeColor,omitempty"`
+	CustomThemeColor     core.Color                   `json:"customThemeColor,omitempty"`
+	BackgroundMode       backgroundMode               `json:"backgroundMode,omitempty"`
+	BackgroundColor      core.Color                   `json:"backgroundColor,omitempty"`
+	DisableLiquidGlass   bool                         `json:"disableLiquidGlass,omitempty"`
 	PredictiveBack       bool                         `json:"predictiveBack"`
 	ThemeMode            int                          `json:"themeMode"`           // 0 follows the system, 1 light, 2 dark
 	TextScale            float32                      `json:"textScale,omitempty"` // 0 follows the system
 	FollowGroup          int                          `json:"followGroup,omitempty"`
-	HomeChannels         []string                     `json:"homeChannels"` // nil keeps the default channels
+	HomeChannelOrder     []string                     `json:"homeChannelOrder,omitempty"`
+	HomeChannels         []string                     `json:"homeChannels"`               // legacy list of optional channels; an empty list hid all optional channels
+	HomeBuiltInOrder     []tabKind                    `json:"homeBuiltInOrder,omitempty"` // legacy order within the first three slots
 	AccountCards         map[string]accountCardLayout `json:"accountCards,omitempty"`
 	AccountShortcuts     map[string][]string          `json:"accountShortcuts,omitempty"`
 	RandomDeviceModel    bool                         `json:"randomDeviceModel,omitempty"`
@@ -74,7 +81,8 @@ type localState struct {
 	// PerfLogUntil is when the performance log turns itself off.
 	PerfLogUntil time.Time `json:"perfLogUntil,omitzero"`
 	// Window is where a desktop's window was, to open there again.
-	Window core.WindowFrame `json:"window,omitzero"`
+	Window           core.WindowFrame `json:"window,omitzero"`
+	DesktopListWidth core.Points      `json:"desktopListWidth,omitempty"`
 }
 
 func (s localState) customAIMinLength() int {

@@ -9,9 +9,13 @@ import (
 )
 
 type iosNativeMenu struct {
-	cx       *core.NativeContext
-	button   objc.ID
-	revision uint64
+	cx         *core.NativeContext
+	button     objc.ID
+	revision   uint64
+	action     bool
+	selected   bool
+	avatarPath string
+	avatar     objc.ID
 }
 
 func menuSel(name string) objc.SEL { return objc.RegisterName(name) }
@@ -26,7 +30,7 @@ func newIOSNativeMenu(cx *core.NativeContext) core.NativeComponent {
 	btn.Send(menuSel("retain"))
 	clear := objc.ID(objc.GetClass("UIColor")).Send(menuSel("clearColor"))
 	btn.Send(menuSel("setBackgroundColor:"), clear)
-	btn.Send(menuSel("setShowsMenuAsPrimaryAction:"), true)
+	btn.Send(menuSel("setClipsToBounds:"), false)
 	return &iosNativeMenu{cx: cx, button: btn}
 }
 
@@ -39,26 +43,76 @@ func (m *iosNativeMenu) SetProp(name string, value any) {
 		m.button.Send(menuSel("setAccessibilityLabel:"), menuNSString(value.(string)))
 	case "button":
 		m.applyButtonConfig(value.(nativeMenuButtonSpec))
+	case "enabled":
+		m.button.Send(menuSel("setEnabled:"), value.(bool))
+	case "action":
+		if !m.action {
+			m.action = true
+			m.onPress(func() {
+				if m.cx != nil {
+					m.cx.Emit("press", nil)
+				}
+			})
+		}
 	case "items":
+		m.button.Send(menuSel("setShowsMenuAsPrimaryAction:"), true)
 		items := value.(nativeMenuItems)
 		m.revision = items.revision
 		m.rebuildMenu(items)
 	}
 }
 
+func (m *iosNativeMenu) onPress(press func()) {
+	block := apple.NewBlock(func(_ objc.Block, _ objc.ID) { press() })
+	action := objc.ID(objc.GetClass("UIAction")).Send(menuSel("actionWithHandler:"), block)
+	block.Release()
+	m.button.Send(menuSel("addAction:forControlEvents:"), action, uint64(1<<13)) // PrimaryActionTriggered
+}
+
 func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 	cfgClass := objc.ID(objc.GetClass("UIButtonConfiguration"))
 	factory := "glassButtonConfiguration"
-	if spec.Style == "gray" {
+	switch spec.Style {
+	case "clear":
+		factory = "clearGlassButtonConfiguration"
+	case "plain":
+		factory = "plainButtonConfiguration"
+	case "gray":
 		factory = "grayButtonConfiguration"
+	case "prominent":
+		factory = "prominentGlassButtonConfiguration"
 	}
 	cfg := cfgClass.Send(menuSel(factory))
 	// UIButtonConfigurationCornerStyleCapsule = 4, UIButtonConfigurationSizeSmall = 1
 	cfg.Send(menuSel("setCornerStyle:"), int64(4))
 	cfg.Send(menuSel("setButtonSize:"), int64(1))
-	cfg.Send(menuSel("setBaseForegroundColor:"), objc.ID(objc.GetClass("UIColor")).Send(menuSel("labelColor")))
+	colors := objc.ID(objc.GetClass("UIColor"))
+	ink := colors.Send(menuSel("labelColor"))
+	color := func(c core.Color) objc.ID {
+		r, g, b, a := c.Components()
+		return colors.Send(menuSel("colorWithRed:green:blue:alpha:"), r, g, b, a)
+	}
+	if spec.Tint != 0 {
+		cfg.Send(menuSel("setBaseBackgroundColor:"), color(spec.Tint))
+	}
+	if spec.Ink != 0 {
+		ink = color(spec.Ink)
+	}
+	cfg.Send(menuSel("setBaseForegroundColor:"), ink)
+	alignment, weight := int64(0), float64(0.23) // center, semibold
+	if spec.Stacked {
+		weight = 0
+		cfg.Send(menuSel("setContentInsets:"), struct{ top, leading, bottom, trailing float64 }{})
+	} else if spec.Leading {
+		alignment, weight = 4, 0 // leading, regular
+		cfg.Send(menuSel("setContentInsets:"), struct{ top, leading, bottom, trailing float64 }{leading: 14, trailing: 14})
+	} else if spec.Compact {
+		// The layout sizer supplies the capsule's padding.
+		cfg.Send(menuSel("setContentInsets:"), struct{ top, leading, bottom, trailing float64 }{})
+	}
+	m.button.Send(menuSel("setContentHorizontalAlignment:"), alignment)
 	if spec.Title != "" {
-		font := objc.ID(objc.GetClass("UIFont")).Send(menuSel("systemFontOfSize:weight:"), spec.FontSize, float64(0.23))
+		font := objc.ID(objc.GetClass("UIFont")).Send(menuSel("systemFontOfSize:weight:"), spec.FontSize, weight)
 		attrs := objc.ID(objc.GetClass("NSDictionary")).Send(menuSel("dictionaryWithObject:forKey:"), font, menuNSString("NSFont"))
 		title := objc.ID(objc.GetClass("NSAttributedString")).Send(menuSel("alloc")).Send(menuSel("initWithString:attributes:"), menuNSString(spec.Title), attrs)
 		cfg.Send(menuSel("setAttributedTitle:"), title)
@@ -68,15 +122,82 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 	if spec.Icon != "" {
 		size, weight := 17.0, int64(5) // UIImageSymbolWeightMedium
 		if spec.Title != "" {
-			size, weight = spec.FontSize*0.78, 6               // UIImageSymbolWeightSemibold
-			cfg.Send(menuSel("setImagePlacement:"), uint64(8)) // NSDirectionalRectEdgeTrailing
-			cfg.Send(menuSel("setImagePadding:"), float64(4))
+			size, weight = spec.FontSize*0.78, 6 // UIImageSymbolWeightSemibold
+			if spec.Stacked {
+				size, weight = 16, 5
+				cfg.Send(menuSel("setImagePlacement:"), uint64(1)) // NSDirectionalRectEdgeTop
+			} else if spec.Leading {
+				size, weight = 17, 5
+			} else if spec.Style != "prominent" {
+				cfg.Send(menuSel("setImagePlacement:"), uint64(8)) // NSDirectionalRectEdgeTrailing
+			} else {
+				size = spec.FontSize
+			}
+			gap := 4.0
+			if spec.Stacked {
+				gap = 2
+			} else if spec.Leading {
+				gap = 8
+			}
+			cfg.Send(menuSel("setImagePadding:"), gap)
 		}
 		symbol := objc.ID(objc.GetClass("UIImageSymbolConfiguration")).Send(menuSel("configurationWithPointSize:weight:"), size, weight)
 		image := objc.ID(objc.GetClass("UIImage")).Send(menuSel("systemImageNamed:withConfiguration:"), menuNSString(spec.Icon), symbol)
 		cfg.Send(menuSel("setImage:"), image)
 	}
+	if image := m.avatarImage(spec.ImagePath); image != 0 {
+		cfg.Send(menuSel("setContentInsets:"), struct{ top, leading, bottom, trailing float64 }{})
+		cfg.Send(menuSel("setImage:"), image)
+	}
 	m.button.Send(menuSel("setConfiguration:"), cfg)
+	if spec.Selected != m.selected {
+		m.selected = spec.Selected
+		const selectedTrait = uint64(1 << 3) // UIAccessibilityTraitSelected
+		traits := objc.Send[uint64](m.button, menuSel("accessibilityTraits"))
+		if spec.Selected {
+			traits |= selectedTrait
+		} else {
+			traits &^= selectedTrait
+		}
+		m.button.Send(menuSel("setAccessibilityTraits:"), traits)
+	}
+}
+
+// Use a 32pt original-rendering image inside the same button as its glass.
+func (m *iosNativeMenu) avatarImage(path string) objc.ID {
+	if m.avatarPath == path {
+		return m.avatar
+	}
+	m.avatarPath = path
+	if m.avatar != 0 {
+		m.avatar.Send(menuSel("release"))
+		m.avatar = 0
+	}
+	if path == "" {
+		return 0
+	}
+	image := objc.ID(objc.GetClass("UIImage")).Send(menuSel("imageWithContentsOfFile:"), menuNSString(path))
+	if image == 0 {
+		return 0
+	}
+	type imageSize struct{ width, height float64 }
+	type imageRect struct{ x, y, width, height float64 }
+	size := objc.Send[imageSize](image, menuSel("size"))
+	const side = 32.0
+	scale := side / min(size.width, size.height)
+	w, h := size.width*scale, size.height*scale
+	bounds := imageRect{width: side, height: side}
+	renderer := objc.ID(objc.GetClass("UIGraphicsImageRenderer")).Send(menuSel("alloc")).Send(menuSel("initWithSize:"), imageSize{side, side})
+	draw := apple.NewBlock(func(_ objc.Block, _ objc.ID) {
+		circle := objc.ID(objc.GetClass("UIBezierPath")).Send(menuSel("bezierPathWithOvalInRect:"), bounds)
+		circle.Send(menuSel("addClip"))
+		image.Send(menuSel("drawInRect:"), imageRect{(side - w) / 2, (side - h) / 2, w, h})
+	})
+	picture := renderer.Send(menuSel("imageWithActions:"), draw)
+	draw.Release()
+	renderer.Send(menuSel("release"))
+	m.avatar = picture.Send(menuSel("imageWithRenderingMode:"), int64(1)).Send(menuSel("retain")) // always original
+	return m.avatar
 }
 
 func (m *iosNativeMenu) rebuildMenu(items nativeMenuItems) {
@@ -129,6 +250,7 @@ func (m *iosNativeMenu) rebuildMenu(items nativeMenuItems) {
 
 func (m *iosNativeMenu) Close() {
 	m.cx = nil
+	m.avatarImage("")
 	if m.button != 0 {
 		m.button.Send(menuSel("setMenu:"), objc.ID(0))
 		m.button.Send(menuSel("release"))

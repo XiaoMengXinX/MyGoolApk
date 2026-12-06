@@ -9,6 +9,7 @@ require (
 	github.com/nsgo-dev/nsgo v0.5.0
 	github.com/sashabaranov/go-openai v1.44.0
 	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
+	github.com/worldiety/material-color-utilities v0.0.0-20250324124753-a84b74640c16
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
