@@ -7,9 +7,11 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/diaglog"
 )
 
-const fixedHomeChannels = headlineTab + 1
+const builtInHomeChannels = headlineTab + 1
 
 type homeChannelPicker struct {
 	a        *App
@@ -46,8 +48,8 @@ func (p *homeChannelPicker) configure(config homeChannelConfig) {
 		return
 	}
 	p.config = config
-	tabs := config.visible(p.a.local.HomeChannels)
-	p.a.replaceRootTabs(p.a.home, tabs, config.defaultIndex(tabs))
+	tabs := config.visible(p.a.local)
+	p.a.replaceRootTabs(p.a.home, tabs, homeHeadlineIndex(tabs))
 }
 
 func (p *homeChannelPicker) apply() {
@@ -58,7 +60,7 @@ func (p *homeChannelPicker) apply() {
 func (p *homeChannelPicker) applySelection(tabs []pageTab, selected pageTab) {
 	p.gridTabs.Set(tabs)
 	a, g := p.a, p.a.home.GetUntracked()
-	first := p.config.defaultIndex(tabs)
+	first := homeHeadlineIndex(tabs)
 	index := tabIndex(tabs, selected)
 	if index < 0 {
 		index = first
@@ -69,13 +71,21 @@ func (p *homeChannelPicker) applySelection(tabs []pageTab, selected pageTab) {
 	}
 	var channels []string
 	if !slices.Equal(tabs, p.config.defaults) {
-		channels = make([]string, 0, len(tabs)-len(p.config.fixed))
-		for _, tab := range tabs[len(p.config.fixed):] {
-			channels = append(channels, tab.URL)
+		channels = make([]string, 0, len(tabs))
+		for _, tab := range tabs {
+			channels = append(channels, homeChannelID(tab))
 		}
+		saved := a.local.HomeChannelOrder
+		if saved == nil {
+			saved = a.local.HomeChannels
+		}
+		channels = p.config.keepUnavailable(channels, saved)
 	}
-	a.local.HomeChannels = channels
+	a.local.HomeChannelOrder = channels
+	a.local.HomeChannels = nil
+	a.local.HomeBuiltInOrder = nil
 	a.saveLocalState()
+	diaglog.Infof("home channels: saved visible=%d custom_order=%t", len(tabs), channels != nil)
 	next := a.newTabGroup(a.cx, tabs, index)
 	next.first = first
 	a.home.Set(next)
@@ -100,7 +110,7 @@ func (p *homeChannelPicker) view() core.Node {
 	top := func() core.Points {
 		h := topBarHeight
 		if glass {
-			h = glassTopBarHeight
+			h = glassTopBarHeight + glassTabTop
 		}
 		return max(env.SafeArea().Top, 8) + h
 	}
@@ -109,7 +119,7 @@ func (p *homeChannelPicker) view() core.Node {
 	headerPad := core.Edges{Left: 16, Right: 4}
 	headerGap := core.Points(0)
 	if glass {
-		headerPad = core.Edges{Left: 16, Right: 12, Top: 4, Bottom: 8}
+		headerPad = core.Edges{Left: 16, Right: 16, Top: 4, Bottom: 8}
 		headerGap = 8
 	}
 	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Padding: headerPad, Gap: headerGap}, "",
@@ -155,8 +165,13 @@ func (p *homeChannelPicker) view() core.Node {
 		}
 	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		if glass && p.a.wide() {
-			// Keep the picker in Home's pane so the detail pane stays accessible.
+		split := p.a.size.Get() == expanded
+		if (split && env.Desktop()) || (glass && p.a.wide()) {
+			// Keep the picker and its backdrop inside Home's pane.
+			gutter := core.Points(0)
+			if glass {
+				gutter = glassBarGutter
+			}
 			return core.Presence{When: p.open.Get, Wait: true, Then: func(cx *core.Scope) core.Node {
 				reduced := core.Untracked(cx, cx.Env().ReduceMotion)
 				entered := core.NewSignal(cx, reduced)
@@ -166,7 +181,7 @@ func (p *homeChannelPicker) view() core.Node {
 				}
 				visible := func() bool { return entered.Get() && cx.Present() }
 				return core.View{
-					Label: "全部频道",
+					Label: "全部频道", PointerEvents: core.PointerEventsBoxNone,
 					Style: fillAbs.Merge(core.Style{Overflow: core.Hidden}),
 					StyleFunc: func() core.Style {
 						if !cx.Present() {
@@ -176,24 +191,28 @@ func (p *homeChannelPicker) view() core.Node {
 					},
 					Children: []core.Node{
 						core.View{
+							TestID: "home-channels-backdrop",
 							Style: fillAbs.Merge(core.Style{Background: backdrop, Transition: core.Transition{
 								Duration: panelMotion.Duration, Easing: emphasized, Properties: core.TransitionOpacity,
 							}}),
 							StyleFunc: func() core.Style {
-								if visible() {
-									return core.Style{Opacity: core.Alpha(1)}
+								style := core.Style{Opacity: core.Alpha(shown(visible()))}
+								if !glass {
+									style.Top = core.Pt(top())
 								}
-								return core.Style{Opacity: core.Alpha(0)}
+								return style
 							},
 							OnPress: func(core.PressEvent) { p.close() },
 						},
 						core.View{
 							PointerEvents: core.PointerEventsBoxNone,
 							Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
-							StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: top() + 8, Left: 12, Right: 12}} },
+							StyleFunc: func() core.Style {
+								return core.Style{Padding: core.Edges{Top: top(), Left: gutter, Right: gutter}}
+							},
 							Children: []core.Node{core.View{
 								Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: panelMotion,
-									CornerRadius: 28, BorderCurve: core.BorderCurveContinuous},
+									CornerRadius: panelStyle.CornerRadius, CornerRadii: panelStyle.CornerRadii, BorderCurve: panelStyle.BorderCurve},
 								StyleFunc: func() core.Style {
 									if visible() {
 										return core.Style{}
@@ -226,12 +245,11 @@ func (p *homeChannelPicker) view() core.Node {
 			},
 			PopupStyle: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(640), FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: panelMotion},
 			PopupStyleFunc: func() core.Style {
-				m := core.Edges{Top: top()}
+				style := core.Style{Margin: core.Edges{Top: top()}}
 				if glass {
-					m.Top = top() + 8
-					m.Left, m.Right = 12, 12
+					style.Width = core.Pt(min(640, env.Window().Width-2*glassBarGutter))
 				}
-				return core.Style{Margin: m}
+				return style
 			},
 			Children: []core.Node{panel()},
 		}
@@ -242,7 +260,6 @@ const (
 	channelColumns    = 4
 	channelTileHeight = 48
 	channelGap        = 8
-	channelRowStep    = channelTileHeight + channelGap
 )
 
 type reorderDrag struct {
@@ -272,22 +289,28 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 	drag := core.NewSignal(cx, idle)
 	offset := core.NewSignal(cx, core.Point{})
 	motion := core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionTransform}
+	tileHeight := scaledPillHeight(cx, lineHeight(textSecondary), channelTileHeight, 28)
+	rowStep := tileHeight + channelGap
 	step := func(w core.Points) core.Points { return (w + channelGap) / channelColumns }
 	origin := func(i int) core.Point {
-		return core.Point{X: core.Points(i%channelColumns) * step(width.Get()), Y: core.Points(i / channelColumns * channelRowStep)}
+		return core.Point{X: core.Points(i%channelColumns) * step(width.Get()), Y: core.Points(i/channelColumns) * rowStep}
 	}
 	position := func(i int) core.Style {
 		at := origin(i)
 		return core.Style{Left: core.Pt(at.X), Top: core.Pt(at.Y), Width: core.Pt(max(0, step(width.Get())-channelGap))}
 	}
+	glass := isGlassUI(cx)
 	tileRadius := core.Points(12)
-	if isGlassUI(cx) {
+	tileClass, previewClass := "bg-surface-container-high", "bg-surface-container-highest"
+	if glass {
 		tileRadius = 16
+		tileClass, previewClass = "bg-on-surface/8", "bg-on-surface/16"
 	}
-	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(channelTileHeight), CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(tileHeight), CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
 	removeStyle := core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Width: core.Pt(32), Height: core.Pt(24),
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, CornerRadius: 12, Overflow: core.Hidden}
+	titleStyle := textStyle(textSecondary, 500).Merge(core.Style{Padding: core.Edges{Left: 4, Right: 4}})
 	revealOrder := func() {
 		drag.Set(idle)
 		p.gridTabs.Set(p.draft.GetUntracked())
@@ -297,37 +320,28 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 		v := core.View{
 			Role: core.RoleButton, Label: tab.Title, Style: tileStyle,
 			StyleFunc: func() core.Style { return position(i) },
-			ClassFunc: func() string {
-				if !editing {
-					g := p.a.home.Get()
-					if g.tabs[g.selected.Get()] == tab {
-						if isGlassUI(cx) {
-							return "bg-primary/20"
-						}
-						return "bg-secondary-container"
-					}
-				}
-				if isGlassUI(cx) {
-					return "bg-on-surface/8"
-				}
-				return "bg-surface-container-high"
-			},
+			Children:  []core.Node{core.Text{Content: tab.Title, MaxLines: 1, Class: "text-on-surface", Style: titleStyle}},
 		}
-		ink := "text-on-surface"
-		if editing && i < len(p.config.fixed) {
-			ink = "text-on-surface-variant/60"
-			v.Role = core.RoleNone
-		}
-		v.Children = []core.Node{core.Text{Content: tab.Title, MaxLines: 1, Class: ink, Style: textStyle(textSecondary, 500)}}
 		if !editing {
+			v.ClassFunc = func() string {
+				g := p.a.home.Get()
+				if g.tabs[g.selected.Get()] != tab {
+					return tileClass
+				}
+				if glass {
+					return "bg-primary/20"
+				}
+				return "bg-secondary-container"
+			}
 			v.OnPress = func(core.PressEvent) {
 				p.applySelection(tabs, tab)
 				p.dismiss()
 			}
 			v = pressable(v)
-		} else if i >= len(p.config.fixed) {
-			v.Label = "调整" + tab.Title
+		} else {
+			v.Class = tileClass
 			v.Style.Transition = motion
+			v.Label = "调整" + tab.Title
 			v.StyleFunc = func() core.Style {
 				d := drag.Get()
 				s := position(i)
@@ -354,10 +368,10 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 				switch e.Phase {
 				case core.GestureBegan, core.GestureChanged, core.GestureEnded:
 					x := i%channelColumns + int(math.Round(float64(e.Translation.X/step(width.GetUntracked()))))
-					y := i/channelColumns + int(math.Round(float64(e.Translation.Y/channelRowStep)))
+					y := i/channelColumns + int(math.Round(float64(e.Translation.Y/rowStep)))
 					x = min(max(x, 0), channelColumns-1)
 					y = min(max(y, 0), (len(tabs)-1)/channelColumns)
-					d.to = min(max(y*channelColumns+x, len(p.config.fixed)), len(tabs)-1)
+					d.to = min(y*channelColumns+x, len(tabs)-1)
 					if e.Phase == core.GestureEnded {
 						d.settling = true
 						if i != d.to {
@@ -372,19 +386,19 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 				}
 				drag.Set(d)
 			}
-			remove := tap("隐藏"+tab.Title, func() {
-				current := p.draft.GetUntracked()
-				at := slices.Index(current, tab)
-				p.setDraft(slices.Delete(slices.Clone(current), at, at+1))
-			}, removeStyle, "",
-				icon(&symbols.Close, 16, "text-on-surface-variant"))
-			v.Children = append(v.Children, remove)
+			if tab.Kind != tabHeadline {
+				remove := tap("隐藏"+tab.Title, func() {
+					current := p.draft.GetUntracked()
+					p.setDraft(slices.DeleteFunc(slices.Clone(current), func(t pageTab) bool { return t == tab }))
+				}, removeStyle, "", icon(&symbols.Close, 16, "text-on-surface-variant"))
+				v.Children = append(v.Children, remove)
+			}
 		}
 		nodes = append(nodes, v)
 	}
 	if editing {
 		// The preview stays above the channels without reparenting the touch target.
-		nodes = append(nodes, core.View{Class: "bg-surface-container-highest", PointerEvents: core.PointerEventsNone,
+		nodes = append(nodes, core.View{Class: previewClass, PointerEvents: core.PointerEventsNone,
 			Style:                       tileStyle.Merge(core.Style{ShadowColor: core.RGBA(0x000000, 0.28), ShadowRadius: 5, ShadowOffset: core.Point{Y: 2}}),
 			AccessibilityElementsHidden: func() bool { return true },
 			StyleFunc: func() core.Style {
@@ -409,24 +423,29 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 				}
 			},
 			Children: []core.Node{
-				labelFunc(func() string {
+				core.Text{ContentFunc: func() string {
 					if i := drag.Get().from; i >= 0 {
 						return tabs[i].Title
 					}
 					return ""
-				}, textSecondary, 500, "text-on-surface"),
-				core.View{Style: removeStyle, Children: []core.Node{icon(&symbols.Close, 16, "text-on-surface-variant")}},
+				}, Class: "text-on-surface", MaxLines: 1, Style: titleStyle},
+				core.Show{When: func() bool {
+					i := drag.Get().from
+					return i >= 0 && tabs[i].Kind != tabHeadline
+				}, Then: func(*core.Scope) core.Node {
+					return core.View{Style: removeStyle, Children: []core.Node{icon(&symbols.Close, 16, "text-on-surface-variant")}}
+				}},
 			},
 		})
 	}
 	rows := (len(tabs) + channelColumns - 1) / channelColumns
-	return core.View{Style: core.Style{Height: core.Pt(core.Points(rows*channelRowStep - channelGap)), FlexShrink: core.NoShrink},
+	return core.View{Style: core.Style{Height: core.Pt(core.Points(rows)*rowStep - channelGap), FlexShrink: core.NoShrink},
 		OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) }, Children: nodes}
 }
 
 func (p *homeChannelPicker) channelOptions(*core.Scope) core.Node {
 	tabs := p.draft.Get()
-	if slices.Equal(tabs, p.config.defaults) && len(p.config.available)+len(p.config.fixed) == len(tabs) {
+	if slices.Equal(tabs, p.config.defaults) && len(p.config.available) == len(tabs) {
 		return core.Group{}
 	}
 	var children []core.Node

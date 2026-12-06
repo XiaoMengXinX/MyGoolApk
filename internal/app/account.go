@@ -143,6 +143,7 @@ const meCardGap core.Points = 16
 // mePage is the account tab: the profile, then the lists and settings.
 func (a *App) mePage(cx *core.Scope) core.Node {
 	s := &a.account
+	var scroll core.Ref
 	signedIn := func() bool { return s.uid.Get() != "" }
 	// The cards load at launch and again each time the page is selected.
 	cx.Effect(func() {
@@ -176,7 +177,10 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 			Children:      []core.Node{badge(func() int { return s.unread.Get().Total() })},
 		},
 	}}
-	scan := iconAction(&symbols.QrCodeScanner, "扫一扫", func() { a.push(routeQRScanner, "") })
+	var scan core.Node
+	if !cx.Env().Desktop() {
+		scan = iconAction(&symbols.QrCodeScanner, "扫一扫", func() { a.push(routeQRScanner, "") })
+	}
 	manage := iconAction(&symbols.Person, "账号管理", func() { a.push(routeAccounts, "") })
 	settings := iconAction(&symbols.Settings, "设置", a.openSettings)
 	if isGlassUI(cx) {
@@ -193,11 +197,11 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 			},
 		}
 		return glassFloatingHeader(cx, header, func(cx *core.Scope) core.Node {
-			return core.Scroll{HideIndicator: true, Style: fill, Children: []core.Node{
+			return core.Scroll{Ref: &scroll, HideIndicator: true, Style: fill, Children: []core.Node{
 				column(core.Style{Padding: core.Edges{Top: 4, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
 					glassTopSpacer(cx),
 					head,
-					column(core.Style{}, "", shortcuts, a.accountCardSection()),
+					column(core.Style{}, "", shortcuts, a.accountCardSection(&scroll)),
 					bottomSpace(8, false),
 				),
 			}}
@@ -207,9 +211,9 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 		a.topBar(
 			core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
 			scan, core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }}, manage, settings),
-		core.Scroll{Style: fill, Children: []core.Node{
+		core.Scroll{Ref: &scroll, Style: fill, Children: []core.Node{
 			column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
-				head, column(core.Style{}, "", shortcuts, a.accountCardSection())),
+				head, column(core.Style{}, "", shortcuts, a.accountCardSection(&scroll))),
 		}},
 	)
 }
@@ -266,25 +270,27 @@ func (a *App) myRatingsPage(cx *core.Scope) core.Node {
 		})
 	}
 	load()
-	return a.screen(titled("我的点评"), nil, core.Dynamic(func(cx *core.Scope) core.Node {
-		if err := errText.Get(); err != "" {
-			return statusBlock("加载失败", err, "重试", load)
-		}
-		items := tabs.Get()
-		if items == nil {
-			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
-		}
-		if len(items) == 0 {
-			return statusBlock("暂无点评", "", "", nil)
-		}
-		pages := make([]pageTab, len(items))
-		for i, item := range items {
-			pages[i] = pageTab{Title: item.Title, Kind: tabPage, URL: item.URL}
-		}
-		g := a.newTabGroup(cx, pages, 0)
-		g.pushed = true
-		return g.view(cx, nil)
-	}))
+	return a.glassScreen(cx, titled("我的点评"), nil, func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			if err := errText.Get(); err != "" {
+				return statusBlock("加载失败", err, "重试", load)
+			}
+			items := tabs.Get()
+			if items == nil {
+				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+			}
+			if len(items) == 0 {
+				return statusBlock("暂无点评", "", "", nil)
+			}
+			pages := make([]pageTab, len(items))
+			for i, item := range items {
+				pages[i] = pageTab{Title: item.Title, Kind: tabPage, URL: item.URL}
+			}
+			g := a.newTabGroup(cx, pages, 0)
+			g.pushed = true
+			return g.view(cx, nil)
+		})
+	})
 }
 
 func (a *App) guestCard() core.Node {

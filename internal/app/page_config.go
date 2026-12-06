@@ -11,60 +11,47 @@ import (
 )
 
 type homeChannelConfig struct {
-	fixed, available, defaults []pageTab
-	first                      int
+	defaults, available []pageTab
+	legacyFixedCount    int
 }
 
 func defaultHomeChannelConfig() homeChannelConfig {
-	return homeChannelConfig{fixed: homeTabs[:fixedHomeChannels], available: homeTabs[fixedHomeChannels:], defaults: homeTabs, first: headlineTab}
+	return homeChannelConfig{defaults: homeTabs, available: homeTabs, legacyFixedCount: builtInHomeChannels}
 }
 
 func configuredHome(config backend.TabConfig) homeChannelConfig {
-	result := defaultHomeChannelConfig()
 	if len(config.Tabs) == 0 {
-		return result
+		return defaultHomeChannelConfig()
 	}
 
-	result.fixed = slices.Clone(result.fixed)
-	result.available = nil
-	var shown []pageTab
-	defaultURL := ""
+	builtIn := slices.Clone(homeTabs[:builtInHomeChannels])
+	builtInNames := map[string]tabKind{
+		"V11_VERTICAL_TOPIC":   tabTopics,
+		"V15_HOME_TAB_FOLLOW":  tabFollow,
+		"V9_HOME_TAB_HEADLINE": tabHeadline,
+	}
+	var fixed, shown, available []pageTab
 	for _, item := range config.Tabs {
-		switch item.Name {
-		case "V11_VERTICAL_TOPIC", "V15_HOME_TAB_FOLLOW", "V9_HOME_TAB_HEADLINE":
-			kind := map[string]tabKind{
-				"V11_VERTICAL_TOPIC": tabTopics, "V15_HOME_TAB_FOLLOW": tabFollow, "V9_HOME_TAB_HEADLINE": tabHeadline,
-			}[item.Name]
-			result.fixed[kind].Title = item.Title
-			if item.Name == config.Default {
-				result.first = int(kind)
-			}
+		if kind, ok := builtInNames[item.Name]; ok {
+			builtIn[kind].Title = item.Title
 			continue
 		}
 		tab, ok := rootPageTab(item)
-		if !ok || slices.ContainsFunc(result.available, func(t pageTab) bool { return t.URL == tab.URL }) ||
-			slices.ContainsFunc(result.fixed, func(t pageTab) bool { return t.URL == tab.URL }) {
+		if !ok || tabIndex(available, tab) >= 0 {
 			continue
 		}
+		available = append(available, tab)
 		if item.Fixed {
-			result.fixed = append(result.fixed, tab)
-		} else {
-			result.available = append(result.available, tab)
-			if !item.Hidden {
-				shown = append(shown, tab)
-			}
-		}
-		if item.Name == config.Default {
-			defaultURL = tab.URL
+			fixed = append(fixed, tab)
+		} else if !item.Hidden {
+			shown = append(shown, tab)
 		}
 	}
-	result.defaults = append(slices.Clone(result.fixed), shown...)
-	if defaultURL != "" {
-		if i := slices.IndexFunc(result.defaults, func(t pageTab) bool { return t.URL == defaultURL }); i >= 0 {
-			result.first = i
-		}
+	return homeChannelConfig{
+		defaults:         append(slices.Concat(builtIn, fixed), shown...),
+		available:        append(builtIn, available...),
+		legacyFixedCount: len(builtIn) + len(fixed),
 	}
-	return result
 }
 
 func rootPageTab(item backend.ConfiguredTab) (pageTab, bool) {
@@ -78,27 +65,73 @@ func rootPageTab(item backend.ConfiguredTab) (pageTab, bool) {
 	return pageTab{Title: item.Title, URL: item.URL, Kind: tabPage}, true
 }
 
-func (c homeChannelConfig) visible(saved []string) []pageTab {
-	if saved == nil {
-		return c.defaults
+func homeChannelID(tab pageTab) string {
+	switch tab.Kind {
+	case tabTopics:
+		return "topics"
+	case tabFollow:
+		return "follow"
+	case tabHeadline:
+		return "headline"
+	default:
+		return tab.URL
 	}
-	tabs := slices.Clone(c.fixed)
-	for _, url := range saved {
-		for _, tab := range c.available {
-			if tab.URL == url && !slices.Contains(tabs, tab) {
-				tabs = append(tabs, tab)
+}
+
+func (c homeChannelConfig) visible(local localState) []pageTab {
+	if len(local.HomeChannelOrder) != 0 {
+		tabs := c.ordered(nil, local.HomeChannelOrder)
+		if homeHeadlineIndex(tabs) < 0 {
+			tabs = slices.Insert(tabs, 0, c.defaults[headlineTab])
+		}
+		return tabs
+	}
+	tabs := slices.Clone(c.defaults)
+	if len(local.HomeBuiltInOrder) == builtInHomeChannels {
+		var used [builtInHomeChannels]bool
+		for i, kind := range local.HomeBuiltInOrder {
+			if kind < tabTopics || kind > tabHeadline || used[kind] {
+				copy(tabs, c.defaults)
 				break
+			}
+			used[kind] = true
+			tabs[i] = c.defaults[kind]
+		}
+	}
+	if local.HomeChannels != nil {
+		return c.ordered(tabs[:c.legacyFixedCount], local.HomeChannels)
+	}
+	return tabs
+}
+
+func (c homeChannelConfig) ordered(tabs []pageTab, order []string) []pageTab {
+	for _, id := range order {
+		if i := slices.IndexFunc(c.available, func(t pageTab) bool { return homeChannelID(t) == id }); i >= 0 {
+			tab := c.available[i]
+			if tabIndex(tabs, tab) < 0 {
+				tabs = append(tabs, tab)
 			}
 		}
 	}
 	return tabs
 }
 
-func (c homeChannelConfig) defaultIndex(tabs []pageTab) int {
-	if i := tabIndex(tabs, c.defaults[c.first]); i >= 0 {
-		return i
+func (c homeChannelConfig) keepUnavailable(order, saved []string) []string {
+	// The bundled catalog may be missing channels until main/init arrives.
+	// Keep those saved entries before their next surviving neighbor.
+	next := len(order)
+	for _, id := range slices.Backward(saved) {
+		if i := slices.Index(order, id); i >= 0 {
+			next = i
+		} else if !slices.ContainsFunc(c.available, func(tab pageTab) bool { return homeChannelID(tab) == id }) {
+			order = slices.Insert(order, next, id)
+		}
 	}
-	return headlineTab
+	return order
+}
+
+func homeHeadlineIndex(tabs []pageTab) int {
+	return tabIndex(tabs, homeTabs[headlineTab])
 }
 
 func tabIndex(tabs []pageTab, selected pageTab) int {

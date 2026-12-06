@@ -19,10 +19,16 @@ func (a *App) topBar(content ...core.Node) core.Node {
 // iconAction is a 48dp icon button of a top bar, or a compact 40pt circular
 // interactive Liquid Glass button on iOS.
 func iconAction(glyph *symbol, name string, fn func()) core.View {
+	return iconActionWithDisabled(glyph, name, fn, nil)
+}
+
+func iconActionWithDisabled(glyph *symbol, name string, fn func(), disabled func() bool) core.View {
 	if glassUI {
-		return glassCircleButton(glyph, name, "text-on-surface", fn)
+		return glassCircleAction(glyph, name, "text-on-surface", fn, disabled)
 	}
-	return iconButton(glyph, name, "text-on-surface-variant", fn)
+	v := iconButton(glyph, name, "text-on-surface-variant", fn)
+	v.Disabled = disabled
+	return v
 }
 
 // plainIconAction is an icon button without its own glass capsule, for controls
@@ -91,20 +97,32 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 			Direction: core.Row, Height: core.Pt(40),
 			Padding: core.Symmetric(0, 14), Gap: 8,
 			CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
-			AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			AlignItems: core.AlignCenter, Overflow: core.Visible,
 		})
 		searchBtn := tap("搜索", a.openSearch, searchStyle, "",
 			icon(&symbols.Search, 20, "text-on-surface-variant"),
 			core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)})
 		searchBtn.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, 20, true) }
+		account := glassCircleButtonFace("账号", func() { a.tab.Set(3) }, a.accountAvatar(cx, 32))
+		if isIOSGlass(cx) {
+			openAccount := func() { a.tab.Set(3) }
+			a.ensureAccount()
+			path := a.imageFile(cx, func() string { return a.account.profile.Get().Author.AvatarURL })
+			account = nativeGlassControl("账号", glassCircleStyle, func(cx *core.Scope) nativeMenuButtonSpec {
+				return nativeMenuButtonSpec{Icon: "person", ImagePath: path(), Ink: nativeGlassInk(cx, "text-on-surface")}
+			}, nil, openAccount)
+			searchBtn = nativeGlassControl("搜索", fill.Merge(core.Style{Height: core.Pt(40), Overflow: core.Visible}), func(cx *core.Scope) nativeMenuButtonSpec {
+				return nativeMenuButtonSpec{Title: a.searchPlaceholder(), Icon: "magnifyingglass", Leading: true,
+					FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: nativeGlassInk(cx, "text-on-surface-variant")}
+			}, nil, a.openSearch)
+		}
 		return core.View{
 			PointerEvents: core.PointerEventsBoxNone,
 			Style:         core.Style{FlexShrink: core.NoShrink},
 			StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8)}} },
 			Children: []core.Node{
 				through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
-					glassCircleButtonFace("账号", func() { a.tab.Set(3) }, a.accountAvatar(cx, 32)),
-					searchBtn,
+					account, searchBtn,
 					actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
 						popupAction(&symbols.Comment, "发动态", a.openCompose),
 						popupAction(&symbols.Article, "写图文", func() {
@@ -189,9 +207,9 @@ func (a *App) screen(title func() string, trailing core.Node, body ...core.Node)
 // glassScreen is a pushed page whose Liquid Glass top bar floats over the
 // scrolling body on Apple platforms (iOS/macOS) so content visibly passes and
 // refracts underneath it. Elsewhere it behaves identically to screen.
-func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Node, body func(cx *core.Scope) core.Node) core.Node {
+func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Node, body func(cx *core.Scope) core.Node, belowTitle ...core.Node) core.Node {
 	if !isGlassUI(cx) {
-		return a.screen(title, trailing, body(cx))
+		return a.screen(title, trailing, append(belowTitle, body(cx))...)
 	}
 	env := a.cx.Env()
 	barItems := []core.Node{
@@ -201,7 +219,7 @@ func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Nod
 	if trailing != nil {
 		barItems = append(barItems, trailing)
 	}
-	header := core.View{
+	var header core.Node = core.View{
 		PointerEvents: core.PointerEventsBoxNone,
 		Style:         core.Style{FlexShrink: core.NoShrink},
 		StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8), Bottom: 6}} },
@@ -209,44 +227,20 @@ func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Nod
 			through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "", barItems...)),
 		},
 	}
+	if len(belowTitle) > 0 {
+		header = through(column(core.Style{FlexShrink: core.NoShrink}, "", append([]core.Node{header}, belowTitle...)...))
+	}
 	return glassFloatingNavHeader(cx, header, body)
 }
 
 // screenBack is screen with a way back of the page's own.
 func (a *App) screenBack(back func(), title func() string, trailing core.Node, body ...core.Node) core.Node {
-	if a.glass() {
-		env := a.cx.Env()
-		bar := []core.Node{
-			glassCircleButton(&symbols.Back, "返回", "text-on-surface", back),
-			core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(core.Style{FontSize: zoomed(18), LineHeight: zoomed(24), FontWeight: 600})},
-		}
-		if trailing != nil {
-			bar = append(bar, trailing)
-		}
-		top := core.View{
-			Class:     "bg-background",
-			Style:     core.Style{FlexShrink: core.NoShrink},
-			StyleFunc: func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8), Bottom: 4}} },
-			Children: []core.Node{
-				row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "", bar...),
-			},
-		}
-		return column(fill, "bg-background", append([]core.Node{top}, body...)...)
-	}
-	bar := []core.Node{
-		backAction(back),
-		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textTitle, 400))},
-	}
-	if trailing != nil {
-		bar = append(bar, trailing)
-	}
 	// The bar takes surface-container while rows are under it, as Material
 	// 3's on-scroll state of a top app bar.
 	top := core.Dynamic(func(cx *core.Scope) core.Node {
+		v := a.pageTitleBar(backAction(back), title, trailing)
 		under := scrolledUnder.Use(cx)
-		v := a.underStatusBar(
-			row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Edges{Right: 12, Left: 4}, Gap: 4, AlignItems: core.AlignCenter}, "", bar...)).(core.View)
-		if under != nil {
+		if under != nil && !a.glass() {
 			v.Style.Transition = core.Transition{Duration: 200 * time.Millisecond, Easing: emphasized, Properties: core.TransitionBackground}
 			v.Class, v.ClassFunc = "", func() string {
 				if under.Get() {
@@ -258,4 +252,25 @@ func (a *App) screenBack(back func(), title func() string, trailing core.Node, b
 		return v
 	})
 	return column(fill, "bg-background", append([]core.Node{top}, body...)...)
+}
+
+func (a *App) pageTitleBar(leading core.Node, title func() string, trailing core.Node) core.View {
+	bar := core.Style{Height: core.Pt(topBarHeight), Padding: core.Edges{Right: 12, Left: 4}, Gap: 4, AlignItems: core.AlignCenter}
+	text := textStyle(textTitle, 400)
+	glass := a.glass()
+	if glass {
+		bar.Height, bar.Padding.Left, bar.Gap = core.Pt(glassTopBarHeight), glassBarGutter, 10
+		text = core.Style{FontSize: zoomed(18), LineHeight: zoomed(24), FontWeight: 600}
+	}
+	top := a.underStatusBar(row(bar, "", leading,
+		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(text)}, trailing)).(core.View)
+	if glass {
+		inset := top.StyleFunc
+		top.StyleFunc = func() core.Style {
+			style := inset()
+			style.Padding.Bottom = 4
+			return style
+		}
+	}
+	return top
 }

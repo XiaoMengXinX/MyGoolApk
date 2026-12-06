@@ -7,12 +7,13 @@ import "github.com/nsgo-dev/nsgo/core"
 // also support dragging sideways with the mouse.
 type sideScroll struct {
 	KeepKeyboard bool
+	OffsetValues core.AnimatedXY
 	Style        core.Style
 	Children     []core.Node
 }
 
 func (s sideScroll) Render(cx *core.Scope) core.Node {
-	scroll := core.Scroll{Horizontal: true, HideIndicator: true, Style: s.Style, Children: s.Children}
+	scroll := core.Scroll{Horizontal: true, HideIndicator: true, OffsetValues: s.OffsetValues, Style: s.Style, Children: s.Children}
 	if s.KeepKeyboard {
 		scroll.Behavior.KeyboardShouldPersistTaps = core.KeyboardTapsAlways
 	}

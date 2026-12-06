@@ -63,9 +63,8 @@ func (l accountCardLayout) partition(cards []backend.AccountCard) (shown, hidden
 	return shown, hidden
 }
 
-func (a *App) accountCardSection() core.Node {
-	// The heading sits midway between the shortcuts and the cards.
-	const headingTop, headingGap = 12, 12
+func (a *App) accountCardSection(scroll *core.Ref) core.Node {
+	const headingGap = 8
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		cards := a.account.cards.Get()
 		shown, hidden := a.account.cardLayout.Get().partition(cards)
@@ -75,14 +74,9 @@ func (a *App) accountCardSection() core.Node {
 		for _, entry := range cards {
 			if entry.Manager {
 				if hasManaged {
-					manage := textButton("卡片管理", func() { a.push(routeAccountCards, "") })
-					manage.Style.Height = core.Pt(28)
-					manage.Style.CornerRadius = 14
-					manage.HitSlop = core.Symmetric(headingGap, 0)
-					rows = append(rows, row(core.Style{Margin: core.Edges{Top: headingTop},
-						Padding: core.Edges{Left: 16, Right: 4}, AlignItems: core.AlignCenter}, "",
-						core.Text{Content: entry.Card.Title, Style: fill.Merge(textStyle(textBody, 600)), Class: "text-on-surface"},
-						manage))
+					manage := accountSectionAction(entry.Card.Title, "卡片管理", &symbols.Tune, func() { a.push(routeAccountCards, "") })
+					manage.Style.Margin.Top = headingGap
+					rows = append(rows, manage)
 					gap = headingGap
 				}
 				continue
@@ -94,8 +88,17 @@ func (a *App) accountCardSection() core.Node {
 				entry, shown = shown[0], shown[1:]
 			}
 			card := entry.Card
-			rows = append(rows, column(core.Style{Margin: core.Edges{Top: gap}}, "",
-				a.cardViewWithStyle(cx, func() backend.PageEntry { return backend.PageEntry{Card: &card} }, nil, true)))
+			row := core.View{
+				Style: core.Style{Margin: core.Edges{Top: gap}},
+				Children: []core.Node{
+					a.cardViewWithStyle(cx, func() backend.PageEntry { return backend.PageEntry{Card: &card} }, nil, true),
+				},
+			}
+			if cx.Env().OS() == core.OSIOS && (card.Kind == backend.CardTopicStrip || card.Kind == backend.CardAvatars) {
+				// Route vertical drags over the horizontal strip to the account page.
+				row.ScrollTarget = func() *core.Ref { return scroll }
+			}
+			rows = append(rows, row)
 			gap = meCardGap
 		}
 		return core.Group(rows)
@@ -172,7 +175,7 @@ func accountCardBar(width core.Points, class string) core.Node {
 	return core.View{Class: class, Style: core.Style{Width: core.Pt(width), Height: core.Pt(2), CornerRadius: 1}}
 }
 
-func accountCardToggle(title string, added bool, toggle func()) core.Node {
+func accountCardToggle(title string, added bool, toggle func()) core.View {
 	action, background := "添加", "bg-secondary-container"
 	var glyph core.Node = icon(&symbols.Add, 18, "text-on-secondary-container")
 	if added {
@@ -184,7 +187,7 @@ func accountCardToggle(title string, added bool, toggle func()) core.Node {
 	target := core.Style{Width: core.Pt(48), Height: core.Pt(48), CornerRadius: 24,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
 	if toggle == nil {
-		return column(target, "", button)
+		return core.View{Style: target, Children: []core.Node{button}}
 	}
 	return tap(action+title, toggle, target, "", button)
 }
