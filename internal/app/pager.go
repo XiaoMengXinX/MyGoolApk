@@ -283,7 +283,6 @@ const (
 	rowFailed
 	rowEmpty
 	rowFooter
-	rowStickyHeader
 )
 
 // listSpec describes the rows around a pager's items.
@@ -295,8 +294,6 @@ type listSpec struct {
 	skeleton func() core.Node
 	// header is shown above the rows.
 	header core.Node
-	// stickyHeader is row zero, ahead of the pager's items.
-	stickyHeader core.Node
 	// footer is shown below the rows.
 	footer core.Node
 	// footerClass also colors the bottom inset and shared-header spacing.
@@ -339,10 +336,6 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	if !spec.manualStart {
 		p.ensure()
 	}
-	leading := 0
-	if spec.stickyHeader != nil {
-		leading = 1
-	}
 	// The rows are made again whenever the items change.
 	shown := core.NewMemoFunc(cx, func() []R { return rows(p.items.Get()) }, nil)
 	at := func(i int) (R, bool) {
@@ -366,10 +359,6 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		return 1
 	}
 	kind := func(i int) rowKind {
-		if i < leading {
-			return rowStickyHeader
-		}
-		i -= leading
 		if n := len(shown.Get()); n > 0 {
 			if i < n {
 				return rowItem
@@ -429,7 +418,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	list := core.List{
 		Ref:           &p.list,
 		TestID:        "list",
-		Count:         func() int { return leading + count() },
+		Count:         count,
 		EstimatedSize: estimatedSize,
 		Inverted:      spec.inverted,
 		HideIndicator: hideGlassBar,
@@ -438,7 +427,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Key: func(i int) any {
 			switch kind(i) {
 			case rowItem:
-				if it, ok := at(i - leading); ok {
+				if it, ok := at(i); ok {
 					if k := key(it); k != "" {
 						return k
 					}
@@ -451,11 +440,9 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		},
 		Row: func(cx *core.Scope, r core.ListRow) core.Node {
 			k := core.NewMemo(cx, func() rowKind { return kind(r.Index()) })
-			get := func() R { it, _ := at(r.Index() - leading); return it }
+			get := func() R { it, _ := at(r.Index()); return it }
 			return core.Dynamic(func(cx *core.Scope) core.Node {
 				switch k.Get() {
-				case rowStickyHeader:
-					return spec.stickyHeader
 				case rowItem:
 					return item(cx, get, r)
 				case rowLoading:
@@ -478,12 +465,6 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		OnRefresh:         refresh,
 		Refreshing:        p.refreshing.Get,
 		Style:             fill,
-	}
-	if leading != 0 {
-		inset := core.NewAnimatedValue(cx, 0)
-		cx.Effect(func() { inset.Set(float64(floatingTopInset(cx))) })
-		list.StickyHeaderIndices = []int{0}
-		list.StickyHeaderOffsetValue = inset
 	}
 	return pagerListView{list: list, refreshTop: spec.refreshTop}
 }

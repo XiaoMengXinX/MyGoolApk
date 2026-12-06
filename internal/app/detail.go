@@ -30,9 +30,10 @@ type detail struct {
 	documents      *core.Signal[*postDocuments]
 	markdown       *core.Signal[bool]
 
-	sort          *core.Signal[int] // a backend.ReplySort
-	replies       *pager[backend.Reply]
-	commentsInset func() core.Points
+	sort           *core.Signal[int] // a backend.ReplySort
+	replies        *pager[backend.Reply]
+	commentsInset  func() core.Points
+	jumpToComments func()
 
 	// summary holds the AI summary as far as it has streamed in; summaryError
 	// hides the card when an automatic summary is unavailable. summaryAction
@@ -350,7 +351,7 @@ func (d *detail) revealComment() {
 		d.replyTarget = ""
 		d.replies.list.Measure(func(_, _ core.Bounds, ok bool) {
 			if ok {
-				d.replies.list.ScrollToIndexAt(i+1, 0, d.commentsInset()+commentsHeaderHeight, false)
+				d.replies.list.ScrollToIndexAt(i, 0, d.commentsInset()+commentsHeaderHeight, false)
 			}
 			if nested {
 				d.threadTarget = id
@@ -975,10 +976,15 @@ func (a *App) articleThumbnail(cx *core.Scope, item viewerImage, fit core.Resize
 	return cachedPicture(a.imageFile(cx, func() string { return url }), fit, "", style)
 }
 
-const commentsHeaderHeight = 56
+const commentsHeaderHeight core.Points = 56
 
 func (d *detail) commentList(cx *core.Scope) core.Node {
+	y := core.NewAnimatedValue(cx, 0)
+	headerOffset := core.NewSignal(cx, core.Points(0))
 	d.commentsInset = func() core.Points { return floatingTopInset(cx) }
+	d.jumpToComments = func() {
+		d.replies.list.ScrollTo(core.Point{Y: max(0, headerOffset.GetUntracked()-d.commentsInset())}, true)
+	}
 	var video videoViewport
 	listVideoViewport.Provide(cx, &video)
 	bottomPad := core.Points(24)
@@ -987,21 +993,60 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	}
 	view := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: bottomPad, skeleton: skeletonCard,
-		header: column(core.Style{}, "", d.postBody(cx),
-			core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}}),
-		stickyHeader: core.View{TestID: "comments-start", Children: []core.Node{d.commentsHeader(cx)}},
-		onRefresh:    d.refresh, manualStart: true,
+		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node {
 		return d.replyRow(cx, get, "bg-background")
 	})
 	list := &view.list
 	list.HideIndicator = true
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
+	list.Header = column(core.Style{}, "",
+		core.View{
+			OnLayout: func(b core.Bounds) {
+				if absPoints(b.Size.Height-headerOffset.GetUntracked()) >= 0.5 {
+					headerOffset.Set(b.Size.Height)
+				}
+			},
+			Children: []core.Node{
+				list.Header,
+				core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}},
+			},
+		},
+		core.View{TestID: "comments-start", Style: core.Style{Height: core.Pt(commentsHeaderHeight)}},
+	)
+	// Keep the bar outside the scroller so popups anchor to its pinned position.
+	position := core.NewMemoFunc(cx, func() core.AnimatedNode {
+		h := float64(headerOffset.Get())
+		if h <= 0 {
+			return nil
+		}
+		stop := float64(floatingTopInset(cx))
+		if stop >= h {
+			return core.Constant(h)
+		}
+		return core.Interpolate(y, core.Interpolation{Input: []float64{0, h - stop}, Output: []float64{h, stop},
+			ExtrapolateLeft: core.ExtrapolateExtend, ExtrapolateRight: core.ExtrapolateClamp})
+	}, nil)
 	var scrollbar core.Node = core.Group{}
 	if !isGlassUI(cx) {
 		scrollbar = ui.Scrollbar{Scroll: func() *core.Ref { return &d.replies.list }}
 	}
-	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{view, scrollbar}}
+	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
+		view,
+		core.View{
+			PointerEvents: core.PointerEventsBoxNone,
+			Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+			StyleFunc: func() core.Style {
+				if p := position.Get(); p != nil {
+					return core.Style{Animated: &core.AnimatedStyle{TranslateY: p}}
+				}
+				return core.Style{Display: core.DisplayNone}
+			},
+			ScrollTarget: func() *core.Ref { return &d.replies.list },
+			Children:     []core.Node{d.commentsHeader(cx)},
+		},
+		scrollbar,
+	}}
 }
 
 func (d *detail) commentsHeader(cx *core.Scope) core.Node {

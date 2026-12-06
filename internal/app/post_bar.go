@@ -40,7 +40,11 @@ func (d *detail) postBarActions(cx *core.Scope) [4]postBarAction {
 				return f.Answers
 			}
 			return f.Stats.Comments
-		}, press: func() { d.replies.list.ScrollToIndexAt(0, 0, d.commentsInset(), true) }},
+		}, press: func() {
+			if d.jumpToComments != nil {
+				d.jumpToComments()
+			}
+		}},
 		{glyph: &symbols.BookmarkOutline, selectedGlyph: &symbols.Bookmark, name: "收藏", selectedName: "收藏",
 			selected: core.NewMemo(cx, func() bool { return feed().Favorited }).Get,
 			count:    func() int { return feed().Stats.Favorites }, press: d.favorites.open},

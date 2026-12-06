@@ -826,3 +826,44 @@ func TestThreadPreviewNamesTheReplyTarget(t *testing.T) {
 		}
 	}
 }
+
+type manyRepliesBackend struct {
+	*fakeBackend
+	items []backend.Reply
+}
+
+func (b manyRepliesBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
+	if q.Page > 1 {
+		return backend.ReplyPage{}, nil
+	}
+	return backend.ReplyPage{Replies: b.items}, nil
+}
+
+func TestPinnedCommentSortMenuAnchorsBelowCommentsBar(t *testing.T) {
+	fb := newFakeBackend()
+	fb.feed.Content = strings.Repeat("一段较长的帖子正文用于测试评论吸顶后展开排序菜单的位置。\n", 20)
+	items := make([]backend.Reply, 15)
+	for i := range items {
+		items[i] = backend.Reply{
+			ID:      fmt.Sprintf("r%d", i+1),
+			Author:  backend.Author{ID: "8", Name: "路人"},
+			Content: fmt.Sprintf("第 %d 条测试评论内容", i+1),
+		}
+	}
+	app := start(t, manyRepliesBackend{fakeBackend: fb, items: items})
+	openCard(app)
+	app.WaitFor("text:第 1 条测试评论内容", time.Second)
+	list := detailList(t, app.Find("id:comments-start"))
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), 600)
+	settle(app)
+
+	trigger := app.Find("label:评论排序，默认")
+	triggerFrame := trigger.WindowFrame()
+	app.Press("label:评论排序，默认")
+	menu := app.WaitFor("role:menu", time.Second)
+	menuFrame := menu.WindowFrame()
+	// The popup should sit below the pinned comments header, not clamped up into the top bar.
+	if menuFrame.Origin.Y < triggerFrame.Origin.Y+triggerFrame.Size.Height-16 {
+		t.Fatalf("sort menu anchored above pinned comments header: trigger=%+v menu=%+v", triggerFrame, menuFrame)
+	}
+}
