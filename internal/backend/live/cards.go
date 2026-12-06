@@ -283,8 +283,8 @@ func cardItem(e map[string]any) (backend.CardItem, bool) {
 			it.URL = "/feed/" + f.ID
 		}
 	default:
-		it.Title = firstAPIString(e, "title")
-		it.Subtitle = firstAPIString(e, "subTitle", "description")
+		it.Title = cleanAPIText(firstAPIString(e, "title"))
+		it.Subtitle = cleanAPIText(firstAPIString(e, "subTitle", "description"))
 		it.Pic = firstAPIString(e, "pic", "logo", "cover_pic")
 		it.URL = firstAPIString(e, "url")
 		// A tab of an iconTabLinkGridCard may name a server page alone.

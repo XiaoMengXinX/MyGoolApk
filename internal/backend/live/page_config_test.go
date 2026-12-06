@@ -2,6 +2,7 @@ package live
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,12 +34,12 @@ func TestServerPageConfigs(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		fmt.Fprint(w, `{"data":[
+		io.WriteString(w, `{"data":[
 			{"entityTemplate":"textLinkListCard","entityId":14809,"entities":[{"entityType":"textLink","title":"常见问题","url":"https://m.coolapk.com/mp/do?c=help&m=questionNew"}]},
 			{"entityType":"entity_type_user_card_manager","title":"我的卡片","entityFixed":1},
 			{"entityTemplate":"iconScrollCard","entityId":1001,"title":"我关注的话题","url":"/topic/myFollowTopicList?title=我关注的话题","entities":[{"entityType":"topic","title":"测试话题"}]},
 			{"entityTemplate":"tipsCard","entityId":1005,"title":"我的问答","extraData":"{\"placeHolder\":\"你还没有发布过问答\"}"},
-			{"entityTemplate":"iconListCard","entityId":1003,"title":"浏览历史","url":"/member/hitHistoryList?title=浏览历史","entities":[{"entityType":"history","title":"历史条目","url":"/feed/1"}]}
+			{"entityTemplate":"iconListCard","entityId":1003,"title":"浏览历史","url":"/member/hitHistoryList?title=浏览历史","entities":[{"entityType":"history","title":"历史条目","description":"<a class=\"feed-link-tag\" href=\"/t/%E9%85%B7%E5%AE%89\">#酷安#</a> 正文内容","url":"/feed/1"}]}
 		]}`)
 	})
 	server := httptest.NewServer(mux)
@@ -58,7 +59,20 @@ func TestServerPageConfigs(t *testing.T) {
 	if err != nil || len(cards) != 4 || !cards[0].Manager ||
 		cards[1].ID != "1001" || cards[1].Card.URL != backend.MyTopicsURL ||
 		cards[2].ID != "1005" || len(cards[2].Card.Note) != 1 || cards[2].Card.Note[0].Text != "你还没有发布过问答" ||
-		cards[3].Card.URL != backend.MyHistoryURL || len(cards[3].Card.Items) != 1 || cards[3].Card.Items[0].URL != "/feed/1" {
+		cards[3].Card.URL != backend.MyHistoryURL || len(cards[3].Card.Items) != 1 || cards[3].Card.Items[0].URL != "/feed/1" ||
+		cards[3].Card.Items[0].Subtitle != "#酷安# 正文内容" {
 		t.Fatalf("account cards = %+v, %v", cards, err)
+	}
+}
+
+func TestCardItemStripsHTMLFromHistoryDescription(t *testing.T) {
+	item, ok := cardItem(map[string]any{
+		"entityType":  "history",
+		"title":       "<b>标题</b>",
+		"description": `<a class="feed-link-tag" href="/t/%E6%B5%8B%E8%AF%95">#测试#</a> 摘要`,
+		"url":         "/feed/1",
+	})
+	if !ok || item.Title != "标题" || item.Subtitle != "#测试# 摘要" {
+		t.Fatalf("history card item = %+v, ok=%v", item, ok)
 	}
 }
