@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -95,6 +96,8 @@ type tabGroup struct {
 	pushed bool
 	// head, when set, is above the tabs and scrolls away with the shown list.
 	head core.Node
+	// liquidSort animates the handoff from a topic's sort chips to its tab bar.
+	liquidSort bool
 	// selected is the tab the strip marks; pos the pages' offset in pages,
 	// which moves the strip's indicator as a finger drags them.
 	selected *core.Signal[int]
@@ -115,6 +118,8 @@ type tabGroup struct {
 	trailing core.Node
 	// topBar, when set on iOS Liquid Glass, floats above the tab strip over the pager.
 	topBar core.Node
+	// wrapStrip lays out the strip and pager inside a page's own header.
+	wrapStrip func(cx *core.Scope, strip, pager core.Node) core.Node
 }
 
 // scrollToTop shows the first row of the selected tab.
@@ -264,12 +269,17 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			}
 			return nil
 		})
+		over.clearTabBackdrop = g.liquidSort
 	}
 	var sorts []tabSort
 	if over != nil && g.trailing == nil {
 		sorts = make([]tabSort, len(g.tabs))
 		for i := range sorts {
 			sorts[i] = tabSort{card: core.NewSignal[*backend.Card](cx, nil), height: core.NewSignal(cx, core.Points(0))}
+			if g.liquidSort {
+				sorts[i].slot = core.NewSignal(cx, core.Bounds{})
+				sorts[i].source = core.NewSignal[*topicSortSource](cx, nil)
+			}
 		}
 	}
 	hasWidth := core.NewMemo(cx, func() bool { return g.width.Get() > 0 })
@@ -325,7 +335,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 						return g.listView(cx, i, spec)
 					}
 					if sorts != nil {
-						return g.a.sortedEntryList(cx, l, spec, over, i, sorts[i])
+						return g.sortedEntryList(cx, l, spec, over, i, sorts[i])
 					}
 					return g.a.entryList(cx, l, spec)
 				},
@@ -434,13 +444,31 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 	}
 	strip := g.strip(cx, trailing)
 	if over != nil {
-		return over.view(g.head, strip, pager)
+		return over.view(cx, g.head, strip, pager)
 	}
-	if isGlassUI(cx) && g.topBar != nil {
-		header := through(column(core.Style{FlexShrink: core.NoShrink}, "", g.topBar, strip))
-		return glassFloatingHeader(cx, header, func(*core.Scope) core.Node { return pager })
+	if g.wrapStrip != nil {
+		return g.wrapStrip(cx, strip, pager)
+	}
+	if isGlassUI(cx) {
+		if g.topBar != nil {
+			strip = through(column(core.Style{FlexShrink: core.NoShrink}, "", g.topBar, strip))
+		}
+		if hosted := navBackdropHostedKey.Use(cx); hosted != nil {
+			hosted.Set(true)
+			cx.Cleanup(func() { hosted.Set(false) })
+			return glassHeader(cx, glassBackdropThroughTitle(cx), strip, func(*core.Scope) core.Node { return pager })
+		}
+		if g.topBar != nil || floatingTopInsetKey.Use(cx) != nil {
+			return glassFloatingHeader(cx, strip, func(*core.Scope) core.Node { return pager })
+		}
 	}
 	return column(fill, "", strip, pager)
+}
+
+const glassTabInset core.Points = 4
+
+func glassTabCapsuleHeight(cx *core.Scope) core.Points {
+	return scaledPillHeight(cx, lineHeight(textSecondary), 32, 12) + 2*glassTabInset
 }
 
 // strip is MD3 primary tabs: each as wide as its label, the selected one in
@@ -449,6 +477,8 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 // when they overflow) with a main-thread sliding selection pill.
 func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 	glass := isGlassUI(cx)
+	capsuleH := glassTabCapsuleHeight(cx)
+	segmentH := capsuleH - 2*glassTabInset
 	// centers are the middles of the tabs in the strip, known once laid out.
 	centers := make([]core.Points, len(g.tabs))
 	laid := core.NewSignal(cx, 0)
@@ -472,8 +502,8 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 		tabStyle := core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, tabPad),
 			JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden}
 		if glass {
-			tabStyle.Height = core.Pt(32)
-			tabStyle.CornerRadius = 16
+			tabStyle.Height = core.Pt(segmentH)
+			tabStyle.CornerRadius = segmentH / 2
 			tabStyle.BorderCurve = core.BorderCurveContinuous
 		}
 		tabView := core.View{
@@ -536,8 +566,8 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 			PointerEvents: core.PointerEventsNone,
 			Class:         "bg-on-surface/10",
 			Style: core.Style{
-				Position: core.Absolute, Top: core.Pt(4), Left: core.Pt(0), Height: core.Pt(32),
-				CornerRadius: 16, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+				Position: core.Absolute, Top: core.Pt(glassTabInset), Left: core.Pt(0), Height: core.Pt(segmentH),
+				CornerRadius: segmentH / 2, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
 			},
 			StyleFunc: func() core.Style {
 				pw := pillWidth()
@@ -558,17 +588,18 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 			},
 			Children: children,
 		}
-		scroll := sideScroll{Style: core.Style{Height: core.Pt(40)}, Children: []core.Node{tabRow}}
+		scroll := sideScroll{Style: core.Style{Height: core.Pt(capsuleH)}, Children: []core.Node{tabRow}}
 		revealed := false
 		capsule := core.View{
-			Style:     fill.Merge(core.Style{Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}),
-			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 20, false) },
+			Style:     fill.Merge(core.Style{Height: core.Pt(capsuleH), CornerRadius: capsuleH / 2, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}),
+			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, capsuleH/2, false) },
 			OnLayout: func(b core.Bounds) {
 				if b.Size.Width > 0 {
-					if absPoints(b.Size.Width-capsuleW.GetUntracked()) >= 0.5 {
+					previous := capsuleW.GetUntracked()
+					if absPoints(b.Size.Width-previous) >= 0.5 {
 						capsuleW.Set(b.Size.Width)
 					}
-					if !revealed {
+					if !revealed || (g.liquidSort && b.Size.Width < previous-0.5) {
 						revealed = true
 						g.tabRefs[g.selected.GetUntracked()].Reveal(core.RevealOptions{})
 					}
@@ -580,11 +611,16 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 		if trailing != nil {
 			barChildren = append(barChildren, trailing)
 		}
-		barRow := through(row(core.Style{Padding: core.Edges{Left: 12, Right: 12, Top: 6, Bottom: 8}, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", barChildren...))
-		if g.topBar != nil {
-			return barRow
+		barStyle := core.Style{Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: glassTabBottom}, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}
+		if g.liquidSort && isIOSGlass(cx) {
+			barStyle.MinHeight = core.Pt(max(optionMenuTouchHeight, capsuleH) + glassTabTop + glassTabBottom)
 		}
-		return core.View{Class: "bg-background", Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{barRow}}
+		barRow := through(row(barStyle, "", barChildren...))
+		if g.head != nil && !g.liquidSort && floatingTopInsetKey.Use(cx) == nil {
+			return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{FlexShrink: core.NoShrink},
+				Children: []core.Node{glassTopBackdrop(cx), barRow}}
+		}
+		return barRow
 	}
 	const bar = 32
 	// The indicator goes from tab to tab as the pages' offset goes from page
@@ -746,14 +782,21 @@ func skeletonCard() core.Node {
 // selectorHeight is a selector card's: 32dp chips, 12dp above and 8dp below.
 const selectorHeight core.Points = 52
 
+const glassTabBottom = 8
+
+// Keep the visible gaps above and below the category capsule equal.
+var topicSortPadding = core.Edges{Top: topicHeadBottom + glassTabTop - glassTabBottom, Bottom: 4}
+
 type tabSort struct {
 	card   *core.Signal[*backend.Card]
 	height *core.Signal[core.Points]
+	slot   *core.Signal[core.Bounds]
+	source *core.Signal[*topicSortSource]
 }
 
 // The cards through the selector form the list header so its fold distance
 // comes from layout, even after the cards scroll out of sight.
-func (a *App) sortedEntryList(cx *core.Scope, l *pageList, spec listSpec, over *headed, i int, sort tabSort) core.Node {
+func (g *tabGroup) sortedEntryList(cx *core.Scope, l *pageList, spec listSpec, over *headed, i int, sort tabSort) core.Node {
 	prefix := core.NewMemoFunc(cx, func() []backend.PageEntry {
 		items := l.p.items.Get()
 		if len(l.head) == 0 {
@@ -782,14 +825,60 @@ func (a *App) sortedEntryList(cx *core.Scope, l *pageList, spec listSpec, over *
 			sort.card.Set(selector)
 			cards := make(core.Group, len(entries))
 			for j, entry := range entries {
-				cards[j] = a.entryView(cx, func() backend.PageEntry { return entry }, l, nil)
+				if sort.slot != nil && entry.Card == selector {
+					cards[j] = core.Dynamic(func(cx *core.Scope) core.Node {
+						if cx.Env().ReduceMotion() {
+							return selectorRow(selector, l, topicSortPadding, nil, nil)
+						}
+						return sort.inlineChips(cx, selector, l)
+					})
+				} else {
+					cards[j] = g.a.entryView(cx, func() backend.PageEntry { return entry }, l, nil)
+				}
 			}
 			return cards
 		})},
 	}}
-	return a.entryRows(cx, l, spec, func(items []backend.PageEntry) []backend.PageEntry {
+	list := g.a.entryRows(cx, l, spec, func(items []backend.PageEntry) []backend.PageEntry {
 		return items[len(prefix.Get()):]
 	})
+	if sort.source == nil {
+		return list
+	}
+	return core.View{Style: fill, Children: []core.Node{list, sort.glassLayer(over, i, l)}}
+}
+
+func (s tabSort) inlineChips(cx *core.Scope, c *backend.Card, l *pageList) core.Node {
+	source := &topicSortSource{
+		bounds: make([]*core.Signal[core.Bounds], len(c.Items)),
+		titles: make([]string, len(c.Items)),
+		height: core.NewSignal(cx, core.Points(0)),
+		x:      core.NewAnimatedValue(cx, 0),
+	}
+	row := selectorRow(c, l, topicSortPadding, source.x, func(i int, chip core.View) core.View {
+		frame := core.NewSignal(cx, core.Bounds{})
+		source.bounds[i], source.titles[i] = frame, c.Items[i].Title
+		chip.OnLayout = frame.Set
+		chip.Style.GlassEffect = core.GlassNone
+		chip.Style.BackdropFilters = nil
+		// The list still measures and handles presses for the chips. The native
+		// layer above the list draws them so their glass can cross its edge.
+		chip.Children = []core.Node{core.View{
+			Style:                       core.Style{Direction: core.Row, Opacity: core.Alpha(0)},
+			AccessibilityElementsHidden: func() bool { return true },
+			Children:                    chip.Children,
+		}}
+		return chip
+	})
+	row.Class = ""
+	row.OnLayout = func(b core.Bounds) { source.height.Set(b.Size.Height) }
+	s.source.Set(source)
+	cx.Cleanup(func() {
+		if s.source.GetUntracked() == source {
+			s.source.Set(nil)
+		}
+	})
+	return row
 }
 
 // foldedChips folds the selector chips that lead the shown list, as they
@@ -800,7 +889,19 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 	fold := func(i int, y core.Points) {
 		if i == g.selected.GetUntracked() {
 			height := sorts[i].height.GetUntracked()
-			folded.Set(height > 0 && y >= over.head.GetUntracked()+height-selectorHeight/2)
+			head := over.head.GetUntracked()
+			end := head + height
+			liquid := g.liquidSort && !cx.Env().ReduceMotion()
+			next := height > 0 && y >= end-selectorHeight/2
+			if liquid {
+				next = height > 0 && float64(y) > selectorDockStart(float64(head), float64(end))
+			}
+			if liquid && next != folded.GetUntracked() {
+				cx.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
+					Curve: core.LayoutSpring, Response: 220 * time.Millisecond, DampingRatio: 0.9,
+				}})
+			}
+			folded.Set(next)
 		}
 	}
 	over.onScroll = fold
@@ -825,33 +926,51 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 		for k, it := range c.Items {
 			options[k] = option{it.Title, strconv.Itoa(k)}
 		}
-		menu := optionMenu(cx, "排序", core.AlignEnd, options, func() string { return strconv.Itoa(l.chosen.Get()) }, func(v string) {
+		menu := optionMenuStyled(cx, "排序", core.AlignEnd, options, func() string { return strconv.Itoa(l.chosen.Get()) }, func(v string) {
 			if k, err := strconv.Atoi(v); err == nil {
 				l.choose(c, k)
 			}
-		})
-		in := []float64{end - float64(selectorHeight), end}
-		at := func(from, to float64) core.AnimatedNode {
-			return core.Interpolate(over.ys[i], core.Interpolation{Input: in, Output: []float64{from, to}, Extrapolate: core.ExtrapolateClamp})
+		}, optionMenuTabStrip)
+		var motion *core.AnimatedStyle
+		if g.liquidSort {
+			if !cx.Env().ReduceMotion() {
+				// The morph owns the glass until it reaches the native menu's frame.
+				motion = &core.AnimatedStyle{Opacity: core.Interpolate(over.ys[i], core.Interpolation{
+					Input: []float64{end - 0.01, end}, Output: []float64{0, 1}, Extrapolate: core.ExtrapolateClamp,
+				})}
+			}
+		} else {
+			in := []float64{end - float64(selectorHeight), end}
+			at := func(from, to float64) core.AnimatedNode {
+				return core.Interpolate(over.ys[i], core.Interpolation{Input: in, Output: []float64{from, to}, Extrapolate: core.ExtrapolateClamp})
+			}
+			motion = &core.AnimatedStyle{Opacity: at(0, 1), Scale: at(0.85, 1)}
 		}
-		motion := &core.AnimatedStyle{Opacity: at(0, 1), Scale: at(0.85, 1)}
-		const fadeWidth = 16
-		return core.View{
+		trigger := core.View{
 			PointerEvents: core.PointerEventsBoxNone,
-			Style: core.Style{FlexShrink: core.NoShrink, Animated: motion,
-				Margin: core.Edges{Left: -fadeWidth}, Padding: core.Edges{Left: fadeWidth}},
-			StyleFunc: func() core.Style {
-				palette := cx.Palette()
-				background, _ := palette.Color("background")
-				return core.Style{Gradients: []core.Gradient{{
-					Kind: core.GradientLinear, Angle: 90,
-					Stops: []core.ColorStop{
-						{Color: background.Faded(0), At: core.Pt(0)},
-						{Color: background, At: core.Pt(fadeWidth)},
-					},
-				}}}
-			},
-			Children: []core.Node{menu},
+			Style:         core.Style{FlexShrink: core.NoShrink, Animated: motion},
+			Children:      []core.Node{menu},
 		}
+		if slot := sorts[i].slot; slot != nil {
+			trigger.OnLayout = func(b core.Bounds) { slot.Set(b) }
+		}
+		if isGlassUI(cx) {
+			return trigger
+		}
+		const fadeWidth = 16
+		trigger.Style.Margin.Left = -fadeWidth
+		trigger.Style.Padding.Left = fadeWidth
+		trigger.StyleFunc = func() core.Style {
+			palette := cx.Palette()
+			background, _ := palette.Color("background")
+			return core.Style{Gradients: []core.Gradient{{
+				Kind: core.GradientLinear, Angle: 90,
+				Stops: []core.ColorStop{
+					{Color: background.Faded(0), At: core.Pt(0)},
+					{Color: background, At: core.Pt(fadeWidth)},
+				},
+			}}}
+		}
+		return trigger
 	})
 }

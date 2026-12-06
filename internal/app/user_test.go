@@ -113,6 +113,23 @@ func TestProfilePullToRefreshReloadsTheTimeline(t *testing.T) {
 	app.WaitFor("text:个人主页动态第2次加载", time.Second)
 }
 
+func TestGlassProfileTimelineExtendsBehindTheStatusBar(t *testing.T) {
+	b := &profileRefreshBackend{fakeBackend: newFakeBackend()}
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return b, nil
+	}), nsgotest.Size(402, 874), nsgotest.Environment(core.Environment{
+		OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 27},
+		SafeArea: core.Edges{Top: 62, Bottom: 34},
+	}))
+	app.OpenLinks("coolmarket://u/10")
+	post := app.WaitFor("text:个人主页动态第1次加载", time.Second)
+	list := detailList(t, post).Bounds()
+	tab := app.Find("role:tab 动态").Bounds()
+	if list.Origin.Y > 1 || post.Bounds().Origin.Y < tab.Origin.Y+tab.Size.Height {
+		t.Fatalf("timeline should start at the top of the screen with its first post below the tabs: list %v, tabs %v, post %v", list, tab, post.Bounds())
+	}
+}
+
 func (b profileTabsBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {
 	p, err := b.fakeBackend.User(ctx, uid)
 	p.HomeFirst = true
@@ -201,7 +218,10 @@ func (b *profilePinBackend) UserEntries(ctx context.Context, uid string, kind ba
 	return page, err
 }
 
-func (b *profilePinBackend) ProfilePinnedFeeds(context.Context, string) ([]string, error) {
+func (b *profilePinBackend) ProfilePinnedFeeds(ctx context.Context, _ string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.pinned {
@@ -227,7 +247,7 @@ func TestProfileUnpinRefreshesTheBadge(t *testing.T) {
 	app.Press(fmt.Sprintf("view:%d >> role:button 查看帖子 >> nth=0", list.ID))
 	app.FastForward(time.Second)
 	app.Press("label:帖子操作")
-	app.Press("role:menuitem 个人主页置顶")
+	app.Press("role:menuitem 置顶")
 	settle(app)
 	app.Answer(1)
 	settle(app)

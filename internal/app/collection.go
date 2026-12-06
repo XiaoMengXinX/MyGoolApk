@@ -39,14 +39,15 @@ func (a *App) collectionsPage(cx *core.Scope, title string, g *tabGroup) core.No
 			open.Set(true)
 		})
 	})
-	return a.screen(titled(title),
+	return a.glassScreen(cx, titled(title),
 		core.Show{When: func() bool { return g.selected.Get() == 0 }, Then: func(*core.Scope) core.Node { return add }},
-		g.view(cx, nil),
-		core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
-			return a.collectionEditor(cx, "", backend.CollectionDraft{}, func() { open.Set(false) }, func(backend.CollectionDetail) {
-				a.collectionsChanged()
-			})
-		}},
+		func(cx *core.Scope) core.Node {
+			return core.Group{g.view(cx, nil), core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
+				return a.collectionEditor(cx, "", backend.CollectionDraft{}, func() { open.Set(false) }, func(backend.CollectionDetail) {
+					a.collectionsChanged()
+				})
+			}}}
+		},
 	)
 }
 

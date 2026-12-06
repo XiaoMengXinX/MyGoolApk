@@ -124,27 +124,29 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		return actionPopup(core.PlaceBottom, core.AlignEnd, "发布", trigger, actions...)
 	}}
 	trailing := row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", search, writer)
-	return a.screen(shown, trailing, core.Dynamic(func(cx *core.Scope) core.Node {
-		switch {
-		case !loaded.Get() && errText.Get() != "":
-			return statusBlock("加载失败", errText.Get(), "重试", func() { errText.Set(""); load() })
-		case !loaded.Get():
-			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
-		}
-		d := core.Untracked(cx, detail.Get)
-		if len(d.Tabs) == 0 {
-			head := a.topicHead(cx, detail.Get, follow, nil)
-			feeds := newPager(cx, func(ctx context.Context, page int) ([]backend.Feed, bool, error) {
-				r, err := a.backend.Feed(ctx, backend.FeedQuery{Kind: backend.FeedTopic, Topic: name, ProductID: productID, Page: page})
-				return r.Feeds, r.HasMore, err
-			}, func(f backend.Feed) string { return f.ID })
-			return pagerList(cx, feeds, listSpec{pushed: true, header: head, empty: "暂无内容", emptyHint: "这里还没有帖子。", bottom: 24, skeleton: skeletonCard},
-				func(cx *core.Scope, get func() backend.Feed, r core.ListRow) core.Node {
-					return a.feedCard(cx, get, true, nil)
-				})
-		}
-		return a.topicTabs(cx, d, detail.Get, follow)
-	}))
+	return a.glassScreen(cx, shown, trailing, func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			switch {
+			case !loaded.Get() && errText.Get() != "":
+				return statusBlock("加载失败", errText.Get(), "重试", func() { errText.Set(""); load() })
+			case !loaded.Get():
+				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+			}
+			d := core.Untracked(cx, detail.Get)
+			if len(d.Tabs) == 0 {
+				head := a.topicHead(cx, detail.Get, follow, nil)
+				feeds := newPager(cx, func(ctx context.Context, page int) ([]backend.Feed, bool, error) {
+					r, err := a.backend.Feed(ctx, backend.FeedQuery{Kind: backend.FeedTopic, Topic: name, ProductID: productID, Page: page})
+					return r.Feeds, r.HasMore, err
+				}, func(f backend.Feed) string { return f.ID })
+				return pagerList(cx, feeds, listSpec{pushed: true, header: head, empty: "暂无内容", emptyHint: "这里还没有帖子。", bottom: 24, skeleton: skeletonCard},
+					func(cx *core.Scope, get func() backend.Feed, r core.ListRow) core.Node {
+						return a.feedCard(cx, get, true, nil)
+					})
+			}
+			return a.topicTabs(cx, d, detail.Get, follow)
+		})
+	})
 }
 
 func (a *App) topicTabs(cx *core.Scope, d backend.TopicDetail, get func() backend.TopicDetail, follow func()) core.Node {
@@ -156,8 +158,14 @@ func (a *App) topicTabs(cx *core.Scope, d backend.TopicDetail, get func() backen
 			tabs[i].Kind, hasWeb = tabWeb, true
 		}
 	}
+	if len(tabs) == 1 && !hasWeb {
+		tab := tabs[0]
+		list := a.newPageList(cx, tab.URL, tab.Title, nil, 0, "")
+		return a.entryList(cx, list, listSpec{pushed: true, header: a.topicHead(cx, get, follow, nil)})
+	}
 	g := a.newTabGroup(cx, tabs, d.Selected)
 	g.pushed = true
+	g.liquidSort = isGlassUI(cx)
 	var reviews func()
 	if i := topicReviewTab(d.Tabs); i >= 0 {
 		reviews = func() { g.selectTab(i) }
@@ -216,6 +224,8 @@ const openActivityDrawing = `(function () {
 	}
 })();`
 
+const topicHeadBottom core.Points = 12
+
 // topicHead shows what a topic is: its logo, name and counts, the button
 // that follows it, and its introduction.
 func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, reviews func()) core.Node {
@@ -244,7 +254,7 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 		more = append(more, sideScroll{Style: core.Style{Margin: core.Symmetric(0, -16)},
 			Children: []core.Node{row(core.Style{Gap: 8, Padding: core.Symmetric(0, 16)}, "", chips...)}})
 	}
-	return column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: 12, Left: 16}, Gap: 12}, "bg-background",
+	return column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: topicHeadBottom, Left: 16}, Gap: 12}, "bg-background",
 		row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 			a.clippedPicFrom(cx, func() string { return get().LogoURL }, 56, 56, 16),
 			column(fill.Merge(core.Style{Gap: 4}), "",
@@ -333,11 +343,13 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 		if url == accountCollections {
 			return a.collectionsPage(cx, title, g)
 		}
-		return a.screen(titled(title), nil, g.view(cx, nil))
+		return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node { return g.view(cx, nil) })
 	}
 	switch url {
 	case backend.ProductCategoriesURL:
-		return a.screen(titled(title), nil, a.productCatalog(cx, a.newPageList(cx, url, title, nil, 0, ""), listSpec{pushed: true}))
+		return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node {
+			return a.productCatalog(cx, a.newPageList(cx, url, title, nil, 0, ""), listSpec{pushed: true})
+		})
 	case backend.TradeBrandsURL:
 		return a.tradeBrandsPage(cx, title)
 	case backend.TradeCityURL:
@@ -355,28 +367,30 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 	})
 	// A page that ends with tabs swipes between their lists as the home tabs
 	// do, under the cards before them.
-	return a.screen(l.pageTitle.Get, nil, core.Dynamic(func(cx *core.Scope) core.Node {
-		n := at.Get()
-		if n < 0 {
-			return a.entryList(cx, l, listSpec{pushed: true})
-		}
-		rows := l.p.items.GetUntracked()
-		c := rows[n].Card
-		pages := make([]pageTab, len(c.Items))
-		for i, it := range c.Items {
-			pages[i] = pageTab{Title: it.Title, Kind: tabPage, URL: it.URL}
-		}
-		g := a.newTabGroup(cx, pages, c.DefaultTab)
-		g.pushed = true
-		if n > 0 {
-			head := make([]core.Node, n)
-			for i := range head {
-				head[i] = a.entryView(cx, func() backend.PageEntry { return rows[i] }, nil, nil)
+	return a.glassScreen(cx, l.pageTitle.Get, nil, func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			n := at.Get()
+			if n < 0 {
+				return a.entryList(cx, l, listSpec{pushed: true})
 			}
-			g.head = column(core.Style{}, "bg-background", head...)
-		}
-		return g.view(cx, nil)
-	}))
+			rows := l.p.items.GetUntracked()
+			c := rows[n].Card
+			pages := make([]pageTab, len(c.Items))
+			for i, it := range c.Items {
+				pages[i] = pageTab{Title: it.Title, Kind: tabPage, URL: it.URL}
+			}
+			g := a.newTabGroup(cx, pages, c.DefaultTab)
+			g.pushed = true
+			if n > 0 {
+				head := make([]core.Node, n)
+				for i := range head {
+					head[i] = a.entryView(cx, func() backend.PageEntry { return rows[i] }, nil, nil)
+				}
+				g.head = column(core.Style{}, "bg-background", head...)
+			}
+			return g.view(cx, nil)
+		})
+	})
 }
 
 func (a *App) openList(title, url string) {

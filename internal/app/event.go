@@ -61,26 +61,28 @@ func (a *App) eventPage(cx *core.Scope, id string) core.Node {
 		})
 	}
 	load()
-	return a.screen(titled("活动"), nil, core.Dynamic(func(cx *core.Scope) core.Node {
-		d := event.Get()
-		switch {
-		case failed.Get() != "":
-			return statusBlock("加载失败", failed.Get(), "重试", load)
-		case d == nil:
-			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
-		}
-		head := a.eventHead(cx, *d)
-		if len(d.Tabs) == 0 {
-			return core.Scroll{Style: fill, Children: []core.Node{head, bottomSpace(16, true)}}
-		}
-		tabs := make([]pageTab, len(d.Tabs))
-		for i, tab := range d.Tabs {
-			tabs[i] = pageTab{Title: tab.Title, Kind: tabPage, URL: tab.URL}
-		}
-		g := a.newTabGroup(cx, tabs, 0)
-		g.pushed, g.head = true, head
-		return g.view(cx, nil)
-	}))
+	return a.glassScreen(cx, titled("活动"), nil, func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			d := event.Get()
+			switch {
+			case failed.Get() != "":
+				return statusBlock("加载失败", failed.Get(), "重试", load)
+			case d == nil:
+				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+			}
+			head := a.eventHead(cx, *d)
+			if len(d.Tabs) == 0 {
+				return core.Scroll{Style: fill, Children: []core.Node{glassTopSpacer(cx), head, bottomSpace(16, true)}}
+			}
+			tabs := make([]pageTab, len(d.Tabs))
+			for i, tab := range d.Tabs {
+				tabs[i] = pageTab{Title: tab.Title, Kind: tabPage, URL: tab.URL}
+			}
+			g := a.newTabGroup(cx, tabs, 0)
+			g.pushed, g.head = true, head
+			return g.view(cx, nil)
+		})
+	})
 }
 
 func (a *App) eventHead(cx *core.Scope, d backend.EventDetail) core.Node {

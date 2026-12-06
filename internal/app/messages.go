@@ -169,8 +169,7 @@ func (a *App) replySubscription(cx *core.Scope) core.Node {
 
 func (a *App) notificationActions(cx *core.Scope) core.Node {
 	button := func(glyph *symbol, title string, press func()) core.Node {
-		view := iconAction(glyph, title, press)
-		view.Disabled = a.messages.updating.Get
+		view := iconActionWithDisabled(glyph, title, press, a.messages.updating.Get)
 		view.Style.Disabled = &core.Style{Opacity: core.Alpha(0.4)}
 		return view
 	}

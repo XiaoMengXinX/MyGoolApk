@@ -191,3 +191,22 @@ func TestGalleryHoverPreservesBackground(t *testing.T) {
 		}
 	}
 }
+
+func TestBigCoverDesktopFitsTallPicturesInTheWindow(t *testing.T) {
+	for _, os := range []core.OS{core.OSMacOS, core.OSWindows, core.OSLinux} {
+		t.Run(string(os), func(t *testing.T) {
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				cx.SetTheme(newTheme())
+				a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
+				return a.bigCoverImages(cx, func() []backend.Image { return []backend.Image{{Width: 700, Height: 1400}} }, 1)
+			}, nsgotest.Size(900, 800), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomDesktop}))
+			if h := app.Find("big-cover-gallery").Frame.Size.Height; h != 440 {
+				t.Errorf("gallery height = %g, want 440", h)
+			}
+			app.Resize(900, 600)
+			if h := app.Find("big-cover-gallery").Frame.Size.Height; h != 330 {
+				t.Errorf("gallery height after resizing = %g, want 330", h)
+			}
+		})
+	}
+}

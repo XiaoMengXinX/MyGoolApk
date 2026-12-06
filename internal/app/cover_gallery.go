@@ -10,7 +10,7 @@ import (
 
 func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count int) core.Node {
 	env := cx.Env()
-	mac := env.OS() == core.OSMacOS
+	desktop := env.Desktop()
 	width := core.NewSignal(cx, core.Points(0))
 	height := core.NewSignal(cx, core.Points(0))
 	at := core.NewSignal(cx, 0)
@@ -81,7 +81,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		Style:    core.Style{Overflow: core.Hidden},
 		StyleFunc: func() core.Style {
 			ratio := bigCoverRatio(get())
-			if mac {
+			if desktop {
 				// Leave room for the author, gallery controls and post actions.
 				h := env.Window().Height * 0.55
 				if w := width.Get(); w > 0 {

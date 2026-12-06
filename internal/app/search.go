@@ -121,8 +121,8 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 			Direction: core.Row, Height: core.Pt(40), Padding: core.Edges{Left: 14, Right: 4}, Gap: 6,
 			CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, Overflow: core.Hidden,
 		})
-		bar = a.underStatusBar(
-			row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
+		glassBar := through(a.underStatusBar(
+			through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
 				glassCircleButton(&symbols.Back, "返回", "text-on-surface", func() {
 					s.cx.DismissKeyboard()
 					a.nav.Pop()
@@ -141,13 +141,24 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 						}),
 					},
 				},
-			))
+			)))).(core.View)
+		glassBar.Class = ""
+		bar = glassBar
+	}
+	withBar := func(body core.Node, resultsVisible func() bool) core.Node {
+		if isGlassUI(cx) {
+			backdrop := core.Show{When: func() bool { return !resultsVisible() }, Then: func(cx *core.Scope) core.Node {
+				return glassTopBackdrop(cx)
+			}}
+			return glassHeader(cx, backdrop, bar, func(*core.Scope) core.Node { return body })
+		}
+		return column(fill, "bg-background", bar, body)
 	}
 	if s.board != nil {
 		hasQuery := core.NewMemo(cx, func() bool { return s.board.query.Get().Keyword != "" })
-		return column(fill, "bg-background", bar, core.Show{When: hasQuery.Get, Then: func(cx *core.Scope) core.Node {
+		return withBar(core.Show{When: hasQuery.Get, Then: func(cx *core.Scope) core.Node {
 			return a.searchResultView(cx, *s.board, listSpec{pushed: true})
-		}})
+		}}, hasQuery.Get)
 	}
 	showSuggestions := core.NewMemo(cx, func() bool {
 		if scope.UserID != "" {
@@ -171,7 +182,7 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 		}
 		return core.Show{When: showSuggestions.Get, Then: s.suggestionList, Else: s.discovery}
 	})
-	return column(fill, "bg-background", bar, body)
+	return withBar(body, func() bool { return s.submitted.Get().keyword != "" && !showSuggestions.Get() })
 }
 
 func (s *searchPageState) resultTab(cx *core.Scope, keyword string, kind backend.SearchKind) searchResultTab {
@@ -203,6 +214,16 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 	return core.Show{When: suggesting, Then: s.suggestionList, Else: func(cx *core.Scope) core.Node {
 		g := a.newTabGroup(cx, searchTabs[:], selected)
 		g.pushed = true
+		glass := isGlassUI(cx)
+		if glass {
+			g.wrapStrip = func(cx *core.Scope, strip, pages core.Node) core.Node {
+				filters := core.Dynamic(func(cx *core.Scope) core.Node {
+					return a.searchFilters(cx, tabs[g.selected.Get()])
+				})
+				header := through(column(core.Style{}, "", strip, filters))
+				return searchResultsHeader(cx, header, func(*core.Scope) core.Node { return pages })
+			}
+		}
 		cx.Effect(func() { selected = g.selected.Get() })
 		g.newList = func(i int) *pageList {
 			l := tabs[i].list
@@ -218,10 +239,21 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 			return l
 		}
 		g.listView = func(cx *core.Scope, i int, spec listSpec) core.Node {
+			if glass {
+				return a.searchResultList(cx, tabs[i], spec)
+			}
 			return a.searchResultView(cx, tabs[i], spec)
 		}
 		return g.view(cx, nil)
 	}}
+}
+
+// The result controls sit below the input. Their backdrop extends above them
+// through the status bar and the input, which are painted over it.
+func searchResultsHeader(cx *core.Scope, header core.Node, content func(*core.Scope) core.Node) core.Node {
+	backdrop := glassBackdropThroughTitle(cx)
+	backdrop.TestID = "search-results-backdrop"
+	return glassHeader(cx, backdrop, header, content)
 }
 
 func (s *searchPageState) loadHot() {
@@ -374,7 +406,7 @@ func isNumericFeedID(query string) bool {
 }
 
 func (s *searchPageState) suggestionList(cx *core.Scope) core.Node {
-	return core.Scroll{Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsHandled}, Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+	return core.Scroll{Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsHandled}, Children: []core.Node{glassTopSpacer(cx), core.Dynamic(func(cx *core.Scope) core.Node {
 		var rows []core.Node
 		add := func(title string, open func()) {
 			rows = append(rows, tap(title, open, core.Style{Direction: core.Row, Height: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "",
@@ -402,6 +434,7 @@ func (s *searchPageState) suggestionList(cx *core.Scope) core.Node {
 func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 	a := s.a
 	return core.Scroll{Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsHandled}, Children: []core.Node{
+		glassTopSpacer(cx),
 		column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 24}, "",
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				h := a.searchHistory.Get()

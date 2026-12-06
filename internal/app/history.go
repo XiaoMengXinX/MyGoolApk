@@ -52,11 +52,15 @@ func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func
 		return items
 	}, historyKey, spec,
 		func(cx *core.Scope, entry func() backend.BrowseHistoryItem, _ core.ListRow) core.Node {
-			return a.historyRow(cx, entry, func() { choose(entry()) })
+			item := a.historyRow(cx, entry, func() { choose(entry()) })
+			if spec.inSheet && isGlassUI(cx) {
+				item.Class = ""
+			}
+			return item
 		})
 }
 
-func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem, press func()) core.Node {
+func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem, press func()) core.View {
 	kind := func() string { return entry().KindLabel }
 	return tap("打开浏览记录", press,
 		core.Style{Direction: core.Row, Height: core.Pt(72), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter}, "bg-background",

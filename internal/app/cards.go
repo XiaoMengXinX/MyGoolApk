@@ -303,6 +303,11 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 		case backend.CardFooterLink:
 			btnStyle := core.Style{MinHeight: core.Pt(36), MaxWidth: core.Pct(100), Padding: core.Symmetric(0, 16), CornerRadius: 18,
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+			press := func() { open(backend.CardItem{Title: c.Title, URL: c.URL}) }
+			if isIOSGlass(cx) {
+				button := nativeGlassText(c.Title, c.Title, "text-primary", btnStyle, nil, press)
+				return column(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 16)}, "bg-surface-container-low", button)
+			}
 			btnClass := "bg-background"
 			if isGlassUI(cx) {
 				btnStyle = glassRegular(18, true).Merge(core.Style{
@@ -311,8 +316,7 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 				})
 				btnClass = ""
 			}
-			button := tap(c.Title, func() { open(backend.CardItem{Title: c.Title, URL: c.URL}) },
-				btnStyle, btnClass,
+			button := tap(c.Title, press, btnStyle, btnClass,
 				core.Text{Content: c.Title, MaxLines: 1, Class: "text-primary", Style: textStyle(textSecondary, 500)})
 			button.HitSlop = core.Edges{Top: 6, Bottom: 6}
 			return column(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 16)}, "bg-surface-container-low", button)
@@ -816,19 +820,29 @@ func (a *App) scrollCard(cx *core.Scope, c *backend.Card) core.Node {
 
 // selectorCard is filter chips over the list they choose.
 func selectorCard(c *backend.Card, l *pageList) core.Node {
+	return selectorRow(c, l, core.Edges{Top: 12, Bottom: 8}, nil, nil)
+}
+
+func selectorRow(c *backend.Card, l *pageList, padding core.Edges, offset *core.AnimatedValue, decorate func(int, core.View) core.View) core.View {
 	chips := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		on := func() bool { return l != nil && l.chosen.Get() == i }
-		chips[i] = compactChip(it.Title, on, func() {
+		press := func() {
 			if l != nil {
 				l.choose(c, i)
 			}
-		})
+		}
+		if decorate != nil {
+			chips[i] = decorate(i, chip(it.Title, on, press, false))
+		} else {
+			chips[i] = compactChip(it.Title, on, press)
+		}
 	}
-	return column(core.Style{}, "bg-background",
-		sideScroll{Children: []core.Node{
-			row(core.Style{Gap: 8, Padding: core.Edges{Top: 12, Right: 16, Bottom: 8, Left: 16}}, "", chips...)}},
-	)
+	padding.Left, padding.Right = 16, 16
+	return core.View{Class: "bg-background", Children: []core.Node{
+		sideScroll{OffsetValues: core.AnimatedXY{X: offset}, Children: []core.Node{
+			row(core.Style{Gap: 8, Padding: padding}, "", chips...)}},
+	}}
 }
 
 // tabsCard is the tabs of a page: MD3 primary tabs as the home's, which

@@ -10,7 +10,10 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
+
+var postTopIcon = symbol{path: "M200-760a40 40 0 0 1 0-80h560a40 40 0 0 1 0 80H200Zm240 208L308-420a40 40 0 0 1-56-56l200-200a40 40 0 0 1 56 0l200 200a40 40 0 0 1-56 56L520-552v392a40 40 0 0 1-80 0v-392Z"}
 
 type postEdit struct {
 	draft   backend.FeedDraft
@@ -50,13 +53,17 @@ func (d *detail) editPost() {
 	d.managing = true
 	visible := pageVisible.Use(d.cx)
 	root, pending := d.a.composeDraftDir(), d.a.draftWrite
-	background(d.a, func(ctx context.Context) (route, error) {
+	backgroundOn(d.cx, func(ctx context.Context) (route, error) {
 		draft, err := d.a.backend.FeedEdit(ctx, d.id)
 		if err != nil {
 			return route{}, err
 		}
 		if pending != nil {
-			<-pending
+			select {
+			case <-pending:
+			case <-ctx.Done():
+				return route{}, ctx.Err()
+			}
 		}
 		saved, err := readComposeDraft(root, editDraftID(draft.EditID, draft.EditVersion))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -94,19 +101,21 @@ func (d *detail) choosePostPrivacy() {
 	if d.managing || d.deleting {
 		return
 	}
-	private := d.feed.GetUntracked().Private
-	current := "当前公开"
-	if private {
-		current = "当前仅自己可见"
+	d.visibilityOpen.Set(true)
+	diaglog.Infof("post visibility: opened")
+}
+
+func (d *detail) postPrivacySheet() core.Node {
+	close := func() {
+		d.visibilityOpen.Set(false)
+		diaglog.Infof("post visibility: closed")
 	}
-	d.cx.ShowAlert(core.AlertConfig{Title: "谁可以看", Message: current, Cancelable: true, Actions: []core.AlertAction{
-		{Label: "公开"}, {Label: "仅自己可见"}, {Label: "取消", Role: core.AlertCancel},
-	}}, func(choice int) {
-		if choice < 0 || choice > 1 || private == (choice == 1) {
+	return d.a.postVisibilitySheet(d.visibilityOpen.Get, close, func() bool { return d.feed.Get().Private }, func(private bool) {
+		close()
+		if d.feed.GetUntracked().Private == private {
 			return
 		}
-		private := choice == 1
-		d.updatePost("修改可见范围失败", func(ctx context.Context) error {
+		d.updatePost("更新可见范围失败", func(ctx context.Context) error {
 			return d.a.backend.SetFeedPrivate(ctx, d.id, private)
 		}, func() {
 			if !d.cx.Disposed() {
@@ -119,6 +128,31 @@ func (d *detail) choosePostPrivacy() {
 	})
 }
 
+func (a *App) postVisibilitySheet(open func() bool, close func(), private func() bool, apply func(bool)) core.Node {
+	choice := func(title string, value bool) core.View {
+		selected := func() bool { return private() == value }
+		item := tap(title, func() { apply(value) }, core.Style{
+			Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 16, AlignItems: core.AlignCenter,
+		}, "", core.Text{Content: title, Style: fill.Merge(textStyle(textBody, 400)), ClassFunc: func() string {
+			if selected() {
+				return "text-primary"
+			}
+			return "text-on-surface"
+		}}, core.Show{When: selected, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 24, "text-primary") }})
+		item.Role, item.Checked = core.RoleRadio, selected
+		return item
+	}
+	return a.bottomSheet(open, close, core.View{
+		Class: "bg-surface", Role: core.RoleRadioGroup, Label: "谁可以看",
+		Style: core.Style{CornerRadius: 16, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
+		Children: []core.Node{
+			choice("公开", false),
+			core.View{Class: "bg-outline-variant", Style: core.Style{Height: core.Pt(0.5), Margin: core.Symmetric(0, 16)}},
+			choice("仅自己可见", true),
+		},
+	})
+}
+
 func (d *detail) chooseProfilePin() {
 	if d.managing || d.deleting {
 		return
@@ -126,7 +160,7 @@ func (d *detail) chooseProfilePin() {
 	d.managing = true
 	uid := d.feed.GetUntracked().Author.ID
 	visible := pageVisible.Use(d.cx)
-	background(d.a, func(ctx context.Context) ([]string, error) {
+	backgroundOn(d.cx, func(ctx context.Context) ([]string, error) {
 		return d.a.backend.ProfilePinnedFeeds(ctx, uid)
 	}, func(ids []string, err error) {
 		d.managing = false
@@ -138,12 +172,12 @@ func (d *detail) chooseProfilePin() {
 			return
 		}
 		pinned := slices.Contains(ids, d.id)
-		title, success := "置顶到个人主页", "已置顶到个人主页"
+		title, action, success := "置顶到个人主页？", "置顶", "已置顶到个人主页"
 		if pinned {
-			title, success = "取消置顶", "已取消置顶"
+			title, action, success = "取消置顶？", "取消置顶", "已取消置顶"
 		}
-		d.cx.ShowAlert(core.AlertConfig{Title: title + "？", Cancelable: true, Actions: []core.AlertAction{
-			{Label: "取消", Role: core.AlertCancel}, {Label: title},
+		d.cx.ShowAlert(core.AlertConfig{Title: title, Cancelable: true, Actions: []core.AlertAction{
+			{Label: "取消", Role: core.AlertCancel}, {Label: action},
 		}}, func(choice int) {
 			if choice == 1 {
 				d.updatePost("更新置顶失败", func(ctx context.Context) error {
@@ -159,8 +193,13 @@ func (d *detail) chooseProfilePin() {
 }
 
 func (d *detail) updatePost(failure string, work func(context.Context) error, done func()) {
+	if d.managing || d.deleting {
+		return
+	}
 	d.managing = true
-	backgroundErr(d.a, work, func(err error) {
+	backgroundOn(d.a.cx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, work(ctx)
+	}, func(_ struct{}, err error) {
 		d.managing = false
 		if err != nil {
 			d.a.notice(failure + "：" + err.Error())

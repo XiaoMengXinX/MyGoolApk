@@ -60,29 +60,26 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 		return backend.MessageDraft{Text: link}
 	})
 
-	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		if u.loaded.Get() {
-			return u.pages(cx)
-		}
-		if err := u.err.Get(); err != "" {
-			return statusBlock("加载失败", err, "重试", func() { u.err.Set(""); u.load() })
-		}
-		return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
-	})
-	return a.screen(func() string { return u.profile.Get().Author.Name },
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if !u.loaded.Get() {
-				return core.Group{}
+	trailing := core.Show{When: u.loaded.Get, Then: func(cx *core.Scope) core.Node {
+		return row(core.Style{AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink}, "",
+			iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) }), u.menu(cx, share.open))
+	}}
+	warning := core.Show{When: func() bool { return u.loaded.Get() && u.err.Get() != "" }, Then: func(*core.Scope) core.Node {
+		return errorBanner(u.err.Get(), u.load, func() { u.err.Set("") })
+	}}
+	title := func() string { return u.profile.Get().Author.Name }
+	return a.glassScreen(cx, title, trailing, func(cx *core.Scope) core.Node {
+		body := core.Dynamic(func(cx *core.Scope) core.Node {
+			if u.loaded.Get() {
+				return u.pages(cx)
 			}
-			return row(core.Style{AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink}, "",
-				iconAction(&symbols.Search, "搜索此用户的动态", func() { a.push(routeUserSearch, u.uid) }), u.menu(cx, share.open))
-		}),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if u.loaded.Get() && u.err.Get() != "" {
-				return errorBanner(u.err.Get(), u.load, func() { u.err.Set("") })
+			if err := u.err.Get(); err != "" {
+				return statusBlock("加载失败", err, "重试", func() { u.err.Set(""); u.load() })
 			}
-			return core.Group{}
-		}), body, share.view())
+			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+		})
+		return core.View{Style: fill, Children: []core.Node{body, share.view()}}
+	}, warning)
 }
 
 func (u *userPageState) pages(cx *core.Scope) core.Node {
@@ -168,7 +165,7 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 				})
 			})
 	})
-	return over.view(u.header(cx), simpleTabs(cx, tab, slide, titles...), pages)
+	return over.view(cx, u.header(cx), simpleTabs(cx, tab, slide, titles...), pages)
 }
 
 func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.UserFeedKind) *pager[backend.PageEntry] {
@@ -291,6 +288,30 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 			return row(core.Style{Gap: 6, AlignItems: core.AlignStart}, "", kids...)
 		})
 	}
+	edit := tonalButton("编辑资料", a.editOwnProfile)
+	openQR := func() { a.push(routeProfileQR, u.uid) }
+	qr := iconButton(&symbols.QrCode, "二维码名片", "text-white", openQR)
+	actionGap := core.Points(4)
+	if isGlassUI(cx) {
+		style := glassClear(profileActionHeight/2, true).Merge(core.Style{
+			Height:     core.Pt(profileActionHeight),
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink,
+			Overflow: core.Visible,
+		})
+		editButton := tap("编辑资料", a.editOwnProfile, style.Merge(core.Style{Padding: core.Symmetric(0, 14)}), "bg-black/50", label("编辑资料", textSecondary, 600, "text-white"))
+		qr = tap("二维码名片", openQR, style.Merge(core.Style{Width: core.Pt(profileActionHeight)}), "bg-black/50", icon(&symbols.QrCode, 20, "text-white"))
+		editButton.HitSlop, qr.HitSlop = core.Symmetric(4, 0), core.All(4)
+		edit = editButton
+		if isIOSGlass(cx) {
+			s := core.Style{Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 14), FlexShrink: core.NoShrink,
+				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible}
+			edit = nativeGlassSizedControl("编辑资料", s, func(cx *core.Scope) nativeMenuButtonSpec {
+				return nativeMenuButtonSpec{Style: "clear", Title: "编辑资料", FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: onCover}
+			}, nil, a.editOwnProfile, label("编辑资料", textSecondary, 600, ""))
+			qr = nativeCoverIcon("二维码名片", "qrcode", openQR)
+		}
+		actionGap = 8
+	}
 	return column(core.Style{Background: core.RGB(0x2E312F), Overflow: core.Hidden}, "",
 		cover,
 		core.View{Style: fillAbs.Merge(core.Style{Background: core.RGBA(0x000000, 0.45)})},
@@ -302,20 +323,21 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 				core.Show{
 					When: func() bool { return u.uid == a.account.uid.Get() },
 					Then: func(*core.Scope) core.Node {
-						return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
-							tonalButton("编辑资料", a.editOwnProfile),
-							iconButton(&symbols.QrCode, "二维码名片", "text-white", func() { a.push(routeProfileQR, u.uid) }))
+						return row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter}, "", edit, qr)
 					},
 				},
 				u.followButton(cx),
 				core.Show{
 					When: func() bool { return u.uid != a.account.uid.Get() },
 					Then: func(cx *core.Scope) core.Node {
-						if isGlassUI(cx) {
+						if isIOSGlass(cx) {
+							return nativeCoverIcon("私信", "envelope", func() { a.openProfileChat(author()) })
+						}
+						if isMacGlass(cx) {
 							s := glassClear(profileActionHeight/2, true).Merge(core.Style{
 								Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
 								AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-								FlexShrink: core.NoShrink, Overflow: core.Hidden,
+								FlexShrink: core.NoShrink, Overflow: core.Visible,
 							})
 							return tap("私信", func() { a.openProfileChat(author()) }, s, "", icon(&symbols.Mail, 20, "text-white"))
 						}
@@ -426,6 +448,13 @@ func activeTime(at time.Time) string {
 	}
 }
 
+func nativeCoverIcon(name, symbol string, press func()) core.View {
+	style := glassCircleStyle.Merge(core.Style{Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight)})
+	return nativeGlassControl(name, style, func(*core.Scope) nativeMenuButtonSpec {
+		return nativeMenuButtonSpec{Style: "clear", Icon: symbol, Ink: onCover}
+	}, nil, press)
+}
+
 func (u *userPageState) followButton(cx *core.Scope) core.Node {
 	a := u.a
 	followed := core.NewMemo(cx, func() bool { return u.profile.Get().IsFollowed })
@@ -437,17 +466,26 @@ func (u *userPageState) followButton(cx *core.Scope) core.Node {
 			if followed.Get() {
 				s := glassClear(profileActionHeight/2, true).Merge(core.Style{
 					Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 16),
-					Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+					Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible,
 				})
+				if isIOSGlass(cx) {
+					s.GlassEffect, s.BackdropFilters = core.GlassNone, nil
+					return nativeGlassSizedControl("取消关注", s, func(cx *core.Scope) nativeMenuButtonSpec {
+						return nativeMenuButtonSpec{Style: "clear", Title: "已关注", FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: onCover}
+					}, nil, u.toggleFollow, label("已关注", textSecondary, 500, ""))
+				}
 				return tap("取消关注", u.toggleFollow, s, "", coverText(func() string { return "已关注" }, textSecondary, 500, onCover, 1))
 			}
 			s := core.Style{
 				Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 18),
 				CornerRadius: profileActionHeight / 2, BorderCurve: core.BorderCurveContinuous,
-				Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
+				Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible,
 			}
-			return tap("关注", u.toggleFollow, s, "",
-				glassProminentBackdrop(profileActionHeight/2),
+			if isIOSGlass(cx) {
+				return nativeSizedGlassAction("关注", "plus", s, func() bool { return true }, u.toggleFollow,
+					icon(&symbols.Add, 18, ""), label("关注", textSecondary, 600, ""))
+			}
+			return tap("关注", u.toggleFollow, glassClear(profileActionHeight/2, true).Merge(s), "bg-primary",
 				icon(&symbols.Add, 18, "text-on-primary"), label("关注", textSecondary, 600, "text-on-primary"))
 		}
 		style := core.Style{Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 24),

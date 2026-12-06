@@ -15,6 +15,68 @@ import (
 	"app/internal/backend"
 )
 
+type postMenuBackend struct {
+	*fakeBackend
+	ready   chan struct{}
+	private chan bool
+}
+
+func (b postMenuBackend) FeedEdit(ctx context.Context, id string) (backend.FeedDraft, error) {
+	<-b.ready
+	if err := ctx.Err(); err != nil {
+		return backend.FeedDraft{}, err
+	}
+	return b.fakeBackend.FeedEdit(ctx, id)
+}
+
+func (b postMenuBackend) SetFeedPrivate(ctx context.Context, _ string, private bool) error {
+	<-b.ready
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.private <- private
+	return nil
+}
+
+func TestEditingFromThePostMenuSurvivesMenuDismissal(t *testing.T) {
+	b := postMenuBackend{fakeBackend: newFakeBackend(), ready: make(chan struct{})}
+	b.uid, b.feed.Editable = b.feed.Author.ID, true
+	app := start(t, b)
+	openCard(app)
+	app.Press("label:帖子操作")
+	app.Press("role:menuitem 编辑帖子")
+	app.FastForward(time.Second)
+	close(b.ready)
+	app.WaitFor("id:compose-publish", time.Second)
+}
+
+func TestPostVisibilitySheetSavesAndShowsTheCurrentChoice(t *testing.T) {
+	b := postMenuBackend{fakeBackend: newFakeBackend(), ready: make(chan struct{}), private: make(chan bool, 1)}
+	b.uid = b.feed.Author.ID
+	app := start(t, b)
+	openCard(app)
+	open := func() {
+		app.Press("label:帖子操作")
+		app.Press("role:menuitem 谁可以看")
+		app.FastForward(time.Second)
+	}
+	open()
+	if !app.Find("role:radio 公开").Props.Checked {
+		t.Fatal("the public option should initially be checked")
+	}
+	app.Press("role:radio 仅自己可见")
+	app.FastForward(time.Second)
+	close(b.ready)
+	app.WaitFor("text:已更新可见范围", time.Second)
+	if !<-b.private {
+		t.Fatal("the write should set the post to private")
+	}
+	open()
+	if !app.Find("role:radio 仅自己可见").Props.Checked {
+		t.Fatal("the sheet did not reflect the saved visibility")
+	}
+}
+
 type delayedDetailBackend struct {
 	*fakeBackend
 	detail backend.Feed
@@ -294,6 +356,28 @@ func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {
 	}
 }
 
+func TestAndroidBackClosesCommentEmojiBeforeTheSheet(t *testing.T) {
+	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
+	app.OpenLinks("coolmarket://feed/1")
+	app.WaitFor("role:button 写评论", time.Second)
+	app.Press("role:button 写评论")
+	app.Press("role:button 表情")
+	panel := app.Find("id:composer-emoji-panel")
+	if panel.Frame.Size.Height <= 0 {
+		t.Fatal("emoji panel did not open")
+	}
+	app.Back()
+	app.Find("role:textbox 内容")
+	if panel.Frame.Size.Height != 0 {
+		t.Fatal("back left the emoji panel open")
+	}
+	app.Back()
+	app.Find("role:button 写评论")
+	if app.Exists("role:textbox 内容") {
+		t.Fatal("back did not close the comment sheet")
+	}
+}
+
 type collectionBackend struct {
 	*fakeBackend
 	writes chan [2][]string
@@ -327,8 +411,15 @@ func TestPostSavesFolderChangesTogetherAndUsesServerFavoriteCount(t *testing.T) 
 	app.WaitFor("role:button 收藏 >> text:23", time.Second)
 	app.Press("role:button 收藏")
 	app.WaitFor("role:checkbox 收藏夹示例", time.Second)
-	if app.Find("role:dialog >> id:list").Scroll.Refreshable {
+	folders := app.Find("id:favorite-folders")
+	if folders.Scroll.Refreshable {
 		t.Fatal("the favorite picker enabled pull-to-refresh")
+	}
+	if height := folders.WindowFrame().Size.Height; height != 3*favoriteFolderHeight {
+		t.Fatalf("three folders occupy %vdp, want %vdp", height, 3*favoriteFolderHeight)
+	}
+	if shows(app, "role:dialog >> text:没有更多了") {
+		t.Fatal("the favorite picker shows a terminal paging row")
 	}
 	app.Press("role:checkbox 收藏夹示例")
 	app.Press("role:checkbox 摄影")
@@ -351,6 +442,85 @@ func TestPostSavesFolderChangesTogetherAndUsesServerFavoriteCount(t *testing.T) 
 	}
 	app.WaitForGone("role:button 保存", time.Second)
 	app.WaitFor("role:button 收藏 >> text:21", time.Second)
+}
+
+type pagedFavoriteBackend struct{ *fakeBackend }
+
+func (pagedFavoriteBackend) Collections(_ context.Context, _ string, page int, _ backend.ListCursor) (backend.CollectionPage, error) {
+	if page > 1 {
+		return backend.CollectionPage{Items: []backend.Collection{{ID: "last", Name: "最后一个收藏单"}}}, nil
+	}
+	items := make([]backend.Collection, 12)
+	for i := range items {
+		id := fmt.Sprint(i + 1)
+		items[i] = backend.Collection{ID: id, Name: "收藏单 " + id}
+	}
+	items[0].Name = "第一个收藏单"
+	return backend.CollectionPage{Items: items, HasMore: true}, nil
+}
+
+func TestFavoritePickerScrollsLongListsWithoutMovingSave(t *testing.T) {
+	b := pagedFavoriteBackend{newFakeBackend()}
+	b.uid = "42"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return favoritePickerFixture(cx, b) },
+		nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}),
+		nsgotest.Size(360, 760))
+	app.WaitFor("role:checkbox 第一个收藏单", time.Second)
+	app.FastForward(time.Second)
+	save := app.Find("role:button 保存")
+	before := save.WindowFrame()
+	const folders = "id:favorite-folders"
+	app.ScrollTo(folders, core.Point{Y: 12 * favoriteFolderHeight})
+	last := app.WaitFor("role:checkbox 最后一个收藏单", time.Second)
+	app.ScrollIntoView("role:checkbox 最后一个收藏单")
+	if last.WindowFrame().Origin.Y >= save.WindowFrame().Origin.Y || save.WindowFrame() != before {
+		t.Fatal("the list did not scroll independently of Save")
+	}
+}
+
+type shortFavoriteBackend struct {
+	*fakeBackend
+	nextPage chan struct{}
+}
+
+func (b shortFavoriteBackend) Collections(ctx context.Context, _ string, page int, _ backend.ListCursor) (backend.CollectionPage, error) {
+	if page == 1 {
+		return backend.CollectionPage{Items: []backend.Collection{
+			{ID: "one", Name: "默认收藏单"},
+			{ID: "two", Name: "第二个收藏单"},
+		}, HasMore: true}, nil
+	}
+	close(b.nextPage)
+	<-ctx.Done()
+	return backend.CollectionPage{}, ctx.Err()
+}
+
+func TestFavoritePickerDoesNotGrowWhileCheckingForMore(t *testing.T) {
+	b := shortFavoriteBackend{fakeBackend: newFakeBackend(), nextPage: make(chan struct{})}
+	b.uid = "42"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return favoritePickerFixture(cx, b) },
+		nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}), nsgotest.Size(360, 760))
+	app.WaitFor("role:checkbox 第二个收藏单", time.Second)
+	select {
+	case <-b.nextPage:
+	case <-time.After(time.Second):
+		t.Fatal("the picker did not check for the next page")
+	}
+	app.FastForward(time.Second)
+	folders := app.Find("id:favorite-folders")
+	if height := folders.WindowFrame().Size.Height; height != 2*favoriteFolderHeight {
+		t.Errorf("folder viewport height = %v, want %v while checking for more", height, 2*favoriteFolderHeight)
+	}
+}
+
+func favoritePickerFixture(cx *core.Scope, b backend.Backend) core.Node {
+	cx.SetTheme(newTheme())
+	floatingTopInsetKey.Provide(cx, func() core.Points { return 110 })
+	a := &App{cx: cx, backend: b, size: core.NewMemo(cx, func() sizeClass { return compact }),
+		toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
+	f := a.newFavorites(cx, &detail{a: a, id: "1"})
+	f.open()
+	return core.View{Class: "bg-background", Style: fill, Children: []core.Node{f.sheet()}}
 }
 
 func newSummaryTestBackend(uid string, longPost, showAI bool) *streamingSummaryBackend {

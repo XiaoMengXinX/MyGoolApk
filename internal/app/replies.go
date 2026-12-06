@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/desktop"
 
 	"app/internal/backend"
 	"app/internal/diaglog"
@@ -63,10 +63,10 @@ func (b *inlineAuthorBadge) alignToPixel(ratio float32) {
 	}
 }
 
-func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
+func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string) core.Node {
 	a := d.a
 	author := func() backend.Author { return get().Author }
-	v := row(core.Style{Padding: core.Edges{Top: 12, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "bg-background",
+	v := row(core.Style{Padding: core.Edges{Top: 12, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, class,
 		link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.NoShrink, CornerRadius: 18, AlignSelf: core.AlignStart},
 			a.avatar(cx, author, 36)),
 		column(fill.Merge(core.Style{Gap: 6}), "",
@@ -138,7 +138,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 					return row(core.Style{AlignItems: core.AlignCenter}, "",
 						d.replyLike(cx, get),
 						compactAction(&symbols.Comment, "text-on-surface-variant", nil, "回复", func() { d.openComposer(get().ID, displayName(get().Author.Name)) }),
-						compactAction(&symbols.More, "text-on-surface-variant", nil, "更多", func() { d.menu.Set(new(get())) }))
+						d.replyMore(cx, get))
 				}),
 			),
 			core.Show{
@@ -147,8 +147,13 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply) core.Node {
 			},
 		),
 	).(core.View)
-	// A secondary click opens the actions of the ⋮ as the desktop's menu.
-	v.OnContextMenu = func(e core.ContextMenuEvent) { d.popupReplyMenu(get(), e.PagePosition) }
+	if cx.Env().Desktop() {
+		class, style := desktopMenuPanel(cx)
+		return base.ContextMenu{Offset: 4, Margin: 8, Trigger: v,
+			OnOpenChange: focusPopupOnOpen(cx),
+			PopupClass:   class, PopupStyle: style, Children: []core.Node{d.replyMenuItems(get)}}
+	}
+	v.OnContextMenu = func(core.ContextMenuEvent) { d.menu.Set(new(get())) }
 	return v
 }
 
@@ -204,19 +209,32 @@ func (d *detail) replyActions(r backend.Reply) []replyAction {
 	return actions
 }
 
-// popupReplyMenu shows comment r's actions as the desktop's own menu at
-// at, as a secondary click asks; elsewhere, as the ⋮'s sheet.
-func (d *detail) popupReplyMenu(r backend.Reply, at core.Point) {
-	if !hoverable {
-		d.menu.Set(&r)
-		return
+func (d *detail) replyMore(cx *core.Scope, get func() backend.Reply) core.Node {
+	face := compactAction(&symbols.More, "text-on-surface-variant", nil, "更多", func() { d.menu.Set(new(get())) }).(core.View)
+	if !cx.Env().Desktop() {
+		return face
 	}
-	actions := d.replyActions(r)
-	items := make([]desktop.MenuItem, len(actions))
-	for i, act := range actions {
-		items[i] = desktop.MenuItem{Label: act.name, OnSelect: func() { act.run(r) }}
-	}
-	desktop.PopupMenu(d.cx, items, at, nil)
+	class, style := desktopMenuPanel(cx)
+	return withMenuMotion(base.Menu{
+		Label: "更多", Placement: core.PlaceBottom, Align: core.AlignEnd, Offset: 4, Margin: 8,
+		OnOpenChange: focusPopupOnOpen(cx),
+		PopupClass:   class, PopupStyle: style,
+		Style:    core.Style{Group: "menu", Cursor: core.CursorPointer},
+		Trigger:  menuFace(core.View{Style: face.Style, Children: []core.Node{icon(&symbols.More, 18, "text-on-surface-variant")}}),
+		Children: []core.Node{d.replyMenuItems(get)},
+	})
+}
+
+func (d *detail) replyMenuItems(get func() backend.Reply) core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		r := get()
+		actions := d.replyActions(r)
+		items := make([]core.Node, len(actions))
+		for i, action := range actions {
+			items[i] = popupAction(action.glyph, action.name, func() { action.run(r) })
+		}
+		return core.Group(items)
+	})
 }
 
 // replyMenu is the sheet of the actions of the comment d.menu holds.
@@ -449,6 +467,11 @@ func (d *detail) fetchNested(ctx context.Context, parent backend.Reply, page int
 // threadSheet is the sheet of a comment and all the replies under it.
 func (d *detail) threadSheet(cx *core.Scope) core.Node {
 	a := d.a
+	rowClass, dividerClass := "bg-background", "bg-surface-container-low"
+	dividerHeight := core.Points(8)
+	if isGlassUI(cx) {
+		rowClass, dividerClass, dividerHeight = "", "bg-on-surface/10", 1
+	}
 	// The comment leads the list without the replies it came with, which the
 	// list shows.
 	parent := func() backend.Reply {
@@ -503,8 +526,10 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 						d.threadY = e.Offset.Y
 					}
 				},
-				header: column(core.Style{}, "", d.replyRow(cx, parent), core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}}),
-			}, func(cx *core.Scope, get func() backend.Reply, r core.ListRow) core.Node { return d.replyRow(cx, get) })},
+				header: column(core.Style{}, "", d.replyRow(cx, parent, rowClass), core.View{Class: dividerClass, Style: core.Style{Height: core.Pt(dividerHeight)}}),
+			}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node {
+				return d.replyRow(cx, get, rowClass)
+			})},
 		})
 }
 
@@ -523,7 +548,8 @@ type composer struct {
 
 func newComposer(a *App, cx *core.Scope) *composer {
 	c := &composer{
-		isOpen: core.NewSignal(cx, false), editor: newComposerEditor(postEditorSchema, &richeditor.Plugin{Key: "composer-tag", HandleKeyDown: deleteComposerTag}),
+		isOpen: core.NewSignal(cx, false), editor: newComposerEditor(postEditorSchema, composerEmojiPaste,
+			&richeditor.Plugin{Key: "composer-tag", HandleKeyDown: deleteComposerTag}),
 		text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
 		submitting: core.NewSignal(cx, false), err: core.NewSignal(cx, ""),
 		forward: core.NewSignal(cx, false),
@@ -562,18 +588,7 @@ func (d *detail) openComposer(parentID, replyTo string) {
 func (c *composer) sheet(d *detail) core.Node {
 	var focus composerFocus
 	picker := newComposerPicker(d.cx, d.a, func() *richeditor.Session { return c.editor }, &focus)
-	emojiOpen, emojiMounted := core.NewSignal(d.cx, false), core.NewSignal(d.cx, false)
-	setEmojiOpen := func(open bool) {
-		if emojiOpen.GetUntracked() == open {
-			return
-		}
-		// The sheet's top edge moves with the picker as it grows or shrinks.
-		d.cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
-		if open {
-			emojiMounted.Set(true)
-		}
-		emojiOpen.Set(open)
-	}
+	emojiPanel := newComposerEmojiPanel(d.cx)
 	// The keyboard goes with the sheet, however it closes: a press on the
 	// backdrop leaves the field focused otherwise.
 	d.cx.Effect(func() {
@@ -581,8 +596,8 @@ func (c *composer) sheet(d *detail) core.Node {
 			c.editor.Blur()
 			focus.discard()
 			picker.reset()
-			emojiOpen.Set(false)
-			emojiMounted.Set(false)
+			emojiPanel.open.Set(false)
+			emojiPanel.mounted.Set(false)
 		}
 	})
 	hint := core.NewMemo(d.cx, func() string {
@@ -603,36 +618,45 @@ func (c *composer) sheet(d *detail) core.Node {
 		view.OnFocus = func() {
 			picker.reset()
 			focus.discard()
-			setEmojiOpen(false)
+			emojiPanel.setOpen(false)
 		}
 		return view
 	})
-	emoji := iconAction(&symbols.Mood, "表情", func() {
-		if emojiOpen.GetUntracked() {
-			setEmojiOpen(false)
+	toolStyle := core.Style{Width: core.Pt(40), Height: core.Pt(44), CornerRadius: 20, FlexShrink: core.NoShrink,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden}
+	toolIcon := func(glyph *symbol, name string, action func()) core.View {
+		v := tap(name, action, toolStyle, "", icon(glyph, 24, "text-on-surface-variant"))
+		v.Disabled = c.submitting.Get
+		return v
+	}
+	emoji := toolIcon(&symbols.Mood, "表情", func() {
+		if emojiPanel.open.GetUntracked() {
+			emojiPanel.setOpen(false)
 			focus.restore()
 			return
 		}
 		picker.reset()
 		focus.suspend(d.cx)
-		setEmojiOpen(true)
+		emojiPanel.setOpen(true)
 	})
-	emoji.Disabled = c.submitting.Get
 	blur := func() {
 		focus.discard()
 		picker.reset()
 		c.editor.Blur()
-		setEmojiOpen(false)
+		emojiPanel.setOpen(false)
 	}
-	mention, tags := composerPickerActions(func(kind composerPickerKind) {
-		setEmojiOpen(false)
-		emojiMounted.Set(false)
+	choose := func(kind composerPickerKind) {
+		emojiPanel.setOpen(false)
+		emojiPanel.mounted.Set(false)
 		picker.open(kind)
-	}, c.submitting.Get)
+	}
+	photo := toolIcon(&symbols.Photo, "添加图片", func() { c.pictures.add(blur) })
+	photo.Disabled = c.pictures.addDisabled
+	mention := toolIcon(&symbols.Mention, "@用户", func() { choose(composerPickerUser) })
+	tags := toolIcon(&symbols.Tag, "选择话题", func() { choose(composerPickerTopic) })
 	acceptsPictures := func() bool { return d.feed.Get().Vote == nil }
 	commentOptions := actionPopup(core.PlaceTop, core.AlignStart, "评论选项",
-		menuTrigger{face: row(core.Style{Width: core.Pt(40), Height: core.Pt(48), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-			"", icon(&symbols.Add, 24, "text-on-surface-variant")).(core.View)},
+		menuTrigger{face: core.View{Style: toolStyle, Children: []core.Node{icon(&symbols.Add, 24, "text-on-surface-variant")}}},
 		core.Dynamic(func(*core.Scope) core.Node {
 			on := c.forward.Get()
 			name := "同时转发"
@@ -641,48 +665,33 @@ func (c *composer) sheet(d *detail) core.Node {
 			}
 			return popupAction(&symbols.Forward, name, func() { c.forward.Set(!on) })
 		}))
-	panelHeight := func() core.Points {
-		env := d.cx.Env()
-		return min(192, (env.Window().Height-env.KeyboardHeight())/3)
-	}
 	panelGap := func() core.Points {
 		if d.a.wide() {
 			return dialogPadding
 		}
 		return sheetBottomPadding
 	}
-	panel := core.View{
-		Style: core.Style{
-			Margin:     core.Edges{Left: -sheetSidePadding, Right: -sheetSidePadding},
-			FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion,
-		},
-		StyleFunc: func() core.Style {
-			if emojiOpen.Get() {
-				return core.Style{Height: core.Pt(panelGap() + panelHeight())}
-			}
-			return core.Style{Height: core.Pt(0)}
-		},
-		OnTransitionEnd: func() {
-			if !emojiOpen.GetUntracked() {
-				emojiMounted.Set(false)
-			}
-		},
-		AccessibilityElementsHidden: func() bool { return !emojiOpen.Get() },
-		Children: []core.Node{core.Show{When: emojiMounted.Get, Then: func(*core.Scope) core.Node {
-			return core.View{
-				Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
-				StyleFunc: func() core.Style {
-					return core.Style{Top: core.Pt(panelGap()), Height: core.Pt(panelHeight())}
-				},
-				Children: []core.Node{d.a.composerEmojiPicker(c.editor)},
-			}
-		}}},
-	}
-	sheet := d.a.bottomSheetWithHeader(c.isOpen.Get, func() {
+	panel := emojiPanel.view(core.Style{Margin: core.Edges{Left: -sheetSidePadding, Right: -sheetSidePadding}},
+		panelGap, func() core.Node {
+			return d.a.composerEmojiPicker(func(emoji backend.RichSpan) { d.a.insertComposerEmoji(c.editor, emoji, false) })
+		})
+	closeSheet := func() {
 		if !c.submitting.GetUntracked() {
 			c.isOpen.Set(false)
 		}
-	},
+	}
+	var onBack func() bool
+	if d.cx.Env().OS() == core.OSAndroid {
+		onBack = func() bool {
+			if !emojiPanel.open.GetUntracked() {
+				return false
+			}
+			focus.discard()
+			emojiPanel.setOpen(false)
+			return true
+		}
+	}
+	sheet := d.a.sheetWithBack(c.isOpen.Get, closeSheet, onBack, "bg-surface-container-low", sheetSidePadding, sheetDragHandle,
 		core.Show{When: func() bool { return !acceptsPictures() }, Then: func(*core.Scope) core.Node {
 			return label("发表观点", textBody, 500, "text-on-surface")
 		}},
@@ -694,17 +703,17 @@ func (c *composer) sheet(d *detail) core.Node {
 			}},
 			row(core.Style{AlignItems: core.AlignCenter}, "",
 				emoji,
-				core.Show{When: acceptsPictures, Then: func(*core.Scope) core.Node { return c.pictures.button(blur) }},
+				core.Show{When: acceptsPictures, Then: func(*core.Scope) core.Node { return photo }},
 				mention, tags,
 				core.Show{When: func() bool { return acceptsPictures() && !c.submitting.Get() }, Then: func(*core.Scope) core.Node {
 					return commentOptions
 				}},
 				spacer,
-				filledButton("发送", func() bool {
+				solidButton("发送", 16, func() bool {
 					return !c.submitting.Get() && (strings.TrimSpace(c.text.Get()) != "" ||
 						(acceptsPictures() && len(c.pictures.items.Get()) > 0))
 				}, d.submitComment)),
-			core.Show{When: func() bool { return acceptsPictures() && !emojiOpen.Get() }, Then: func(*core.Scope) core.Node {
+			core.Show{When: func() bool { return acceptsPictures() && !emojiPanel.open.Get() }, Then: func(*core.Scope) core.Node {
 				return c.quickEmojis(d.a)
 			}},
 			panel),
@@ -716,7 +725,7 @@ func (c *composer) quickEmojis(a *App) core.Node {
 	_, choices := backend.RichTextFromAPI("[微笑][可爱][流泪][呲牙][惊讶][哈哈哈][受虐滑稽][酷币]")
 	buttons := make([]core.Node, 0, len(choices))
 	for _, emoji := range choices {
-		button := tap(emoji.Text, func() { a.insertComposerEmoji(c.editor, emoji) },
+		button := tap(emoji.Text, func() { a.insertComposerEmoji(c.editor, emoji, false) },
 			core.Style{Width: core.Pt(40), Height: core.Pt(40), AlignItems: core.AlignCenter,
 				JustifyContent: core.JustifyCenter, CornerRadius: 12, FlexShrink: core.NoShrink}, "",
 			core.Image{Source: core.Src("asset:emoji/" + emoji.Name + ".png"),
@@ -798,6 +807,8 @@ type favorites struct {
 	saving  *core.Signal[bool]
 }
 
+const favoriteFolderHeight core.Points = 64
+
 func (a *App) newFavorites(cx *core.Scope, d *detail) *favorites {
 	f := &favorites{
 		d: d, isOpen: core.NewSignal(cx, false), saving: core.NewSignal(cx, false),
@@ -811,8 +822,14 @@ func (a *App) newFavorites(cx *core.Scope, d *detail) *favorites {
 		}
 		return func(ctx context.Context) (pageBatch[backend.Collection], error) {
 			r, err := a.backend.Collections(ctx, d.id, page, from)
-			return pageBatch[backend.Collection]{items: r.Items, hasMore: r.HasMore,
-				apply: func() { cursor = r.Cursor }}, err
+			return pageBatch[backend.Collection]{items: r.Items, hasMore: r.HasMore, apply: func() {
+				cursor = r.Cursor
+				if len(r.Items) != 0 && f.isOpen.GetUntracked() && !cx.Env().ReduceMotion() {
+					cx.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
+						Curve: core.LayoutEaseOut, Duration: sheetExitDuration,
+					}})
+				}
+			}}, err
 		}
 	}, func(col backend.Collection) string { return col.ID })
 	return f
@@ -836,9 +853,17 @@ func (f *favorites) sheet() core.Node {
 		}
 	}, label("收藏到", textBody, 500, "text-on-surface"),
 		core.Dynamic(func(cx *core.Scope) core.Node {
-			return column(core.Style{Height: core.Pt(360 - lineHeight(textBody) - sheetGap), Gap: 8}, "",
-				pagerList(cx, f.folders, listSpec{noRefresh: true, empty: "暂无收藏夹", emptyHint: "在酷安中创建收藏夹后可在这里选择。"},
-					func(cx *core.Scope, get func() backend.Collection, _ core.ListRow) core.Node { return f.folderRow(get) }),
+			folders := pagerList(cx, f.folders, listSpec{
+				inSheet: true, noRefresh: true, quietPaging: true, estimatedSize: favoriteFolderHeight,
+				empty: "暂无收藏单", emptyHint: "在酷安中创建收藏单后可在这里选择。",
+			}, func(cx *core.Scope, get func() backend.Collection, _ core.ListRow) core.Node { return f.folderRow(get) }).list
+			folders.Viewport = core.ListViewportParent
+			folders.Style = core.Style{}
+			folders.Footer = nil
+			return column(core.Style{Gap: 8}, "",
+				core.Scroll{TestID: "favorite-folders", StyleFunc: func() core.Style {
+					return core.Style{MaxHeight: core.Pt(min(4.5*favoriteFolderHeight, cx.Env().Window().Height*0.42))}
+				}, Children: []core.Node{folders}},
 				row(core.Style{JustifyContent: core.JustifyEnd}, "",
 					filledButton("保存", func() bool { return f.isOpen.Get() && len(f.changes.Get()) > 0 && !f.saving.Get() }, f.save)))
 		}))
@@ -861,7 +886,7 @@ func (f *favorites) folderRow(get func() backend.Collection) core.Node {
 			changes[folder.ID] = !folder.Contains
 		}
 		f.changes.Set(changes)
-	}, core.Style{Direction: core.Row, Height: core.Pt(64), Padding: core.Symmetric(0, 8), Gap: 16, AlignItems: core.AlignCenter}, "",
+	}, core.Style{Direction: core.Row, MinHeight: core.Pt(favoriteFolderHeight), Padding: core.Symmetric(8, 8), Gap: 16, AlignItems: core.AlignCenter}, "",
 		icon(&symbols.Folder, 24, "text-on-surface-variant"),
 		column(fill.Merge(core.Style{Gap: 2}), "",
 			core.Text{ContentFunc: func() string { return get().Name }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 400)},

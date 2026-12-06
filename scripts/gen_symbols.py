@@ -30,7 +30,7 @@ ICONS = [
     ("Article", "article", False), ("Copy", "content_copy", False), ("Flag", "flag", False), ("Block", "block", False), ("Footprint", "footprint", False),
     ("ThumbUp", "thumb_up", True), ("Campaign", "campaign", True), ("MailFill", "mail", True), ("Link", "link", False), ("Star", "star", True), ("AutoAwesome", "auto_awesome", False),
     ("Flame", "local_fire_department", False),
-    ("Mood", "mood", False), ("Photo", "image", False), ("Tune", "tune", False),
+    ("Mood", "mood", False), ("Mention", "alternate_email", False), ("Photo", "image", False), ("Tune", "tune", False),
     ("Visibility", "visibility", False), ("VisibilityOff", "visibility_off", False),
     ("MotionPhotosOn", "motion_photos_on", False), ("MotionPhotosOff", "motion_photos_off", False),
     ("Undo", "undo", False), ("Redo", "redo", False), ("Fullscreen", "fullscreen", False),

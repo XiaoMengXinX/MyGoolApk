@@ -24,7 +24,7 @@ func TestHeadedShortListCanCollapseHeader(t *testing.T) {
 		list := pagerList(cx, p, spec, func(_ *core.Scope, get func() string, _ core.ListRow) core.Node {
 			return core.Text{ContentFunc: get}
 		})
-		return h.view(core.View{Style: core.Style{Height: core.Pt(headHeight)}},
+		return h.view(cx, core.View{Style: core.Style{Height: core.Pt(headHeight)}},
 			core.View{Style: core.Style{Height: core.Pt(48)}}, list)
 	}, nsgotest.Size(360, 640))
 	app.Settle()

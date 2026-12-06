@@ -129,7 +129,7 @@ func (v pagerListView) Render(cx *core.Scope) core.Node {
 	if isGlassUI(cx) {
 		iconSize = 22
 	}
-	badgeContent := core.Dynamic(func(*core.Scope) core.Node {
+	glyph := core.Dynamic(func(*core.Scope) core.Node {
 		if showSpinner.Get() {
 			return spinner()
 		}
@@ -143,33 +143,6 @@ func (v pagerListView) Render(cx *core.Scope) core.Node {
 			Children: []core.Node{icon(&symbols.Refresh, iconSize, "text-on-surface-variant")},
 		}
 	})
-	indicatorChild := core.Node(badgeContent)
-	if isGlassUI(cx) {
-		badgeStyle := core.Style{
-			Width: core.Pt(38), Height: core.Pt(38),
-			CornerRadius: 19, BorderCurve: core.BorderCurveContinuous,
-			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
-		}
-		if isIOSGlass(cx) {
-			indicatorChild = core.View{
-				Style:    glassRegular(19, false).Merge(badgeStyle),
-				Children: []core.Node{badgeContent},
-			}
-		} else {
-			// On macOS, avoid mounting an invisible idle NSGlassEffectView per list
-			// (which stalls live window resize); only attach glass while visible.
-			indicatorChild = core.View{
-				Style: badgeStyle,
-				StyleFunc: func() core.Style {
-					if showSpinner.Get() && !isMacResizing(cx) {
-						return glassRegular(19, false)
-					}
-					return core.Style{}
-				},
-				Children: []core.Node{badgeContent},
-			}
-		}
-	}
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
 		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Top: core.Pt(0),
@@ -178,7 +151,7 @@ func (v pagerListView) Render(cx *core.Scope) core.Node {
 				TranslateY: core.Interpolate(displayPull, core.Interpolation{Input: distance, Output: []float64{-28, 0}, Extrapolate: core.ExtrapolateClamp}),
 				Opacity:    core.Interpolate(displayPull, core.Interpolation{Input: distance, Output: []float64{0, 1}, Extrapolate: core.ExtrapolateClamp}),
 			}},
-		Children: []core.Node{indicatorChild},
+		Children: []core.Node{glyph},
 	}
 	if v.refreshTop != nil {
 		indicator.StyleFunc = func() core.Style { return core.Style{Top: core.Pt(v.refreshTop())} }
