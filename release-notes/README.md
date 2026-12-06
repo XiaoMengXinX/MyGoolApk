@@ -4,9 +4,10 @@ Each stable release reads its notes from `release-notes/<tag>.md`, such as `rele
 
 Keep the next release's file current: a commit with a user-facing change updates its item in the same commit, so the notes are ready whenever the tag is pushed. A change that cannot name its own commit yet gets its link in the next commit.
 
-The same file becomes the GitHub Release text and the Telegram announcement. Notes keep the format used since v0.1.5:
+The same file becomes the GitHub Release text and the Telegram announcement. Use the [v0.2.0 notes](v0.2.0.md) as the style reference.
 
-- Cover only user-facing changes; leave out CI, build scripts and documentation. Write a flat Markdown list with no headings, most important first. Closely related small changes may share an item.
+- Cover the main features, visible improvements and important fixes. Include platform differences wherever they affect the user's experience.
+- Write a flat Markdown list with the most important changes first. Combine related changes by feature or workflow. Describe what changed for the user in plain language and leave implementation details, routine polish, CI, build scripts and documentation to the linked commits.
 - Write each item in Chinese as one or two complete sentences ending with `。`. New features and improvements come before fixes, and fixes start with `修复`. Put UI names in `「」` and name the platform first when a change is limited to one, as in `Android……` or `iOS上……`. Do not add spaces between Chinese and Latin letters or digits.
 - After the sentences, add a space and the commits as `` [`abb0c2f`](https://github.com/XiaoMengXinX/MyGoolApk/commit/abb0c2f) ``, separated by spaces.
 
