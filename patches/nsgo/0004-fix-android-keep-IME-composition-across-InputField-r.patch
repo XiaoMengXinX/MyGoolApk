@@ -1,0 +1,283 @@
+From d536f4935d5066c49e1904966a83977d48e82499 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Sun, 6 Dec 2026 22:48:25 +0800
+Subject: [PATCH] fix(android): keep IME composition across InputField
+ reconfigures
+
+Avoid calling setSingleLine, setInputType, setSelection, setImeOptions, or setFilters when their values have not changed, and preserve system-installed filters (such as Android 17's single-line LengthFilter) when updating maxLength. Repeating setSingleLine(true) after clearing filters with an empty array caused TextView.applySingleLine on API 37 to reinstall a LengthFilter via setText(getText()), terminating active IME compositions when a field relayouts.
+---
+ .../java/dev/oneo/nsgo/InputField.java        | 65 ++++++++++++++-----
+ .../inputfield/android/widget/EditText.java   | 38 ++++++++++-
+ .../dev/oneo/nsgo/InputFieldCheck.java        | 64 +++++++++++++++++-
+ 3 files changed, 146 insertions(+), 21 deletions(-)
+
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/InputField.java b/internal/platform/android/java/dev/oneo/nsgo/InputField.java
+index 6edfcfb5d..7618b861d 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/InputField.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/InputField.java
+@@ -25,6 +25,7 @@ import android.widget.EditText;
+ import android.widget.ScrollView;
+ import java.io.DataInputStream;
+ import java.io.IOException;
++import java.util.ArrayList;
+ 
+ /**
+  * An input's EditText, as NSH's InputBox: it counts the user's edits,
+@@ -67,6 +68,8 @@ final class InputField extends EditText {
+     /** The text as last reported or set. */
+     private String known = "";
+     private boolean multiline;
++    private int maxLength;
++    private InputFilter.LengthFilter lengthFilter;
+     private int submit = BLUR_AND_SUBMIT;
+     private boolean applying, configured;
+     private boolean inComposition;
+@@ -400,7 +403,8 @@ final class InputField extends EditText {
+         padLeft = in.readFloat();
+ 
+         boolean restart = configured && multiline && this.submit != submit;
+-        if (this.multiline != multiline) {
++        boolean lineModeChanged = this.multiline != multiline;
++        if (lineModeChanged) {
+             scrollReported = false;
+             lastScrollX = 0;
+             lastScrollY = 0;
+@@ -429,19 +433,25 @@ final class InputField extends EditText {
+         if ((readonly || disabled) && inComposition) {
+             endComposition();
+         }
+-        int selection = getSelectionEnd();
+-        // Before the input type: setSingleLine replaces a password's
+-        // transformation.
+-        applying = true;
+-        setSingleLine(!multiline);
+-        if (multiline) {
+-            setMaxLines(Integer.MAX_VALUE);
+-            setVerticalScrollBarEnabled(false);
+-        }
+-        // Setting the input type restarts the keyboard, so only on change.
+-        if (getInputType() != type) setInputType(type);
+-        if (selection >= 0 && selection <= length()) setSelection(selection);
+-        applying = false;
++        boolean typeChanged = getInputType() != type;
++        if (lineModeChanged || typeChanged) {
++            int selection = getSelectionEnd();
++            // Before the input type: setSingleLine replaces a password's
++            // transformation, and repeating it while single-line on API 37
++            // can re-add TextView's LengthFilter via setText and end IME composition.
++            applying = true;
++            if (lineModeChanged) {
++                setSingleLine(!multiline);
++                if (multiline) {
++                    setMaxLines(Integer.MAX_VALUE);
++                    setVerticalScrollBarEnabled(false);
++                }
++            }
++            // Setting the input type restarts the keyboard, so only on change.
++            if (typeChanged) setInputType(type);
++            if (selection >= 0 && selection <= length()) setSelection(selection);
++            applying = false;
++        }
+         int ime;
+         switch (returnKey) {
+             case 1: ime = EditorInfo.IME_ACTION_DONE; break;
+@@ -451,8 +461,8 @@ final class InputField extends EditText {
+             case 5: ime = EditorInfo.IME_ACTION_SEND; break;
+             default: ime = multiline && submit == NEWLINE ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE;
+         }
+-        setImeOptions(ime);
+-        setFilters(maxLength > 0 ? new InputFilter[] {new InputFilter.LengthFilter(maxLength)} : new InputFilter[0]);
++        if (getImeOptions() != ime) setImeOptions(ime);
++        applyMaxLength(maxLength, lineModeChanged);
+         // Without a key listener the field takes no input but still selects.
+         if (readonly) setKeyListener(null);
+         setEnabled(!disabled);
+@@ -488,6 +498,29 @@ final class InputField extends EditText {
+         }
+     }
+ 
++    /**
++     * Updates the app-configured LengthFilter while preserving any filters
++     * TextView itself installs (such as its single-line LengthFilter on API 37).
++     */
++    private void applyMaxLength(int maxLength, boolean lineModeChanged) {
++        int want = Math.max(0, maxLength);
++        if (want == this.maxLength && (!lineModeChanged || lengthFilter == null)) {
++            return;
++        }
++        InputFilter[] existing = getFilters();
++        ArrayList<InputFilter> next = new ArrayList<>((existing != null ? existing.length : 0) + 1);
++        if (existing != null) {
++            for (InputFilter f : existing) {
++                if (f != null && f != lengthFilter) next.add(f);
++            }
++        }
++        InputFilter.LengthFilter replacement = want > 0 ? new InputFilter.LengthFilter(want) : null;
++        if (replacement != null) next.add(replacement);
++        lengthFilter = replacement;
++        this.maxLength = want;
++        setFilters(next.toArray(new InputFilter[0]));
++    }
++
+     boolean multiline() {
+         return multiline;
+     }
+diff --git a/internal/platform/android/testdata/inputfield/android/widget/EditText.java b/internal/platform/android/testdata/inputfield/android/widget/EditText.java
+index a939f345e..b91ee8543 100644
+--- a/internal/platform/android/testdata/inputfield/android/widget/EditText.java
++++ b/internal/platform/android/testdata/inputfield/android/widget/EditText.java
+@@ -45,18 +45,49 @@ public class EditText extends View {
+     private final SimpleEditable text = new SimpleEditable();
+     private final List<TextWatcher> watchers = new ArrayList<>();
+     private int inputType;
++    private int imeOptions;
++    private InputFilter[] filters = new InputFilter[0];
+     private int selStart = 0, selEnd = 0;
+     public boolean notifyWatcherOnClearComposing;
++    public int singleLineCalls;
++    public int setFiltersCalls;
++    public int setSelectionCalls;
+ 
+     public EditText(Context context) { super(context); }
+ 
+     public void setFallbackLineSpacing(boolean enabled) {}
+-    public void setSingleLine(boolean singleLine) {}
++    public void setSingleLine(boolean singleLine) {
++        singleLineCalls++;
++        if (singleLine) {
++            // Mirrors Android 17 TextView.applySingleLine(): when no LengthFilter is
++            // present, it installs a system single-line LengthFilter and resets text
++            // via setText(getText()), clearing any active IME composing span.
++            boolean hasLength = false;
++            for (InputFilter f : filters) {
++                if (f instanceof InputFilter.LengthFilter) {
++                    hasLength = true;
++                    break;
++                }
++            }
++            if (!hasLength) {
++                InputFilter[] next = new InputFilter[filters.length + 1];
++                System.arraycopy(filters, 0, next, 0, filters.length);
++                next[filters.length] = new InputFilter.LengthFilter(5000);
++                filters = next;
++                setText(getText().toString());
++            }
++        }
++    }
+     public void setMaxLines(int maxLines) {}
+     public void setInputType(int type) { this.inputType = type; }
+     public int getInputType() { return inputType; }
+-    public void setImeOptions(int imeOptions) {}
+-    public void setFilters(InputFilter[] filters) {}
++    public void setImeOptions(int imeOptions) { this.imeOptions = imeOptions; }
++    public int getImeOptions() { return imeOptions; }
++    public void setFilters(InputFilter[] filters) {
++        setFiltersCalls++;
++        this.filters = filters != null ? filters : new InputFilter[0];
++    }
++    public InputFilter[] getFilters() { return filters; }
+     public void setKeyListener(KeyListener listener) {}
+     public void setHintTextColor(int color) {}
+     public void setCursorVisible(boolean visible) {}
+@@ -88,6 +119,7 @@ public class EditText extends View {
+     }
+ 
+     public void setSelection(int start, int end) {
++        setSelectionCalls++;
+         selStart = start;
+         selEnd = end;
+         onSelectionChanged(start, end);
+diff --git a/internal/platform/android/testdata/inputfield/dev/oneo/nsgo/InputFieldCheck.java b/internal/platform/android/testdata/inputfield/dev/oneo/nsgo/InputFieldCheck.java
+index 73f3df350..ba235ddeb 100644
+--- a/internal/platform/android/testdata/inputfield/dev/oneo/nsgo/InputFieldCheck.java
++++ b/internal/platform/android/testdata/inputfield/dev/oneo/nsgo/InputFieldCheck.java
+@@ -1,7 +1,9 @@
+ package dev.oneo.nsgo;
+ 
+ import android.content.Context;
++import android.text.InputFilter;
+ import android.view.KeyEvent;
++import android.view.inputmethod.BaseInputConnection;
+ import android.view.inputmethod.EditorInfo;
+ import android.view.inputmethod.InputConnection;
+ import java.io.ByteArrayInputStream;
+@@ -59,10 +61,14 @@ public final class InputFieldCheck {
+         }
+ 
+         void configure(boolean readonly, boolean disabled) throws IOException {
++            configure(false, 0, readonly, disabled);
++        }
++
++        void configure(boolean multiline, int maxLength, boolean readonly, boolean disabled) throws IOException {
+             ByteArrayOutputStream buf = new ByteArrayOutputStream();
+             DataOutputStream out = new DataOutputStream(buf);
+-            out.writeByte(0); // single-line
+-            out.writeInt(0);  // maxLength
++            out.writeByte(multiline ? 1 : 0);
++            out.writeInt(maxLength);
+             out.writeByte(InputField.BLUR_AND_SUBMIT);
+             out.writeByte(0); // returnKey
+             out.writeByte(0); // capitalize
+@@ -165,5 +171,59 @@ public final class InputFieldCheck {
+             expect("readonly-then-blur", f.events, "focus", "comp:ni", "change:ni", "comp:end", "blur");
+             expectText("readonly-then-blur", f.field, "ni");
+         }
++
++        // 7. Reconfiguring a single-line input during composition (e.g. width change when a clear button
++        // appears) must not repeat setSingleLine, drop the system LengthFilter, or clear the composing span.
++        {
++            Fixture f = new Fixture(false);
++            f.configure(false, 0, false, false);
++            int singleBefore = f.field.singleLineCalls;
++            int filtersBefore = f.field.setFiltersCalls;
++            int selBefore = f.field.setSelectionCalls;
++            f.ic.setComposingText("n", 1);
++            // Layout relayout re-runs configure with unchanged single-line / maxLength settings.
++            f.configure(false, 0, false, false);
++            if (BaseInputConnection.getComposingSpanStart(f.field.getText()) != 0
++                    || BaseInputConnection.getComposingSpanEnd(f.field.getText()) != 1) {
++                throw new AssertionError("reconfigure cleared composing span on API 37 single-line field");
++            }
++            if (f.field.singleLineCalls != singleBefore || f.field.setFiltersCalls != filtersBefore
++                    || f.field.setSelectionCalls != selBefore) {
++                throw new AssertionError("reconfigure redundantly reset field: singleLine="
++                        + (f.field.singleLineCalls - singleBefore)
++                        + " filters=" + (f.field.setFiltersCalls - filtersBefore)
++                        + " selection=" + (f.field.setSelectionCalls - selBefore));
++            }
++            boolean hasSystemLength = false;
++            for (InputFilter filter : f.field.getFilters()) {
++                if (filter instanceof InputFilter.LengthFilter && ((InputFilter.LengthFilter) filter).max == 5000) {
++                    hasSystemLength = true;
++                }
++            }
++            if (!hasSystemLength) {
++                throw new AssertionError("configure with maxLength=0 stripped the system single-line LengthFilter");
++            }
++            f.ic.setComposingText("ni", 1);
++            expectText("compose-after-reconfigure", f.field, "ni");
++        }
++
++        // 8. Setting, updating and clearing app maxLength preserves system filters.
++        {
++            Fixture f = new Fixture(false);
++            f.configure(false, 20, false, false);
++            if (f.field.getFilters().length != 2) {
++                throw new AssertionError("maxLength=20 filters = " + f.field.getFilters().length + ", want 2");
++            }
++            f.configure(false, 50, false, false);
++            if (f.field.getFilters().length != 2
++                    || ((InputFilter.LengthFilter) f.field.getFilters()[1]).max != 50) {
++                throw new AssertionError("maxLength=50 did not replace app LengthFilter");
++            }
++            f.configure(false, 0, false, false);
++            if (f.field.getFilters().length != 1
++                    || ((InputFilter.LengthFilter) f.field.getFilters()[0]).max != 5000) {
++                throw new AssertionError("maxLength=0 did not preserve system LengthFilter");
++            }
++        }
+     }
+ }
+-- 
+2.54.0 (Apple Git-157)
+
