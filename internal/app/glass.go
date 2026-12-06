@@ -202,16 +202,24 @@ func glassCircleButtonFace(name string, fn func(), face core.Node) core.View {
 var macResizingScope *core.Scope
 
 func glassTopBackdrop(cx *core.Scope) core.View {
-	return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs, StyleFunc: func() core.Style {
-		if isMacResizing(cx) {
+	return core.View{
+		PointerEvents: core.PointerEventsNone,
+		Style:         fillAbs,
+		StyleFunc: func() core.Style {
 			palette := cx.Palette()
 			bg, _ := palette.Color("background")
-			return core.Style{Background: bg.Faded(0.88)}
-		}
-		// A plain blur on iOS selects a tinted system material. Sampling
-		// the content keeps the header the same color as a blank page.
-		return core.Style{BackdropFilters: []core.Filter{core.Blur(18), core.Saturate(0.94)}}
-	}}
+			if isMacResizing(cx) {
+				return core.Style{Background: bg.Faded(0.88)}
+			}
+			// A plain blur on iOS selects a tinted system material. Sampling
+			// the content with an even translucent background keeps a blank page
+			// pure while giving scrolled images a clean, uniform frosted bar.
+			return core.Style{
+				Background:      bg.Faded(0.52),
+				BackdropFilters: []core.Filter{core.Blur(18), core.Saturate(0.94)},
+			}
+		},
+	}
 }
 
 // glassBottomScrim returns a subtle bottom gradient behind floating bottom bars.
