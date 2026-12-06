@@ -34,7 +34,8 @@ func TestTopicSortGlassMergesWhileSlidingIntoTheTabBar(t *testing.T) {
 				slot: bounds(tc.slotX, 0, tc.slotW, tc.height), slotY: slotY, end: 300,
 				rowTop: 300 + slotY + float64(tc.height/2-chipH+glassTabBottom-topicSortPadding.Top-topicSortPadding.Bottom),
 			}
-			layout.start = selectorDockStart(layout.end-float64(chipH+topicSortPadding.Top+topicSortPadding.Bottom), layout.end)
+			rowH := float64(chipH + topicSortPadding.Top + topicSortPadding.Bottom)
+			layout.start = selectorDockStart(layout.end-rowH, layout.end, rowH)
 			start := layout.start
 			mid := (start + layout.end) / 2
 			startGap := centerX(layout.frame(2, 0, start)) - centerX(layout.frame(0, 0, start))
@@ -78,7 +79,7 @@ func TestTopicSortGlassStaysInlineAtTheInheritedHeaderOffset(t *testing.T) {
 	chip := core.Bounds{Origin: core.Point{X: 16}, Size: core.Size{Width: 52, Height: 32}}
 	const head = 176
 	layout := sortGlassLayout{
-		chips: []core.Bounds{chip}, start: selectorDockStart(head, head+42), end: head + 42,
+		chips: []core.Bounds{chip}, start: selectorDockStart(head, head+42, 42), end: head + 42,
 		rowTop: 248, slotY: 72,
 		slot: core.Bounds{Origin: core.Point{X: 306}, Size: core.Size{Width: 84, Height: 40}},
 	}
@@ -86,5 +87,44 @@ func TestTopicSortGlassStaysInlineAtTheInheritedHeaderOffset(t *testing.T) {
 	layout.slot = core.Bounds{}
 	if b := layout.frame(0, 0, head); a != b {
 		t.Fatalf("inheriting the collapsed header moved the sort chip: got %+v, want %+v", a, b)
+	}
+}
+
+func TestTopicSortGlassWaitsUntilPrefixCardsScrollPast(t *testing.T) {
+	chip := core.Bounds{Origin: core.Point{X: 16, Y: topicSortPadding.Top}, Size: core.Size{Width: 52, Height: 32}}
+	const (
+		head    = 176.0
+		bannerH = 72.0
+		rowH    = 44.0
+		barTop  = 112.0
+		slotY   = 88.0
+	)
+	end := head + bannerH + rowH
+	start := selectorDockStart(head, end, rowH)
+	if start != head+bannerH {
+		t.Fatalf("dock start should wait for prefix card: got %.1f, want %.1f", start, head+bannerH)
+	}
+	layout := sortGlassLayout{
+		chips: []core.Bounds{chip}, start: start, end: end,
+		rowTop: head + barTop + bannerH, slotY: slotY,
+		slot: core.Bounds{Origin: core.Point{X: 306}, Size: core.Size{Width: 84, Height: 40}},
+	}
+	// While the prefix card is scrolling away, the chip stays inline and moves up with the list.
+	atHead := layout.frame(0, 0, head)
+	midBanner := layout.frame(0, 0, head+bannerH/2)
+	atStart := layout.frame(0, 0, start)
+	if midBanner.x != atHead.x || atStart.x != atHead.x {
+		t.Fatalf("chip drifted horizontally while prefix card scrolled: head=%+v mid=%+v start=%+v", atHead, midBanner, atStart)
+	}
+	if math.Abs((atHead.y-midBanner.y)-bannerH/2) > 0.01 || math.Abs((atHead.y-atStart.y)-bannerH) > 0.01 {
+		t.Fatalf("chip did not scroll with the list before docking: head=%+v mid=%+v start=%+v", atHead, midBanner, atStart)
+	}
+	if midBanner.menu != 0 || atStart.menu != 0 {
+		t.Fatalf("chip started morphing before reaching the tab bar: mid=%+v start=%+v", midBanner, atStart)
+	}
+	// Once past start, the chip docks smoothly into the tab bar slot.
+	almostEnd := layout.frame(0, 0, end-0.1)
+	if math.Abs(almostEnd.x-306) > 0.02 || math.Abs(almostEnd.y-(slotY-20)) > 0.02 || almostEnd.menu < 0.99 {
+		t.Fatalf("chip missed the slot at end of dock: %+v", almostEnd)
 	}
 }

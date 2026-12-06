@@ -11,11 +11,14 @@ func TopicSortGlassComponent() nsgo.Option {
 	return nsgo.Component(topicSortGlassComponent, newTopicSortGlass)
 }
 
-const selectorDockDistance = 112
-
-func selectorDockStart(head, end float64) float64 {
+func selectorDockStart(head, end, rowHeight float64) float64 {
+	if rowHeight <= 0 {
+		rowHeight = float64(selectorHeight)
+	}
+	// Start docking once the sort row itself reaches the collapsed tab bar, so
+	// prefix cards above it scroll away without holding the lenses in mid-air.
 	// Neighboring tabs inherit the head's offset when they come into view.
-	return max(head, end-selectorDockDistance)
+	return max(head, end-rowHeight)
 }
 
 type topicSortSource struct {
@@ -106,14 +109,15 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 				}
 				head := over.head.Get()
 				end := float64(head + s.height.Get())
+				rowHeight := source.height.Get()
 				collapsedBarBottom := over.totalHeight() - head
 				// The visible pill is centered inside the menu's taller touch area on iOS.
 				slotY := collapsedBarBottom - glassTabBottom - slot.Size.Height/2
 				slot.Size.Height = glassTabCapsuleHeight(cx)
 				layout := sortGlassLayout{
 					chips: make([]core.Bounds, len(source.bounds)), titles: source.titles,
-					slot: slot, selected: l.chosen.Get(), start: selectorDockStart(float64(head), end), end: end,
-					rowTop:   float64(over.totalHeight() + s.height.Get() - source.height.Get()),
+					slot: slot, selected: l.chosen.Get(), start: selectorDockStart(float64(head), end, float64(rowHeight)), end: end,
+					rowTop:   float64(over.totalHeight() + s.height.Get() - rowHeight),
 					slotY:    float64(slotY),
 					fontSize: float64(textSecondary * effectiveTextScale(cx)),
 				}

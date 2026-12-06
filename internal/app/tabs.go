@@ -794,6 +794,26 @@ type tabSort struct {
 	source *core.Signal[*topicSortSource]
 }
 
+func (s tabSort) rowHeight() core.Points {
+	if s.source == nil {
+		return 0
+	}
+	if source := s.source.Get(); source != nil {
+		return source.height.Get()
+	}
+	return 0
+}
+
+func (s tabSort) rowHeightUntracked() core.Points {
+	if s.source == nil {
+		return 0
+	}
+	if source := s.source.GetUntracked(); source != nil {
+		return source.height.GetUntracked()
+	}
+	return 0
+}
+
 // The cards through the selector form the list header so its fold distance
 // comes from layout, even after the cards scroll out of sight.
 func (g *tabGroup) sortedEntryList(cx *core.Scope, l *pageList, spec listSpec, over *headed, i int, sort tabSort) core.Node {
@@ -894,7 +914,7 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 			liquid := g.liquidSort && !cx.Env().ReduceMotion()
 			next := height > 0 && y >= end-selectorHeight/2
 			if liquid {
-				next = height > 0 && float64(y) > selectorDockStart(float64(head), float64(end))
+				next = height > 0 && float64(y) > selectorDockStart(float64(head), float64(end), float64(sorts[i].rowHeightUntracked()))
 			}
 			if liquid && next != folded.GetUntracked() {
 				cx.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
@@ -909,6 +929,7 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 		i := g.selected.Get()
 		over.head.Get()
 		sorts[i].height.Get()
+		sorts[i].rowHeight()
 		fold(i, over.offsets[i])
 	})
 	return core.Dynamic(func(cx *core.Scope) core.Node {
