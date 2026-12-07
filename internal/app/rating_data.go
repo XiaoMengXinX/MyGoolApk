@@ -229,44 +229,71 @@ func ratingHistory(cx *core.Scope, get func() backend.RatingTrends, failed func(
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		data := get()
 		trends := [...]backend.RatingTrend{data.Day, data.Week, data.Month}
-		current := selected.Get()
+		available := func(i int) bool { return len(trends[i].Periods) > 0 && trends[i].CountCeiling > 0 }
+		firstAvailable := -1
+		for i := range periods {
+			if available(i) {
+				firstAvailable = i
+				break
+			}
+		}
+		active := func() int {
+			cur := selected.Get()
+			if firstAvailable >= 0 && !available(cur) {
+				return firstAvailable
+			}
+			return cur
+		}
 		parts := []core.Node{}
 		tabs := []core.Node{}
-		firstAvailable := -1
 		for i, name := range periods {
-			if len(trends[i].Periods) > 0 && trends[i].CountCeiling > 0 {
-				if firstAvailable == -1 {
-					firstAvailable = i
-				}
-				tabs = append(tabs, compactChip(name, func() bool { return current == i }, func() {
+			i := i
+			if available(i) {
+				tabs = append(tabs, compactChip(name, func() bool { return active() == i }, func() {
 					group.Set(0)
 					selected.Set(i)
 				}))
 			}
 		}
-		if firstAvailable >= 0 && (len(trends[current].Periods) == 0 || trends[current].CountCeiling <= 0) {
-			current = firstAvailable
-		}
-		t := trends[current]
 		if len(tabs) > 1 {
 			parts = append(parts, row(core.Style{Gap: 6}, "", tabs...))
 		}
 		if firstAvailable >= 0 {
 			const visible = 7 // The topic chart shows seven periods at a time.
-			page := min(group.Get(), (len(t.Periods)-1)/visible)
-			end := len(t.Periods) - page*visible
-			start := max(0, end-visible)
-			parts = append(parts, ratingTrendChart(cx, t, t.Periods[start:end]))
-			actions := []core.Node{}
-			if start > 0 {
-				actions = append(actions, textButton("更早", func() { group.Set(page + 1) }))
+			window := func() (backend.RatingTrend, int, int, int) {
+				t := trends[active()]
+				page := min(group.Get(), (len(t.Periods)-1)/visible)
+				end := len(t.Periods) - page*visible
+				start := max(0, end-visible)
+				return t, page, start, end
 			}
-			if page > 0 {
-				actions = append(actions, textButton("较新", func() { group.Set(page - 1) }))
-			}
-			if len(actions) > 0 {
-				parts = append(parts, row(core.Style{Gap: 6}, "", actions...))
-			}
+			parts = append(parts, core.Dynamic(func(cx *core.Scope) core.Node {
+				t, _, start, end := window()
+				return ratingTrendChart(cx, t, t.Periods[start:end])
+			}))
+			parts = append(parts, core.Show{
+				When: func() bool { _, page, start, _ := window(); return start > 0 || page > 0 },
+				Then: func(*core.Scope) core.Node {
+					return row(core.Style{Gap: 6}, "",
+						core.Show{When: func() bool { _, _, start, _ := window(); return start > 0 }, Then: func(*core.Scope) core.Node {
+							return textButton("更早", func() {
+								_, page, start, _ := window()
+								if start > 0 {
+									group.Set(page + 1)
+								}
+							})
+						}},
+						core.Show{When: func() bool { _, page, _, _ := window(); return page > 0 }, Then: func(*core.Scope) core.Node {
+							return textButton("较新", func() {
+								_, page, _, _ := window()
+								if page > 0 {
+									group.Set(page - 1)
+								}
+							})
+						}},
+					)
+				},
+			})
 		}
 		if failed() {
 			parts = append(parts, textButton("重试加载趋势", retry))

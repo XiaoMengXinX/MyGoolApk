@@ -124,11 +124,18 @@ func (p *homeChannelPicker) view() core.Node {
 	}
 	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Padding: headerPad, Gap: headerGap}, "",
 		core.Text{Content: "我的频道", Style: fill.Merge(textStyle(textTitle, 500)), Class: "text-on-surface"},
-		core.Dynamic(func(*core.Scope) core.Node {
+		textButtonFunc(func() string {
 			if p.editing.Get() {
-				return textButton("完成", func() { p.apply(); p.editing.Set(false) })
+				return "完成"
 			}
-			return textButton("编辑", func() { p.editing.Set(true) })
+			return "编辑"
+		}, func() {
+			if p.editing.GetUntracked() {
+				p.apply()
+				p.editing.Set(false)
+				return
+			}
+			p.editing.Set(true)
 		}),
 		iconAction(&symbols.Close, "关闭全部频道", p.close))
 	panelClass := "bg-surface-container-low"

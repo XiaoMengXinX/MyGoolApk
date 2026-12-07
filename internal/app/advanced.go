@@ -164,12 +164,12 @@ func (a *App) insecureTLSWarning(cx *core.Scope, close func()) core.Node {
 			Style: textStyle(textBody, 400), Class: "text-on-surface-variant"},
 		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", spacer,
 			textButton("取消", close),
-			core.Dynamic(func(*core.Scope) core.Node {
+			filledButtonFunc(func() string {
 				if n := left.Get(); n > 0 {
-					return filledButton("关闭验证（"+strconv.Itoa(n)+"）", func() bool { return false }, confirm)
+					return "关闭验证（" + strconv.Itoa(n) + "）"
 				}
-				return filledButton("关闭验证", func() bool { return true }, confirm)
-			})),
+				return "关闭验证"
+			}, func() bool { return left.Get() <= 0 }, confirm)),
 	)
 }
 

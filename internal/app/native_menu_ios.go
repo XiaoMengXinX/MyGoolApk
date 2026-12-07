@@ -14,6 +14,8 @@ type iosNativeMenu struct {
 	revision   uint64
 	action     bool
 	selected   bool
+	hasSpec    bool
+	lastSpec   nativeMenuButtonSpec
 	avatarPath string
 	avatar     objc.ID
 }
@@ -70,22 +72,34 @@ func (m *iosNativeMenu) onPress(press func()) {
 }
 
 func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
-	cfgClass := objc.ID(objc.GetClass("UIButtonConfiguration"))
-	factory := "glassButtonConfiguration"
-	switch spec.Style {
-	case "clear":
-		factory = "clearGlassButtonConfiguration"
-	case "plain":
-		factory = "plainButtonConfiguration"
-	case "gray":
-		factory = "grayButtonConfiguration"
-	case "prominent":
-		factory = "prominentGlassButtonConfiguration"
+	if m.hasSpec && m.lastSpec == spec {
+		return
 	}
-	cfg := cfgClass.Send(menuSel(factory))
-	// UIButtonConfigurationCornerStyleCapsule = 4, UIButtonConfigurationSizeSmall = 1
-	cfg.Send(menuSel("setCornerStyle:"), int64(4))
-	cfg.Send(menuSel("setButtonSize:"), int64(1))
+	selectionChanged := m.hasSpec && m.lastSpec.Selected != spec.Selected
+	var cfg objc.ID
+	if m.hasSpec && m.lastSpec.Style == spec.Style {
+		cfg = m.button.Send(menuSel("configuration"))
+	}
+	if cfg == 0 {
+		cfgClass := objc.ID(objc.GetClass("UIButtonConfiguration"))
+		factory := "glassButtonConfiguration"
+		switch spec.Style {
+		case "clear":
+			factory = "clearGlassButtonConfiguration"
+		case "plain":
+			factory = "plainButtonConfiguration"
+		case "gray":
+			factory = "grayButtonConfiguration"
+		case "prominent":
+			factory = "prominentGlassButtonConfiguration"
+		}
+		cfg = cfgClass.Send(menuSel(factory))
+		// UIButtonConfigurationCornerStyleCapsule = 4, UIButtonConfigurationSizeSmall = 1
+		cfg.Send(menuSel("setCornerStyle:"), int64(4))
+		cfg.Send(menuSel("setButtonSize:"), int64(1))
+	}
+	m.hasSpec = true
+	m.lastSpec = spec
 	colors := objc.ID(objc.GetClass("UIColor"))
 	ink := colors.Send(menuSel("labelColor"))
 	color := func(c core.Color) objc.ID {
@@ -94,6 +108,8 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 	}
 	if spec.Tint != 0 {
 		cfg.Send(menuSel("setBaseBackgroundColor:"), color(spec.Tint))
+	} else {
+		cfg.Send(menuSel("setBaseBackgroundColor:"), objc.ID(0))
 	}
 	if spec.Ink != 0 {
 		ink = color(spec.Ink)
@@ -118,6 +134,8 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 		cfg.Send(menuSel("setAttributedTitle:"), title)
 		title.Send(menuSel("release"))
 		cfg.Send(menuSel("setTitleLineBreakMode:"), int64(4)) // NSLineBreakByTruncatingTail
+	} else {
+		cfg.Send(menuSel("setAttributedTitle:"), objc.ID(0))
 	}
 	if spec.Icon != "" {
 		size, weight := 17.0, int64(5) // UIImageSymbolWeightMedium
@@ -128,7 +146,7 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 				cfg.Send(menuSel("setImagePlacement:"), uint64(1)) // NSDirectionalRectEdgeTop
 			} else if spec.Leading {
 				size, weight = 17, 5
-			} else if spec.Style != "prominent" {
+			} else if spec.Style != "prominent" || spec.Compact {
 				cfg.Send(menuSel("setImagePlacement:"), uint64(8)) // NSDirectionalRectEdgeTrailing
 			} else {
 				size = spec.FontSize
@@ -141,15 +159,41 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 			}
 			cfg.Send(menuSel("setImagePadding:"), gap)
 		}
-		symbol := objc.ID(objc.GetClass("UIImageSymbolConfiguration")).Send(menuSel("configurationWithPointSize:weight:"), size, weight)
+		var symbol objc.ID
+		if spec.Title != "" {
+			// Pin UIImageSymbolScaleMedium (2) explicitly so UIButton doesn't
+			// promote an unspecified scale to Large (1.26x) on handoff.
+			symbol = objc.ID(objc.GetClass("UIImageSymbolConfiguration")).Send(menuSel("configurationWithPointSize:weight:scale:"), size, weight, int64(2))
+		} else {
+			symbol = objc.ID(objc.GetClass("UIImageSymbolConfiguration")).Send(menuSel("configurationWithPointSize:weight:"), size, weight)
+		}
 		image := objc.ID(objc.GetClass("UIImage")).Send(menuSel("systemImageNamed:withConfiguration:"), menuNSString(spec.Icon), symbol)
 		cfg.Send(menuSel("setImage:"), image)
+		if spec.Title != "" {
+			cfg.Send(menuSel("setPreferredSymbolConfigurationForImage:"), symbol)
+		} else {
+			cfg.Send(menuSel("setPreferredSymbolConfigurationForImage:"), objc.ID(0))
+		}
+	} else if spec.ImagePath == "" {
+		cfg.Send(menuSel("setImage:"), objc.ID(0))
+		cfg.Send(menuSel("setPreferredSymbolConfigurationForImage:"), objc.ID(0))
 	}
 	if image := m.avatarImage(spec.ImagePath); image != 0 {
 		cfg.Send(menuSel("setContentInsets:"), struct{ top, leading, bottom, trailing float64 }{})
 		cfg.Send(menuSel("setImage:"), image)
 	}
-	m.button.Send(menuSel("setConfiguration:"), cfg)
+	if selectionChanged {
+		// UIKit can crossfade the old title snapshot at its pressed position
+		// against the new title when changing glass configurations on release.
+		update := apple.NewBlock(func(objc.Block) {
+			m.button.Send(menuSel("setConfiguration:"), cfg)
+			m.button.Send(menuSel("layoutIfNeeded"))
+		})
+		objc.ID(objc.GetClass("UIView")).Send(menuSel("performWithoutAnimation:"), update)
+		update.Release()
+	} else {
+		m.button.Send(menuSel("setConfiguration:"), cfg)
+	}
 	if spec.Selected != m.selected {
 		m.selected = spec.Selected
 		const selectedTrait = uint64(1 << 3) // UIAccessibilityTraitSelected

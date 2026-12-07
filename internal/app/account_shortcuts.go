@@ -120,11 +120,13 @@ func (a *App) accountShortcutsPage(cx *core.Scope) core.Node {
 			return "自定义快捷入口"
 		}
 		return "更多功能"
-	}, core.Dynamic(func(*core.Scope) core.Node {
+	}, textButtonFunc(func() string {
 		if editing.Get() {
-			return textButton("完成", func() { editing.Set(false) })
+			return "完成"
 		}
-		return textButton("自定义", func() { editing.Set(true) })
+		return "自定义"
+	}, func() {
+		editing.Set(!editing.GetUntracked())
 	}), core.Scroll{Style: fill, Children: []core.Node{
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if !editing.Get() {

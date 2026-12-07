@@ -110,11 +110,13 @@ func (a *App) eventHead(cx *core.Scope, d backend.EventDetail) core.Node {
 		body = append(body,
 			row(core.Style{AlignItems: core.AlignCenter}, "",
 				label("众测须知", textBody, 600, "text-on-surface"), spacer,
-				core.Dynamic(func(cx *core.Scope) core.Node {
+				tonalButtonFunc(func() string {
 					if expanded.Get() {
-						return tonalButton("收起", func() { expanded.Set(false) })
+						return "收起"
 					}
-					return tonalButton("展开", func() { expanded.Set(true) })
+					return "展开"
+				}, func() {
+					expanded.Set(!expanded.GetUntracked())
 				})),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				lines := 4

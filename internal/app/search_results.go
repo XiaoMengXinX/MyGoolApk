@@ -120,30 +120,25 @@ func searchFilterChips(options []option, inset core.Points, selected func() stri
 			}
 			chips := make([]core.Node, len(options))
 			for i, opt := range options {
+				opt := opt
 				on := func() bool { return selected() == opt.value }
-				chips[i] = dynamicShape(cx, on, func(cx *core.Scope, chosen bool) core.Node {
-					if isIOSGlass(cx) {
-						style := core.Style{
-							Height: core.Pt(pillH), MinWidth: core.Pt(42), Padding: core.Symmetric(0, padX),
-							AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink,
-						}
-						pill := nativeGlassSizedControl(opt.label, style, func(cx *core.Scope) nativeMenuButtonSpec {
-							spec := nativeMenuButtonSpec{Title: opt.label, FontSize: float64(searchFilterChipFont * effectiveTextScale(cx)),
-								Ink: nativeGlassInk(cx, "text-on-surface-variant"), Selected: chosen}
-							if chosen {
-								spec.Style = "prominent"
-								spec.Tint = nativeGlassInk(cx, "text-primary")
-								spec.Ink = nativeGlassInk(cx, "text-on-primary")
-							}
-							return spec
-						}, nil, func() {
-							if !chosen {
-								apply(opt.value)
-							}
-						}, core.Text{Content: opt.label, MaxLines: 1, Style: pillTextStyle(500)})
-						pill.Selected = on
-						return pill
+				if isIOSGlass(cx) {
+					style := core.Style{
+						Height: core.Pt(pillH), MinWidth: core.Pt(42), Padding: core.Symmetric(0, padX),
+						AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink,
 					}
+					pill := nativeGlassSizedControl(opt.label, style, func(cx *core.Scope) nativeMenuButtonSpec {
+						return nativeGlassChoice(cx, opt.label, searchFilterChipFont, on())
+					}, nil, func() {
+						if !on() {
+							apply(opt.value)
+						}
+					}, core.Text{Content: opt.label, MaxLines: 1, Style: pillTextStyle(500)})
+					pill.Selected = on
+					chips[i] = pill
+					continue
+				}
+				chips[i] = dynamicShape(cx, on, func(cx *core.Scope, chosen bool) core.Node {
 					if chosen {
 						return pressable(core.View{
 							Class: "bg-primary",

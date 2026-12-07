@@ -490,12 +490,7 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 		toggle := func() { setOpen(!open()) }
 		var trigger core.View
 		if isIOSGlass(cx) {
-			trigger = nativeCompactChip(title, open, nil, func() string {
-				if open() {
-					return "chevron.down"
-				}
-				return "chevron.up"
-			}, toggle)
+			trigger = nativeCompactChip(title, open, nil, true, toggle)
 		} else {
 			trigger = formatChip(title, open, nil, toggle)
 			trigger.Children = append(trigger.Children, core.View{StyleFunc: func() core.Style {

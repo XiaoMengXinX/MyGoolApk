@@ -186,6 +186,10 @@ func nativeMenuTrigger(label func() string, testID string, style core.Style, tri
 }
 
 func nativeGlassControl(name string, style core.Style, spec func(*core.Scope) nativeMenuButtonSpec, enabled func() bool, action func()) core.View {
+	return nativeGlassControlFunc(func() string { return name }, style, spec, enabled, action)
+}
+
+func nativeGlassControlFunc(name func() string, style core.Style, spec func(*core.Scope) nativeMenuButtonSpec, enabled func() bool, action func()) core.View {
 	available := func() bool { return enabled == nil || enabled() }
 	press := func() {
 		if available() {
@@ -196,7 +200,7 @@ func nativeGlassControl(name string, style core.Style, spec func(*core.Scope) na
 		return core.Native{
 			Component: iosNativeMenuComponent, Style: fillAbs,
 			PropsFunc: func() map[string]any {
-				return map[string]any{"button": spec(cx), "label": name, "enabled": available(), "action": true}
+				return map[string]any{"button": spec(cx), "label": name(), "enabled": available(), "action": true}
 			},
 			OnEvent: func(name string, _ any) {
 				if name == "press" {
@@ -207,7 +211,7 @@ func nativeGlassControl(name string, style core.Style, spec func(*core.Scope) na
 	})}}
 	// Headless tests can model iOS without a UIKit button to receive presses.
 	if runtime.GOOS != "ios" {
-		v.Role, v.Label = core.RoleButton, name
+		v.Role, v.LabelFunc = core.RoleButton, name
 		v.OnPress = func(core.PressEvent) { press() }
 		v.Disabled = func() bool { return !available() }
 	}
@@ -225,11 +229,15 @@ func nativeGlassInk(cx *core.Scope, class string) core.Color {
 }
 
 func nativeGlassSizedControl(name string, style core.Style, spec func(*core.Scope) nativeMenuButtonSpec, enabled func() bool, action func(), face ...core.Node) core.View {
+	return nativeGlassSizedControlFunc(func() string { return name }, style, spec, enabled, action, face...)
+}
+
+func nativeGlassSizedControlFunc(name func() string, style core.Style, spec func(*core.Scope) nativeMenuButtonSpec, enabled func() bool, action func(), face ...core.Node) core.View {
 	style.Disabled = nil // UIKit draws the disabled state.
 	sizer := core.View{Style: core.Style{
 		Direction: style.Direction, Gap: style.Gap, Opacity: core.Alpha(0),
 	}, PointerEvents: core.PointerEventsNone, AccessibilityElementsHidden: func() bool { return true }, Children: face}
-	v := nativeGlassControl(name, style, spec, enabled, action)
+	v := nativeGlassControlFunc(name, style, spec, enabled, action)
 	v.Children = append([]core.Node{sizer}, v.Children...)
 	return v
 }
@@ -240,23 +248,39 @@ func nativeGlassText(name, text, ink string, style core.Style, enabled func() bo
 	}, enabled, action, core.Text{Content: text, MaxLines: 1, Style: textStyle(textSecondary, 500)})
 }
 
-func nativeCompactChip(name string, on, disabled func() bool, symbol func() string, action func()) core.View {
+func nativeGlassTextFunc(text func() string, ink string, style core.Style, enabled func() bool, action func()) core.View {
+	return nativeGlassSizedControlFunc(text, style, func(cx *core.Scope) nativeMenuButtonSpec {
+		return nativeMenuButtonSpec{Title: text(), FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: nativeGlassInk(cx, ink)}
+	}, enabled, action, core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500)})
+}
+
+func nativeGlassChoice(cx *core.Scope, title string, fontSize core.Points, selected bool) nativeMenuButtonSpec {
+	spec := nativeMenuButtonSpec{Title: title, FontSize: float64(fontSize * effectiveTextScale(cx)),
+		Ink: nativeGlassInk(cx, "text-on-surface"), Selected: selected}
+	if selected {
+		spec.Style = "prominent"
+		spec.Ink = nativeGlassInk(cx, "text-on-primary-container")
+		spec.Tint = nativeGlassInk(cx, "text-primary-container")
+	}
+	return spec
+}
+
+func nativeCompactChip(name string, on, disabled func() bool, disclosure bool, action func()) core.View {
 	style := core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12),
 		Gap: 6, CornerRadius: 16, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 		FlexShrink: core.NoShrink, Overflow: core.Visible}
 	face := []core.Node{core.Text{Content: name, MaxLines: 1, Style: textStyle(textSecondary, 500)}}
-	if symbol != nil {
-		face = append(face, icon(&symbols.ChevronRight, 16, ""))
+	if disclosure {
+		face = append(face, core.View{Style: core.Style{Width: core.Pt(16)}})
 	}
 	button := nativeGlassSizedControl(name, style, func(cx *core.Scope) nativeMenuButtonSpec {
-		spec := nativeMenuButtonSpec{Title: name, Compact: true, FontSize: float64(textSecondary * effectiveTextScale(cx)),
-			Ink: nativeGlassInk(cx, "text-on-surface"), Selected: on()}
-		if spec.Selected {
-			spec.Ink = nativeGlassInk(cx, "text-primary")
-			spec.Tint = spec.Ink.Faded(0.14)
-		}
-		if symbol != nil {
-			spec.Icon = symbol()
+		spec := nativeGlassChoice(cx, name, textSecondary, on())
+		spec.Compact = true
+		if disclosure {
+			spec.Icon = "chevron.up"
+			if spec.Selected {
+				spec.Icon = "chevron.down"
+			}
 		}
 		return spec
 	}, func() bool { return disabled == nil || !disabled() }, action, face...)
@@ -265,11 +289,15 @@ func nativeCompactChip(name string, on, disabled func() bool, symbol func() stri
 }
 
 func nativeSizedGlassAction(name, icon string, style core.Style, enabled func() bool, action func(), face ...core.Node) core.View {
-	return nativeGlassSizedControl(name, style, func(cx *core.Scope) nativeMenuButtonSpec {
+	return nativeSizedGlassActionFunc(func() string { return name }, icon, style, enabled, action, face...)
+}
+
+func nativeSizedGlassActionFunc(name func() string, icon string, style core.Style, enabled func() bool, action func(), face ...core.Node) core.View {
+	return nativeGlassSizedControlFunc(name, style, func(cx *core.Scope) nativeMenuButtonSpec {
 		palette := cx.Palette()
 		tint, _ := palette.Color("primary")
 		ink, _ := palette.Color("on-primary")
-		return nativeMenuButtonSpec{Style: "prominent", Title: name, Icon: icon,
+		return nativeMenuButtonSpec{Style: "prominent", Title: name(), Icon: icon,
 			FontSize: float64(textSecondary * effectiveTextScale(cx)), Tint: tint, Ink: ink}
 	}, enabled, action, face...)
 }

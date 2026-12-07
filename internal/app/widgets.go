@@ -19,6 +19,21 @@ func textButton(text string, fn func()) core.View {
 	return textButtonWithDisabled(text, fn, nil)
 }
 
+func textButtonFunc(text func() string, fn func()) core.View {
+	style := core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+	if glassUI {
+		style.Height, style.FlexShrink = core.Pt(34), core.NoShrink
+		if iosGlassUI {
+			return nativeGlassTextFunc(text, "text-primary", style, nil, fn)
+		}
+		style = style.Merge(glassRegular(17, true)).Merge(core.Style{Overflow: core.Hidden})
+	}
+	button := tap("", fn, style, "", core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-primary"})
+	button.LabelFunc = text
+	return button
+}
+
 func textButtonWithDisabled(text string, fn func(), disabled func() bool) core.View {
 	style := core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 12), CornerRadius: 20,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
@@ -36,17 +51,25 @@ func textButtonWithDisabled(text string, fn func(), disabled func() bool) core.V
 
 // tonalButton is a Material 3 filled tonal button or a glass capsule on Apple platforms.
 func tonalButton(text string, fn func()) core.Node {
+	return tonalButtonFunc(func() string { return text }, fn)
+}
+
+func tonalButtonFunc(text func() string, fn func()) core.Node {
 	if glassUI {
 		style := core.Style{Height: core.Pt(36), Padding: core.Symmetric(0, 16),
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
 		if iosGlassUI {
-			return nativeGlassText(text, text, "text-primary", style, nil, fn)
+			return nativeGlassTextFunc(text, "text-primary", style, nil, fn)
 		}
-		return tap(text, fn, glassRegular(18, true).Merge(style).Merge(core.Style{Overflow: core.Hidden}), "",
-			label(text, textSecondary, 500, "text-primary"))
+		button := tap("", fn, glassRegular(18, true).Merge(style).Merge(core.Style{Overflow: core.Hidden}), "",
+			core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-primary"})
+		button.LabelFunc = text
+		return button
 	}
-	return tap(text, fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
-		label(text, textSecondary, 500, "text-on-secondary-container"))
+	button := tap("", fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
+		core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-on-secondary-container"})
+	button.LabelFunc = text
+	return button
 }
 
 // statusBlock is the centered title, detail and action of an empty or
@@ -272,7 +295,7 @@ func compactChip(name string, on func() bool, fn func()) core.View {
 
 func compactChipWithDisabled(name string, on, disabled func() bool, fn func()) core.View {
 	if iosGlassUI {
-		return nativeCompactChip(name, on, disabled, nil, fn)
+		return nativeCompactChip(name, on, disabled, false, fn)
 	}
 	button := chip(name, on, fn, false)
 	button.Disabled = disabled
@@ -413,16 +436,29 @@ func segmentedControl(cx *core.Scope, role core.Role, labels []string, selected 
 // filledButton is a Material 3 filled button, or a compact interactive prominent
 // capsule on iOS Liquid Glass, dimmed while enabled says no.
 func filledButton(text string, enabled func() bool, fn func()) core.View {
+	return filledButtonFunc(func() string { return text }, enabled, fn)
+}
+
+func filledButtonFunc(text func() string, enabled func() bool, fn func()) core.View {
 	if !glassUI {
-		return solidButton(text, 24, enabled, fn)
+		v := tap("", fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+			Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+			Disabled: &core.Style{Opacity: core.Alpha(0.4)}}, "bg-primary",
+			core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-on-primary"})
+		v.LabelFunc = text
+		v.Disabled = func() bool { return !enabled() }
+		return v
 	}
 	style := core.Style{Height: core.Pt(36), Padding: core.Symmetric(0, 18), CornerRadius: 20,
 		BorderCurve: core.BorderCurveContinuous, Overflow: core.Visible, FlexShrink: core.NoShrink,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Disabled: &core.Style{Opacity: core.Alpha(0.4)}}
 	if iosGlassUI {
-		return nativeSizedGlassAction(text, "", style, enabled, fn, label(text, textSecondary, 600, ""))
+		return nativeSizedGlassActionFunc(text, "", style, enabled, fn,
+			core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 600)})
 	}
-	v := tap(text, fn, style.Merge(glassClear(18, true)), "bg-primary", label(text, textSecondary, 600, "text-on-primary"))
+	v := tap("", fn, style.Merge(glassClear(18, true)), "bg-primary",
+		core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 600), Class: "text-on-primary"})
+	v.LabelFunc = text
 	v.Disabled = func() bool { return !enabled() }
 	return v
 }
