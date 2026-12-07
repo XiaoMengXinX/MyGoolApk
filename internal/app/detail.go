@@ -958,7 +958,11 @@ func (a *App) articleImage(cx *core.Scope, item viewerImage, open func()) core.N
 	if isLongPhoto(item.Image) {
 		frame = singleImageFrame(item.Image)
 	}
-	button := thumbnailButton("查看图片", open, frame.Merge(core.Style{CornerRadius: 12}), "bg-surface-container-highest",
+	background := "bg-surface-container-highest"
+	if imageURLExt(item.Image.URL) == ".png" {
+		background = ""
+	}
+	button := thumbnailButton("查看图片", open, frame.Merge(core.Style{CornerRadius: 12}), background,
 		a.articleThumbnail(cx, item, core.Cover), a.inlinePhotoBadges(func() backend.Image { return item.Image }))
 	return row(core.Style{JustifyContent: core.JustifyCenter}, "", button)
 }
@@ -972,7 +976,11 @@ func (a *App) articleThumbnail(cx *core.Scope, item viewerImage, fit core.Resize
 	if item.data != nil {
 		return core.Image{Source: core.ImageSource{Data: item.data}, ResizeMode: fit, Style: style}
 	}
-	url := inlineImageURL(item.Image, size)
+	url := item.Image.URL
+	// Coolapk's JPEG variants flatten transparent PNGs onto an opaque background.
+	if imageURLExt(url) != ".png" {
+		url = inlineImageURL(item.Image, size)
+	}
 	return cachedPicture(a.imageFile(cx, func() string { return url }), fit, "", style)
 }
 
