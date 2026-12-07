@@ -69,14 +69,8 @@ func (b catalogBackend) PageEntries(ctx context.Context, q backend.PageQuery) (b
 }
 
 func TestProductCatalogSwitchesCategory(t *testing.T) {
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, backend: catalogBackend{newFakeBackend()}, images: newImageStore(t.TempDir(), "")}
-		a.account.uid = core.NewSignal(cx, "")
-		a.newLocalFeatures(cx)
-		a.newLocalSaves(cx)
-		a.newBlockRules(cx)
-		return a.productCatalog(cx, a.newPageList(cx, backend.ProductCategoriesURL, "数码库", nil, 0, ""), listSpec{})
-	}, nsgotest.Size(400, 800))
+	app := start(t, catalogBackend{newFakeBackend()})
+	app.Press("role:tab 数码")
 	settle(app)
 	rail := app.Find("role:tab 平板分类").Bounds()
 	left, middle, right := app.Find("text:手机甲").Bounds(), app.Find("text:手机乙").Bounds(), app.Find("text:手机丙").Bounds()
@@ -116,12 +110,12 @@ func (b phoneRatingsBackend) Search(ctx context.Context, q backend.SearchQuery) 
 }
 
 func TestPhoneRatingsUseThePhysicalDevice(t *testing.T) {
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, backend: phoneRatingsBackend{newFakeBackend()}, images: newImageStore(t.TempDir(), "")}
-		return a.entryList(cx, a.newPageList(cx, backend.DigitalPhoneURL, "手机", nil, 0, ""), listSpec{})
-	}, nsgotest.Size(400, 800), nsgotest.Environment(core.Environment{
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return phoneRatingsBackend{newFakeBackend()}, nil
+	}), nsgotest.Size(400, 800), nsgotest.Environment(core.Environment{
 		OS: core.OSIOS, Idiom: core.IdiomPhone, DeviceModel: "iPhone18,3", OSVersion: core.OSVersion{Major: 27},
 	}))
+	app.OpenLinks("coolmarket:/" + backend.DigitalPhoneURL)
 	settle(app)
 	for _, label := range []string{"我的机型", "我的系统", "iPhone 17", "iOS27", "9.1", "8.2", "4873机主点评", "2986人点评"} {
 		if !shows(app, "text:"+label) {
