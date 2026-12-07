@@ -286,13 +286,15 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 			body = a.pairsCard(cx, c)
 		case backend.CardDeviceEnvironment:
 			return core.Group{}
-		case backend.CardAvatars:
+		case backend.CardAvatars, backend.CardTopicStrip:
+			if c.Kind == backend.CardTopicStrip && !grouped {
+				body = a.topicStrip(cx, c)
+				break
+			}
 			body = a.avatarsCard(cx, c, open, grouped)
 			if !c.Inset && !grouped {
 				return column(core.Style{}, "bg-background", body)
 			}
-		case backend.CardTopicStrip:
-			body = a.topicStrip(cx, c, grouped)
 		case backend.CardPairs:
 			body = a.pairsCard(cx, c)
 		case backend.CardRanking:
@@ -505,17 +507,19 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 	return column(core.Style{Padding: core.Symmetric(8, 0)}, "", parts...)
 }
 
-// avatarsCard is people in a row that scrolls: the first ten of them, as the
-// official client shows a part, then the way to them all.
+// avatarsCard previews people or account shortcuts in a horizontal strip.
 func (a *App) avatarsCard(cx *core.Scope, c *backend.Card, openMore func(backend.CardItem), grouped bool) core.Node {
-	const shown = 10
 	const size, width, radius = 48, 68, 24
 	cell := func(name string, open func(), pic core.Node) core.Node {
 		return tap(name, open, core.Style{Width: core.Pt(width), FlexShrink: core.NoShrink, Gap: 6, Padding: core.Symmetric(4, 2), AlignItems: core.AlignCenter, CornerRadius: 12}, "", pic,
 			core.Text{Content: name, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
 	}
 	var cells []core.Node
-	for _, it := range c.Items[:min(shown, len(c.Items))] {
+	items := c.Items
+	if c.Kind == backend.CardAvatars {
+		items = items[:min(10, len(items))]
+	}
+	for _, it := range items {
 		var pic core.Node
 		if c.Inset && !it.Round {
 			pic = core.View{Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: 8, Overflow: core.Hidden},
@@ -544,38 +548,27 @@ var (
 	groupedCardStripPadding = core.Edges{Top: 6, Bottom: 4}
 )
 
-func (a *App) topicStrip(cx *core.Scope, c *backend.Card, grouped bool) core.Node {
-	var viewport core.Style
-	padding := core.Symmetric(4, 0)
-	gap := core.Points(6)
+func (a *App) topicStrip(cx *core.Scope, c *backend.Card) core.Node {
 	caption := textStyle(textSecondary, 500)
-	ink := "text-on-surface"
-	if grouped {
-		viewport = groupedCardStripStyle
-		padding = groupedCardStripPadding
-		gap = 8
-		caption = textStyle(textCaption, 400).Merge(core.Style{Width: core.Pct(100)})
-		ink = "text-on-surface-variant"
-	}
 	caption.TextAlign = core.TextAlignCenter
 	width := core.NewSignal(cx, core.Points(0))
 	cells := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		cell := tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{MinWidth: core.Pt(64), FlexShrink: core.NoShrink, Gap: gap, Padding: core.Symmetric(4, 4),
+			core.Style{MinWidth: core.Pt(64), FlexShrink: core.NoShrink, Gap: 6, Padding: core.Symmetric(4, 4),
 				AlignItems: core.AlignCenter, CornerRadius: 12}, "",
 			a.clippedPic(cx, it.Pic, 56, 56, 12),
-			core.Text{Content: it.Title, MaxLines: 1, Class: ink, Style: caption})
+			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: caption})
 		cell.StyleFunc = func() core.Style { return core.Style{Width: core.Pt(width.Get() / 4)} }
 		cells[i] = cell
 	}
-	return core.View{Style: viewport, OnLayout: func(b core.Bounds) {
+	return core.View{OnLayout: func(b core.Bounds) {
 		if absPoints(b.Size.Width-width.GetUntracked()) >= 0.5 {
 			width.Set(b.Size.Width)
 		}
 	},
 		Children: []core.Node{sideScroll{Children: []core.Node{
-			row(core.Style{Padding: padding}, "", cells...),
+			row(core.Style{Padding: core.Symmetric(4, 0)}, "", cells...),
 		}}}}
 }
 
