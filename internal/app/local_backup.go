@@ -145,6 +145,9 @@ type backupSettings struct {
 	BackgroundMode     backgroundMode `json:"backgroundMode"`
 	BackgroundColor    core.Color     `json:"backgroundColor"`
 	DisableLiquidGlass bool           `json:"disableLiquidGlass"`
+	HideHotSearches    bool           `json:"hideHotSearches,omitempty"`
+	HideNews           bool           `json:"hideNews,omitempty"`
+	HideTrending       bool           `json:"hideTrending,omitempty"` // legacy combined setting
 	PredictiveBack     bool           `json:"predictiveBack"`
 	DesktopListWidth   core.Points    `json:"desktopListWidth"`
 
@@ -204,7 +207,8 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 		f.Settings = &backupSettings{
 			ThemeMode: s.ThemeMode, TextScale: s.TextScale, Monet: s.Monet, ThemeColor: s.ThemeColor,
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
-			DisableLiquidGlass: s.DisableLiquidGlass, PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth,
+			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, DisableLiquidGlass: s.DisableLiquidGlass,
+			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth,
 			HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			FollowOnDevice: &s.FollowOnDevice, HistoryEnabled: s.HistoryEnabled, OpenClipboardLink: s.OpenClipboardLink, AutoCrashReports: s.AutoCrashReports,
 			AISummaryEnabled: s.AISummaryEnabled, OfficialAISummary: s.OfficialAISummary, OfficialAIRawMode: s.OfficialAIRawMode,
@@ -281,6 +285,8 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 	if d := f.Settings; parts[partSettings] {
 		s.ThemeMode, s.TextScale, s.Monet, s.ThemeColor = d.ThemeMode, d.TextScale, d.Monet, d.ThemeColor
 		s.CustomThemeColor, s.BackgroundMode, s.BackgroundColor = d.CustomThemeColor, d.BackgroundMode, d.BackgroundColor
+		s.HideHotSearches = d.HideHotSearches || d.HideTrending
+		s.HideNews = d.HideNews || d.HideTrending
 		s.DisableLiquidGlass, s.PredictiveBack, s.DesktopListWidth = d.DisableLiquidGlass, d.PredictiveBack, d.DesktopListWidth
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
 		if d.FollowOnDevice != nil {

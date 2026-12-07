@@ -90,6 +90,19 @@ func TestFeedAuthorFollowState(t *testing.T) {
 	}
 }
 
+func TestDailyNewsCarouselIsClassifiedAsOneCard(t *testing.T) {
+	objects, err := decodeAPIObjects(json.RawMessage(`[
+		{"entityType":"card","entityTemplate":"imageCarouselCard_1","extraDataArr":{"cardPageName":"V8_APP_HEADLINE"},"entities":[{"entityType":"imageText","title":"活动","url":"/page?url=EVENT","pic":"https://image.coolapk.com/a.jpg"},{"entityType":"imageText","title":"兴趣小组","url":"/t/户外兴趣小组","pic":"https://image.coolapk.com/b.jpg"}]}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	if len(entries) != 1 || entries[0].Card == nil || entries[0].Card.Kind != backend.CardBanner || !entries[0].Card.News || len(entries[0].Card.Items) != 2 {
+		t.Fatalf("expected one news carousel with both items, got %+v", entries)
+	}
+}
+
 func TestDailyNewsPresentation(t *testing.T) {
 	objects, err := decodeAPIObjects(json.RawMessage(`[
 		{"entityType":"card","entityTemplate":"imageTextGridCard","entities":[{"entityType":"imageText","title":"芯片开售","url":"/feed/1","pic":"https://image.coolapk.com/a.jpg"},{"entityType":"imageText","title":"手机销量","url":"/feed/2","pic":"https://image.coolapk.com/b.jpg"}]},

@@ -72,6 +72,16 @@ func cardFromObject(o map[string]any) *backend.Card {
 		return c
 	}
 	page := firstAPIString(extra, "cardPageName")
+	c.News = page == "V8_APP_HEADLINE" && template == "imageCarouselCard_1"
+	if link, err := url.Parse(strings.TrimPrefix(firstAPIString(o, "url"), "#")); err == nil {
+		switch link.Path {
+		case "/searchWord/hotList":
+			c.HotSearches = true
+		case "/topic/tagList":
+			c.News = link.Query().Get("keywords") == "资讯热点" ||
+				page == "V15_ZHUANTI_SHENGHUO" && c.Title == "热门专区"
+		}
+	}
 	c.Ranked = apiInt(extra, "withRanking") == 1
 	c.Continues = firstAPIString(extra, "viewBackgroundStyle") == "roundTop"
 	isCategoryGrid := template == "iconLinkGridCard" && firstAPIString(o, "url") == "#/product/categoryList?listType=grid"

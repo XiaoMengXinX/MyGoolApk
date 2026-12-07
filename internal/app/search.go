@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,7 +42,7 @@ type searchPageState struct {
 	board     *searchResultTab
 
 	hot         *core.Signal[backend.SearchPage]
-	hotTab      *core.Signal[int]
+	hotTab      *core.Signal[string]
 	hotLoading  *core.Signal[bool]
 	hotErr      *core.Signal[string]
 	suggestions *core.Signal[[]string]
@@ -51,7 +52,7 @@ type searchPageState struct {
 }
 
 func (a *App) searchPlaceholder() string {
-	if keyword := a.searchKeyword.Get(); keyword != "" {
+	if keyword := a.searchKeyword.Get(); keyword != "" && !a.hideHotSearches.Get() {
 		return keyword
 	}
 	return "搜索酷安"
@@ -64,7 +65,7 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 		submitted:   core.NewSignalFunc(cx, searchSubmission{}, nil),
 		editing:     core.NewSignal(cx, false),
 		hot:         core.NewSignalFunc(cx, backend.SearchPage{}, nil),
-		hotTab:      core.NewSignal(cx, 0),
+		hotTab:      core.NewSignal(cx, ""),
 		hotLoading:  core.NewSignal(cx, false),
 		hotErr:      core.NewSignal(cx, ""),
 		suggestions: core.NewSignalFunc(cx, []string(nil), nil),
@@ -264,7 +265,7 @@ func (s *searchPageState) loadHot() {
 	}
 	s.hotLoading.Set(true)
 	s.hotErr.Set("")
-	background(s.a, func(ctx context.Context) (backend.SearchPage, error) {
+	backgroundOn(s.cx, func(ctx context.Context) (backend.SearchPage, error) {
 		return s.a.backend.Search(ctx, backend.SearchQuery{})
 	},
 		func(r backend.SearchPage, err error) {
@@ -272,9 +273,6 @@ func (s *searchPageState) loadHot() {
 			if err != nil {
 				s.hotErr.Set(err.Error())
 				return
-			}
-			if s.hotTab.GetUntracked() >= len(r.HotRanks) {
-				s.hotTab.Set(0)
 			}
 			s.hot.Set(r)
 		})
@@ -373,7 +371,7 @@ func (s *searchPageState) submitSearch(raw string, measure bool) {
 		s.search(raw, backend.SearchFeeds, measure)
 		return
 	}
-	if strings.TrimSpace(raw) == "" {
+	if strings.TrimSpace(raw) == "" && !s.a.hideHotSearches.GetUntracked() {
 		raw = s.a.searchKeyword.GetUntracked()
 	}
 	s.search(raw, backend.SearchAll, measure)
@@ -460,6 +458,15 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 			}),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				hot := s.hot.Get()
+				hideHotSearches, hideNews := a.hideHotSearches.Get(), a.hideNews.Get()
+				if hideHotSearches {
+					hot.HotSearches = nil
+				}
+				if hideNews {
+					hot.HotRanks = slices.DeleteFunc(slices.Clone(hot.HotRanks), func(rank backend.SearchRank) bool {
+						return rank.Title == "资讯热榜"
+					})
+				}
 				switch {
 				case len(hot.HotSearches) > 0 || len(hot.HotRanks) > 0:
 					chips := make([]core.Node, 0, len(hot.HotSearches))
@@ -480,14 +487,17 @@ func (s *searchPageState) discovery(cx *core.Scope) core.Node {
 							}
 						}))
 					}
-					return column(core.Style{Gap: 20}, "",
-						searchChipSection("热门搜索", chips, iconAction(&symbols.Refresh, "刷新热门搜索", s.loadHot)),
-						s.rankings(hot.HotRanks))
+					rankings := s.rankings(hot.HotRanks)
+					if len(chips) == 0 {
+						return rankings
+					}
+					return column(core.Style{Gap: 20}, "", searchChipSection("热门搜索", chips,
+						iconAction(&symbols.Refresh, "刷新热门搜索", s.loadHot)), rankings)
 				case s.hotLoading.Get():
 					return topLoading()
 				case s.hotErr.Get() != "":
 					return row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-						core.Text{Content: "热门搜索加载失败", Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 400))},
+						core.Text{Content: "搜索推荐加载失败", Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 400))},
 						textButton("重试", s.loadHot))
 				}
 				return core.Group{}
@@ -517,18 +527,22 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 	if len(ranks) == 0 {
 		return core.Group{}
 	}
+	selected := func() int {
+		title := s.hotTab.Get()
+		return max(0, slices.IndexFunc(ranks, func(rank backend.SearchRank) bool { return rank.Title == title }))
+	}
 	tabs := make([]core.Node, 0, len(ranks))
 	for i, rank := range ranks {
 		tabs = append(tabs, pressable(core.View{Role: core.RoleTab, Label: rank.Title,
 			Style:   core.Style{Padding: core.Symmetric(0, 6), Height: core.Pt(44), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-			OnPress: func(core.PressEvent) { s.hotTab.Set(i) },
+			OnPress: func(core.PressEvent) { s.hotTab.Set(rank.Title) },
 			Children: []core.Node{core.Text{Content: rank.Title, MaxLines: 1, Style: textStyle(textSecondary, 600), ClassFunc: func() string {
-				if s.hotTab.Get() == i {
+				if selected() == i {
 					return "text-primary"
 				}
 				return "text-on-surface-variant"
 			}}, core.Show{
-				When: func() bool { return s.hotTab.Get() == i },
+				When: func() bool { return selected() == i },
 				Then: func(*core.Scope) core.Node {
 					return core.View{Class: "bg-primary", PointerEvents: core.PointerEventsNone,
 						Style: core.Style{Position: core.Absolute, Left: core.Pt(6), Right: core.Pt(6), Bottom: core.Pt(3), Height: core.Pt(3), CornerRadius: 2}}
@@ -538,7 +552,7 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 	return column(core.Style{}, "",
 		sideScroll{Style: core.Style{Height: core.Pt(44), FlexGrow: 0}, Children: []core.Node{row(core.Style{Gap: 4}, "", tabs...)}},
 		core.Dynamic(func(*core.Scope) core.Node {
-			rank := ranks[s.hotTab.Get()]
+			rank := ranks[selected()]
 			rows := make([]core.Node, 0, len(rank.Items))
 			for i, item := range rank.Items {
 				open := func() { s.cx.DismissKeyboard(); s.a.openCardItem(item) }

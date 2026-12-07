@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"math"
 	"os"
 	"path/filepath"
@@ -73,7 +74,7 @@ func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
 	app.WaitFor("role:button 外观", time.Second)
 }
 
-func TestPictureSettingsPersist(t *testing.T) {
+func TestPreferencesPersist(t *testing.T) {
 	var dir string
 	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
 		dir = dataDir
@@ -82,22 +83,55 @@ func TestPictureSettingsPersist(t *testing.T) {
 	settle(app)
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
-	app.Press("role:button 图片设置")
+	app.Press("role:button 偏好设置")
 	const hdr, audio = "role:switch HDR显示", "role:switch 实况音频"
+	const hot, news = "role:switch 隐藏热搜", "role:switch 隐藏资讯"
 	if !app.Find(hdr).Props.Checked || app.Find(audio).Props.Checked {
 		t.Fatal("HDR should start enabled and live photos should start muted")
 	}
 	app.Press(hdr)
 	app.Press(audio)
-	if saved := loadLocalState(dir); saved.HDRDisplay || !saved.LivePhotoAudio {
-		t.Fatalf("saved HDR = %v, live photo audio = %v", saved.HDRDisplay, saved.LivePhotoAudio)
+	app.Press(news)
+	if saved := loadLocalState(dir); saved.HDRDisplay || !saved.LivePhotoAudio || saved.HideHotSearches || !saved.HideNews {
+		t.Fatalf("saved HDR = %v, live photo audio = %v, hide hot searches = %v, hide news = %v", saved.HDRDisplay, saved.LivePhotoAudio, saved.HideHotSearches, saved.HideNews)
 	}
 	app.Back()
 	app.WaitForGone(hdr, time.Second)
-	app.Press("role:button 图片设置")
+	app.Press("role:button 偏好设置")
 	if app.Find(hdr).Props.Checked || !app.Find(audio).Props.Checked {
-		t.Fatal("picture settings should retain both choices after reopening")
+		t.Fatal("image settings should retain both choices after reopening")
 	}
+	if app.Find(hot).Props.Checked || !app.Find(news).Props.Checked {
+		t.Fatal("hiding news should leave hot searches enabled")
+	}
+}
+
+type headlineNewsBackend struct{ *fakeBackend }
+
+func (b headlineNewsBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	page, err := b.fakeBackend.PageEntries(ctx, q)
+	if q.URL == backend.HeadlineURL {
+		page.Entries = append([]backend.PageEntry{{Kind: backend.EntryCard, ID: "daily-banner", Card: &backend.Card{
+			Kind: backend.CardBanner, News: true, Items: []backend.CardItem{{Title: "今日酷安"}, {Title: "轮播活动"}},
+		}}}, page.Entries...)
+	}
+	return page, err
+}
+
+func TestHideNewsRemovesTheWholeHeadlineCarousel(t *testing.T) {
+	app := start(t, headlineNewsBackend{newFakeBackend()})
+	app.WaitFor("role:button 今日酷安 >> nth=0", time.Second)
+	app.WaitFor("role:button 轮播活动 >> nth=0", time.Second)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 偏好设置")
+	app.Press("role:switch 隐藏资讯")
+	app.Back()
+	app.Back()
+	app.Press("role:tab 首页")
+	app.WaitForGone("role:button 今日酷安", time.Second)
+	app.WaitForGone("role:button 轮播活动", time.Second)
+	app.WaitFor("text:第一条 >> nth=0", time.Second)
 }
 
 func TestCustomSummaryAPIKeyVisibility(t *testing.T) {

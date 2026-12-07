@@ -352,3 +352,34 @@ func TestFollowOnDevicePreferenceSurvivesBackup(t *testing.T) {
 		t.Fatal("older backup erased the local follow preference")
 	}
 }
+
+func TestHiddenDiscoveryPreferencesMigrateAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local-state.json"), []byte(`{"hideTrending":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := loadLocalState(dir)
+	if !local.HideHotSearches || !local.HideNews {
+		t.Fatal("the combined setting should hide hot searches and news on upgrade")
+	}
+	parts := partSet{partSettings: true}
+	legacy := backupFile{Settings: &backupSettings{HideTrending: true}}
+	if restored := legacy.restoreInto(localState{}, parts); !restored.HideHotSearches || !restored.HideNews {
+		t.Fatal("the combined setting should hide hot searches and news on restore")
+	}
+	local.HideNews = false
+	if err := writeLocalState(dir, local); err != nil {
+		t.Fatal(err)
+	}
+	local = loadLocalState(dir)
+	if !local.HideHotSearches || local.HideNews {
+		t.Fatal("the updated choices should survive reloading local state")
+	}
+	f, err := readZip(zipBackup(t, backupOf(local, parts, nil, "", time.Now()), t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored := f.restoreInto(localState{HideNews: true}, parts); !restored.HideHotSearches || restored.HideNews {
+		t.Fatal("the updated choices should survive restoring a backup")
+	}
+}

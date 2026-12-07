@@ -17,7 +17,7 @@ import (
 const routeDevice = "device"
 const routeList = "list"
 const routeAppearanceSettings = "appearance-settings"
-const routePictureSettings = "picture-settings"
+const routePreferences = "preferences"
 const routeAISettings = "ai-settings"
 const routeSummaryPrompt = "summary-prompt"
 const routePrivacySettings = "privacy-settings"
@@ -54,7 +54,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			glassTopSpacer(cx),
 			listGroup(
 				entry(&symbols.Palette, "外观", routeAppearanceSettings),
-				entry(&symbols.Photo, "图片设置", routePictureSettings),
+				entry(&symbols.Tune, "偏好设置", routePreferences),
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
 				entry(&symbols.Block, "屏蔽规则", routeBlockRules),
 				entry(&symbols.BookmarkOutline, "本地数据", routeLocalData),
@@ -62,7 +62,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
 				entry(&symbols.BugReport, "诊断与反馈", routeDiagnostics),
-				entry(&symbols.Tune, "高级", routeAdvancedSettings),
+				entry(&symbols.Settings, "高级", routeAdvancedSettings),
 			),
 			listGroup(entry(&symbols.Article, "关于", routeAbout)),
 			bottomSpace(24, true),
@@ -134,10 +134,26 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 		)}})
 }
 
-func (a *App) pictureSettingsPage(cx *core.Scope) core.Node {
+func (a *App) preferencesPage(cx *core.Scope) core.Node {
 	audio := core.NewSignal(cx, a.local.LivePhotoAudio)
-	return a.screen(titled("图片设置"), nil,
+	return a.screen(titled("偏好设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+			settingsLabel("内容显示"),
+			listGroup(
+				toggleOptionRow("隐藏热搜", "隐藏搜索推荐词、热门搜索和酷安热搜。", a.hideHotSearches.Get, nil, func(hide bool) {
+					a.local.HideHotSearches = hide
+					a.saveLocalState()
+					a.hideHotSearches.Set(hide)
+					diaglog.Infof("settings: hide_hot_searches=%t", hide)
+				}),
+				toggleOptionRow("隐藏资讯", "隐藏头条的轮播卡片、资讯热榜和发现页的热门专区。", a.hideNews.Get, nil, func(hide bool) {
+					a.local.HideNews = hide
+					a.saveLocalState()
+					a.hideNews.Set(hide)
+					diaglog.Infof("settings: hide_news=%t", hide)
+				}),
+			),
+			settingsLabel("图片与实况"),
 			listGroup(
 				toggleOptionRow("HDR显示", "关闭后以普通亮度显示，隐藏HDR标识。", a.hdrDisplay.Get, nil, func(on bool) {
 					a.hdrDisplay.Set(on)

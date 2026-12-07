@@ -37,6 +37,8 @@ type localState struct {
 	ArticleMarkdownTools bool                         `json:"articleMarkdownTools"`
 	RecentPostBoards     []backend.PageEntry          `json:"recentPostBoards,omitempty"`
 	History              []historyEntry               `json:"history,omitempty"`
+	HideHotSearches      bool                         `json:"hideHotSearches,omitempty"`
+	HideNews             bool                         `json:"hideNews,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`
@@ -113,8 +115,15 @@ func loadLocalState(dir string) localState {
 	if err != nil {
 		return state
 	}
-	if err := json.Unmarshal(data, &state); err != nil {
+	stored := struct {
+		*localState
+		HideTrending bool `json:"hideTrending"`
+	}{localState: &state}
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return defaults
+	}
+	if stored.HideTrending {
+		state.HideHotSearches, state.HideNews = true, true
 	}
 	if state.ImageCacheLimitMB <= 0 || state.ImageCacheLimitMB > maxImageCacheLimitMB {
 		state.ImageCacheLimitMB = defaultImageCacheLimitMB

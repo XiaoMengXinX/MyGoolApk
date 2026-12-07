@@ -239,10 +239,12 @@ const (
 
 // Card is a card of a server page.
 type Card struct {
-	Kind     CardKind
-	Title    string
-	Subtitle string
-	Price    string
+	HotSearches bool
+	News        bool
+	Kind        CardKind
+	Title       string
+	Subtitle    string
+	Price       string
 	// URL, when set, is where the card's title leads, as ResolveLink reads
 	// it, and More what the title says of it.
 	URL        string

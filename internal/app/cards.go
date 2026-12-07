@@ -126,9 +126,21 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 		}
 	}, entryKey)
 	l.p.filter = func(rows []backend.PageEntry) []backend.PageEntry {
-		return filterEntries(rows, a.blockFilter(l.homeBlocks))
+		rows = filterEntries(rows, a.blockFilter(l.homeBlocks))
+		hideHotSearches, hideNews := a.hideHotSearches.GetUntracked(), a.hideNews.GetUntracked()
+		if hideHotSearches || hideNews {
+			rows = slices.DeleteFunc(slices.Clone(rows), func(e backend.PageEntry) bool {
+				return e.Card != nil && (hideHotSearches && e.Card.HotSearches || hideNews && e.Card.News)
+			})
+		}
+		return rows
 	}
 	a.watchBlocks(cx, l.p.refilter)
+	cx.Effect(func() {
+		a.hideHotSearches.Get()
+		a.hideNews.Get()
+		cx.Untrack(l.p.refilter)
+	})
 	a.trackPageList(cx, l)
 	l.p.name = strings.TrimSpace(title + " " + url)
 	return l

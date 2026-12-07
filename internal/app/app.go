@@ -88,6 +88,8 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.viewerShown = core.NewSignal(cx, false)
 	a.searchHistory = core.NewSignalFunc(cx, a.local.Searches, nil)
 	a.searchKeyword = core.NewSignal(cx, "")
+	a.hideHotSearches = core.NewSignal(cx, a.local.HideHotSearches)
+	a.hideNews = core.NewSignal(cx, a.local.HideNews)
 	a.history = core.NewSignalFunc(cx, a.local.History, nil)
 	a.insecureTLS = insecureTLS
 	a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
@@ -165,6 +167,8 @@ type App struct {
 	viewerShown       *core.Signal[bool]
 	searchHistory     *core.Signal[[]string]
 	searchKeyword     *core.Signal[string]
+	hideHotSearches   *core.Signal[bool]
+	hideNews          *core.Signal[bool]
 	history           *core.Signal[[]historyEntry]
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]
@@ -328,8 +332,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.settingsPage(cx)
 	case routeAppearanceSettings:
 		return a.appearanceSettingsPage(cx)
-	case routePictureSettings:
-		return a.pictureSettingsPage(cx)
+	case routePreferences:
+		return a.preferencesPage(cx)
 	case routeAbout:
 		return a.aboutPage(cx)
 	case routePrivacySettings:
