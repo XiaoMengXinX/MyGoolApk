@@ -233,7 +233,7 @@ jobs:
   build-apple:
     name: Build iOS & macOS
     needs: [prepare, test]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
