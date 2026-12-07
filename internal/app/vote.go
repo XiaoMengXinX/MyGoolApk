@@ -23,7 +23,7 @@ func (d *detail) votePage(cx *core.Scope) core.Node {
 				a.avatar(cx, author, 24), authorName(cx, author, textSecondary)),
 			spacer, labelFunc(func() string { return formatTimeNow(get().PublishedAt) }, textCaption, 400, "text-on-surface-variant")),
 		core.Show{When: func() bool { f := get(); return f.Content != "" || len(f.Rich) > 0 }, Then: func(cx *core.Scope) core.Node {
-			return a.feedRich(cx, get, richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface"})
+			return a.feedRich(cx, get, richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface", selectable: true})
 		}},
 		dynamicShape(cx, func() int { return len(get().Images) }, func(cx *core.Scope, n int) core.Node {
 			if n == 0 {

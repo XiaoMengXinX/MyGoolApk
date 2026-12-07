@@ -490,6 +490,7 @@ func emptyPane() core.Node {
 // it and its dimming for a back gesture to move. place, when not nil, is
 // where the layer is while not covered. Pages are centered in a wide pane.
 func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content core.Node, place func() core.Style) core.Node {
+	android := s.cx.Env().OS() == core.OSAndroid
 	maxWidth := pageMaxWidth
 	if s.cx.Env().Desktop() {
 		maxWidth = desktopPageMaxWidth
@@ -520,10 +521,18 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 			surface,
 			core.View{Style: fill.Merge(core.Style{Width: core.Pct(100), MaxWidth: core.Pt(maxWidth)}), Children: []core.Node{content}},
 			core.View{
-				Ref:       scrim,
-				Class:     "bg-black/10",
-				Style:     fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsNone}),
-				StyleFunc: func() core.Style { return core.Style{Opacity: core.Alpha(shown(covered())), Transition: s.motion()} },
+				Ref:   scrim,
+				Class: "bg-black/10",
+				Style: fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsNone}),
+				StyleFunc: func() core.Style {
+					dimmed := covered()
+					style := core.Style{Opacity: core.Alpha(shown(dimmed)), Transition: s.motion()}
+					// Android's text-selection hit test still sees fully transparent views.
+					if android && !dimmed && !s.transitioning.Get() {
+						style.Display = core.DisplayNone
+					}
+					return style
+				},
 			},
 		},
 	}

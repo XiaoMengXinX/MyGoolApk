@@ -684,16 +684,19 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		return textShape{f.Rating != nil, len(f.Blocks), len(f.Rich), f.Content != "" || f.Markup != "", d.documents.Get()}
 	}, func(cx *core.Scope, ts textShape) core.Node {
 		f := core.Untracked(cx, get)
+		var body core.Node
 		switch {
 		case ts.rating:
-			return d.ratingDetail(cx, f, ts.documents.parts)
+			body = d.ratingDetail(cx, f, ts.documents.parts)
 		case ts.blocks > 0:
-			return a.articleBlocks(cx, f, ts.documents.parts, d.markdown.Get)
+			body = a.articleBlocks(cx, f, ts.documents.parts, d.markdown.Get)
 		case ts.rich > 0 || ts.text:
-			return a.postDocument(cx, ts.documents.body, d.markdown.Get,
+			body = a.postDocument(cx, ts.documents.body, d.markdown.Get,
 				func() ([]backend.RichSpan, string) { f := get(); return f.Rich, f.Content })
+		default:
+			return core.Group{}
 		}
-		return core.Group{}
+		return core.View{TestID: "post-body", Selectable: true, Children: []core.Node{body}}
 	})
 	media := dynamicShape(cx, func() feedShape {
 		f := get()

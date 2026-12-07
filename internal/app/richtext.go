@@ -100,17 +100,17 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 	if o.hold != nil && !hoverable {
 		hold = func(core.PressEvent) { o.hold() }
 	}
+	var press func(core.PressEvent)
+	if o.press != nil {
+		press = func(core.PressEvent) { o.press() }
+	}
 	return core.Text{
-		Class:      o.class,
-		Style:      style,
-		Ref:        textRef,
-		MaxLines:   o.maxLines,
-		Selectable: selectable(o.selectable),
-		OnPress: func(core.PressEvent) {
-			if o.press != nil {
-				o.press()
-			}
-		},
+		Class:        o.class,
+		Style:        style,
+		Ref:          textRef,
+		MaxLines:     o.maxLines,
+		Selectable:   selectable(o.selectable),
+		OnPress:      press,
 		OnLongPress:  hold,
 		OnTextLayout: onTextLayout,
 		SpansFunc: func() []core.Span {

@@ -120,6 +120,23 @@ func detailList(t *testing.T, post *nsgotest.View) *nsgotest.View {
 	return nil
 }
 
+func TestPostBodyCopiesSelectedTextAcrossArticleBlocks(t *testing.T) {
+	b := newFakeBackend()
+	b.feed.Kind = backend.PostArticle
+	b.feed.Blocks = []backend.Block{
+		{Kind: backend.BlockText, Text: "开篇文字", Markup: "<b>开篇文字</b>"},
+		{Kind: backend.BlockText, Text: "最后一段"},
+	}
+	app := start(t, b)
+	openCard(app)
+	app.WaitFor("id:post-body >> text:最后一段", time.Second)
+	app.SelectTextRange("id:post-body", "text:开篇文字", 2, "text:最后一段", 2)
+	app.Key("mod+c")
+	if want := "文字\n最后"; app.Clipboard != want {
+		t.Fatalf("clipboard = %q, want %q", app.Clipboard, want)
+	}
+}
+
 func TestArticleWaitsForItsDetailBeforeShowingThePost(t *testing.T) {
 	for _, distinctCover := range []bool{true, false} {
 		name := "separate cover"
