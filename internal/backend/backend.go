@@ -75,6 +75,10 @@ type Backend interface {
 	SessionCookie() string
 	// BrowseHistory returns one page of the signed-in account's browsing history.
 	BrowseHistory(ctx context.Context, page int) (BrowseHistoryPage, error)
+	DeleteBrowseHistory(ctx context.Context, id string) error
+	SetRecentVisitPinned(ctx context.Context, visit RecentVisit, pinned bool) error
+	DeleteRecentVisit(ctx context.Context, id string) error
+	ClearRecentVisits(ctx context.Context) error
 	// UserAgent is the app identity the web login page sees.
 	UserAgent() string
 	// SavedAccounts lists local account profiles, including the active account.

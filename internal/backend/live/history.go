@@ -28,6 +28,7 @@ func (b *coolapkBackend) BrowseHistory(ctx context.Context, page int) (backend.B
 			continue
 		}
 		result.Items = append(result.Items, backend.BrowseHistoryItem{
+			CloudID:   apiID(object),
 			Target:    target,
 			Title:     cleanAPIText(firstAPIString(object, "title")),
 			Subtitle:  cleanAPIText(firstAPIString(object, "description")),
@@ -37,4 +38,28 @@ func (b *coolapkBackend) BrowseHistory(ctx context.Context, page int) (backend.B
 		})
 	}
 	return result, nil
+}
+
+func (b *coolapkBackend) DeleteBrowseHistory(ctx context.Context, id string) error {
+	_, err := b.client.DeleteViewHistoryWithCtx(ctx, id)
+	return err
+}
+
+func (b *coolapkBackend) SetRecentVisitPinned(ctx context.Context, visit backend.RecentVisit, pinned bool) error {
+	if pinned {
+		_, err := b.client.PinRecentVisitWithCtx(ctx, visit.TargetType, visit.TargetID)
+		return err
+	}
+	_, err := b.client.UnpinRecentVisitWithCtx(ctx, visit.ID)
+	return err
+}
+
+func (b *coolapkBackend) DeleteRecentVisit(ctx context.Context, id string) error {
+	_, err := b.client.DeleteRecentVisitWithCtx(ctx, id)
+	return err
+}
+
+func (b *coolapkBackend) ClearRecentVisits(ctx context.Context) error {
+	_, err := b.client.ClearRecentVisitsWithCtx(ctx)
+	return err
 }

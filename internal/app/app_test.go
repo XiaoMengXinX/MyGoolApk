@@ -39,6 +39,13 @@ func (b *fakeBackend) Event(context.Context, string) (backend.EventDetail, error
 	return backend.EventDetail{}, nil
 }
 
+func (*fakeBackend) DeleteBrowseHistory(context.Context, string) error { return nil }
+func (*fakeBackend) SetRecentVisitPinned(context.Context, backend.RecentVisit, bool) error {
+	return nil
+}
+func (*fakeBackend) DeleteRecentVisit(context.Context, string) error { return nil }
+func (*fakeBackend) ClearRecentVisits(context.Context) error         { return nil }
+
 func (b *fakeBackend) BrowseHistory(context.Context, int) (backend.BrowseHistoryPage, error) {
 	return backend.BrowseHistoryPage{}, nil
 }

@@ -299,6 +299,7 @@ type ItemRating struct {
 type PageEntry struct {
 	Pinned       bool // The server pinned this post in this list.
 	LikeActivity *FeedLikeActivity
+	RecentVisit  *RecentVisit
 	Kind         EntryKind
 	ID           string
 	Feed         *Feed

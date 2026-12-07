@@ -2,7 +2,14 @@ package backend
 
 import "time"
 
+type RecentVisit struct {
+	ID, TargetType, TargetID string
+	KindLabel                string
+	Pinned                   bool
+}
+
 type BrowseHistoryItem struct {
+	CloudID   string
 	Target    LinkTarget
 	Title     string
 	Subtitle  string

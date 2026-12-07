@@ -381,6 +381,37 @@ func TestAccountListRequests(t *testing.T) {
 	}
 }
 
+func TestRecentVisitDisplayFields(t *testing.T) {
+	objects, err := decodeAPIObjects([]byte(`[
+		{"entityType":"recentHistory","id":1,"url":"/product/14","target_type":"product","target_id":"14","target_type_title":"数码","is_top":1,"follow_num":80071,"comment_num":"337841"},
+		{"entityType":"recentHistory","id":2,"url":"/t/手机摄影","target_type":"topic","target_type_title":"话题","follow_num":0,"comment_num":0},
+		{"entityType":"recentHistory","id":3,"url":"/u/12","target_type":"user","target_type_title":"用户","follow_num":"483","fans_num":5413}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	want := []struct {
+		kind, counts string
+		pinned       bool
+	}{
+		{"数码", "80071关注 337841讨论", true},
+		{"话题", "0关注 0讨论", false},
+		{"用户", "483关注 5413粉丝", false},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("got %d entries, want %d", len(entries), len(want))
+	}
+	if visit := entries[0].RecentVisit; visit == nil || visit.TargetID != "14" || visit.ID != "1" {
+		t.Fatalf("pin target = %+v", visit)
+	}
+	for i, entry := range entries {
+		if visit := entry.RecentVisit; visit == nil || visit.KindLabel != want[i].kind || visit.Pinned != want[i].pinned || entry.Subtitle != want[i].counts {
+			t.Errorf("entry %d has visit %+v and subtitle %q, want %+v", i, visit, entry.Subtitle, want[i])
+		}
+	}
+}
+
 func TestPageTitleWithSeparateFeeds(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint("feed-error=", fail), func(t *testing.T) {

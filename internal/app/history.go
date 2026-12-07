@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 func (a *App) historyPage(cx *core.Scope, localOnly bool) core.Node {
@@ -35,13 +36,13 @@ func (a *App) historyPage(cx *core.Scope, localOnly bool) core.Node {
 		if !localOnly {
 			uid = a.account.uid.Get()
 		}
-		return a.historyRows(cx, uid, listSpec{empty: "暂无浏览记录", pushed: true}, nil,
+		return a.historyRows(cx, uid, listSpec{empty: "暂无浏览记录", pushed: true}, true, nil,
 			func(item backend.BrowseHistoryItem) { a.openInApp(item.Target) })
 	})
 	return a.screen(titled(title), clear, body)
 }
 
-func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func([]backend.BrowseHistoryItem) []backend.BrowseHistoryItem, choose func(backend.BrowseHistoryItem)) core.Node {
+func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, manage bool, filter func([]backend.BrowseHistoryItem) []backend.BrowseHistoryItem, choose func(backend.BrowseHistoryItem)) core.Node {
 	p := newPager(cx, func(ctx context.Context, page int) ([]backend.BrowseHistoryItem, bool, error) {
 		if uid == "" {
 			return nil, false, nil
@@ -49,7 +50,49 @@ func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func
 		history, err := a.backend.BrowseHistory(ctx, page)
 		return history.Items, history.HasMore, err
 	}, historyKey)
-	return pagerRows(cx, p, func(cloud []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
+	p.name = "browse history"
+	var menu recordMenu
+	if manage {
+		menu = newRecordMenu(cx)
+	}
+	deleting := make(map[string]bool)
+	remove := func(item backend.BrowseHistoryItem) {
+		key := historyKey(item)
+		if deleting[key] {
+			return
+		}
+		deleteLocal := func() {
+			if item.Target.Kind == backend.LinkFeed {
+				a.removeLocalHistory(item.Target.Param)
+			}
+		}
+		if item.CloudID == "" {
+			deleteLocal()
+			return
+		}
+		deleting[key] = true
+		a.cx.Run(func() {
+			backgroundErr(a, func(ctx context.Context) error {
+				return a.backend.DeleteBrowseHistory(ctx, item.CloudID)
+			}, func(err error) {
+				delete(deleting, key)
+				if err != nil {
+					diaglog.Warnf("browse history: delete failed: %v", err)
+					a.notice("删除浏览记录失败")
+					return
+				}
+				deleteLocal()
+				if !cx.Disposed() {
+					p.setItems(slices.DeleteFunc(slices.Clone(p.sourceItems()), func(row backend.BrowseHistoryItem) bool {
+						return historyKey(row) == key
+					}))
+				}
+				a.loadAccountCards()
+				diaglog.Infof("browse history: deleted account record")
+			})
+		})
+	}
+	rows := pagerRows(cx, p, func(cloud []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
 		if uid != "" && !p.loaded.Get() && p.err.Get() == "" && p.loading {
 			return nil
 		}
@@ -64,8 +107,15 @@ func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func
 			if spec.inSheet && isGlassUI(cx) {
 				item.Class = ""
 			}
+			if manage {
+				return menu.row(cx, item, func() []popupItem {
+					current := entry()
+					return []popupItem{popupAction(&symbols.Delete, "删除", func() { remove(current) })}
+				})
+			}
 			return item
 		})
+	return core.Group{rows, menu.sheet(a)}
 }
 
 func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem, press func()) core.View {
@@ -109,6 +159,7 @@ func mergeHistory(local []historyEntry, cloud []backend.BrowseHistoryItem) []bac
 					// Older local records lack a post type; keep the cloud description.
 					items[i].ViewedAt = item.ViewedAt
 				} else {
+					item.CloudID = items[i].CloudID
 					items[i] = item
 				}
 			}

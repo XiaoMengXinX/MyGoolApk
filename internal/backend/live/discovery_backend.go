@@ -732,10 +732,26 @@ func entriesFromObjects(objects []map[string]any) []backend.PageEntry {
 			return
 		case "recentHistory":
 			if link := firstAPIString(o, "url"); link != "" {
+				visit := &backend.RecentVisit{
+					ID: apiID(o), TargetType: firstAPIString(o, "target_type"),
+					TargetID: firstAPIString(o, "target_id"), Pinned: apiInt(o, "is_top") == 1,
+					KindLabel: firstAPIString(o, "target_type_title"),
+				}
+				var counts []string
+				if follows := firstAPIString(o, "follow_num"); follows != "" {
+					counts = append(counts, follows+"关注")
+				}
+				if visit.TargetType == "user" {
+					if fans := firstAPIString(o, "fans_num"); fans != "" {
+						counts = append(counts, fans+"粉丝")
+					}
+				} else if discussions := firstAPIString(o, "comment_num"); discussions != "" {
+					counts = append(counts, discussions+"讨论")
+				}
 				entries = append(entries, backend.PageEntry{
-					Kind: backend.EntryLink, ID: apiID(o), Title: firstAPIString(o, "title"), URL: link,
-					Subtitle: firstAPIString(o, "target_type_title"), LogoURL: normalizeCoolapkImage(firstAPIString(o, "logo")),
-					Round: firstAPIString(o, "target_type") == "user",
+					Kind: backend.EntryLink, ID: visit.ID, Title: firstAPIString(o, "title"), URL: link,
+					Subtitle: strings.Join(counts, " "), LogoURL: normalizeCoolapkImage(firstAPIString(o, "logo")),
+					Round: visit.TargetType == "user", RecentVisit: visit,
 				})
 			}
 			return

@@ -16,7 +16,7 @@ func TestBrowseHistoryReadsAccountPages(t *testing.T) {
 		switch r.URL.RawQuery {
 		case "page=1":
 			fmt.Fprint(w, `{"data":[
-				{"url":"/feed/1","historyType":"feed","title":"某人的动态","description":"测试内容","dateline":1795889391},
+				{"id":"feed:1","url":"/feed/1","historyType":"feed","title":"某人的动态","description":"测试内容","dateline":1795889391},
 				{"url":"/t/测试话题","historyType":"topic","title":"测试话题","typeName":"话题"},
 				{"url":"/product/1","historyType":"product","title":"测试手机","typeName":"数码"},
 				{"url":"/u/1","historyType":"user","title":"测试用户","typeName":"用户","description":"个人签名"},
@@ -46,7 +46,7 @@ func TestBrowseHistoryReadsAccountPages(t *testing.T) {
 			t.Fatalf("item %d target = %+v, want kind %v", i, page.Items[i].Target, kind)
 		}
 	}
-	if feed := page.Items[0]; feed.Title != "某人的动态" || feed.Subtitle != "测试内容" || feed.ViewedAt.Unix() != 1795889391 {
+	if feed := page.Items[0]; feed.CloudID != "feed:1" || feed.Title != "某人的动态" || feed.Subtitle != "测试内容" || feed.ViewedAt.Unix() != 1795889391 {
 		t.Fatalf("post history = %+v", feed)
 	}
 	if poll := page.Items[4]; poll.Title != "某人的投票" || poll.Subtitle != "你选哪一项？" {

@@ -399,6 +399,8 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 		return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node { return g.view(cx, nil) })
 	}
 	switch url {
+	case backend.MyRecentVisitsURL:
+		return a.recentVisitsPage(cx, title)
 	case backend.ProductCategoriesURL:
 		return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node {
 			return a.productCatalog(cx, a.newPageList(cx, url, title, nil, 0, ""), listSpec{pushed: true})

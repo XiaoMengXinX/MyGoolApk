@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -191,6 +192,17 @@ func (a *App) recordHistory(feed backend.Feed) {
 	a.local.History = history
 	a.history.Set(history)
 	a.saveLocalState()
+}
+
+func (a *App) removeLocalHistory(id string) {
+	index := slices.IndexFunc(a.local.History, func(item historyEntry) bool { return item.FeedID == id })
+	if index < 0 {
+		return
+	}
+	a.local.History = slices.Delete(slices.Clone(a.local.History), index, index+1)
+	a.history.Set(a.local.History)
+	a.saveLocalState()
+	diaglog.Infof("browse history: deleted local record")
 }
 
 func (a *App) clearLocalHistory() {

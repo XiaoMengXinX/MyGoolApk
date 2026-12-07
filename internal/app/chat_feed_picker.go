@@ -52,7 +52,7 @@ func (a *App) chatFeedPicker(cx *core.Scope, open func() bool, close func(), cho
 							}, choose)
 						}))
 				case 1:
-					return a.historyRows(cx, uid, listSpec{inSheet: true, empty: "暂无浏览记录"}, func(items []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
+					return a.historyRows(cx, uid, listSpec{inSheet: true, empty: "暂无浏览记录"}, false, func(items []backend.BrowseHistoryItem) []backend.BrowseHistoryItem {
 						return slices.DeleteFunc(items, func(item backend.BrowseHistoryItem) bool { return item.Target.Kind != backend.LinkFeed })
 					}, func(item backend.BrowseHistoryItem) {
 						if loadingPost {

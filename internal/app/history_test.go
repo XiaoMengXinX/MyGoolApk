@@ -36,9 +36,21 @@ func TestHistoryKeepsCloudTypeForLegacyLocalRecord(t *testing.T) {
 	viewedAt := time.Now()
 	item := backend.BrowseHistoryItem{Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: "1"},
 		Title: "某人的图文", Subtitle: "图文标题", ViewedAt: viewedAt.Add(-time.Hour)}
-	got := mergeHistory([]historyEntry{{FeedID: "1", Title: "图文标题", Author: "某人", ViewedAt: viewedAt}}, []backend.BrowseHistoryItem{item})
+	local := []historyEntry{{FeedID: "1", Title: "图文标题", Author: "某人", ViewedAt: viewedAt}}
+	got := mergeHistory(local, []backend.BrowseHistoryItem{item})
 	if len(got) != 1 || got[0].Title != item.Title || !got[0].ViewedAt.Equal(viewedAt) {
 		t.Fatalf("merged history = %+v, want the cloud title and the latest visit", got)
+	}
+}
+
+func TestHistoryKeepsCloudRecordIDWhenLocalCopyIsNewer(t *testing.T) {
+	viewedAt := time.Now()
+	local := []historyEntry{{FeedID: "1", Title: "新摘要", PostType: "动态", ViewedAt: viewedAt}}
+	cloud := []backend.BrowseHistoryItem{{CloudID: "feed:1", Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: "1"},
+		Subtitle: "旧摘要", ViewedAt: viewedAt.Add(-time.Minute)}}
+	rows := mergeHistory(local, cloud)
+	if len(rows) != 1 || rows[0].Subtitle != "新摘要" || rows[0].CloudID != "feed:1" {
+		t.Fatalf("merged history = %+v", rows)
 	}
 }
 
@@ -77,6 +89,9 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, backend: b, dir: dir}
+		a.nav = a.newPageStack(cx)
+
+		a.size = a.newSize(cx)
 		a.local.HistoryEnabled = true
 		a.history = core.NewSignalFunc[[]historyEntry](cx, nil, nil)
 		a.account.uid = core.NewSignal(cx, "9")
@@ -98,7 +113,7 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 	app.PullToRefresh("id:list")
 	results <- historyTestResult{page: backend.BrowseHistoryPage{Items: []backend.BrowseHistoryItem{
 		{Target: backend.LinkTarget{Kind: backend.LinkTopic, Param: "话题"}, Title: "云端话题", KindLabel: "话题", ViewedAt: now.Add(time.Minute)},
-		{Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: "1"}, Title: "某人的投票", Subtitle: "同帖旧记录", ViewedAt: now.Add(-time.Hour)},
+		{CloudID: "feed:1", Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: "1"}, Title: "某人的投票", Subtitle: "同帖旧记录", ViewedAt: now.Add(-time.Hour)},
 	}}}
 	topic := app.WaitFor("text:云端话题", time.Second)
 	post := app.WaitFor("text:同帖本机记录", time.Second)
