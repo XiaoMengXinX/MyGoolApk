@@ -128,3 +128,69 @@ func TestTopicSortGlassWaitsUntilPrefixCardsScrollPast(t *testing.T) {
 		t.Fatalf("chip missed the slot at end of dock: %+v", almostEnd)
 	}
 }
+
+func TestSortGlassSpringSmoothsFastFlick(t *testing.T) {
+	var sp sortGlassSpring
+	sp.setTarget(0, 0, false)
+	if sp.isMoving() || sp.isDocked() {
+		t.Fatalf("idle spring should not be moving or docked: %+v", sp)
+	}
+
+	// Simulate a fast flick jumping target from 0 -> 1 after 2s idle.
+	sp.setTarget(1, 2.0, false)
+	if !sp.isMoving() || sp.isDocked() {
+		t.Fatalf("flick should start moving and not be docked immediately: %+v", sp)
+	}
+	// After 50ms, the spring should still be mid-flight (not snapped to 1).
+	for step := 1; step <= 6; step++ {
+		sp.stepTo(2.0 + float64(step)/120.0)
+	}
+	if sp.progress <= 0.05 || sp.progress >= 0.7 || sp.isDocked() {
+		t.Fatalf("spring after 50ms should be smoothly mid-flight, got progress=%v docked=%v", sp.progress, sp.isDocked())
+	}
+	// After 700ms, the spring should settle cleanly at docked=true.
+	for step := 7; step <= 84; step++ {
+		sp.stepTo(2.0 + float64(step)/120.0)
+	}
+	if !sp.isDocked() || sp.isMoving() || sp.progress != 1 {
+		t.Fatalf("spring should settle docked after 700ms: %+v", sp)
+	}
+}
+
+func TestTopicSortGlassUnfoldTracksLiveInlineAndMovingHeader(t *testing.T) {
+	chip := core.Bounds{Origin: core.Point{X: 16, Y: topicSortPadding.Top}, Size: core.Size{Width: 52, Height: 32}}
+	const (
+		head    = 120.0
+		bannerH = 72.0
+		rowH    = 44.0
+		slotY   = 88.0
+	)
+	end := head + bannerH + rowH
+	start := selectorDockStart(head, end, rowH)
+	layout := sortGlassLayout{
+		chips:  []core.Bounds{chip},
+		slot:   core.Bounds{Origin: core.Point{X: 306}, Size: core.Size{Width: 84, Height: 40}},
+		head:   head,
+		start:  start,
+		end:    end,
+		rowTop: head + slotY + 20 + bannerH,
+		slotY:  slotY,
+	}
+
+	// Fast flick up to scrollY = head (prefix banner fully visible below tab bar):
+	// unfolding chips must land smoothly at the inline row below the banner with zero jump.
+	restAtHead := layout.frameAt(0, 0, head, 0, false)
+	almostDone := layout.frameAt(0, 0, head, 0.01, false)
+	if math.Abs(almostDone.y-restAtHead.y) > 0.5 {
+		t.Fatalf("unfolding chip jumped vertically on landing below prefix banner: almostDone=%.2f rest=%.2f", almostDone.y, restAtHead.y)
+	}
+
+	// Fast flick up to scrollY = 0 (collapsible header expanded, tab bar shifted down by head):
+	// docked end of unfold must align with the shifted live tab bar Y (slotY + head).
+	atTop := layout.frameAt(0, 0, 0, 0.999, false)
+	wantCenterY := slotY + head
+	gotCenterY := atTop.y + atTop.height/2
+	if math.Abs(gotCenterY-wantCenterY) > 0.5 {
+		t.Fatalf("unfolding pill did not track expanded header tab bar Y: got=%.2f want=%.2f", gotCenterY, wantCenterY)
+	}
+}

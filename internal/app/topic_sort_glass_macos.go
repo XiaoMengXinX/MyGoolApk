@@ -3,19 +3,83 @@
 package app
 
 import (
+	"sync"
+
 	"github.com/ebitengine/purego/objc"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
 const lensColorClass = "NSColor"
 
-func newTopicSortGlass(*core.NativeContext) core.NativeComponent {
+var topicSortGlassNative struct {
+	once    sync.Once
+	target  objc.Class
+	targets map[objc.ID]*topicSortGlass
+}
+
+func initTopicSortGlassNative() {
+	n := &topicSortGlassNative
+	n.targets = make(map[objc.ID]*topicSortGlass)
+	cls, err := objc.RegisterClass("MGMacTopicSortTicker", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
+		{
+			Cmd: glassSel("mgSortGlassTick:"),
+			Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+				if g := n.targets[self]; g != nil {
+					g.tick()
+				}
+			},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	n.target = cls
+}
+
+func newTopicSortGlass(cx *core.NativeContext) core.NativeComponent {
+	topicSortGlassNative.once.Do(initTopicSortGlassNative)
 	view := objc.ID(objc.GetClass("NSGlassEffectContainerView")).Send(glassSel("new"))
-	view.Send(glassSel("setSpacing:"), float64(6))
+	view.Send(glassSel("setSpacing:"), float64(7.5))
 	content := objc.ID(objc.GetClass("NSView")).Send(glassSel("new"))
 	view.Send(glassSel("setContentView:"), content)
 	content.Send(glassSel("release"))
-	return &topicSortGlass{view: view, content: content}
+	target := objc.ID(topicSortGlassNative.target).Send(glassSel("new"))
+	g := &topicSortGlass{cx: cx, view: view, content: content, tickerTarget: target}
+	topicSortGlassNative.targets[target] = g
+	return g
+}
+
+func (g *topicSortGlass) updateTicker() {
+	if g.closed {
+		return
+	}
+	if g.spring.isMoving() {
+		if g.ticker == 0 {
+			tm := objc.ID(objc.GetClass("NSTimer")).Send(
+				glassSel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
+				1.0/120.0, g.tickerTarget, glassSel("mgSortGlassTick:"), objc.ID(0), true,
+			)
+			objc.ID(objc.GetClass("NSRunLoop")).Send(glassSel("mainRunLoop")).Send(glassSel("addTimer:forMode:"), tm, appleCommonModes())
+			g.ticker = tm.Send(glassSel("retain"))
+		}
+	} else if g.ticker != 0 {
+		g.ticker.Send(glassSel("invalidate"))
+		g.ticker.Send(glassSel("release"))
+		g.ticker = 0
+	}
+}
+
+func (g *topicSortGlass) stopTicker() {
+	if g.ticker != 0 {
+		g.ticker.Send(glassSel("invalidate"))
+		g.ticker.Send(glassSel("release"))
+		g.ticker = 0
+	}
+	if g.tickerTarget != 0 {
+		delete(topicSortGlassNative.targets, g.tickerTarget)
+		g.tickerTarget.Send(glassSel("release"))
+		g.tickerTarget = 0
+	}
 }
 
 func newTopicSortLens() topicSortLens {

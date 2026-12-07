@@ -1,6 +1,8 @@
 package app
 
 import (
+	"math"
+
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -10,6 +12,11 @@ const topicSortGlassComponent = "topic-sort-glass"
 func TopicSortGlassComponent() nsgo.Option {
 	return nsgo.Component(topicSortGlassComponent, newTopicSortGlass)
 }
+
+const (
+	sortGlassSpringResponse = 0.34
+	sortGlassSpringDamping  = 0.90
+)
 
 func selectorDockStart(head, end, rowHeight float64) float64 {
 	if rowHeight <= 0 {
@@ -29,12 +36,15 @@ type topicSortSource struct {
 }
 
 type sortGlassLayout struct {
-	chips                               []core.Bounds
-	titles                              []string
-	slot                                core.Bounds
-	selected                            int
-	rowTop, slotY, start, end, fontSize float64
-	ink, accent                         core.Color
+	chips                                     []core.Bounds
+	titles                                    []string
+	slot                                      core.Bounds
+	selected                                  int
+	head, rowTop, slotY, start, end, fontSize float64
+	ink, accent                               core.Color
+	active                                    bool
+	docked                                    bool
+	reduceMotion                              bool
 }
 
 type topicSortGlassRect struct{ x, y, width, height float64 }
@@ -44,7 +54,25 @@ type sortLensFrame struct {
 	text, selected, menu float64
 }
 
+func (l sortGlassLayout) targetProgress(scrollY float64) float64 {
+	if l.slot.Size.Width <= 0 || scrollY <= l.start || l.end <= l.start {
+		return 0
+	}
+	if scrollY >= l.end {
+		return 1
+	}
+	return unit((scrollY - l.start) / (l.end - l.start))
+}
+
 func (l sortGlassLayout) frame(i int, scrollX, scrollY float64) sortLensFrame {
+	p := l.targetProgress(scrollY)
+	return l.frameAt(i, scrollX, scrollY, p, p >= 1)
+}
+
+func (l sortGlassLayout) frameAt(i int, scrollX, scrollY, progress float64, docked bool) sortLensFrame {
+	if i < 0 || i >= len(l.chips) {
+		return sortLensFrame{}
+	}
 	chip := l.chips[i]
 	w, h := float64(chip.Size.Width), float64(chip.Size.Height)
 	if w == 0 || h == 0 {
@@ -56,38 +84,131 @@ func (l sortGlassLayout) frame(i int, scrollX, scrollY float64) sortLensFrame {
 	if i == l.selected {
 		frame.selected = 1
 	}
-	if l.slot.Size.Width > 0 && scrollY > l.start {
-		if scrollY >= l.end {
+	if l.slot.Size.Width > 0 && progress > 0 {
+		if progress >= 1 && docked {
 			return sortLensFrame{}
 		}
-		progress := (scrollY - l.start) / (l.end - l.start)
-		fold := smooth(progress)
+		p := unit(progress)
+		fold := smooth(p)
 		// Lead with horizontal motion so the lenses clear the last tab as
-		// they rise. Every lens moves toward the same slot from the start.
-		remaining := (1 - fold) * (1 - fold)
-		travel := 1 - remaining*remaining
-		rise := smooth(progress * progress * progress)
+		// they rise (including wide desktop spans), while keeping the arc tight.
+		rem := 1 - fold
+		travel := 1 - math.Pow(rem, 3.6)
+		rise := smooth(math.Pow(p, 2.3))
 		slotW, slotH := float64(l.slot.Size.Width), float64(l.slot.Size.Height)
 		dockX := float64(l.slot.Origin.X) + slotW/2
 		x += (dockX - x) * travel
-		// Start the rise at the inline position, independently of how much
-		// scroll distance was available after the shared head collapsed.
-		y += scrollY - l.start
-		y += (l.slotY - y) * rise
+		// When scrolling down past l.start, anchor the inline origin at l.start
+		// so fast flicks don't drag chips upward. When scrolling back up below
+		// l.start, track the live scrollY so unfolding chips land directly in
+		// the inline row below any prefix banner without overlapping or snapping.
+		y = l.rowTop + float64(chip.Origin.Y) + h/2 - min(scrollY, l.start)
+		// When the collapsible header slides back into view (scrollY < head),
+		// the tab bar itself shifts down by head - max(0, scrollY). Track that
+		// exact live tab-bar Y so an unfolding pill never lags above the bar.
+		liveSlotY := l.slotY
+		if l.head > 0 && scrollY < l.head {
+			liveSlotY += l.head - max(0, scrollY)
+		}
+		y += (liveSlotY - y) * rise
 		if i == l.selected {
 			w += (slotW - w) * fold
 			h += (slotH - h) * fold
-			frame.selected = 1 - fold
-			frame.menu = fold
+			frame.selected = 1 - smooth(unit(p/0.78))
+			// Delay chevron fade-in until the chips have started coalescing so
+			// it never overlaps the right edge of the inline chip.
+			frame.menu = smooth(unit((p - 0.35) / 0.55))
 		} else {
-			shrink := 1 - smooth(unit((progress-0.45)/0.45))
+			shrink := 1 - smooth(unit((p - 0.35) / 0.55))
 			w *= shrink
 			h *= shrink
-			frame.text = 1 - smooth(unit(travel/0.55))
+			frame.text = 1 - smooth(unit(p/0.26))
 		}
 	}
 	frame.topicSortGlassRect = topicSortGlassRect{x - w/2, y - h/2, w, h}
 	return frame
+}
+
+// sortGlassSpring smooths scroll-driven dock progress with Telegram-style
+// spring inertia so fast flicks play a complete ~380ms Liquid Glass merge
+// instead of flashing away in 2 frames, while slow drags stay responsive.
+type sortGlassSpring struct {
+	initialized bool
+	progress    float64
+	vel         float64
+	target      float64
+	lastAt      float64
+}
+
+func (s *sortGlassSpring) setTarget(target, now float64, reduceMotion bool) {
+	target = unit(target)
+	if !s.initialized || reduceMotion {
+		s.initialized = true
+		s.progress = target
+		s.target = target
+		s.vel = 0
+		s.lastAt = now
+		return
+	}
+	if !s.isMoving() && math.Abs(target-s.progress) >= 0.0015 {
+		s.lastAt = now
+	}
+	s.target = target
+}
+
+func (s *sortGlassSpring) stepTo(now float64) {
+	if !s.initialized || !s.isMoving() {
+		s.lastAt = now
+		return
+	}
+	dt := now - s.lastAt
+	if dt <= 0 {
+		return
+	}
+	s.lastAt = now
+	if dt > 0.1 {
+		dt = 0.1
+	}
+	stiffness := math.Pow(2*math.Pi/sortGlassSpringResponse, 2)
+	damping := 4 * math.Pi * sortGlassSpringDamping / sortGlassSpringResponse
+	rem := dt
+	for rem > 0 {
+		step := min(rem, 1.0/480.0)
+		rem -= step
+		lensSpringStep(&s.progress, &s.vel, s.target, stiffness, damping, step)
+	}
+	if s.progress < 0 {
+		s.progress = 0
+		if s.vel < 0 {
+			s.vel = 0
+		}
+	} else if s.progress > 1 {
+		s.progress = 1
+		if s.vel > 0 {
+			s.vel = 0
+		}
+	}
+	if math.Abs(s.progress-s.target) < 0.0015 && math.Abs(s.vel) < 0.01 {
+		s.progress = s.target
+		s.vel = 0
+	}
+}
+
+func (s *sortGlassSpring) isMoving() bool {
+	if !s.initialized {
+		return false
+	}
+	return math.Abs(s.progress-s.target) >= 0.0015 || math.Abs(s.vel) >= 0.01
+}
+
+func (s *sortGlassSpring) isDocked() bool {
+	return s.initialized && s.target >= 1 && s.progress >= 0.995 && math.Abs(s.vel) < 0.02
+}
+
+// inBar reports whether the morphing pill is still up in the tab bar slot so
+// the tab bar holds its slot open until an unfolding pill drops cleanly below it.
+func (s *sortGlassSpring) inBar() bool {
+	return s.initialized && (s.target > 0 || s.progress > 0.65)
 }
 
 func unit(t float64) float64 { return min(1, max(0, t)) }
@@ -103,8 +224,9 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 		return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs, Children: []core.Node{core.Native{
 			Component: topicSortGlassComponent, Style: fillAbs,
 			PropsFunc: func() map[string]any {
+				active := over.shown.Get() == i
 				slot := s.slot.Get()
-				if over.shown.Get() != i {
+				if !active {
 					slot = core.Bounds{}
 				}
 				head := over.head.Get()
@@ -114,12 +236,17 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 				// The visible pill is centered inside the menu's taller touch area on iOS.
 				slotY := collapsedBarBottom - glassTabBottom - slot.Size.Height/2
 				slot.Size.Height = glassTabCapsuleHeight(cx)
+				docked := s.docked != nil && s.docked.Get()
 				layout := sortGlassLayout{
 					chips: make([]core.Bounds, len(source.bounds)), titles: source.titles,
-					slot: slot, selected: l.chosen.Get(), start: selectorDockStart(float64(head), end, float64(rowHeight)), end: end,
-					rowTop:   float64(over.totalHeight() + s.height.Get() - rowHeight),
-					slotY:    float64(slotY),
-					fontSize: float64(textSecondary * effectiveTextScale(cx)),
+					slot: slot, selected: l.chosen.Get(), head: float64(head),
+					start: selectorDockStart(float64(head), end, float64(rowHeight)), end: end,
+					rowTop:       float64(over.totalHeight() + s.height.Get() - rowHeight),
+					slotY:        float64(slotY),
+					fontSize:     float64(textSecondary * effectiveTextScale(cx)),
+					active:       active,
+					docked:       docked,
+					reduceMotion: cx.Env().ReduceMotion(),
 				}
 				palette := cx.Palette()
 				layout.ink, _ = palette.Color("on-surface")
@@ -128,6 +255,22 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 					layout.chips[i] = chip.Get()
 				}
 				return map[string]any{"layout": layout, "scrollX": source.x, "scrollY": over.ys[i]}
+			},
+			OnEvent: func(name string, data any) {
+				v, ok := data.(bool)
+				if !ok {
+					return
+				}
+				switch name {
+				case "docked":
+					if s.docked != nil {
+						s.docked.Set(v)
+					}
+				case "inBar":
+					if s.inBar != nil {
+						s.inBar.Set(v)
+					}
+				}
 			},
 		}}}
 	})

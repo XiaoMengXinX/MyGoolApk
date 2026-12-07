@@ -309,13 +309,14 @@ func iconActionPopup(name string, glyph *symbol, busy func() bool, items func() 
 // faster, with Compose Material 3's timings.
 type optionMenuNode struct {
 	TestID string
+	Hidden func() bool
 	menu   base.Menu
-	ios    func(testID string) core.Node
+	ios    func(testID string, hidden func() bool) core.Node
 }
 
 func (n optionMenuNode) Render(cx *core.Scope) core.Node {
 	if n.ios != nil {
-		return n.ios(n.TestID)
+		return n.ios(n.TestID, n.Hidden)
 	}
 	m := n.menu
 	m.TestID = n.TestID
@@ -391,7 +392,7 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 			},
 		}
 		return optionMenuNode{
-			ios: func(testID string) core.Node {
+			ios: func(testID string, hidden func() bool) core.Node {
 				btn := nativeMenuTrigger(
 					func() string { return name + "，" + value() },
 					testID,
@@ -403,6 +404,7 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 							Title:    value(),
 							Icon:     "chevron.down",
 							FontSize: float64(fontSize * effectiveTextScale(cx)),
+							Hidden:   hidden != nil && hidden(),
 						}
 					},
 					func(*core.Scope) []nativeMenuAction {

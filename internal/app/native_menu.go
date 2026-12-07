@@ -121,6 +121,7 @@ type nativeMenuButtonSpec struct {
 	Stacked   bool
 	Compact   bool
 	Selected  bool
+	Hidden    bool
 	Style     string
 	Title     string
 	Icon      string

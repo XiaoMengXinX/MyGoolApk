@@ -75,9 +75,13 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 	if m.hasSpec && m.lastSpec == spec {
 		return
 	}
+	hiddenChanged := (!m.hasSpec && spec.Hidden) || (m.hasSpec && m.lastSpec.Hidden != spec.Hidden)
+	if hiddenChanged {
+		m.button.Send(menuSel("setHidden:"), spec.Hidden)
+	}
 	selectionChanged := m.hasSpec && m.lastSpec.Selected != spec.Selected
 	var cfg objc.ID
-	if m.hasSpec && m.lastSpec.Style == spec.Style {
+	if m.hasSpec && m.lastSpec.Style == spec.Style && !(hiddenChanged && !spec.Hidden) {
 		cfg = m.button.Send(menuSel("configuration"))
 	}
 	if cfg == 0 {
@@ -182,9 +186,11 @@ func (m *iosNativeMenu) applyButtonConfig(spec nativeMenuButtonSpec) {
 		cfg.Send(menuSel("setContentInsets:"), struct{ top, leading, bottom, trailing float64 }{})
 		cfg.Send(menuSel("setImage:"), image)
 	}
-	if selectionChanged {
+	if selectionChanged || (hiddenChanged && !spec.Hidden) {
 		// UIKit can crossfade the old title snapshot at its pressed position
-		// against the new title when changing glass configurations on release.
+		// against the new title when changing glass configurations on release,
+		// and when revealing a previously hidden docked menu button we want the
+		// fresh glass configuration laid out immediately without fade-in lag.
 		update := apple.NewBlock(func(objc.Block) {
 			m.button.Send(menuSel("setConfiguration:"), cfg)
 			m.button.Send(menuSel("layoutIfNeeded"))

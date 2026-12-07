@@ -278,6 +278,8 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			if g.liquidSort {
 				sorts[i].slot = core.NewSignal(cx, core.Bounds{})
 				sorts[i].source = core.NewSignal[*topicSortSource](cx, nil)
+				sorts[i].docked = core.NewSignal(cx, false)
+				sorts[i].inBar = core.NewSignal(cx, false)
 			}
 		}
 	}
@@ -713,6 +715,8 @@ type tabSort struct {
 	height *core.Signal[core.Points]
 	slot   *core.Signal[core.Bounds]
 	source *core.Signal[*topicSortSource]
+	docked *core.Signal[bool]
+	inBar  *core.Signal[bool]
 }
 
 func (s tabSort) rowHeight() core.Points {
@@ -817,6 +821,12 @@ func (s tabSort) inlineChips(cx *core.Scope, c *backend.Card, l *pageList) core.
 	cx.Cleanup(func() {
 		if s.source.GetUntracked() == source {
 			s.source.Set(nil)
+			if s.docked != nil {
+				s.docked.Set(false)
+			}
+			if s.inBar != nil {
+				s.inBar.Set(false)
+			}
 		}
 	})
 	return row
@@ -827,20 +837,42 @@ func (s tabSort) inlineChips(cx *core.Scope, c *backend.Card, l *pageList) core.
 func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) core.Node {
 	over.collapseExtra = func(i int) core.Points { return sorts[i].height.GetUntracked() }
 	folded := core.NewSignal(cx, false)
+	lastTab := -1
 	fold := func(i int, y core.Points) {
 		if i == g.selected.GetUntracked() {
+			tabSwitched := lastTab != -1 && lastTab != i
+			lastTab = i
 			height := sorts[i].height.GetUntracked()
 			head := over.head.GetUntracked()
 			end := head + height
 			liquid := g.liquidSort && !cx.Env().ReduceMotion()
 			next := height > 0 && y >= end-selectorHeight/2
 			if liquid {
-				next = height > 0 && float64(y) > selectorDockStart(float64(head), float64(end), float64(sorts[i].rowHeightUntracked()))
+				start := selectorDockStart(float64(head), float64(end), float64(sorts[i].rowHeightUntracked()))
+				wantDock := height > 0 && float64(y) > start
+				if tabSwitched {
+					// Switching tabs horizontally into an already-scrolled list
+					// mounts the docked menu immediately without a fly-in blink.
+					alreadyDocked := height > 0 && float64(y) >= float64(end)
+					if sorts[i].docked != nil {
+						sorts[i].docked.Set(alreadyDocked)
+					}
+					if sorts[i].inBar != nil {
+						sorts[i].inBar.Set(wantDock)
+					}
+				}
+				next = wantDock || (height > 0 && sorts[i].inBar != nil && sorts[i].inBar.GetUntracked())
+				if !wantDock && sorts[i].docked != nil && sorts[i].docked.GetUntracked() {
+					sorts[i].docked.Set(false)
+				}
 			}
 			if liquid && next != folded.GetUntracked() {
 				cx.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
-					Curve: core.LayoutSpring, Response: 220 * time.Millisecond, DampingRatio: 0.9,
+					Curve: core.LayoutSpring, Response: 360 * time.Millisecond, DampingRatio: 0.88,
 				}})
+				if !next && sorts[i].docked != nil {
+					sorts[i].docked.Set(false)
+				}
 			}
 			folded.Set(next)
 		}
@@ -851,6 +883,9 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 		over.head.Get()
 		sorts[i].height.Get()
 		sorts[i].rowHeight()
+		if sorts[i].inBar != nil {
+			sorts[i].inBar.Get()
+		}
 		fold(i, over.offsets[i])
 	})
 	return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -874,12 +909,23 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 			}
 		}, optionMenuTabStrip)
 		var motion *core.AnimatedStyle
+		var triggerStyleFunc func() core.Style
 		if g.liquidSort {
 			if !cx.Env().ReduceMotion() {
-				// The morph owns the glass until it reaches the native menu's frame.
-				motion = &core.AnimatedStyle{Opacity: core.Interpolate(over.ys[i], core.Interpolation{
-					Input: []float64{end - 0.01, end}, Output: []float64{0, 1}, Extrapolate: core.ExtrapolateClamp,
-				})}
+				docked := sorts[i].docked
+				if isIOSGlass(cx) {
+					// Keep the trigger view at opacity 1 on iOS so UIButton's
+					// glassButtonConfiguration initializes its material cleanly,
+					// and toggle the UIButton's own hidden state on handoff.
+					menu.Hidden = func() bool { return docked == nil || !docked.Get() }
+				} else {
+					triggerStyleFunc = func() core.Style {
+						if docked != nil && docked.Get() {
+							return core.Style{Opacity: core.Alpha(1)}
+						}
+						return core.Style{Opacity: core.Alpha(0)}
+					}
+				}
 			}
 		} else {
 			in := []float64{end - float64(selectorHeight), end}
@@ -891,6 +937,7 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 		trigger := core.View{
 			PointerEvents: core.PointerEventsBoxNone,
 			Style:         core.Style{FlexShrink: core.NoShrink, Animated: motion},
+			StyleFunc:     triggerStyleFunc,
 			Children:      []core.Node{menu},
 		}
 		if slot := sorts[i].slot; slot != nil {
