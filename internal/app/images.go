@@ -38,6 +38,7 @@ type imageStore struct {
 	client       *http.Client
 	slots        chan struct{}
 	cacheLimitMB atomic.Int64
+	uprightRaw   sync.Map
 
 	mu         sync.Mutex
 	inflight   map[string]*download
@@ -76,6 +77,9 @@ func (s *imageStore) pathOf(url string) string {
 	if isHDRPhoto(url) {
 		// Earlier versions could cache a JPEG re-encoded without its gain map.
 		url = "hdr-original:" + url
+	} else if !strings.HasPrefix(url, "live-video:") {
+		// Older picture entries may contain a JPEG with its EXIF removed.
+		url = "original:" + url
 	}
 	sum := sha256.Sum256([]byte(url))
 	return filepath.Join(s.dir, hex.EncodeToString(sum[:16]))
@@ -99,8 +103,11 @@ func (s *imageStore) fetch(ctx context.Context, url string) (string, error) {
 }
 
 func (s *imageStore) fetchPicture(ctx context.Context, url string) (string, error) {
+	if path, ok := s.cachedPictureFile(url); ok {
+		return path, nil
+	}
 	path, err := s.fetch(ctx, url)
-	if err != nil || !isHDRPhoto(url) {
+	if err != nil {
 		return path, err
 	}
 	source, err := os.Open(path)
@@ -108,19 +115,39 @@ func (s *imageStore) fetchPicture(ctx context.Context, url string) (string, erro
 		return "", err
 	}
 	orientation := jpegOrientation(source)
-	source.Close()
 	if orientation == 1 {
+		original, _ := source.Stat()
+		source.Close()
+		s.mu.Lock()
+		if current, err := os.Stat(path); err == nil && os.SameFile(original, current) {
+			s.uprightRaw.Store(path, true)
+		}
+		s.mu.Unlock()
 		return path, nil
 	}
-	key := s.pathOf("upright:" + url)
-	return s.fetchMedia(ctx, key, func(context.Context, string, *download) error {
-		temp, err := uprightJPEG(path)
+	source.Close()
+	return s.fetchMedia(ctx, s.pathOf("upright:"+url), func(ctx context.Context, target string, _ *download) error {
+		select {
+		case s.slots <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		defer func() { <-s.slots }()
+		temp, err := uprightJPEG(path, orientation)
 		if err != nil {
+			diaglog.Warnf("image %s: orientation: %v", diaglog.URL(url), err)
 			return err
 		}
 		defer os.Remove(temp)
-		return s.storeDownload(temp, key)
+		return s.storeDownload(temp, target)
 	})
+}
+
+func (s *imageStore) cachedPictureFile(url string) (string, bool) {
+	if _, ok := s.uprightRaw.Load(s.pathOf(url)); ok {
+		return s.cached(url)
+	}
+	return s.cached("upright:" + url)
 }
 
 func (s *imageStore) fetchLivePhoto(ctx context.Context, cover string, resolve func(context.Context, string) (string, error)) (string, error) {
@@ -256,11 +283,6 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if media == "" && !isHDRPhoto(url) {
-		if err := orientJPEG(tmp.Name()); err != nil {
-			diaglog.Warnf("image %s: orientation: %v", diaglog.URL(url), err)
-		}
-	}
 	return s.storeDownload(tmp.Name(), path)
 }
 
@@ -339,6 +361,7 @@ func (s *imageStore) trimCacheLocked(limit int64, keep string) error {
 				result = errors.Join(result, err)
 				continue
 			}
+			s.uprightRaw.Delete(path)
 			bytes -= info.Size()
 		}
 	}
@@ -366,6 +389,7 @@ func (s *imageStore) clearCache() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cacheBytes = -1
+	s.uprightRaw.Clear()
 	return s.visitCache(func(entry os.DirEntry) error {
 		return os.Remove(filepath.Join(s.dir, entry.Name()))
 	})
@@ -410,6 +434,9 @@ func (a *App) loadImageFile(cx *core.Scope, url func() string, raw func() bool) 
 		url string
 		raw bool
 	}
+	platform := cx.Env().OS()
+	// ImageIO applies EXIF itself. The other native decoders display stored pixels.
+	needsUpright := platform == core.OSAndroid || platform == core.OSWindows || platform == core.OSLinux
 	src := core.NewSignal(cx, imageFileResult{})
 	// Callers' url funcs may read signals that leave the address unchanged,
 	// as a pager reads its page; loading again would blank an HDR photo.
@@ -420,14 +447,13 @@ func (a *App) loadImageFile(cx *core.Scope, url func() string, raw func() bool) 
 			src.Set(imageFileResult{})
 			return
 		}
-		load := a.images.fetch
-		if !k.raw && isHDRPhoto(k.url) {
-			load = a.images.fetchPicture
-		} else {
-			if p, ok := a.images.cached(k.url); ok {
-				src.Set(imageFileResult{path: p})
-				return
-			}
+		load, cached := a.images.fetch, a.images.cached
+		if !k.raw && needsUpright {
+			load, cached = a.images.fetchPicture, a.images.cachedPictureFile
+		}
+		if p, ok := cached(k.url); ok {
+			src.Set(imageFileResult{path: p})
+			return
 		}
 		src.Set(imageFileResult{loading: true})
 		// A row the list rebinds, or a page that closes, stops waiting.

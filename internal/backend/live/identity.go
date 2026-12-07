@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
+	"app/internal/statefile"
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 	"github.com/XiaoMengXinX/CoolapkApi-Go/token"
 )
@@ -33,7 +36,20 @@ func loadCoolapkIdentity(dir string, profile backend.DeviceProfile) (coolapkIden
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return coolapkIdentity{}, readErr
 	}
-	if readErr != nil || json.Unmarshal(data, &identity) != nil || !validIdentity(identity) {
+	if readErr == nil {
+		err := json.Unmarshal(data, &identity)
+		if err == nil && !validIdentity(identity) {
+			err = errors.New("missing device identity fields")
+		}
+		if err != nil {
+			diaglog.Warnf("identity: invalid file: %v", err)
+			if err := statefile.PreserveCorrupt(path); err != nil {
+				return coolapkIdentity{}, fmt.Errorf("保留损坏的设备身份文件: %w", err)
+			}
+			identity = coolapkIdentity{}
+		}
+	}
+	if identity.Device.ID == "" {
 		identity = coolapkIdentity{Device: token.NewMockDevice(), InstallTime: time.Now().UnixMilli()}
 	} else if profile.HardwareID == "" && !identity.SystemProfile {
 		return identity, nil
@@ -78,6 +94,10 @@ func saveCoolapkIdentity(dir string, identity coolapkIdentity) error {
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

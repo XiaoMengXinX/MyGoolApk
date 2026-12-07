@@ -47,8 +47,8 @@ func (a *App) chatFeedPicker(cx *core.Scope, open func() bool, close func(), cho
 								if term == "" {
 									return a.backend.UserEntries(ctx, uid, backend.UserFeedAll, q)
 								}
-								r, err := a.backend.Search(ctx, backend.SearchQuery{Kind: backend.SearchFeeds, Keyword: term, UserID: uid, Page: q.Page})
-								return backend.PageEntriesResult{Entries: r.Entries, HasMore: r.HasMore}, err
+								r, err := a.backend.Search(ctx, backend.SearchQuery{Kind: backend.SearchFeeds, Keyword: term, UserID: uid, Page: q.Page, Cursor: q.Cursor})
+								return backend.PageEntriesResult{Entries: r.Entries, HasMore: r.HasMore, Cursor: r.Cursor}, err
 							}, choose)
 						}))
 				case 1:
@@ -121,15 +121,11 @@ func sharedFeedFromPost(f backend.Feed) backend.SharedFeed {
 }
 
 func chatEntryPager(cx *core.Scope, fetch func(context.Context, backend.PageQuery) (backend.PageEntriesResult, error)) *pager[backend.PageEntry] {
-	var cursor backend.ListCursor
-	return newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
-		q := backend.PageQuery{Page: page}
-		if page > 1 {
-			q.Cursor = cursor
-		}
+	return newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.PageEntry], error) {
+		q := backend.PageQuery{Page: page, Cursor: cursor}
 		return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
 			r, err := fetch(ctx, q)
-			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, apply: func() { cursor = r.Cursor }}, err
+			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, cursor: r.Cursor}, err
 		}
 	}, func(e backend.PageEntry) string { return e.ID })
 }

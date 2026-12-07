@@ -56,19 +56,14 @@ func (a *App) favoriteSheet() core.Node {
 		// local holds the local folders chosen; cloud the collections changed.
 		local := core.NewSignalFunc(cx, map[string]bool{}, nil)
 		cloud := core.NewSignalFunc(cx, map[string]bool{}, nil)
-		var cursor backend.ListCursor
-		collections := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Collection], error) {
-			from := cursor
-			if page == 1 {
-				from = backend.ListCursor{}
-			}
+		collections := newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.Collection], error) {
 			id := ""
 			if t := a.favoriting.GetUntracked(); t != nil {
 				id = t.feed.ID
 			}
 			return func(ctx context.Context) (pageBatch[backend.Collection], error) {
-				r, err := a.backend.Collections(ctx, id, page, from)
-				return pageBatch[backend.Collection]{items: r.Items, hasMore: r.HasMore, apply: func() { cursor = r.Cursor }}, err
+				r, err := a.backend.Collections(ctx, id, page, cursor)
+				return pageBatch[backend.Collection]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}, err
 			}
 		}, func(c backend.Collection) string { return c.ID })
 		open := func() bool {

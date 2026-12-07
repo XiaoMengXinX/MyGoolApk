@@ -77,14 +77,11 @@ func serviceNotice(object map[string]any) bool {
 	return apiInt(object, "subitem_notify") != 0
 }
 
-func (b *coolapkBackend) Notifications(ctx context.Context, kind backend.NoticeKind, page int) (backend.NotificationPage, error) {
-	key := fmt.Sprintf("notifications:%d", kind)
-	cursor := b.cursor(key, page)
-	objects, err := listObjects(b.client.GetNotificationListWithCtx(ctx, noticeLists[kind], coolapk.ListRequest{Page: page, LastItem: cursor.last}))
+func (b *coolapkBackend) Notifications(ctx context.Context, kind backend.NoticeKind, page int, cursor backend.ListCursor) (backend.NotificationPage, error) {
+	objects, err := listObjects(b.client.GetNotificationListWithCtx(ctx, noticeLists[kind], coolapk.ListRequest{Page: page, LastItem: cursor.LastItem}))
 	if err != nil {
 		return backend.NotificationPage{}, err
 	}
-	b.storeCursor(key, page, feedCursor(objects))
 	items := make([]backend.Notification, 0, len(objects))
 	for _, object := range objects {
 		if kind == backend.NoticesAll && serviceNotice(object) {
@@ -92,7 +89,7 @@ func (b *coolapkBackend) Notifications(ctx context.Context, kind backend.NoticeK
 		}
 		items = append(items, noticeFromObject(object, kind))
 	}
-	return backend.NotificationPage{Items: items, HasMore: len(objects) > 0}, nil
+	return backend.NotificationPage{Items: items, HasMore: len(objects) > 0, Cursor: feedCursor(objects)}, nil
 }
 
 func (b *coolapkBackend) MarkNotificationsRead(ctx context.Context) error {
@@ -123,27 +120,24 @@ func (b *coolapkBackend) NoticeSenders(ctx context.Context) ([]backend.NoticeSen
 	return senders, nil
 }
 
-func (b *coolapkBackend) ServiceNotices(ctx context.Context, sender string, page int) (backend.NotificationPage, error) {
-	key := "notifications:service:" + sender
-	cursor := b.cursor(key, page)
+func (b *coolapkBackend) ServiceNotices(ctx context.Context, sender string, page int, cursor backend.ListCursor) (backend.NotificationPage, error) {
 	objects, err := listObjects(b.client.GetServiceNotificationsWithCtx(ctx, sender, coolapk.ListRequest{
-		Page: page, FirstItem: cursor.first, LastItem: cursor.last,
+		Page: page, FirstItem: cursor.FirstItem, LastItem: cursor.LastItem,
 	}))
 	if err != nil {
 		return backend.NotificationPage{}, err
 	}
 	next := feedCursor(objects)
 	if page > 1 {
-		next.first = cursor.first
+		next.FirstItem = cursor.FirstItem
 	}
-	b.storeCursor(key, page, next)
 	items := make([]backend.Notification, 0, len(objects))
 	for _, object := range objects {
 		n := noticeFromObject(object, backend.NoticesAll)
 		n.Action = firstAPIString(object, "url_btn_title")
 		items = append(items, n)
 	}
-	return backend.NotificationPage{Items: items, HasMore: len(objects) > 0}, nil
+	return backend.NotificationPage{Items: items, HasMore: len(objects) > 0, Cursor: next}, nil
 }
 
 // noticeFromObject reads a notice: who it is from, what it says after its
@@ -189,20 +183,19 @@ func noticeFromObject(object map[string]any, kind backend.NoticeKind) backend.No
 	return n
 }
 
-func (b *coolapkBackend) Conversations(ctx context.Context, page int) (backend.ConversationPage, error) {
-	cursor := b.cursor("conversations", page)
-	objects, err := listObjects(b.client.GetMessageListWithCtx(ctx, coolapk.ListRequest{Page: page, FirstItem: cursor.first, LastItem: cursor.last}))
+func (b *coolapkBackend) Conversations(ctx context.Context, page int, cursor backend.ListCursor) (backend.ConversationPage, error) {
+	objects, err := listObjects(b.client.GetMessageListWithCtx(ctx, coolapk.ListRequest{Page: page, FirstItem: cursor.FirstItem, LastItem: cursor.LastItem}))
 	if err != nil {
 		return backend.ConversationPage{}, err
 	}
 	// The conversations' cursor is their ukey (entityId), not their id,
 	// which names the last message; the first stays the first page's.
+	next := cursor
 	if len(objects) > 0 {
-		next := apiCursor{first: cursor.first, last: firstAPIString(objects[len(objects)-1], "ukey")}
+		next.LastItem = firstAPIString(objects[len(objects)-1], "ukey")
 		if page == 1 {
-			next.first = firstAPIString(objects[0], "ukey")
+			next.FirstItem = firstAPIString(objects[0], "ukey")
 		}
-		b.storeCursor("conversations", page, next)
 	}
 	items := make([]backend.Conversation, 0, len(objects))
 	for _, object := range objects {
@@ -223,7 +216,7 @@ func (b *coolapkBackend) Conversations(ctx context.Context, page int) (backend.C
 			Unread:      apiInt(object, "unreadNum"),
 		})
 	}
-	return backend.ConversationPage{Items: items, HasMore: len(objects) > 0}, nil
+	return backend.ConversationPage{Items: items, HasMore: len(objects) > 0, Cursor: next}, nil
 }
 
 func (b *coolapkBackend) DeleteConversations(ctx context.Context, ukeys []string) ([]string, error) {

@@ -41,9 +41,8 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	case q.Topic != "":
 		request.PageType, request.PageParam = "tag", q.Topic
 	}
-	key := "search:" + searchType + ":" + q.FeedType + ":" + q.Sort + ":" + q.City + ":" + request.PageType + ":" + strconv.Quote(request.PageParam) + ":" + q.Keyword
-	cursor := b.cursor(key, q.Page)
-	request.FirstItem, request.LastItem = cursor.first, cursor.last
+	cursor := q.Cursor
+	request.FirstItem, request.LastItem = cursor.FirstItem, cursor.LastItem
 	objects, err := listObjects(b.client.SearchWithCtx(ctx, request))
 	if err != nil {
 		return backend.SearchPage{}, err
@@ -53,7 +52,6 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 	if q.Kind == backend.SearchAll {
 		cursor = feedEntityCursor(objects)
 	}
-	b.storeCursor(key, q.Page, cursor)
 	more := len(objects) > 0
 	if negotiable {
 		// Imported listings can say 价格面议 even when the server's price filter omits them.
@@ -62,20 +60,17 @@ func (b *coolapkBackend) Search(ctx context.Context, q backend.SearchQuery) (bac
 		})
 	}
 	entries := entriesFromObjects(objects)
-	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0 || negotiable && more}, nil
+	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0 || negotiable && more, Cursor: cursor}, nil
 }
 
-func (b *coolapkBackend) SearchComposerTopics(ctx context.Context, keyword string, page int) (backend.SearchPage, error) {
-	key := "composer-topics:" + keyword
-	cursor := b.cursor(key, page)
-	objects, err := listObjects(b.client.SearchFeedTagsWithCtx(ctx, keyword, page, cursor.first, cursor.last))
+func (b *coolapkBackend) SearchComposerTopics(ctx context.Context, keyword string, page int, cursor backend.ListCursor) (backend.SearchPage, error) {
+	objects, err := listObjects(b.client.SearchFeedTagsWithCtx(ctx, keyword, page, cursor.FirstItem, cursor.LastItem))
 	if err != nil {
 		return backend.SearchPage{}, err
 	}
-	b.storeCursor(key, page, feedCursor(objects))
 	entries := entriesFromObjects(objects)
 	entries = slices.DeleteFunc(entries, func(e backend.PageEntry) bool { return !strings.HasPrefix(e.ID, "topic:") })
-	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0}, nil
+	return backend.SearchPage{Entries: entries, HasMore: len(entries) > 0, Cursor: feedCursor(objects)}, nil
 }
 
 func searchDiscovery(objects []map[string]any) backend.SearchPage {
@@ -296,10 +291,8 @@ func (b *coolapkBackend) UserRatingTabs(ctx context.Context, uid string) ([]back
 	return tabs, nil
 }
 
-func (b *coolapkBackend) UserConnections(ctx context.Context, uid string, kind backend.UserConnectionKind, page int) (backend.UserConnectionPage, error) {
-	key := fmt.Sprintf("user-connections:%s:%d", uid, kind)
-	cursor := b.cursor(key, page)
-	request := coolapk.ListRequest{Page: page, LastItem: cursor.last}
+func (b *coolapkBackend) UserConnections(ctx context.Context, uid string, kind backend.UserConnectionKind, page int, cursor backend.ListCursor) (backend.UserConnectionPage, error) {
+	request := coolapk.ListRequest{Page: page, LastItem: cursor.LastItem}
 	var response *coolapk.RawResponse
 	var err error
 	if kind == backend.UserFans {
@@ -333,12 +326,11 @@ func (b *coolapkBackend) UserConnections(ctx context.Context, uid string, kind b
 		}
 	}
 	// A contacts row's entityId is the follower's UID, not a pagination cursor.
-	var next apiCursor
+	var next backend.ListCursor
 	if len(objects) > 0 {
-		next.last = firstAPIString(objects[len(objects)-1], "id")
+		next.LastItem = firstAPIString(objects[len(objects)-1], "id")
 	}
-	b.storeCursor(key, page, next)
-	return backend.UserConnectionPage{Users: users, HasMore: len(objects) > 0}, nil
+	return backend.UserConnectionPage{Users: users, HasMore: len(objects) > 0, Cursor: next}, nil
 }
 
 func connectionCount(user map[string]any, field string) *int {
@@ -426,16 +418,13 @@ func (b *coolapkBackend) PageEntries(ctx context.Context, q backend.PageQuery) (
 		}, nil
 	}
 	if id, ok := strings.CutPrefix(q.URL, backend.ChannelURLPrefix); ok {
-		key := "channel:" + id
-		cursor := b.cursor(key, q.Page)
 		objects, err := listObjects(b.client.GetChannelArticlesWithCtx(ctx, id, coolapk.ListRequest{
-			Page: q.Page, LastItem: cursor.last,
+			Page: q.Page, LastItem: q.Cursor.LastItem,
 		}))
 		if err != nil {
 			return backend.PageEntriesResult{}, err
 		}
-		b.storeCursor(key, q.Page, feedCursor(objects))
-		return backend.PageEntriesResult{Entries: entriesFromObjects(objects), HasMore: len(objects) > 0}, nil
+		return backend.PageEntriesResult{Entries: entriesFromObjects(objects), HasMore: len(objects) > 0, Cursor: feedCursor(objects)}, nil
 	}
 	if q.URL == backend.TradeBrandsURL {
 		return b.tradeBrands(ctx, q.Page)

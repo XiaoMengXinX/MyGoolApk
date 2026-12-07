@@ -191,13 +191,13 @@ func (s *searchPageState) resultTab(cx *core.Scope, keyword string, kind backend
 	initial.Keyword, initial.Kind = keyword, kind
 	query := core.NewSignal(cx, initial)
 	l := &pageList{
-		p: newQueryPager(cx, query.GetUntracked, func(ctx context.Context, q backend.SearchQuery, page int) ([]backend.PageEntry, bool, error) {
+		p: newQueryPager(cx, query.GetUntracked, func(ctx context.Context, q backend.SearchQuery, page int, cursor backend.ListCursor) (pageBatch[backend.PageEntry], error) {
 			if q.Keyword == "" {
-				return nil, false, nil
+				return pageBatch[backend.PageEntry]{}, nil
 			}
-			q.Page = page
+			q.Page, q.Cursor = page, cursor
 			r, err := s.a.backend.Search(ctx, q)
-			return r.Entries, r.HasMore, err
+			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, cursor: r.Cursor}, err
 		}, entryKey),
 	}
 	l.p.filter = func(rows []backend.PageEntry) []backend.PageEntry { return filterEntries(rows, s.a.blockFilter(false)) }

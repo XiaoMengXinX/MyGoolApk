@@ -35,10 +35,10 @@ type messageCenter struct {
 
 func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 	notices := func(kind backend.NoticeKind) *pager[backend.Notification] {
-		p := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
+		p := newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.Notification], error) {
 			return func(ctx context.Context) (pageBatch[backend.Notification], error) {
-				r, err := a.backend.Notifications(ctx, kind, page)
-				batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore}
+				r, err := a.backend.Notifications(ctx, kind, page, cursor)
+				batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}
 				// The server clears the list's unread count when serving its first page.
 				if page == 1 {
 					batch.apply = a.refreshUnread
@@ -62,7 +62,7 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 		senders:       core.NewSignalFunc(cx, []backend.NoticeSender(nil), nil),
 		sender:        core.NewSignal(cx, ""),
 	}
-	m.service = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
+	m.service = newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.Notification], error) {
 		selected := m.sender.GetUntracked()
 		return func(ctx context.Context) (pageBatch[backend.Notification], error) {
 			sender := selected
@@ -75,8 +75,8 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 				}
 				sender = senders[0].Kind
 			}
-			r, err := a.backend.ServiceNotices(ctx, sender, page)
-			batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore}
+			r, err := a.backend.ServiceNotices(ctx, sender, page, cursor)
+			batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}
 			if page == 1 {
 				batch.apply = func() {
 					if senders != nil {
@@ -93,9 +93,9 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 }
 
 func (a *App) newConversationPager(cx *core.Scope) *pager[backend.Conversation] {
-	p := newPager(cx, func(ctx context.Context, page int) ([]backend.Conversation, bool, error) {
-		r, err := a.backend.Conversations(ctx, page)
-		return r.Items, r.HasMore, err
+	p := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.Conversation], error) {
+		r, err := a.backend.Conversations(ctx, page, cursor)
+		return pageBatch[backend.Conversation]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}, err
 	}, func(m backend.Conversation) string { return m.Ukey })
 	p.filter = func(rows []backend.Conversation) []backend.Conversation {
 		f := a.blockFilter(false)

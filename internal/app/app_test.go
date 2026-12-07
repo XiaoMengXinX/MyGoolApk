@@ -132,7 +132,7 @@ func (b *fakeBackend) SetFeedReplyPinned(context.Context, string, string, bool) 
 func (b *fakeBackend) UserEntries(context.Context, string, backend.UserFeedKind, backend.PageQuery) (backend.PageEntriesResult, error) {
 	return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: b.feed.ID, Feed: &b.feed}}}, nil
 }
-func (b *fakeBackend) UserConnections(context.Context, string, backend.UserConnectionKind, int) (backend.UserConnectionPage, error) {
+func (b *fakeBackend) UserConnections(context.Context, string, backend.UserConnectionKind, int, backend.ListCursor) (backend.UserConnectionPage, error) {
 	return backend.UserConnectionPage{}, nil
 }
 func (b *fakeBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
@@ -206,7 +206,7 @@ func (b *fakeBackend) RestoreIdentity([]byte, backend.IdentityParts) (backend.Ba
 func (b *fakeBackend) UnreadCounts(context.Context) (backend.UnreadCounts, error) {
 	return backend.UnreadCounts{}, nil
 }
-func (b *fakeBackend) Notifications(context.Context, backend.NoticeKind, int) (backend.NotificationPage, error) {
+func (b *fakeBackend) Notifications(context.Context, backend.NoticeKind, int, backend.ListCursor) (backend.NotificationPage, error) {
 	return backend.NotificationPage{}, nil
 }
 func (b *fakeBackend) MarkNotificationsRead(context.Context) error                  { return nil }
@@ -216,7 +216,7 @@ func (b *fakeBackend) ClearNotifications(context.Context) error                 
 func (b *fakeBackend) NoticeSenders(context.Context) ([]backend.NoticeSender, error) {
 	return nil, nil
 }
-func (b *fakeBackend) ServiceNotices(context.Context, string, int) (backend.NotificationPage, error) {
+func (b *fakeBackend) ServiceNotices(context.Context, string, int, backend.ListCursor) (backend.NotificationPage, error) {
 	return backend.NotificationPage{}, nil
 }
 func (b *fakeBackend) Chat(context.Context, backend.ChatQuery) (backend.ChatPage, error) {
@@ -224,7 +224,7 @@ func (b *fakeBackend) Chat(context.Context, backend.ChatQuery) (backend.ChatPage
 }
 func (b *fakeBackend) ChatImage(context.Context, string, bool) ([]byte, error)         { return nil, nil }
 func (b *fakeBackend) SendMessage(context.Context, string, backend.MessageDraft) error { return nil }
-func (b *fakeBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+func (b *fakeBackend) Conversations(context.Context, int, backend.ListCursor) (backend.ConversationPage, error) {
 	return backend.ConversationPage{}, nil
 }
 func (b *fakeBackend) DeleteConversations(_ context.Context, ukeys []string) ([]string, error) {
@@ -257,7 +257,7 @@ func (b *fakeBackend) TopicNodeRatings(context.Context, backend.NodeRatingQuery)
 func (b *fakeBackend) Topic(context.Context, string, string) (backend.TopicDetail, error) {
 	return backend.TopicDetail{}, nil
 }
-func (b *fakeBackend) SearchComposerTopics(ctx context.Context, keyword string, page int) (backend.SearchPage, error) {
+func (b *fakeBackend) SearchComposerTopics(ctx context.Context, keyword string, page int, _ backend.ListCursor) (backend.SearchPage, error) {
 	return b.Search(ctx, backend.SearchQuery{Kind: backend.SearchTopics, Keyword: keyword, Page: page})
 }
 func (*fakeBackend) RecentPublishBoards(context.Context, int) ([]backend.PageEntry, error) {

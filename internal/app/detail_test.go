@@ -937,13 +937,13 @@ func TestLongThreadReplyLoadsFullTextBeforeItsPage(t *testing.T) {
 		Content: "截断的预览", Rich: []backend.RichSpan{{Kind: backend.SpanLink, Text: "查看更多", URL: "/feed/replyList?id=619900918"}},
 	}}}
 	query := threadReplyQuery{parent: parent, targetID: full.ID}
-	first, hasMore, err := d.fetchNested(t.Context(), query, 1)
-	if err != nil || !hasMore || len(first) != 2 || first[0].Content != full.Content {
-		t.Fatalf("first page = %+v, more=%v, err=%v", first, hasMore, err)
+	first, err := d.fetchNested(t.Context(), query, 1, backend.ListCursor{})
+	if err != nil || !first.hasMore || len(first.items) != 2 || first.items[0].Content != full.Content {
+		t.Fatalf("first page = %+v, more=%v, err=%v", first.items, first.hasMore, err)
 	}
-	second, hasMore, err := d.fetchNested(t.Context(), query, 2)
-	if err != nil || hasMore || len(second) != 2 || second[0].ID != full.ID || second[1].ID != "101" {
-		t.Fatalf("second page = %+v, more=%v, err=%v", second, hasMore, err)
+	second, err := d.fetchNested(t.Context(), query, 2, backend.ListCursor{})
+	if err != nil || second.hasMore || len(second.items) != 2 || second.items[0].ID != full.ID || second.items[1].ID != "101" {
+		t.Fatalf("second page = %+v, more=%v, err=%v", second.items, second.hasMore, err)
 	}
 }
 

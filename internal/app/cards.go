@@ -26,7 +26,6 @@ type pageList struct {
 
 	// url and title name the selected child, if it has its own list.
 	url, title        string
-	cursor            backend.ListCursor
 	contentURL        string
 	deviceEnvironment *core.Signal[*backend.Card]
 	// split lets the caller display the tabs of a page as separate lists.
@@ -43,12 +42,11 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 		l.deviceEnvironment = core.NewSignal[*backend.Card](cx, nil)
 	}
 	device := l.deviceEnvironment
-	// These feeds refresh against the loaded range in the official client.
 	refreshWithCursor := url == backend.HeadlineURL || url == backend.DigitalHomeURL || url == backend.DigitalRankURL
-	l.p = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
-		q := backend.PageQuery{URL: url, Title: title, Page: page}
+	l.p = newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.PageEntry], error) {
+		q := backend.PageQuery{URL: url, Title: title, Page: page, Cursor: cursor}
 		if page > 1 || refreshWithCursor {
-			q.Cursor, q.ContentURL = l.cursor, l.contentURL
+			q.ContentURL = l.contentURL
 		}
 		src, named, head, inlineTab := l.url, l.title, l.head, l.inlineTab
 		picked, remembered, split := l.chosen.GetUntracked(), l.onChoose != nil, l.split
@@ -110,8 +108,8 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 					return false
 				})
 			}
-			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, apply: func() {
-				l.cursor, l.contentURL = r.Cursor, r.ContentURL
+			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, cursor: r.Cursor, apply: func() {
+				l.contentURL = r.ContentURL
 				if page == 1 {
 					if device != nil {
 						device.Set(environment)
@@ -125,6 +123,7 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 			}}, nil
 		}
 	}, entryKey)
+	l.p.refreshWithCursor = refreshWithCursor
 	l.p.filter = func(rows []backend.PageEntry) []backend.PageEntry {
 		rows = filterEntries(rows, a.blockFilter(l.homeBlocks))
 		hideHotSearches, hideNews := a.hideHotSearches.GetUntracked(), a.hideNews.GetUntracked()
@@ -205,7 +204,7 @@ func (l *pageList) choose(c *backend.Card, i int) {
 	if i != l.inlineTab {
 		l.url, l.title = c.Items[i].URL, c.Items[i].Title
 	}
-	l.cursor, l.contentURL = backend.ListCursor{}, ""
+	l.p.cursor, l.contentURL = backend.ListCursor{}, ""
 	l.p.setItems(l.head)
 	l.p.hasMore.Set(true)
 	l.p.moreErr.Set("")

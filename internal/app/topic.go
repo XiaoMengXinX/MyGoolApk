@@ -184,9 +184,9 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 			d := core.Untracked(cx, detail.Get)
 			if len(d.Tabs) == 0 {
 				head := a.topicHead(cx, withFollow, follow, nil)
-				feeds := newPager(cx, func(ctx context.Context, page int) ([]backend.Feed, bool, error) {
-					r, err := a.backend.Feed(ctx, backend.FeedQuery{Kind: backend.FeedTopic, Topic: name, ProductID: productID, Page: page})
-					return r.Feeds, r.HasMore, err
+				feeds := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.Feed], error) {
+					r, err := a.backend.Feed(ctx, backend.FeedQuery{Kind: backend.FeedTopic, Topic: name, ProductID: productID, Page: page, Cursor: cursor})
+					return pageBatch[backend.Feed]{items: r.Feeds, hasMore: r.HasMore, cursor: r.Cursor}, err
 				}, func(f backend.Feed) string { return f.ID })
 				return pagerList(cx, feeds, listSpec{pushed: true, header: head, empty: "暂无内容", emptyHint: "这里还没有帖子。", bottom: 24, skeleton: skeletonCard},
 					func(cx *core.Scope, get func() backend.Feed, r core.ListRow) core.Node {
@@ -508,14 +508,9 @@ func (t *topicHome) pager(i int) *pager[topicRow] {
 		return p
 	}
 	cat := t.cats.GetUntracked()[i]
-	var cursor backend.ListCursor
-	p := newBatchPager(t.a.cx, func(page int) func(context.Context) (pageBatch[topicRow], error) {
-		var current backend.ListCursor
-		if page > 1 {
-			current = cursor
-		}
+	p := newBatchPager(t.a.cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[topicRow], error) {
 		return func(ctx context.Context) (pageBatch[topicRow], error) {
-			r, err := t.a.backend.TopicList(ctx, cat, page, current)
+			r, err := t.a.backend.TopicList(ctx, cat, page, cursor)
 			var rows []topicRow
 			for j := 0; j < len(r.Items); j += topicColumns {
 				items := r.Items[j:min(j+topicColumns, len(r.Items))]
@@ -523,7 +518,7 @@ func (t *topicHome) pager(i int) *pager[topicRow] {
 			}
 			return pageBatch[topicRow]{
 				items: rows, hasMore: r.HasMore,
-				apply: func() { cursor = r.Cursor },
+				cursor: r.Cursor,
 			}, err
 		}
 	}, func(r topicRow) string { return r.ID })

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 
+	"app/internal/backend"
 	"app/internal/diaglog"
 )
 
@@ -34,9 +35,12 @@ type pager[T any] struct {
 	page    int
 	loading bool
 	gen     int
+	cursor  backend.ListCursor
+	// Some feeds refresh against the range already loaded.
+	refreshWithCursor bool
 	// start reads, on the graph's goroutine, what page asks for, and returns
 	// the fetch of it, which runs on another.
-	start   func(page int) func(ctx context.Context) (pageBatch[T], error)
+	start   func(page int, cursor backend.ListCursor) func(ctx context.Context) (pageBatch[T], error)
 	id      func(T) string
 	list    core.Ref
 	started bool
@@ -50,28 +54,34 @@ type pager[T any] struct {
 type pageBatch[T any] struct {
 	items     []T
 	hasMore   bool
+	cursor    backend.ListCursor
 	unchanged bool
 	apply     func()
 }
 
 func newPager[T any](cx *core.Scope, fetch func(context.Context, int) ([]T, bool, error), id func(T) string) *pager[T] {
-	return newQueryPager(cx, func() struct{} { return struct{}{} },
-		func(ctx context.Context, _ struct{}, page int) ([]T, bool, error) { return fetch(ctx, page) }, id)
+	return newCursorPager(cx, func(ctx context.Context, page int, _ backend.ListCursor) (pageBatch[T], error) {
+		items, more, err := fetch(ctx, page)
+		return pageBatch[T]{items: items, hasMore: more}, err
+	}, id)
+}
+
+func newCursorPager[T any](cx *core.Scope, fetch func(context.Context, int, backend.ListCursor) (pageBatch[T], error), id func(T) string) *pager[T] {
+	return newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[T], error) {
+		return func(ctx context.Context) (pageBatch[T], error) { return fetch(ctx, page, cursor) }
+	}, id)
 }
 
 // newQueryPager is a pager whose fetch depends on signals: query reads them
 // as a page is asked for, on the graph's goroutine, and fetch gets what it read.
-func newQueryPager[T, Q any](cx *core.Scope, query func() Q, fetch func(context.Context, Q, int) ([]T, bool, error), id func(T) string) *pager[T] {
-	return newBatchPager(cx, func(page int) func(context.Context) (pageBatch[T], error) {
+func newQueryPager[T, Q any](cx *core.Scope, query func() Q, fetch func(context.Context, Q, int, backend.ListCursor) (pageBatch[T], error), id func(T) string) *pager[T] {
+	return newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[T], error) {
 		q := query()
-		return func(ctx context.Context) (pageBatch[T], error) {
-			items, more, err := fetch(ctx, q, page)
-			return pageBatch[T]{items: items, hasMore: more}, err
-		}
+		return func(ctx context.Context) (pageBatch[T], error) { return fetch(ctx, q, page, cursor) }
 	}, id)
 }
 
-func newBatchPager[T any](cx *core.Scope, start func(int) func(context.Context) (pageBatch[T], error), id func(T) string) *pager[T] {
+func newBatchPager[T any](cx *core.Scope, start func(int, backend.ListCursor) func(context.Context) (pageBatch[T], error), id func(T) string) *pager[T] {
 	return &pager[T]{
 		cx:         cx,
 		name:       madeAt(),
@@ -137,6 +147,7 @@ func (p *pager[T]) reset() {
 	p.gen++
 	p.setItems(nil)
 	p.page = 0
+	p.cursor = backend.ListCursor{}
 	p.loading, p.started = false, false
 	p.more.Set(false)
 	p.loaded.Set(false)
@@ -162,7 +173,11 @@ func (p *pager[T]) load(more bool) {
 	}
 	p.gen++
 	gen := p.gen
-	fetch := p.start(page)
+	var cursor backend.ListCursor
+	if more || p.refreshWithCursor {
+		cursor = p.cursor
+	}
+	fetch := p.start(page, cursor)
 	name := p.name
 	diaglog.Debugf("list %s: load page %d", name, page)
 	// A footer button is replaced by a spinner as soon as loading starts.
@@ -216,6 +231,7 @@ func (p *pager[T]) load(more bool) {
 			}
 			p.setItems(merged)
 			p.page = page
+			p.cursor = batch.cursor
 			p.hasMore.Set(hasMore)
 			p.loaded.Set(true)
 			// A page that adds no row leaves nothing to scroll to that would

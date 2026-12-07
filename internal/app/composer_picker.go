@@ -156,10 +156,10 @@ func (p *composerPicker) view() core.Node {
 				core.Dynamic(func(cx *core.Scope) core.Node {
 					keyword := query.Get()
 					searchKind := searchType.Get()
-					items := newPager(cx, func(ctx context.Context, page int) ([]backend.PageEntry, bool, error) {
+					items := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.PageEntry], error) {
 						if kind == composerPickerTopic {
-							result, err := p.a.backend.SearchComposerTopics(ctx, keyword, page)
-							return result.Entries, result.HasMore, err
+							result, err := p.a.backend.SearchComposerTopics(ctx, keyword, page, cursor)
+							return pageBatch[backend.PageEntry]{items: result.Entries, hasMore: result.HasMore, cursor: result.Cursor}, err
 						}
 						if board && searchKind == backend.SearchAll {
 							entries, err := p.a.backend.RecentPublishBoards(ctx, page)
@@ -175,9 +175,9 @@ func (p *composerPicker) view() core.Node {
 									return !strings.Contains(strings.ToLower(e.Title), strings.ToLower(keyword))
 								})
 							}
-							return entries, more, err
+							return pageBatch[backend.PageEntry]{items: entries, hasMore: more}, err
 						}
-						return p.results(ctx, searchKind, uid, keyword, page)
+						return p.results(ctx, searchKind, uid, keyword, page, cursor)
 					}, func(entry backend.PageEntry) string {
 						if board {
 							return publishBoardKey(entry)
@@ -223,24 +223,24 @@ func publishBoardKey(entry backend.PageEntry) string {
 	return "topic:" + entry.Title
 }
 
-func (p composerPicker) results(ctx context.Context, kind backend.SearchKind, uid, keyword string, page int) ([]backend.PageEntry, bool, error) {
+func (p composerPicker) results(ctx context.Context, kind backend.SearchKind, uid, keyword string, page int, cursor backend.ListCursor) (pageBatch[backend.PageEntry], error) {
 	if keyword != "" {
-		return p.a.searchPickerEntries(ctx, kind, keyword, page)
+		return p.a.searchPickerEntries(ctx, kind, keyword, page, cursor)
 	}
 	if kind == backend.SearchTopics {
 		topics, err := p.a.composerTopics(ctx)
-		return topics, false, err
+		return pageBatch[backend.PageEntry]{items: topics}, err
 	}
 	if kind != backend.SearchUsers {
-		return nil, false, nil
+		return pageBatch[backend.PageEntry]{}, nil
 	}
-	result, err := p.a.backend.UserConnections(ctx, uid, backend.UserFollowing, page)
+	result, err := p.a.backend.UserConnections(ctx, uid, backend.UserFollowing, page, cursor)
 	entries := make([]backend.PageEntry, 0, len(result.Users))
 	for _, user := range result.Users {
 		author := user.Author
 		entries = append(entries, backend.PageEntry{Kind: backend.EntryLink, ID: "user:" + author.ID, Title: author.Name, LogoURL: author.AvatarURL})
 	}
-	return entries, result.HasMore, err
+	return pageBatch[backend.PageEntry]{items: entries, hasMore: result.HasMore, cursor: result.Cursor}, err
 }
 
 func (a *App) composerTopics(ctx context.Context) ([]backend.PageEntry, error) {
@@ -278,20 +278,20 @@ func pickerSearchField(cx *core.Scope, name string, query *core.Signal[string]) 
 		iconAction(&symbols.Search, name, func() { search(input.GetUntracked()) }))
 }
 
-func (a *App) searchPickerEntries(ctx context.Context, kind backend.SearchKind, keyword string, page int) ([]backend.PageEntry, bool, error) {
-	result, err := a.backend.Search(ctx, backend.SearchQuery{Kind: kind, Keyword: keyword, Page: page})
+func (a *App) searchPickerEntries(ctx context.Context, kind backend.SearchKind, keyword string, page int, cursor backend.ListCursor) (pageBatch[backend.PageEntry], error) {
+	result, err := a.backend.Search(ctx, backend.SearchQuery{Kind: kind, Keyword: keyword, Page: page, Cursor: cursor})
 	if kind == backend.SearchProducts {
 		entries := slices.DeleteFunc(result.Entries, func(e backend.PageEntry) bool {
 			return e.Kind != backend.EntryProduct
 		})
-		return entries, result.HasMore, err
+		return pageBatch[backend.PageEntry]{items: entries, hasMore: result.HasMore, cursor: result.Cursor}, err
 	}
 	prefix := "topic:"
 	if kind == backend.SearchUsers {
 		prefix = "user:"
 	}
 	entries := slices.DeleteFunc(result.Entries, func(e backend.PageEntry) bool { return !strings.HasPrefix(e.ID, prefix) })
-	return entries, result.HasMore, err
+	return pageBatch[backend.PageEntry]{items: entries, hasMore: result.HasMore, cursor: result.Cursor}, err
 }
 
 func (a *App) personOrTopicPickerRow(cx *core.Scope, get func() backend.PageEntry, choose func(), trailing ...core.Node) core.View {

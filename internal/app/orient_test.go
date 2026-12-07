@@ -6,8 +6,10 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -36,7 +38,7 @@ func exifJPEG(t *testing.T, img image.Image, o uint16) []byte {
 }
 
 // A photo stored on its side comes out of the store upright.
-func TestOrientJPEGTurnsSidewaysPhotosUpright(t *testing.T) {
+func TestImageStoreKeepsOriginalAndDisplaysSidewaysJPEGUpright(t *testing.T) {
 	// 4 wide and 2 tall, red on the left half: orientation 6 is a quarter
 	// turn clockwise, which puts the red on top.
 	img := image.NewRGBA(image.Rect(0, 0, 40, 20))
@@ -49,14 +51,31 @@ func TestOrientJPEGTurnsSidewaysPhotosUpright(t *testing.T) {
 			img.Set(x, y, c)
 		}
 	}
-	path := filepath.Join(t.TempDir(), "p.jpg")
-	if err := os.WriteFile(path, exifJPEG(t, img, 6), 0o644); err != nil {
+	original := exifJPEG(t, img, 6)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Write(original)
+	}))
+	defer server.Close()
+	store := newImageStore(t.TempDir(), "")
+	url := server.URL + "/photo.jpg"
+	path, err := store.fetchPicture(t.Context(), url)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := orientJPEG(path); err != nil {
+	raw, err := store.fetch(t.Context(), url)
+	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := os.Open(path)
+	got, err := os.ReadFile(raw)
+	if err != nil || !bytes.Equal(got, original) || requests.Load() != 1 {
+		t.Fatalf("original contents changed or downloaded twice: requests=%d, err=%v", requests.Load(), err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer f.Close()
 	out, err := jpeg.Decode(f)
 	if err != nil {
@@ -71,5 +90,23 @@ func TestOrientJPEGTurnsSidewaysPhotosUpright(t *testing.T) {
 	f.Seek(0, 0)
 	if o := jpegOrientation(f); o != 1 {
 		t.Errorf("orientation %d after turning, want 1", o)
+	}
+	if cached, ok := newImageStore(store.dir, "").cachedPictureFile(url); !ok || cached != path {
+		t.Fatalf("cached display copy = %q, %t, want %q", cached, ok, path)
+	}
+}
+
+func TestImageStoreReusesAlreadyUprightOriginal(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	const url = "https://example.org/thumbnail.jpg"
+	path := store.pathOf(url)
+	if err := os.WriteFile(path, exifJPEG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.fetchPicture(t.Context(), url); err != nil || got != path {
+		t.Fatalf("display file = %q, %v, want original %q", got, err, path)
+	}
+	if cached, ok := store.cachedPictureFile(url); !ok || cached != path {
+		t.Fatalf("cached display file = %q, %t, want original %q", cached, ok, path)
 	}
 }

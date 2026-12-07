@@ -104,9 +104,10 @@ func (s *shareSheet) recipients() core.Node {
 					if keyword == "" {
 						return recent
 					}
-					results := newPager(cx, func(ctx context.Context, page int) ([]backend.PageEntry, bool, error) {
-						entries, more, err := s.a.searchPickerEntries(ctx, backend.SearchUsers, keyword, page)
-						return slices.DeleteFunc(entries, func(e backend.PageEntry) bool { return e.ID == self }), more, err
+					results := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.PageEntry], error) {
+						batch, err := s.a.searchPickerEntries(ctx, backend.SearchUsers, keyword, page, cursor)
+						batch.items = slices.DeleteFunc(batch.items, func(e backend.PageEntry) bool { return e.ID == self })
+						return batch, err
 					}, entryKey)
 					return pagerList(cx, results, listSpec{inSheet: true, empty: "没有匹配用户"},
 						func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {

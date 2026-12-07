@@ -131,19 +131,19 @@ func TestUserConnectionsUseTheOtherAccountInEachContact(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
-	follows, err := b.UserConnections(t.Context(), "10", backend.UserFollowing, 1)
+	b := &coolapkBackend{client: c}
+	follows, err := b.UserConnections(t.Context(), "10", backend.UserFollowing, 1, backend.ListCursor{})
 	if err != nil || len(follows.Users) != 2 || follows.Users[1].Author.ID != "13" {
 		t.Fatalf("following page: %+v, %v", follows, err)
 	}
 	if first := follows.Users[0]; first.Author.ID != "12" || first.FollowCount == nil || *first.FollowCount != 18 || first.FansCount == nil || *first.FansCount != 4 || first.Bio != "摄影" || first.LastActive.Unix() != 1750000000 {
 		t.Fatalf("followed account: %+v", first)
 	}
-	end, err := b.UserConnections(t.Context(), "10", backend.UserFollowing, 2)
+	end, err := b.UserConnections(t.Context(), "10", backend.UserFollowing, 2, follows.Cursor)
 	if err != nil || end.HasMore {
 		t.Fatalf("end of list: %+v, %v", end, err)
 	}
-	fans, err := b.UserConnections(t.Context(), "10", backend.UserFans, 1)
+	fans, err := b.UserConnections(t.Context(), "10", backend.UserFans, 1, backend.ListCursor{})
 	if err != nil || len(fans.Users) != 1 || fans.Users[0].Author.ID != "14" {
 		t.Fatalf("followers page: %+v, %v", fans, err)
 	}
@@ -183,22 +183,23 @@ func TestServiceNotificationsUseTheirOwnGroupsAndCursor(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
-	if main, err := b.Notifications(t.Context(), backend.NoticesAll, 1); err != nil || len(main.Items) != 0 {
+	b := &coolapkBackend{client: c}
+	if main, err := b.Notifications(t.Context(), backend.NoticesAll, 1, backend.ListCursor{}); err != nil || len(main.Items) != 0 {
 		t.Fatalf("main notifications = %+v, %v", main, err)
 	}
 	groups, err := b.NoticeSenders(t.Context())
 	if err != nil || len(groups) != 1 || groups[0] != (backend.NoticeSender{Kind: "notify_xms_v18", Name: "酷安小秘书"}) {
 		t.Fatalf("groups = %+v, %v", groups, err)
 	}
-	first, err := b.ServiceNotices(t.Context(), groups[0].Kind, 1)
+	first, err := b.ServiceNotices(t.Context(), groups[0].Kind, 1, backend.ListCursor{})
 	if err != nil || len(first.Items) != 2 || first.Items[0].Summary != "服务通知" || first.Items[0].Action != "立即查看" {
 		t.Fatalf("first page = %+v, %v", first, err)
 	}
-	if _, err := b.ServiceNotices(t.Context(), groups[0].Kind, 2); err != nil {
+	second, err := b.ServiceNotices(t.Context(), groups[0].Kind, 2, first.Cursor)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if last, err := b.ServiceNotices(t.Context(), groups[0].Kind, 3); err != nil || last.HasMore {
+	if last, err := b.ServiceNotices(t.Context(), groups[0].Kind, 3, second.Cursor); err != nil || last.HasMore {
 		t.Fatalf("last page = %+v, %v", last, err)
 	}
 }
@@ -377,7 +378,7 @@ func TestFeedDetailNamesItsListAndLaterCommentPagesItsType(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor), feedTypes: make(map[string]string)}
+	b := &coolapkBackend{client: c, feedTypes: make(map[string]string)}
 	feed := feedFromObject(map[string]any{"id": "7", "extra_fromApi": "/v6/main/indexV8?page=1"})
 	for page := 1; page <= 2; page++ {
 		if page == 2 {
@@ -405,7 +406,7 @@ func TestFeedDetailReturnsTheAddressedReplyThread(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor), feedTypes: make(map[string]string)}
+	b := &coolapkBackend{client: c, feedTypes: make(map[string]string)}
 	feed, err := b.FeedDetail(t.Context(), backend.FeedDetailQuery{ID: "7", ReplyID: "42"})
 	if err != nil || len(feed.TargetReplies) != 1 || feed.TargetReplies[0].ID != "40" ||
 		len(feed.TargetReplies[0].Children) != 1 || feed.TargetReplies[0].Children[0].ID != "42" {

@@ -23,7 +23,7 @@ type chatTestBackend struct {
 	sent chan backend.MessageDraft
 }
 
-func (b *chatTestBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+func (b *chatTestBackend) Conversations(context.Context, int, backend.ListCursor) (backend.ConversationPage, error) {
 	return backend.ConversationPage{Items: []backend.Conversation{{Ukey: "thread", UID: "12", Title: "酷友", Unread: 1}}}, nil
 }
 

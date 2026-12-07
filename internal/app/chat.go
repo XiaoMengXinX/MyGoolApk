@@ -94,7 +94,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		}
 	}
 	var chat *pager[backend.ChatMessage]
-	chat = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.ChatMessage], error) {
+	chat = newBatchPager(cx, func(page int, _ backend.ListCursor) func(context.Context) (pageBatch[backend.ChatMessage], error) {
 		q := backend.ChatQuery{Ukey: ukey, Page: page}
 		if page > 1 {
 			q = chatQueryAfter(ukey, chat.items.GetUntracked())

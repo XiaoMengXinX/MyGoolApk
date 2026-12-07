@@ -70,32 +70,9 @@ func tiffOrientation(t []byte) int {
 	return 1
 }
 
-// orientJPEG turns the JPEG at path upright by its EXIF orientation, writing
-// it again without the tag. A file that is upright already, or is no JPEG,
-// stays as it is.
-func orientJPEG(path string) error {
-	temp, err := uprightJPEG(path)
-	if err != nil || temp == "" {
-		return err
-	}
-	defer os.Remove(temp)
-	return os.Rename(temp, path)
-}
-
-// uprightJPEG leaves the source intact and returns a temporary upright copy
-// only when the EXIF orientation requires one.
-func uprightJPEG(path string) (string, error) {
+func uprightJPEG(path string, orientation int) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
-	}
-	o := jpegOrientation(f)
-	if o == 1 {
-		f.Close()
-		return "", nil
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		f.Close()
 		return "", err
 	}
 	src, err := jpeg.Decode(f)
@@ -103,7 +80,7 @@ func uprightJPEG(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out := orient(src, o)
+	out := orient(src, orientation)
 	tmp, err := os.CreateTemp(filepath.Dir(path), "dl-orient-*")
 	if err != nil {
 		return "", err
@@ -124,14 +101,14 @@ func uprightJPEG(path string) (string, error) {
 func orient(src image.Image, o int) image.Image {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
-	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(rgba, rgba.Bounds(), src, b.Min, draw.Src)
+	row := image.NewRGBA(image.Rect(0, 0, w, 1))
 	ow, oh := w, h
 	if o >= 5 {
 		ow, oh = h, w
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, ow, oh))
 	for y := range h {
+		draw.Draw(row, row.Bounds(), src, image.Pt(b.Min.X, b.Min.Y+y), draw.Src)
 		for x := range w {
 			var dx, dy int
 			switch o {
@@ -150,8 +127,8 @@ func orient(src image.Image, o int) image.Image {
 			case 8:
 				dx, dy = y, w-1-x
 			}
-			si, di := rgba.PixOffset(x, y), dst.PixOffset(dx, dy)
-			copy(dst.Pix[di:di+4], rgba.Pix[si:si+4])
+			si, di := x*4, dst.PixOffset(dx, dy)
+			copy(dst.Pix[di:di+4], row.Pix[si:si+4])
 		}
 	}
 	return dst

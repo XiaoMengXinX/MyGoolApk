@@ -37,7 +37,7 @@ func (b *editorTestBackend) CreateReply(_ context.Context, draft backend.ReplyDr
 	return backend.Reply{ID: "2", Content: draft.Message}, nil
 }
 
-func (b *editorTestBackend) UserConnections(context.Context, string, backend.UserConnectionKind, int) (backend.UserConnectionPage, error) {
+func (b *editorTestBackend) UserConnections(context.Context, string, backend.UserConnectionKind, int, backend.ListCursor) (backend.UserConnectionPage, error) {
 	return backend.UserConnectionPage{Users: []backend.UserConnection{{Author: backend.Author{ID: "12", Name: "测试关注"}}}}, nil
 }
 
@@ -54,7 +54,7 @@ func (b *editorTestBackend) Search(ctx context.Context, q backend.SearchQuery) (
 	return b.fakeBackend.Search(ctx, q)
 }
 
-func (b *editorTestBackend) SearchComposerTopics(ctx context.Context, keyword string, page int) (backend.SearchPage, error) {
+func (b *editorTestBackend) SearchComposerTopics(ctx context.Context, keyword string, page int, _ backend.ListCursor) (backend.SearchPage, error) {
 	return b.Search(ctx, backend.SearchQuery{Kind: backend.SearchTopics, Keyword: keyword, Page: page})
 }
 
@@ -62,7 +62,7 @@ func (b *editorTestBackend) Topic(_ context.Context, _, product string) (backend
 	return backend.TopicDetail{ID: product, Title: "测试手机", RatingItems: []string{"续航", "影像"}}, nil
 }
 
-func (b *editorTestBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+func (b *editorTestBackend) Conversations(context.Context, int, backend.ListCursor) (backend.ConversationPage, error) {
 	return backend.ConversationPage{Items: []backend.Conversation{{UID: "12", Ukey: "10_12", Title: "测试联系人"}}}, nil
 }
 

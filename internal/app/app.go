@@ -124,6 +124,9 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	if active.notice != "" {
 		a.notice(active.notice)
 	}
+	if local.readErr != nil {
+		a.notice("无法读取或保留本机数据，本次设置改动无法保存。可在「备份与恢复」中恢复数据。")
+	}
 	return a.textScaled(cx, a.view)
 }
 

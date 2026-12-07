@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"app/internal/backend"
 	"app/internal/diaglog"
+	"app/internal/statefile"
 )
 
 type historyEntry struct {
@@ -96,6 +98,8 @@ type localState struct {
 	// Window is where a desktop's window was, to open there again.
 	Window           core.WindowFrame `json:"window,omitzero"`
 	DesktopListWidth core.Points      `json:"desktopListWidth,omitempty"`
+
+	readErr error
 }
 
 func (s localState) customAIMinLength() int {
@@ -112,15 +116,29 @@ func loadLocalState(dir string) localState {
 		HDRDisplay: true, CustomAICache: true, ArticleMarkdownTools: true, AutoCrashReports: true,
 	}
 	state := defaults
-	data, err := os.ReadFile(filepath.Join(dir, "local-state.json"))
+	path := filepath.Join(dir, "local-state.json")
+	data, err := os.ReadFile(path)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			state.readErr = err
+			diaglog.Warnf("local state: read failed: %v", err)
+		}
 		return state
 	}
-	stored := struct {
+	stored := &struct {
 		*localState
 		HideTrending bool `json:"hideTrending"`
 	}{localState: &state}
-	if err := json.Unmarshal(data, &stored); err != nil {
+	err = json.Unmarshal(data, &stored)
+	if err == nil && stored == nil {
+		err = errors.New("expected a settings object")
+	}
+	if err != nil {
+		diaglog.Warnf("local state: invalid file: %v", err)
+		defaults.readErr = statefile.PreserveCorrupt(path)
+		if defaults.readErr != nil {
+			diaglog.Warnf("local state: preserve failed: %v", defaults.readErr)
+		}
 		return defaults
 	}
 	if stored.HideTrending {
@@ -133,6 +151,9 @@ func loadLocalState(dir string) localState {
 }
 
 func (a *App) saveLocalState() {
+	if a.local.readErr != nil {
+		return
+	}
 	if err := writeLocalState(a.dir, a.local); err != nil {
 		diaglog.Warnf("local state: save failed: %v", err)
 	}
@@ -159,6 +180,10 @@ func writeLocalState(dir string, state localState) error {
 		return err
 	}
 	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

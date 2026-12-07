@@ -31,7 +31,6 @@ type coolapkBackend struct {
 	retired    bool
 
 	mu          sync.Mutex
-	cursors     map[string]apiCursor
 	productTags map[string]string // product id -> the tag its feed is listed under
 	// configs are the versions of the products shown, by product id: the
 	// product's page tells them, and the card of its list shows them.
@@ -96,11 +95,6 @@ func selectorEntry(objects []map[string]any) (url, title string) {
 	return url, title
 }
 
-type apiCursor struct {
-	first string
-	last  string
-}
-
 // New stores the device and account in dir and generated summaries in cacheDir.
 func New(dir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, error) {
 	identity, err := loadCoolapkIdentity(dir, profile)
@@ -124,7 +118,6 @@ func newCoolapkBackend(client *coolapk.Coolapk, dir string, summaries *summaryCa
 		installTime:   identity.InstallTime,
 		systemProfile: identity.SystemProfile,
 		accounts:      identity.Accounts,
-		cursors:       make(map[string]apiCursor),
 		productTags:   make(map[string]string),
 		feedTypes:     make(map[string]string),
 		configs:       make(map[string][]map[string]any),
@@ -136,34 +129,32 @@ func (b *coolapkBackend) Feed(ctx context.Context, q backend.FeedQuery) (backend
 	if err != nil {
 		return backend.FeedPage{}, err
 	}
-	return backend.FeedPage{Feeds: feedsFromObjects(objects), HasMore: len(objects) > 0}, nil
+	cursor := feedCursor(objects)
+	if q.Kind == backend.FeedRecommend {
+		cursor = feedEntityCursor(objects)
+	}
+	return backend.FeedPage{Feeds: feedsFromObjects(objects), HasMore: len(objects) > 0, Cursor: cursor}, nil
 }
 
-// feedObjects fetches the rows of a feed page and keeps its cursor.
+// feedObjects fetches the rows of a feed page.
 func (b *coolapkBackend) feedObjects(ctx context.Context, q backend.FeedQuery) ([]map[string]any, error) {
-	key := fmt.Sprintf("feed:%d:%s", q.Kind, q.Topic)
-	cursor := b.cursor(key, q.Page)
-	if q.Kind == backend.FeedRecommend {
-		// A refresh also names the first and last post of the list it
-		// replaces, and the server answers with posts it has not sent.
-		cursor = b.lastCursor(key)
-	}
+	cursor := q.Cursor
 
 	var response *coolapk.RawResponse
 	var err error
 	switch q.Kind {
 	case backend.FeedRecommend:
 		response, err = b.client.GetHomeFeedWithCtx(ctx, coolapk.HomeFeedRequest{
-			Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last,
+			Page: q.Page, FirstItem: cursor.FirstItem, LastItem: cursor.LastItem,
 		})
 	case backend.FeedFollow:
 		url, title := b.followSource(ctx, q.Page)
 		response, err = b.client.GetPageDataListWithCtx(ctx, coolapk.PageDataListRequest{
-			URL: url, Title: title, Page: q.Page, LastItem: cursor.last,
+			URL: url, Title: title, Page: q.Page, LastItem: cursor.LastItem,
 		})
 	case backend.FeedHot:
 		response, err = b.client.GetPageDataListWithCtx(ctx, coolapk.PageDataListRequest{
-			URL: coolapk.HomeTabRankURL, Title: "热榜", Page: q.Page, LastItem: cursor.last,
+			URL: coolapk.HomeTabRankURL, Title: "热榜", Page: q.Page, LastItem: cursor.LastItem,
 		})
 	case backend.FeedTopic:
 		if strings.TrimSpace(q.Topic) == "" {
@@ -176,7 +167,7 @@ func (b *coolapkBackend) feedObjects(ctx context.Context, q backend.FeedQuery) (
 			}
 		}
 		response, err = b.client.GetTopicFeedWithCtx(ctx, coolapk.TopicFeedRequest{
-			Tag: tag, Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last,
+			Tag: tag, Page: q.Page, FirstItem: cursor.FirstItem, LastItem: cursor.LastItem,
 		})
 	default:
 		return nil, fmt.Errorf("未知帖子列表")
@@ -184,11 +175,6 @@ func (b *coolapkBackend) feedObjects(ctx context.Context, q backend.FeedQuery) (
 	objects, err := listObjects(response, err)
 	if err != nil {
 		return nil, err
-	}
-	if q.Kind == backend.FeedRecommend {
-		b.storeCursor(key, q.Page, feedEntityCursor(objects))
-	} else {
-		b.storeCursor(key, q.Page, feedCursor(objects))
 	}
 	return objects, nil
 }
@@ -273,8 +259,7 @@ func (b *coolapkBackend) ReplyDetail(ctx context.Context, id string) (backend.Re
 }
 
 func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
-	key := fmt.Sprintf("reply:%s:%s:%d:%d", q.FeedID, q.ParentID, q.Sort, q.Of)
-	cursor := b.cursor(key, q.Page)
+	cursor := q.Cursor
 	id := q.FeedID
 	if q.ParentID != "" {
 		id = q.ParentID
@@ -286,11 +271,11 @@ func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (bac
 
 	var response *coolapk.RawResponse
 	entity := "feed_reply"
-	list := coolapk.ListRequest{Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last}
+	list := coolapk.ListRequest{Page: q.Page, FirstItem: cursor.FirstItem, LastItem: cursor.LastItem}
 	switch {
 	case q.ParentID != "":
 		response, err = b.client.GetChildRepliesWithCtx(ctx, numericID, coolapk.ListRequest{
-			Page: q.Page, FirstItem: cursor.first, LastItem: cursor.last,
+			Page: q.Page, FirstItem: cursor.FirstItem, LastItem: cursor.LastItem,
 		})
 	case q.Of == backend.RepliesOfVote:
 		entity = "feed"
@@ -331,27 +316,7 @@ func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (bac
 			replies = append(replies, replyFromObject(object))
 		}
 	}
-	b.storeCursor(key, q.Page, feedCursor(objects))
-	return backend.ReplyPage{Replies: replies, HasMore: len(objects) > 0}, nil
-}
-
-func (b *coolapkBackend) cursor(key string, page int) apiCursor {
-	if page == 1 {
-		return apiCursor{}
-	}
-	return b.lastCursor(key)
-}
-
-func (b *coolapkBackend) lastCursor(key string) apiCursor {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.cursors[key]
-}
-
-func (b *coolapkBackend) storeCursor(key string, page int, cursor apiCursor) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.cursors[key] = cursor
+	return backend.ReplyPage{Replies: replies, HasMore: len(objects) > 0, Cursor: feedCursor(objects)}, nil
 }
 
 // listObjects decodes the list that a request answered with, or returns the
@@ -739,25 +704,25 @@ func imagesFromObject(object map[string]any) []backend.Image {
 	return imagesFromURLs(values...)
 }
 
-func feedCursor(objects []map[string]any) apiCursor {
+func feedCursor(objects []map[string]any) backend.ListCursor {
 	if len(objects) == 0 {
-		return apiCursor{}
+		return backend.ListCursor{}
 	}
-	return apiCursor{first: apiID(objects[0]), last: apiID(objects[len(objects)-1])}
+	return backend.ListCursor{FirstItem: apiID(objects[0]), LastItem: apiID(objects[len(objects)-1])}
 }
 
 // feedEntityCursor is the cursor of the first and last post of a page that
 // mixes posts with cards, which hold no post id of their own.
-func feedEntityCursor(objects []map[string]any) apiCursor {
-	var cursor apiCursor
+func feedEntityCursor(objects []map[string]any) backend.ListCursor {
+	var cursor backend.ListCursor
 	var visit func(map[string]any)
 	visit = func(object map[string]any) {
 		if firstAPIString(object, "entityType") == "feed" {
 			if id := apiID(object); id != "" {
-				if cursor.first == "" {
-					cursor.first = id
+				if cursor.FirstItem == "" {
+					cursor.FirstItem = id
 				}
-				cursor.last = id
+				cursor.LastItem = id
 			}
 		}
 		for _, child := range apiObjects(object, "entities") {

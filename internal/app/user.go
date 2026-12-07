@@ -88,8 +88,8 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 	var lists []*pager[backend.PageEntry]
 	if len(profile.Home) > 0 {
 		u.home = newQueryPager(cx, func() []backend.PageEntry { return u.profile.GetUntracked().Home },
-			func(_ context.Context, entries []backend.PageEntry, _ int) ([]backend.PageEntry, bool, error) {
-				return entries, false, nil
+			func(_ context.Context, entries []backend.PageEntry, _ int, _ backend.ListCursor) (pageBatch[backend.PageEntry], error) {
+				return pageBatch[backend.PageEntry]{items: entries}, nil
 			}, func(e backend.PageEntry) string { return e.ID })
 		u.a.filterProfileList(cx, u.uid, u.home)
 		titles = append(titles, "主页")
@@ -169,21 +169,19 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 }
 
 func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.UserFeedKind) *pager[backend.PageEntry] {
-	var cursor backend.ListCursor
 	var contentURL string
-	p := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.PageEntry], error) {
-		q := backend.PageQuery{Title: title, Page: page}
-		// A cursor on page 1 can make the server return only newer posts.
+	p := newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.PageEntry], error) {
+		q := backend.PageQuery{Title: title, Page: page, Cursor: cursor}
 		if page > 1 {
-			q.Cursor, q.ContentURL = cursor, contentURL
+			q.ContentURL = contentURL
 		}
 		return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
 			r, err := a.backend.UserEntries(ctx, uid, kind, q)
 			if err != nil {
 				return pageBatch[backend.PageEntry]{}, err
 			}
-			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore,
-				apply: func() { cursor, contentURL = r.Cursor, r.ContentURL }}, nil
+			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, cursor: r.Cursor,
+				apply: func() { contentURL = r.ContentURL }}, nil
 		}
 	}, func(e backend.PageEntry) string { return e.ID })
 	a.filterProfileList(cx, uid, p)
@@ -212,9 +210,9 @@ func (a *App) peoplePage(cx *core.Scope, uid, title string, kind backend.UserCon
 	if title == "" {
 		title = defaultTitle
 	}
-	people := newPager(cx, func(ctx context.Context, page int) ([]backend.UserConnection, bool, error) {
-		r, err := a.backend.UserConnections(ctx, uid, kind, page)
-		return r.Users, r.HasMore, err
+	people := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.UserConnection], error) {
+		r, err := a.backend.UserConnections(ctx, uid, kind, page, cursor)
+		return pageBatch[backend.UserConnection]{items: r.Users, hasMore: r.HasMore, cursor: r.Cursor}, err
 	}, func(p backend.UserConnection) string { return p.Author.ID })
 	return a.screen(titled(title), nil,
 		pagerList(cx, people, listSpec{pushed: true, empty: empty, bottom: 24},

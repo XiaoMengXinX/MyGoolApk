@@ -20,7 +20,7 @@ type readingNoticesBackend struct {
 	badge int
 }
 
-func (b *readingNoticesBackend) Notifications(_ context.Context, kind backend.NoticeKind, page int) (backend.NotificationPage, error) {
+func (b *readingNoticesBackend) Notifications(_ context.Context, kind backend.NoticeKind, page int, _ backend.ListCursor) (backend.NotificationPage, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if kind != backend.NoticesAll || page != 1 {
@@ -68,7 +68,7 @@ type deletableConversationsBackend struct {
 	items []backend.Conversation
 }
 
-func (b *deletableConversationsBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+func (b *deletableConversationsBackend) Conversations(context.Context, int, backend.ListCursor) (backend.ConversationPage, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return backend.ConversationPage{Items: slices.Clone(b.items)}, nil
@@ -138,7 +138,7 @@ func TestPagerCanLoadMoreAfterRefreshingToSameCount(t *testing.T) {
 	app.WaitFor("text:没有更多了", time.Second)
 }
 
-func (serviceMessagesBackend) ServiceNotices(context.Context, string, int) (backend.NotificationPage, error) {
+func (serviceMessagesBackend) ServiceNotices(context.Context, string, int, backend.ListCursor) (backend.NotificationPage, error) {
 	return backend.NotificationPage{}, nil
 }
 
@@ -194,7 +194,7 @@ func (b blockedMessagesBackend) BlockRules(context.Context) (backend.BlockConfig
 	return backend.BlockConfig{Rules: []backend.BlockRule{{Kind: backend.RuleUser, ID: "7", Global: true}}}, nil
 }
 
-func (b blockedMessagesBackend) Notifications(_ context.Context, kind backend.NoticeKind, page int) (backend.NotificationPage, error) {
+func (b blockedMessagesBackend) Notifications(_ context.Context, kind backend.NoticeKind, page int, _ backend.ListCursor) (backend.NotificationPage, error) {
 	if kind != backend.NoticesAll {
 		return backend.NotificationPage{}, nil
 	}
@@ -204,7 +204,7 @@ func (b blockedMessagesBackend) Notifications(_ context.Context, kind backend.No
 	return backend.NotificationPage{Items: []backend.Notification{{ID: "b", SenderUID: "8", Title: "下一页通知"}}}, nil
 }
 
-func (b blockedMessagesBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+func (b blockedMessagesBackend) Conversations(context.Context, int, backend.ListCursor) (backend.ConversationPage, error) {
 	return backend.ConversationPage{Items: []backend.Conversation{
 		{Ukey: "a", UID: "7", Title: "已屏蔽会话"}, {Ukey: "b", UID: "8", Title: "普通会话"},
 	}}, nil

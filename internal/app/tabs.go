@@ -257,7 +257,6 @@ func (g *tabGroup) reload(kinds ...tabKind) {
 		for _, kind := range kinds {
 			if l := g.lists[i]; tab.Kind == kind && l != nil {
 				l.url, l.title, l.contentURL = "", "", ""
-				l.cursor = backend.ListCursor{}
 				l.head, l.inlineTab = nil, -1
 				l.p.reset()
 			}

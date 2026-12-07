@@ -35,7 +35,7 @@ func TestVoteOpinionPages(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor), feedTypes: make(map[string]string)}
+	b := &coolapkBackend{client: c, feedTypes: make(map[string]string)}
 	query := backend.ReplyQuery{FeedID: "75285075", Of: backend.RepliesOfVote, Page: 1}
 	first, err := b.Replies(t.Context(), query)
 	if err != nil || !first.HasMore || len(first.Replies) != 1 || first.Replies[0].Opinion == nil {
@@ -45,7 +45,7 @@ func TestVoteOpinionPages(t *testing.T) {
 		!slices.Equal(o.VoteChoiceIDs, []string{"6347", "6348", "6349"}) {
 		t.Fatalf("opinion = %+v", o)
 	}
-	query.Page = 2
+	query.Page, query.Cursor = 2, first.Cursor
 	next, err := b.Replies(t.Context(), query)
 	if err != nil || next.HasMore || len(next.Replies) != 0 {
 		t.Fatalf("last opinion page = %+v, %v", next, err)
@@ -83,7 +83,7 @@ func TestSearchDiscoveryAndRequestParameters(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c}
 	if config, err := b.MainConfig(t.Context()); err != nil || len(config.SearchKeywords) != 1 || config.SearchKeywords[0] != "户外兴趣小组" {
 		t.Fatalf("recommended keywords = %v, %v", config.SearchKeywords, err)
 	}
@@ -132,7 +132,7 @@ func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c}
 	query := backend.SearchQuery{Kind: backend.SearchTrades, Keyword: " 相机 ", City: "440300", Sort: "none"}
 	for _, page := range []int{1, 2} {
 		query.Page = page
@@ -140,6 +140,7 @@ func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 		if err != nil || r.HasMore != (page == 1) {
 			t.Fatalf("search page %d = %+v, %v", page, r, err)
 		}
+		query.Cursor = r.Cursor
 	}
 }
 
@@ -161,15 +162,22 @@ func TestProfileSearchKeepsEachUsersCursor(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c}
+	cursors := make(map[string]backend.ListCursor)
 	for _, q := range []backend.SearchQuery{
 		{Kind: backend.SearchFeeds, Keyword: "相机", UserID: "31", Page: 1},
 		{Kind: backend.SearchFeeds, Keyword: "相机", UserID: "32", Page: 1},
 		{Kind: backend.SearchFeeds, Keyword: "相机", UserID: "31", Page: 2},
 	} {
-		if _, err := b.Search(t.Context(), q); err != nil {
+		key := q.UserID
+		if q.Page > 1 {
+			q.Cursor = cursors[key]
+		}
+		result, err := b.Search(t.Context(), q)
+		if err != nil {
 			t.Fatal(err)
 		}
+		cursors[key] = result.Cursor
 	}
 }
 
@@ -212,7 +220,8 @@ func TestBoardSearchKeepsEachCursor(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c}
+	cursors := make(map[backend.SearchQuery]backend.ListCursor)
 	for _, q := range []backend.SearchQuery{
 		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "小米手机", Page: 1},
 		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "Android", Page: 1},
@@ -221,9 +230,16 @@ func TestBoardSearchKeepsEachCursor(t *testing.T) {
 		{Kind: backend.SearchFeeds, Keyword: "HyperOS", ProductID: "31", Page: 2},
 		{Kind: backend.SearchFeeds, Keyword: "HyperOS", Topic: "小米手机", Sort: "none", FeedType: "feedArticle", Page: 1},
 	} {
-		if _, err := b.Search(t.Context(), q); err != nil {
+		key := q
+		key.Page = 0
+		if q.Page > 1 {
+			q.Cursor = cursors[key]
+		}
+		result, err := b.Search(t.Context(), q)
+		if err != nil {
 			t.Fatal(err)
 		}
+		cursors[key] = result.Cursor
 	}
 }
 
@@ -244,7 +260,7 @@ func TestCombinedSearchKeepsShortcutsAndResultGroups(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c}
 	page, err := b.Search(t.Context(), backend.SearchQuery{Keyword: "选机中心", Page: 1})
 	if err != nil || len(page.Entries) != 4 {
 		t.Fatalf("combined results = %+v, %v", page, err)
@@ -279,12 +295,14 @@ func TestChannelArticlesUseTailCursor(t *testing.T) {
 	defer server.Close()
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
-	b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+	b := &coolapkBackend{client: c}
+	var cursor backend.ListCursor
 	for _, page := range []int{1, 2} {
-		r, err := b.PageEntries(t.Context(), backend.PageQuery{URL: backend.ChannelURLPrefix + "12", Page: page})
+		r, err := b.PageEntries(t.Context(), backend.PageQuery{URL: backend.ChannelURLPrefix + "12", Page: page, Cursor: cursor})
 		if err != nil || r.HasMore != (page == 1) {
 			t.Fatalf("channel page %d = %+v, %v", page, r, err)
 		}
+		cursor = r.Cursor
 	}
 }
 
@@ -433,7 +451,7 @@ func TestPageTitleWithSeparateFeeds(t *testing.T) {
 			defer server.Close()
 			c := coolapk.New()
 			c.APIEndpoint = server.URL + "/v6"
-			b := &coolapkBackend{client: c, cursors: make(map[string]apiCursor)}
+			b := &coolapkBackend{client: c}
 			page, err := b.PageEntries(t.Context(), backend.PageQuery{URL: "/page?url=daily", Page: 1})
 			if (err != nil) != fail || page.Title != "今日酷安:2026年11月27日" {
 				t.Fatalf("page title = %q, error = %v", page.Title, err)

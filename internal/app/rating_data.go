@@ -15,7 +15,7 @@ func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.No
 	var cursor backend.ListCursor
 	var cursorFilter backend.NodeRatingFilter
 	filter := core.NewSignal(cx, backend.NodeRatingFilter{})
-	p := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.NodeRating], error) {
+	p := newBatchPager(cx, func(page int, _ backend.ListCursor) func(context.Context) (pageBatch[backend.NodeRating], error) {
 		q := backend.NodeRatingQuery{TopicID: topic.ID, Page: page, Filter: filter.GetUntracked()}
 		// A filter change sends the outgoing cursor, as in the official request.
 		if page > 1 || q.Filter != cursorFilter {

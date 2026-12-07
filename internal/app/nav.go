@@ -70,6 +70,11 @@ func showsInApp(raw string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && backend.IsCoolapkHost(u.Hostname())
 }
 
+func externalWebPage(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") && !backend.IsCoolapkHost(u.Hostname())
+}
+
 // openWebPage shows a page of the site in the app, under title, or under the
 // page's own title without one.
 func (a *App) openWebPage(title, raw string) {
@@ -156,7 +161,21 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 		t := backend.ResolveLink(n.URL)
 		return t, n.URL != src && t.Kind != backend.LinkExternal && (t.Kind != backend.LinkDrawing || active != nil)
 	}
+	var handedOff string
+	handoff := func(raw string) {
+		loading.Set(false)
+		if visible() && handedOff != raw {
+			handedOff = raw
+			a.openURL(raw)
+		}
+	}
 	leave := func(n core.WebNavigation) {
+		handedOff = ""
+		if externalWebPage(n.URL) {
+			web.StopLoading()
+			handoff(n.URL)
+			return
+		}
 		canGoBack.Set(n.CanGoBack)
 		failed.Set("")
 		t, ok := native(n)
@@ -175,6 +194,9 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 	// The view may have gone to the link by the time it hears of it; it
 	// returns to the page that held the link.
 	settle := func(n core.WebNavigation) {
+		if externalWebPage(n.URL) {
+			return
+		}
 		canGoBack.Set(n.CanGoBack)
 		loading.Set(n.Loading)
 		if _, ok := native(n); ok && n.CanGoBack {
@@ -200,7 +222,11 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 				if !showsInApp(m.Origin) {
 					return
 				}
-				if raw, ok := strings.CutPrefix(m.Data, "app-link:"); ok {
+				if raw, ok := strings.CutPrefix(m.Data, "external-link:"); ok {
+					if visible() && externalWebPage(raw) {
+						a.openURL(raw)
+					}
+				} else if raw, ok := strings.CutPrefix(m.Data, "app-link:"); ok {
 					if visible() && !a.openInApp(backend.ResolveLink(raw)) {
 						a.notice("此链接暂无对应页面")
 					}
@@ -209,6 +235,13 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 				}
 			},
 			OnLoadStart: leave, OnLoad: func(n core.WebNavigation) {
+				if externalWebPage(n.URL) {
+					handoff(n.URL)
+					if n.CanGoBack {
+						web.GoBack()
+					}
+					return
+				}
 				diaglog.Debugf("web view: loaded %s", diaglog.URL(n.URL))
 				settle(n)
 				if _, opensNative := native(n); loaded != nil && !opensNative && showsInApp(n.URL) {
@@ -273,6 +306,13 @@ const webAppLinks = `
     const link = event.target.closest("a, button, [onclick]");
     if (!link || !window.nsgo?.postMessage) return;
     const href = link.href || "";
+    if (link.tagName === "A" && !link.hasAttribute("download") && /^https?:\/\//i.test(href)
+        && !/(^|\.)coolapk\.com$/i.test(link.hostname)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.nsgo.postMessage("external-link:" + href);
+      return;
+    }
     const handler = link.getAttribute("onclick") || "";
     const url = /^(coolmarket|coolapk|mygoolapk):\/\//i.test(href) ? href
       : link.matches(".app-open") || /^\s*(return\s+)?toApp\(\)\s*;?\s*$/.test(handler) ? location.href
@@ -287,6 +327,7 @@ const webAppLinks = `
 // secureImages loads over https the pictures a page names by http, which a
 // web view leaves out of an https page.
 const secureImages = `(function(){
+if(!/(^|\.)coolapk\.com$/i.test(location.hostname))return;
 function fix(n){if(n.tagName==='IMG'&&n.src.indexOf('http://')===0){n.src='https://'+n.src.slice(7)}}
 function all(r){if(r.querySelectorAll){fix(r);r.querySelectorAll('img').forEach(fix)}}
 all(document);

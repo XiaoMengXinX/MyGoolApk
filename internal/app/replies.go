@@ -476,21 +476,23 @@ type threadReplyQuery struct {
 }
 
 // fetchNested lists the replies under the comment parent names, none without one.
-func (d *detail) fetchNested(ctx context.Context, q threadReplyQuery, page int) ([]backend.Reply, bool, error) {
+func (d *detail) fetchNested(ctx context.Context, q threadReplyQuery, page int, cursor backend.ListCursor) (pageBatch[backend.Reply], error) {
 	if q.parent == nil || q.parent.ID == "" {
-		return nil, false, nil
+		return pageBatch[backend.Reply]{}, nil
 	}
 	parent := q.parent
-	r, err := d.a.backend.Replies(ctx, backend.ReplyQuery{FeedID: d.id, ParentID: parent.ID, Page: page})
+	r, err := d.a.backend.Replies(ctx, backend.ReplyQuery{FeedID: d.id, ParentID: parent.ID, Page: page, Cursor: cursor})
+	batch := pageBatch[backend.Reply]{items: r.Replies, hasMore: r.HasMore, cursor: r.Cursor}
 	if err != nil || page != 1 || q.targetID == "" {
-		return r.Replies, r.HasMore, err
+		return batch, err
 	}
 	for _, child := range parent.Children {
 		if child.ID != q.targetID {
 			continue
 		}
 		if !slices.ContainsFunc(child.Rich, func(span backend.RichSpan) bool { return isThreadPreviewLink(span, parent.ID) }) {
-			return slices.Concat(parent.Children, r.Replies), r.HasMore, nil
+			batch.items = slices.Concat(parent.Children, r.Replies)
+			return batch, nil
 		}
 		if slices.ContainsFunc(r.Replies, func(reply backend.Reply) bool { return reply.ID == child.ID }) {
 			break
@@ -498,12 +500,12 @@ func (d *detail) fetchNested(ctx context.Context, q threadReplyQuery, page int) 
 		full, err := d.a.backend.ReplyDetail(ctx, child.ID)
 		if err != nil {
 			diaglog.Warnf("thread replies: load complete reply failed: %v", err)
-			return r.Replies, r.HasMore, nil
+			return batch, nil
 		}
-		r.Replies = slices.Concat([]backend.Reply{full}, r.Replies)
+		batch.items = slices.Concat([]backend.Reply{full}, r.Replies)
 		break
 	}
-	return r.Replies, r.HasMore, nil
+	return batch, nil
 }
 
 // threadSheet is the sheet of a comment and all the replies under it.

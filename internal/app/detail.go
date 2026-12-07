@@ -323,13 +323,13 @@ type detailReplyQuery struct {
 	pinned []backend.Reply
 }
 
-func (d *detail) fetchReplies(ctx context.Context, query detailReplyQuery, page int) ([]backend.Reply, bool, error) {
-	query.Page = page
+func (d *detail) fetchReplies(ctx context.Context, query detailReplyQuery, page int, cursor backend.ListCursor) (pageBatch[backend.Reply], error) {
+	query.Page, query.Cursor = page, cursor
 	result, err := d.a.backend.Replies(ctx, query.ReplyQuery)
 	if page == 1 && len(query.pinned) > 0 {
 		result.Replies = slices.Concat(query.pinned, result.Replies)
 	}
-	return result.Replies, result.HasMore, err
+	return pageBatch[backend.Reply]{items: result.Replies, hasMore: result.HasMore, cursor: result.Cursor}, err
 }
 
 // filterReplies leaves out the replies, and the replies under them, that

@@ -1,12 +1,38 @@
 package live
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"app/internal/backend"
 	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 	"github.com/XiaoMengXinX/CoolapkApi-Go/token"
 )
+
+func TestCorruptIdentitySurvivesInitialization(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "identity.json")
+	const original = `{"device":{"ID":"old"},"accounts":[`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := loadCoolapkIdentity(dir, backend.DeviceProfile{})
+	if err != nil || !validIdentity(identity) {
+		t.Fatalf("replacement identity invalid: %v", err)
+	}
+	reloaded, err := loadCoolapkIdentity(dir, backend.DeviceProfile{})
+	if err != nil || reloaded.Device.ID != identity.Device.ID {
+		t.Fatalf("replacement identity did not persist: %v", err)
+	}
+	files, err := filepath.Glob(path + ".corrupt-*")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("preserved files = %v, err=%v", files, err)
+	}
+	if saved, err := os.ReadFile(files[0]); err != nil || string(saved) != original {
+		t.Fatalf("original contents changed: %q, %v", saved, err)
+	}
+}
 
 func TestSystemProfileKeepsTheInstallationWhenSwitchingModes(t *testing.T) {
 	dir := t.TempDir()

@@ -186,6 +186,42 @@ func TestRestoreTakesOnlyTheChosenParts(t *testing.T) {
 	}
 }
 
+func TestRestorePreservesUnreadableLocalState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "local-state.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const original = "recoverable data"
+	if err := os.WriteFile(filepath.Join(path, "data"), []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := loadLocalState(dir)
+	if current.readErr == nil {
+		t.Fatal("loading a directory as local state did not fail")
+	}
+	parts := partSet{partSettings: true}
+	sample := backupSample()
+	f := backupOf(sample, parts, nil, "", time.Now())
+	staged, err := stageBackup(dir, f, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staged.apply(t.Context(), newFakeBackend(), f.restoreInto(current, parts), f, parts); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadLocalState(dir); got.readErr != nil || got.ThemeMode != sample.ThemeMode {
+		t.Fatalf("restored theme = %v, read error = %v", got.ThemeMode, got.readErr)
+	}
+	saved, err := filepath.Glob(path + ".corrupt-*/data")
+	if err != nil || len(saved) != 1 {
+		t.Fatalf("preserved data paths = %v, %v", saved, err)
+	}
+	if data, err := os.ReadFile(saved[0]); err != nil || string(data) != original {
+		t.Fatalf("preserved data = %q, %v", data, err)
+	}
+}
+
 func TestBackupRejectsWhatItCannotUse(t *testing.T) {
 	good := zipBackup(t, backupOf(backupSample(), partSet{partLocal: true, partSettings: true}, nil, "", time.Now()), t.TempDir())
 	manifest := func(edit func(string) string) []byte {
@@ -265,6 +301,30 @@ func TestOldLocalStateLoads(t *testing.T) {
 	}
 	if s.BlockRules != nil || s.LocalFollows != nil || s.LocalFolders != nil {
 		t.Errorf("old state has local data: %+v", s)
+	}
+}
+
+func TestCorruptLocalStateSurvivesTheNextSave(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "local-state.json")
+	const original = `{"localFollows":[`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := loadLocalState(dir)
+	state.Searches = []string{"恢复后的设置"}
+	if err := writeLocalState(dir, state); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadLocalState(dir).Searches; !slices.Equal(got, state.Searches) {
+		t.Fatalf("replacement data = %v", got)
+	}
+	files, err := filepath.Glob(path + ".corrupt-*")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("preserved files = %v, err=%v", files, err)
+	}
+	if saved, err := os.ReadFile(files[0]); err != nil || string(saved) != original {
+		t.Fatalf("original contents changed: %q, %v", saved, err)
 	}
 }
 

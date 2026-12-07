@@ -563,6 +563,7 @@ const (
 
 // SearchQuery selects one page of search results, optionally within a user, topic or product.
 type SearchQuery struct {
+	Cursor    ListCursor
 	Keyword   string
 	Kind      SearchKind
 	Page      int
@@ -578,6 +579,7 @@ const SearchTradeNegotiable = "negotiable"
 
 // SearchPage contains search results or, for an empty keyword, search discovery.
 type SearchPage struct {
+	Cursor      ListCursor
 	Entries     []PageEntry
 	HasMore     bool
 	HotSearches []CardItem
@@ -649,6 +651,7 @@ type UserConnection struct {
 
 // UserConnectionPage is one page of public user connections.
 type UserConnectionPage struct {
+	Cursor  ListCursor
 	Users   []UserConnection
 	HasMore bool
 }
@@ -824,6 +827,7 @@ type NoticeSender struct {
 
 // NotificationPage is one page of message-center entries.
 type NotificationPage struct {
+	Cursor  ListCursor
 	Items   []Notification
 	HasMore bool
 }
@@ -907,6 +911,7 @@ type UploadImage struct {
 
 // ConversationPage is one page of private-message threads.
 type ConversationPage struct {
+	Cursor  ListCursor
 	Items   []Conversation
 	HasMore bool
 }

@@ -37,7 +37,7 @@ func TestProfileTagsFollowPublicFields(t *testing.T) {
 	}
 }
 
-func (followListBackend) UserConnections(_ context.Context, _ string, _ backend.UserConnectionKind, page int) (backend.UserConnectionPage, error) {
+func (followListBackend) UserConnections(_ context.Context, _ string, _ backend.UserConnectionKind, page int, _ backend.ListCursor) (backend.UserConnectionPage, error) {
 	if page > 1 {
 		return backend.UserConnectionPage{}, nil
 	}

@@ -80,6 +80,46 @@ func TestSystemCoolapkWebLinkOpensInApp(t *testing.T) {
 	}
 }
 
+func TestSiteExternalLinksOpenInBrowser(t *testing.T) {
+	app := start(t, newFakeBackend())
+	const site = "https://m.coolapk.com/mp/do?c=help&m=list"
+	const link = "https://example.org/article"
+	app.OpenLinks(site)
+	web := app.WaitFor("id:site-web", time.Second)
+	msg := nsgotest.Event{Kind: nsgotest.EventMessage, ID: web.ID, MainFrame: true,
+		Text: "external-link:" + link, Origin: "https://coolapk.com.example.org"}
+	app.Report(msg)
+	if len(app.OpenedURLs) != 0 {
+		t.Fatalf("untrusted page opened %v", app.OpenedURLs)
+	}
+	msg.Origin = "https://m.coolapk.com"
+	app.Report(msg)
+	if len(app.OpenedURLs) != 1 || app.OpenedURLs[0] != link {
+		t.Fatalf("link did not open in the browser: %v", app.OpenedURLs)
+	}
+
+	const direct = "https://example.org/direct"
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoadStart, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: direct, Loading: true}})
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoad, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: direct}})
+	if len(app.OpenedURLs) != 2 || app.OpenedURLs[1] != direct {
+		t.Fatalf("direct navigation did not open the browser exactly once: %v", app.OpenedURLs)
+	}
+
+	const redirect = "https://example.org/redirect"
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoadStart, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: site, Loading: true}})
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoad, ID: web.ID,
+		Navigation: &core.WebNavigation{URL: redirect, CanGoBack: true}})
+	if len(app.OpenedURLs) != 3 || app.OpenedURLs[2] != redirect {
+		t.Fatalf("server redirect did not open the browser: %v", app.OpenedURLs)
+	}
+	if got := app.Find("id:site-web"); got.ID != web.ID || got.Web.Source.Src != site {
+		t.Fatal("the original site view was replaced")
+	}
+}
+
 func TestAccountAppealShowsItsTitleBeforeTheWebsiteLoads(t *testing.T) {
 	app := start(t, newFakeBackend())
 	const (

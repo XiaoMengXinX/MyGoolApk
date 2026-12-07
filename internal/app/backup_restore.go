@@ -14,12 +14,14 @@ import (
 
 	"app/internal/backend"
 	"app/internal/diaglog"
+	"app/internal/statefile"
 )
 
 type backupReplacement struct {
-	staged string
-	target string
-	saved  string
+	staged       string
+	target       string
+	saved        string
+	keepOriginal bool
 }
 
 // replaceBackupFiles keeps each original until the state, drafts and identity have all committed.
@@ -47,6 +49,9 @@ func replaceBackupFiles(stage string, files []backupReplacement, finish func() e
 			return err
 		}
 		saved := filepath.Join(stage, "previous-"+strconv.Itoa(i))
+		if f.keepOriginal {
+			saved = statefile.RecoveryPath(f.target)
+		}
 		if err := os.Rename(f.target, saved); err == nil {
 			files[i].saved = saved
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -129,7 +134,9 @@ func (r *stagedBackup) apply(ctx context.Context, current backend.Backend, next 
 		return nil, err
 	}
 	const stateFile = "local-state.json"
-	r.files = append(r.files, backupReplacement{staged: filepath.Join(r.stage, stateFile), target: filepath.Join(r.dir, stateFile)})
+	r.files = append(r.files, backupReplacement{
+		staged: filepath.Join(r.stage, stateFile), target: filepath.Join(r.dir, stateFile), keepOriginal: next.readErr != nil,
+	})
 	restored := current
 	err = replaceBackupFiles(r.stage, r.files, func() error {
 		if err := ctx.Err(); err != nil {

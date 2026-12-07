@@ -33,7 +33,7 @@ type Backend interface {
 	ReplyDetail(ctx context.Context, id string) (Reply, error)
 	// Search returns global feed or user results. An empty keyword loads hot searches.
 	Search(ctx context.Context, q SearchQuery) (SearchPage, error)
-	SearchComposerTopics(ctx context.Context, keyword string, page int) (SearchPage, error)
+	SearchComposerTopics(ctx context.Context, keyword string, page int, cursor ListCursor) (SearchPage, error)
 	RecentPublishBoards(ctx context.Context, page int) ([]PageEntry, error)
 	PublishSections(ctx context.Context, board LinkTarget) ([]PublishSectionOption, error)
 	PublishVideoInfo(ctx context.Context, link string) (PublishVideo, error)
@@ -59,7 +59,7 @@ type Backend interface {
 	UserEntries(ctx context.Context, uid string, kind UserFeedKind, q PageQuery) (PageEntriesResult, error)
 	UserRatingTabs(ctx context.Context, uid string) ([]TopicTab, error)
 	// UserConnections returns followed accounts or followers.
-	UserConnections(ctx context.Context, uid string, kind UserConnectionKind, page int) (UserConnectionPage, error)
+	UserConnections(ctx context.Context, uid string, kind UserConnectionKind, page int, cursor ListCursor) (UserConnectionPage, error)
 
 	// PageEntries returns one page of a server list: the posts, products and
 	// product categories in it; cards that are only decoration are left out.
@@ -115,7 +115,7 @@ type Backend interface {
 	// UnreadCounts returns message-center badges.
 	UnreadCounts(ctx context.Context) (UnreadCounts, error)
 	// Notifications returns one page of message-center entries.
-	Notifications(ctx context.Context, kind NoticeKind, page int) (NotificationPage, error)
+	Notifications(ctx context.Context, kind NoticeKind, page int, cursor ListCursor) (NotificationPage, error)
 	// MarkNotificationsRead clears the account's unread counts.
 	MarkNotificationsRead(ctx context.Context) error
 	ReplyNotificationSubscription(ctx context.Context) (bool, error)
@@ -125,7 +125,7 @@ type Backend interface {
 	// NoticeSenders returns the senders of service notices.
 	NoticeSenders(ctx context.Context) ([]NoticeSender, error)
 	// ServiceNotices returns one page of a sender's notices, by its kind.
-	ServiceNotices(ctx context.Context, sender string, page int) (NotificationPage, error)
+	ServiceNotices(ctx context.Context, sender string, page int, cursor ListCursor) (NotificationPage, error)
 	// Topic returns the page of a topic by name, or of a product by id.
 	Topic(ctx context.Context, name, productID string) (TopicDetail, error)
 	TopicRatingTrends(ctx context.Context, id string) (RatingTrends, error)
@@ -133,7 +133,7 @@ type Backend interface {
 	// SetTopicFollow follows or leaves the topic, or the product when id is set.
 	SetTopicFollow(ctx context.Context, name, productID string, follow bool) error
 	// Conversations returns one page of private-message threads.
-	Conversations(ctx context.Context, page int) (ConversationPage, error)
+	Conversations(ctx context.Context, page int, cursor ListCursor) (ConversationPage, error)
 	DeleteConversations(ctx context.Context, ukeys []string) ([]string, error)
 	// Chat returns one page of the thread ukey names, newest first, and
 	// marks the thread read with its first page.
@@ -336,8 +336,9 @@ type PageEntriesResult struct {
 
 // FeedQuery names a feed page.
 type FeedQuery struct {
-	Kind  FeedKind
-	Topic string // required when Kind is FeedTopic
+	Cursor ListCursor
+	Kind   FeedKind
+	Topic  string // required when Kind is FeedTopic
 	// ProductID is set when Topic names a product: its feed is listed under
 	// the product's alias, not its title.
 	ProductID string
@@ -346,6 +347,7 @@ type FeedQuery struct {
 
 // FeedPage is one page of Feed cards.
 type FeedPage struct {
+	Cursor  ListCursor
 	Feeds   []Feed
 	HasMore bool
 }
@@ -379,6 +381,7 @@ const (
 // comments, and names a comment whose nested replies are wanted otherwise.
 // Of says what the post keeps as its comments.
 type ReplyQuery struct {
+	Cursor   ListCursor
 	FeedID   string
 	ParentID string
 	Of       ReplyOf
@@ -388,6 +391,7 @@ type ReplyQuery struct {
 
 // ReplyPage is one page of comments.
 type ReplyPage struct {
+	Cursor  ListCursor
 	Replies []Reply
 	HasMore bool
 }
