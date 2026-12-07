@@ -466,3 +466,24 @@ func TestPinnedProfileEntry(t *testing.T) {
 		t.Fatalf("incorrect pin badges: %+v", entries)
 	}
 }
+
+func TestProfileLikedEntryKeepsTheOriginalAuthor(t *testing.T) {
+	objects, err := decodeAPIObjects(json.RawMessage(`[
+		{"entityType":"feed","id":75468225,"uid":10202420,"topInfo":{
+			"message":"TA点赞了此内容，点击查看更多",
+			"url":"/page/dataList?title=TA的赞&url=%2fmemberDoingRecent%2fmemberDoingFeedList%3ftype%3drecent_like_feed_list%26uid%3d44036038"
+		}},
+		{"entityType":"feed","id":75468000,"uid":44036038}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	if len(entries) != 2 || entries[0].Feed.Author.ID != "10202420" || entries[1].LikeActivity != nil {
+		t.Fatalf("profile entries = %+v", entries)
+	}
+	want := backend.LinkTarget{Kind: backend.LinkPage, Title: "TA的赞", Param: "/memberDoingRecent/memberDoingFeedList?type=recent_like_feed_list&uid=44036038"}
+	if activity := entries[0].LikeActivity; activity == nil || activity.Message != "TA点赞了此内容，点击查看更多" || activity.Target != want {
+		t.Fatalf("profile like activity = %+v", activity)
+	}
+}

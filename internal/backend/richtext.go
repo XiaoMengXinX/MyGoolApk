@@ -65,7 +65,7 @@ const (
 	LinkTopic
 	// LinkProduct is a product, Param its id.
 	LinkProduct
-	// LinkPage is a server page, Param its page url ("/page?url=NAME") and
+	// LinkPage is a server page, Param its page URL and
 	// Title its title.
 	LinkPage
 	// LinkSearch is a search, Param its keyword.
@@ -186,6 +186,13 @@ func ResolveLink(raw string) LinkTarget {
 	case path == "/page":
 		if u, err := url.Parse(s); err == nil && u.Query().Get("url") != "" {
 			return LinkTarget{Kind: LinkPage, Param: s, Title: u.Query().Get("title")}
+		}
+	case path == "/page/dataList":
+		if u, err := url.Parse(s); err == nil {
+			q := u.Query()
+			if pageURL := q.Get("url"); pageURL != "" {
+				return LinkTarget{Kind: LinkPage, Param: pageURL, Title: q.Get("title")}
+			}
 		}
 	case strings.HasPrefix(path, "/t/"):
 		if name := strings.Trim(strings.TrimPrefix(path, "/t/"), "/"); name != "" {

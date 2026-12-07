@@ -602,6 +602,22 @@ func pageTitle(objects []map[string]any) string {
 	return ""
 }
 
+func feedLikeActivity(info map[string]any) *backend.FeedLikeActivity {
+	message := cleanAPIText(firstAPIString(info, "message"))
+	if message == "" {
+		return nil
+	}
+	target := backend.ResolveLink(firstAPIString(info, "url"))
+	if target.Kind != backend.LinkPage {
+		return nil
+	}
+	page, err := url.Parse(strings.TrimPrefix(target.Param, "#"))
+	if err != nil || page.Path != "/memberDoingRecent/memberDoingFeedList" || page.Query().Get("type") != "recent_like_feed_list" {
+		return nil
+	}
+	return &backend.FeedLikeActivity{Message: message, Target: target}
+}
+
 // entriesFromObjects reads the rows of a server page: posts, products,
 // categories, and the cards the app shows; the rows other cards hold show as
 // rows of their own.
@@ -614,7 +630,8 @@ func entriesFromObjects(objects []map[string]any) []backend.PageEntry {
 		case "feed":
 			if f := feedFromObject(o); f.ID != "" && !seen["feed:"+f.ID] {
 				seen["feed:"+f.ID] = true
-				e := backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID, Feed: &f, Pinned: apiInt(o, "isStickTop") == 1}
+				e := backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID, Feed: &f,
+					Pinned: apiInt(o, "isStickTop") == 1, LikeActivity: feedLikeActivity(apiObject(o, "topInfo"))}
 				if firstAPIString(o, "entityTemplate") == "articleNews" {
 					e.Kind, e.Title = backend.EntryNews, firstAPIString(o, "editor_title", "message_title")
 					if e.Title == "" {

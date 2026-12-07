@@ -295,13 +295,14 @@ type ItemRating struct {
 // PageEntry is one row of a server page: a post, a product, a category, a
 // link, or a card.
 type PageEntry struct {
-	Pinned   bool // The server pinned this post in this list.
-	Kind     EntryKind
-	ID       string
-	Feed     *Feed
-	Title    string
-	Subtitle string
-	LogoURL  string
+	Pinned       bool // The server pinned this post in this list.
+	LikeActivity *FeedLikeActivity
+	Kind         EntryKind
+	ID           string
+	Feed         *Feed
+	Title        string
+	Subtitle     string
+	LogoURL      string
 	// Round is set for people, whose pictures are avatars.
 	Round bool
 	// Hot is how much a product is talked of, as the server words it
@@ -319,6 +320,12 @@ type PageEntry struct {
 	// leads.
 	URL  string
 	Card *Card
+}
+
+// FeedLikeActivity marks a post liked by the owner of a profile timeline.
+type FeedLikeActivity struct {
+	Message string
+	Target  LinkTarget
 }
 
 type OfflineEvent struct {

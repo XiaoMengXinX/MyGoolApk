@@ -64,7 +64,7 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, ba
 }
 
 func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divider bool) core.Node {
-	return a.feedCard(cx, func() backend.Feed {
+	post := a.feedCard(cx, func() backend.Feed {
 		if f := get().Feed; f != nil {
 			return *f
 		}
@@ -72,6 +72,26 @@ func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divide
 	}, divider, core.Show{When: func() bool { return get().Pinned }, Then: func(*core.Scope) core.Node {
 		return pill(func() string { return "置顶" }, "bg-primary-container text-on-primary-container")
 	}})
+	activity := core.Show{
+		When: func() bool { return get().LikeActivity != nil },
+		Then: func(*core.Scope) core.Node {
+			message := func() string { return get().LikeActivity.Message }
+			button := tap("", func() { a.openInApp(get().LikeActivity.Target) }, core.Style{
+				Direction: core.Row, AlignItems: core.AlignCenter, MinHeight: core.Pt(44),
+				Gap: 8, Padding: core.Symmetric(8, 16),
+			}, "bg-background",
+				icon(&symbols.ThumbUp, 18, "text-on-surface-variant"),
+				core.Text{ContentFunc: message, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400).Merge(core.Style{
+					FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
+				})},
+				icon(&symbols.ChevronRight, 16, "text-on-surface-variant"),
+			)
+			button.LabelFunc = message
+			return column(core.Style{}, "", button,
+				core.View{Class: "bg-outline-variant", Style: core.Style{Height: core.Pt(0.5), Margin: core.Symmetric(0, 16)}})
+		},
+	}
+	return column(core.Style{}, "", activity, post)
 }
 
 func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) core.View {
