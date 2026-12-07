@@ -1,26 +1,31 @@
-From f15e2e8e521d065f45f019a488acb30733e11641 Mon Sep 17 00:00:00 2001
+From 1e82f0b761fe04347bcdc06a6d19b5fbd1dc8ba6 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 27 Nov 2026 07:17:37 +0800
-Subject: [PATCH 1/3] feat(core): hand scrolls that start on a view to a scroll
+Date: Tue, 8 Dec 2026 04:07:50 +0800
+Subject: [PATCH 1/7] feat(core): hand scrolls that start on a view to a scroll
  target
 
 ---
- core/commit.go                                | 19 +++++
- core/element.go                               | 10 +++
- core/nav_test.go                              | 27 +++++++
- core/tree.go                                  | 17 ++++-
- docs/roadmap.md                               |  1 +
- internal/driver/mount.go                      |  3 +
- .../android/java/dev/oneo/nsgo/NsgoView.java  | 72 +++++++++++++++++++
- internal/platform/android/protocol.go         |  1 +
- internal/platform/macos/wheel.go              | 14 +++-
- 9 files changed, 161 insertions(+), 3 deletions(-)
+ core/commit.go                                |  19 ++
+ core/element.go                               |  10 +
+ core/nav_test.go                              |  27 ++
+ core/tree.go                                  |  17 +-
+ docs/roadmap.md                               |   1 +
+ internal/driver/mount.go                      |   3 +
+ .../android/java/dev/oneo/nsgo/NsgoView.java  |  72 ++++++
+ internal/platform/android/protocol.go         |   1 +
+ internal/platform/ios/gesture.go              |   3 +
+ internal/platform/ios/ios.go                  |   6 +
+ internal/platform/ios/scroll.go               |   4 +
+ internal/platform/ios/scrolltarget.go         | 238 ++++++++++++++++++
+ internal/platform/macos/wheel.go              |  14 +-
+ 13 files changed, 412 insertions(+), 3 deletions(-)
+ create mode 100644 internal/platform/ios/scrolltarget.go
 
 diff --git a/core/commit.go b/core/commit.go
-index f95a86c09..2a2ad7fd0 100644
+index 5be4de51d..8260e8a82 100644
 --- a/core/commit.go
 +++ b/core/commit.go
-@@ -357,6 +357,7 @@ func (t *Tree) commitRound() {
+@@ -381,6 +381,7 @@ func (t *Tree) commitRound() {
  	}
  	t.checkPointerLock()
  	t.makeCommanded()
@@ -28,7 +33,7 @@ index f95a86c09..2a2ad7fd0 100644
  	t.emit(t.view)
  	t.syncPaced()
  	for _, n := range t.transits {
-@@ -1569,3 +1570,21 @@ func fadeSpan(span *driver.TextSpan, o float32) {
+@@ -1795,3 +1796,21 @@ func fadeSpan(span *driver.TextSpan, o float32) {
  	st.DecorationColor = st.DecorationColor.Faded(o)
  	span.Background.Color = span.Background.Color.Faded(o)
  }
@@ -51,7 +56,7 @@ index f95a86c09..2a2ad7fd0 100644
 +	}
 +}
 diff --git a/core/element.go b/core/element.go
-index 0d9b98c98..b2d757602 100644
+index 39b8bd0dc..bbea32b19 100644
 --- a/core/element.go
 +++ b/core/element.go
 @@ -117,6 +117,16 @@ type View struct {
@@ -72,7 +77,7 @@ index 0d9b98c98..b2d757602 100644
  	// is 500 ms.
  	DelayLongPress time.Duration
 diff --git a/core/nav_test.go b/core/nav_test.go
-index 7a9c6cb1e..0980855be 100644
+index 1f4185d17..9aacb73c3 100644
 --- a/core/nav_test.go
 +++ b/core/nav_test.go
 @@ -998,3 +998,30 @@ func TestCoveredScreenKeepsItsLayout(t *testing.T) {
@@ -107,10 +112,10 @@ index 7a9c6cb1e..0980855be 100644
 +	}
 +}
 diff --git a/core/tree.go b/core/tree.go
-index b9c90b027..a60b2c45d 100644
+index b0ca361c1..0a1f6a0f1 100644
 --- a/core/tree.go
 +++ b/core/tree.go
-@@ -127,6 +127,8 @@ type Tree struct {
+@@ -133,6 +133,8 @@ type Tree struct {
  	backs         []*backHandler
  	// regions are the live regions, which the views do not number: an owner may have no view but a region, as a Holder's content may (keyPlaces).
  	regions map[*node]struct{}
@@ -119,7 +124,7 @@ index b9c90b027..a60b2c45d 100644
  	// peeking is the screen a back gesture may uncover (Tree.peek).
  	peeking *node
  	// previewing is the back handler whose BackOptions.Preview a back
-@@ -313,8 +315,11 @@ type nodeExtra struct {
+@@ -324,8 +326,11 @@ type nodeExtra struct {
  	pointerLocked *Signal[bool]
  
  	responder *Responder // a view's part in the touch responder
@@ -133,7 +138,7 @@ index b9c90b027..a60b2c45d 100644
  	// tip is the tooltip's: what shows it as the pointer comes onto the
  	// view or the keyboard's focus into it, and hides it.
  	tip *tooltipHooks
-@@ -1353,6 +1358,7 @@ func (t *Tree) discard(n *node) {
+@@ -1421,6 +1426,7 @@ func (t *Tree) discard(n *node) {
  	if n.kind == 0 {
  		delete(t.regions, n)
  	}
@@ -141,7 +146,7 @@ index b9c90b027..a60b2c45d 100644
  	if n.kind == driver.KindModal {
  		// What it covered comes back to the keymap (keyActive).
  		t.keysChanged = true
-@@ -2103,6 +2109,13 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
+@@ -2175,6 +2181,13 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
  	if v.Invalid != nil {
  		t.bindBool(cx, n, v.Invalid, &n.ownProps().Invalid)
  	}
@@ -152,26 +157,26 @@ index b9c90b027..a60b2c45d 100644
 +		}
 +		t.scrollTargets[n] = struct{}{}
 +	}
- 	if v.HitSlopFunc != nil {
+ 	if hitSlop := v.HitSlopFunc; hitSlop != nil {
  		p := n.ownProps()
  		cx.renderEffect(func() {
 diff --git a/docs/roadmap.md b/docs/roadmap.md
-index 0f1212275..e249a4031 100644
+index ef318dbae..7aef87408 100644
 --- a/docs/roadmap.md
 +++ b/docs/roadmap.md
-@@ -32,6 +32,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
+@@ -34,6 +34,7 @@ What NSH added between 0.4.0 and 0.5.0 that NSGo has not, in the order to build
  | Nearest-neighbor sampling | [#1209](https://github.com/nsgo-dev/nsgo/issues/1209) | Verify each host's pixels, HarmonyOS's and mini programs' included |
  | Geometric-precision canvas text everywhere | [#2953](https://github.com/nsgo-dev/nsgo/issues/2953), [canvas](architecture/canvas.md) | `TextRenderingGeometricPrecision` moves text smoothly on HarmonyOS, whose ArkUI 2D context has no such setting, and in mini programs, whose canvases may ignore `textRendering`; check the web's browsers, iOS, Windows and Linux on screen, as headless renders on macOS, Windows and Linux do |
  | Pixel buffers everywhere | [Pixel buffers](architecture/images.md#pixel-buffers), [#107](https://github.com/nsgo-dev/nsgo/issues/107), [#1101](https://github.com/nsgo-dev/nsgo/issues/1101) | Measure frame continuity and cost at 960×540 and 1920×1080 at 60 fps on macOS, Windows and Linux, and at 1920×1080 on Android. Skip copies for hidden and minimized windows. Give QQ, Douyin and Alipay a canvas binding for image views. Verify that a `Shader` shows each version of a 960×540 texture rewritten at 60 fps without blank frames on macOS, iOS, Windows, Linux, Android and the web. Android and the web have 960×540 frame captures and timing measurements. Headless checks cover Apple image views, Metal texture uploads and Linux drawing. WeChat Developer Tools verified pixel images and draws of offscreen buffers. A HarmonyOS device showed each version of a buffer rewritten each frame in an image view and a canvas, and its per-frame cost is recorded. Shader frames at 960×540 were checked on macOS, an iOS simulator, Android, Chrome, Linux's llvmpipe and Windows CI (#1115), and the Pixel 3 XL's pipe cost for them is recorded. [Performance](architecture/performance.md#keeping-frames-cheap) |
-+| Scroll targets everywhere | — | `View.ScrollTarget` hands scrolls that start on a view to the scroll view it names on macOS (the wheel and touchpad) and Android (a drag along the scroll view's axis); iOS, Windows, Linux and the web hand nothing yet, where a view over a list scrolls it only through its own pan |
++| Scroll targets everywhere | — | `View.ScrollTarget` hands scrolls that start on a view to the scroll view it names on macOS (the wheel and touchpad), Android and iOS (a drag along the scroll view's axis); Windows, Linux and the web hand nothing yet, where a view over a list scrolls it only through its own pan |
  | Terminal content and services | [Terminal backend](architecture/terminal.md#backend), [#1345](https://github.com/nsgo-dev/nsgo/issues/1345) | Extend cell views/text/editing with canvas and image rendering, hosted content alternatives, system menus and alerts, animations, scroll snapping/inertia, modal focus trapping, zoom, bidirectional shaping, head/middle ellipsis and a system clipboard bridge; verify mouse input and resizes in a Windows console |
  | Store uploads | `tooling.md` (Releases), #1052, #1054, [#1202](https://github.com/nsgo-dev/nsgo/issues/1202) | `nsgo publish` uploads the AAB `build -channel store` makes to Play's tracks (#1230); uploads to TestFlight (#1229) and itch.io (#1561) and text-based store listings for App Store Connect and Google Play (#1564) are implemented |
  | Google Play upload verification | [#1230](https://github.com/nsgo-dev/nsgo/issues/1230), [Google Play publishing](architecture/tool.md#google-play-publishing) | A signed App Bundle uploads to a real app's internal track and the committed release appears in Play Console |
 diff --git a/internal/driver/mount.go b/internal/driver/mount.go
-index 7b5881672..17c2e4a53 100644
+index ec2167e41..a1c21d039 100644
 --- a/internal/driver/mount.go
 +++ b/internal/driver/mount.go
-@@ -1202,6 +1202,9 @@ type ViewProps struct {
+@@ -1232,6 +1232,9 @@ type ViewProps struct {
  	PointerEvents  PointerEvents
  	HitSlop        Edges
  	DelayLongPress time.Duration
@@ -182,10 +187,10 @@ index 7b5881672..17c2e4a53 100644
  	// never changed, as Actions is.
  	Ripple *Ripple
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index fa488a98d..3869ffe34 100644
+index beed52863..ed63a1b89 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-@@ -7024,6 +7024,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7087,6 +7087,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          n.labelledBy = new int[in.readInt()];
          for (int i = 0; i < n.labelledBy.length; i++) n.labelledBy[i] = in.readInt();
          n.level = in.readInt();
@@ -193,7 +198,7 @@ index fa488a98d..3869ffe34 100644
          if (n.view instanceof TextNode) ((TextNode) n.view).selectable(selectable, Text.argb(selectionColor));
          View view = n.accessible();
          // A text field's ItemInput enables it.
-@@ -7258,6 +7259,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7321,6 +7322,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          }
          /** The child a touch outside every child went to by its hit slop or area, until it lifts. */
          private View routed;
@@ -210,7 +215,7 @@ index fa488a98d..3869ffe34 100644
          /** Whether the touch reached the group outside its bounds and slop: only children may take it. */
          boolean childrenOnly;
  
-@@ -7296,6 +7307,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7359,6 +7370,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          public boolean dispatchTouchEvent(MotionEvent e) {
              int action = e.getActionMasked();
              if (node != null && node.pointerEvents == Protocol.POINTER_EVENTS_NONE) return false;
@@ -218,7 +223,7 @@ index fa488a98d..3869ffe34 100644
              if (action == MotionEvent.ACTION_DOWN) routed = route(e);
              if (routed != null) {
                  if (action != MotionEvent.ACTION_DOWN) deliver(routed, e);
-@@ -7376,8 +7388,66 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7439,8 +7451,66 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              return taken;
          }
  
@@ -285,7 +290,7 @@ index fa488a98d..3869ffe34 100644
              // A descendant, such as a scroll view, took the touch first.
              if (disallow && !gestures.claiming) touchesTaken();
              if (disallow && node != null && !gestures.claiming) gestures.lost(node, false);
-@@ -8059,6 +8129,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -8122,6 +8192,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          boolean invalid, labelPress;
          int labelFor;
          int[] labelledBy = new int[0];
@@ -295,7 +300,7 @@ index fa488a98d..3869ffe34 100644
          String described;
          /** Accessibility beyond the role, label and states, as core.ViewProps has it. */
 diff --git a/internal/platform/android/protocol.go b/internal/platform/android/protocol.go
-index 84eac31da..9c7735ec4 100644
+index 05b61b30b..8a72ad6ef 100644
 --- a/internal/platform/android/protocol.go
 +++ b/internal/platform/android/protocol.go
 @@ -445,6 +445,7 @@ func writeViewProps(w *writer, p *driver.ViewProps) {
@@ -306,6 +311,317 @@ index 84eac31da..9c7735ec4 100644
  }
  
  // forcedLanguage returns the BCP 47 tag to apply as Android 13's per-app
+diff --git a/internal/platform/ios/gesture.go b/internal/platform/ios/gesture.go
+index 4047af86d..1aeb92ce2 100644
+--- a/internal/platform/ios/gesture.go
++++ b/internal/platform/ios/gesture.go
+@@ -181,6 +181,9 @@ func gestureMethods() []objc.MethodDef {
+ // inside a descendant UIScrollView, which takes its own scrolls first.
+ func wheelShouldBegin(self objc.ID, _ objc.SEL, r objc.ID) bool {
+ 	v := views[self]
++	if v != nil && v.hand != nil && r == v.hand.pan {
++		return handShouldBegin(v, r)
++	}
+ 	if v == nil || (r != v.scrolls && r != v.notches) {
+ 		return true
+ 	}
+diff --git a/internal/platform/ios/ios.go b/internal/platform/ios/ios.go
+index afcfaad6f..e23d4df74 100644
+--- a/internal/platform/ios/ios.go
++++ b/internal/platform/ios/ios.go
+@@ -107,6 +107,7 @@ type view struct {
+ 	// scrolls and notches are its scroll-only pans while it takes the
+ 	// wheel: a trackpad's two fingers and a mouse wheel's turns.
+ 	scrolls, notches objc.ID
++	hand             *handScroll // its hand off to its ScrollTarget
+ 
+ 	// A text's content, spans and selection, whether a view is an area,
+ 	// and the long press that selects in it.
+@@ -407,6 +408,7 @@ func loadUIKit() {
+ 	common = append(common, accessMethods()...)
+ 	common = append(common, focusMethods()...)
+ 	common = append(common, gestureMethods()...)
++	common = append(common, handScrollMethods()...)
+ 	common = append(common, navMethods()...)
+ 	registerGestures()
+ 	registerTouches()
+@@ -1751,6 +1753,7 @@ func (s *surface) apply(b *driver.MountBatch) {
+ 			}
+ 		case driver.ItemViewProps:
+ 			v.setProps(it.ViewProps)
++			v.setScrollTarget(it.ViewProps.ScrollTarget)
+ 			p := it.ViewProps
+ 			if isTopmostCaptureProps(v.props) {
+ 				if !slices.Contains(s.topmostCaptures, v) {
+@@ -2029,6 +2032,9 @@ func (s *surface) delete(v *view, kept bool) {
+ 	apple.ForgetDecor(layer)
+ 	v.forgetContent()
+ 	forgetGate(v.pan)
++	if v.hand != nil {
++		v.hand.stopGlide()
++	}
+ 	v.layout.Release()
+ 	if v.image != nil {
+ 		v.image.Close()
+diff --git a/internal/platform/ios/scroll.go b/internal/platform/ios/scroll.go
+index 4dce45c71..e3b05e736 100644
+--- a/internal/platform/ios/scroll.go
++++ b/internal/platform/ios/scroll.go
+@@ -52,6 +52,10 @@ func scrollPanShouldBegin(self objc.ID, cmd objc.SEL, r objc.ID) bool {
+ 			if objc.Send[bool](p, selIsKindOf, scrollClass) && canScroll(p, d) {
+ 				return false
+ 			}
++			// A view around it hands that drag to its ScrollTarget.
++			if w := views[p]; w != nil && w.hand != nil && w.scrollTarget() != nil && math.Abs(d.Y) > math.Abs(d.X) {
++				return false
++			}
+ 		}
+ 	}
+ 	return apple.SendSuper[bool](self, cmd, r)
+diff --git a/internal/platform/ios/scrolltarget.go b/internal/platform/ios/scrolltarget.go
+new file mode 100644
+index 000000000..ff9836383
+--- /dev/null
++++ b/internal/platform/ios/scrolltarget.go
+@@ -0,0 +1,238 @@
++//go:build ios
++
++package ios
++
++import (
++	"math"
++
++	"github.com/ebitengine/purego/objc"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/apple"
++)
++
++// Scroll targets (View.ScrollTarget): a view laid over a scroll view, not
++// in it, gets a vertical pan recognizer of its own that moves the
++// target's content as the finger goes, stretching past its edges as
++// UIScrollView does, and lets it glide on at UIKit's normal deceleration,
++// all on the main thread without a trip through the core. Once the pan
++// begins, UIKit cancels the touches of the views under the finger. A
++// display link asking for the screen's full rate runs from the drag's start
++// to the glide's end: a ProMotion screen otherwise shows the moves at 60 Hz,
++// where a scroll view's own drag goes at 120.
++
++var (
++	selHandScroll = sel("nsgoHandScroll:")
++	selHandGlide  = sel("nsgoHandGlide:")
++)
++
++// decelerationRate is UIScrollViewDecelerationRateNormal, the speed kept
++// per millisecond.
++const decelerationRate = 0.998
++
++// handScroll is a view's hand off of the scrolls that begin on it.
++type handScroll struct {
++	pan    objc.ID // its UIPanGestureRecognizer
++	target *view   // the scroll view the drag or glide moves
++	from   float64 // the target's offset as the drag began
++	link   objc.ID // the CADisplayLink of the drag and glide, retained
++	glides bool    // whether the link steps a glide
++	speed  float64 // the glide's, in points per second
++	last   float64 // the glide's last frame timestamp
++}
++
++func handScrollMethods() []objc.MethodDef {
++	return []objc.MethodDef{
++		{Cmd: selHandScroll, Fn: handScrolled},
++		{Cmd: selHandGlide, Fn: handGlided},
++	}
++}
++
++// setScrollTarget adds or removes v's pan for its ScrollTarget.
++func (v *view) setScrollTarget(target driver.NodeID) {
++	switch {
++	case target != 0 && v.hand == nil:
++		r := objc.ID(apple.Class("UIPanGestureRecognizer")).Send(selAlloc).Send(sel("initWithTarget:action:"), v.native, selHandScroll)
++		r.Send(selSetDeleg, v.native)
++		v.native.Send(sel("addGestureRecognizer:"), r)
++		r.Send(selRelease)
++		v.hand = &handScroll{pan: r}
++	case target == 0 && v.hand != nil:
++		v.hand.stopGlide()
++		v.native.Send(sel("removeGestureRecognizer:"), v.hand.pan)
++		v.hand = nil
++	}
++}
++
++// scrollTarget returns the live scroll view v hands its scrolls to, or nil.
++func (v *view) scrollTarget() *view {
++	t := v.surface.viewOf(v.props.ScrollTarget)
++	if t == nil || t.sc == nil || t.sc.config.Horizontal {
++		return nil
++	}
++	return t
++}
++
++// handShouldBegin lets the pan begin on a drag that goes more up or down
++// than sideways, while v has a target.
++func handShouldBegin(v *view, r objc.ID) bool {
++	if v.scrollTarget() == nil {
++		return false
++	}
++	d := objc.Send[apple.CGPoint](r, selVelocity, v.native)
++	return math.Abs(d.Y) > math.Abs(d.X)
++}
++
++func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
++	v := views[self]
++	if v == nil || v.hand == nil {
++		return
++	}
++	h := v.hand
++	switch objc.Send[int](r, selState) {
++	case stateBegan:
++		h.stopGlide()
++		t := v.scrollTarget()
++		if t == nil {
++			return
++		}
++		h.target = t
++		at := objc.Send[apple.CGPoint](t.native, selContentOffset)
++		if objc.Send[bool](t.native, sel("isDecelerating")) {
++			// Caught while gliding: stop where it is.
++			t.native.Send(sel("setContentOffset:animated:"), at, false)
++			t.scrollEvent(driver.EventMomentumEnd)
++		}
++		h.from = at.Y
++		h.run(v)
++		t.scrollEvent(driver.EventScrollDragStart)
++	case stateChanged:
++		if t := h.live(); t != nil {
++			d := objc.Send[apple.CGPoint](r, selTranslation, v.surface.native)
++			h.place(stretched(t.native, h.from-d.Y))
++		}
++	case stateEnded, stateCancelled, stateFailed:
++		t := h.live()
++		if t == nil {
++			h.stopLink()
++			return
++		}
++		t.scrollEvent(driver.EventScrollDragEnd)
++		start, end := scrollLimits(t.native)
++		at := objc.Send[apple.CGPoint](t.native, selContentOffset)
++		if at.Y < start.Y || at.Y > end.Y {
++			// Stretched past an edge: spring back, which UIKit reports as
++			// scrollViewDidEndScrollingAnimation.
++			at.Y = min(max(at.Y, start.Y), end.Y)
++			h.stopLink()
++			t.native.Send(sel("setContentOffset:animated:"), at, true)
++			return
++		}
++		speed := -objc.Send[apple.CGPoint](r, selVelocity, v.surface.native).Y
++		if math.Abs(speed) < 20 {
++			h.stopLink()
++			h.target = nil
++			t.scrollEvent(driver.EventScrollEnd)
++			return
++		}
++		h.glides, h.speed, h.last = true, speed, 0
++		t.scrollEvent(driver.EventMomentumStart)
++	}
++}
++
++// handGlided steps a glide one frame, until it slows to rest, meets an
++// edge or the finger takes the scroll view; during the drag it only keeps
++// the screen at its full rate.
++func handGlided(self objc.ID, _ objc.SEL, link objc.ID) {
++	v := views[self]
++	if v == nil || v.hand == nil {
++		link.Send(sel("invalidate"))
++		return
++	}
++	h := v.hand
++	if !h.glides {
++		return
++	}
++	t := h.live()
++	if t == nil {
++		h.stopGlide()
++		return
++	}
++	if objc.Send[bool](t.native, sel("isTracking")) {
++		// Caught by the finger: the scroll view's own drag goes on from here.
++		h.stopGlide()
++		return
++	}
++	now := objc.Send[float64](link, sel("targetTimestamp"))
++	if h.last == 0 {
++		h.last = objc.Send[float64](link, selTimestamp)
++	}
++	dt := now - h.last
++	h.last = now
++	h.speed *= math.Pow(decelerationRate, dt*1000)
++	start, end := scrollLimits(t.native)
++	at := objc.Send[apple.CGPoint](t.native, selContentOffset)
++	y := at.Y + h.speed*dt
++	edge := y <= start.Y || y >= end.Y
++	h.place(min(max(y, start.Y), end.Y))
++	if edge || math.Abs(h.speed) < 10 {
++		h.stopGlide()
++	}
++}
++
++// place moves the target's content to offset y.
++func (h *handScroll) place(y float64) {
++	at := objc.Send[apple.CGPoint](h.target.native, selContentOffset)
++	at.Y = y
++	h.target.native.Send(sel("setContentOffset:"), at)
++}
++
++// live returns the target of the drag or glide while it is alive.
++func (h *handScroll) live() *view {
++	t := h.target
++	if t == nil || t.surface.viewOf(t.id) != t {
++		h.target = nil
++		return nil
++	}
++	return t
++}
++
++// run starts the display link on v, at the screen's full rate.
++func (h *handScroll) run(v *view) { h.link = v.surface.fullRateLink(v.native, selHandGlide) }
++
++// stopLink stops the display link.
++func (h *handScroll) stopLink() {
++	if h.link != 0 {
++		stopLink(h.link)
++		h.link = 0
++	}
++}
++
++// stopGlide ends a drag or glide, reporting a glide at rest.
++func (h *handScroll) stopGlide() {
++	h.stopLink()
++	if !h.glides {
++		return
++	}
++	h.glides = false
++	if t := h.live(); t != nil {
++		t.scrollEvent(driver.EventMomentumEnd)
++		t.scrollEvent(driver.EventScrollEnd)
++	}
++	h.target = nil
++}
++
++// stretched is where offset y shows scroll view n, past its edges giving
++// way less the further it goes, as UIScrollView's rubber band.
++func stretched(n objc.ID, y float64) float64 {
++	start, end := scrollLimits(n)
++	d := objc.Send[apple.CGRect](n, selBounds).Size.Height
++	band := func(x float64) float64 { return (1 - 1/(x*0.55/d+1)) * d }
++	switch {
++	case y < start.Y:
++		return start.Y - band(start.Y-y)
++	case y > end.Y:
++		return end.Y + band(y-end.Y)
++	}
++	return y
++}
 diff --git a/internal/platform/macos/wheel.go b/internal/platform/macos/wheel.go
 index b2c7fbc8e..23129ab69 100644
 --- a/internal/platform/macos/wheel.go
@@ -334,3 +650,6 @@ index b2c7fbc8e..23129ab69 100644
  	}
  	return out
  }
+-- 
+2.54.0 (Apple Git-157)
+

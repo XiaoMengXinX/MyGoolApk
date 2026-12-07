@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nsgo-dev/nsgo/cmd/nsgo/apk"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/project"
 	"github.com/nsgo-dev/nsgo/updater"
 
 	"app/internal/telemetry"
@@ -60,7 +60,7 @@ func (a *App) aboutPage(cx *core.Scope) core.Node {
 func displayBuild(cx *core.Scope) string {
 	info := core.App()
 	if cx.Env().OS() == core.OSAndroid && info.Build != "" && info.Build == info.Version {
-		return strconv.Itoa(apk.VersionCode(info.Version))
+		return strconv.Itoa(project.VersionCode(info.Version))
 	}
 	return info.Build
 }

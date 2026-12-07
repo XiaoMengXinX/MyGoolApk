@@ -1,23 +1,9 @@
-From 7b0a06fbef26206a3df6fa081c98c846194bb393 Mon Sep 17 00:00:00 2001
+From 145330ed748509e35e12c8bcf6d620cb9cf4afdb Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Mon, 7 Dec 2026 14:19:05 +0800
-Subject: [PATCH] fix(ios): report NsgoPanGate via UIKit action and cancel
+Date: Tue, 8 Dec 2026 04:07:50 +0800
+Subject: [PATCH 4/7] fix(ios): report NsgoPanGate via UIKit action and cancel
  active pan on reset
 
-NsgoPanGate previously emitted EventPan directly from touchesMoved: and
-touchesEnded:/touchesCancelled: without a target-action selector or an
-active-pan guard in reset. When another recognizer (such as an inner
-UIScrollView pan or a system gesture) prevented or cancelled NsgoPanGate:
-
-- gateMoved called setState:Began and reported GestureBegan immediately,
-  shifting PanValues even when UIKit rejected the transition.
-- reset released the touch without emitting GestureCancelled, leaving
-  PanValues and Go gesture state permanently stranded mid-drag.
-
-Drive pan event reporting from NsgoPanGate's UIKit target-action
-(nsgoPan:), track whether GestureBegan was delivered, and emit
-GestureCancelled from reset if an active pan is reset without a terminal
-action.
 ---
  internal/platform/ios/gesture.go             | 93 ++++++++++++++------
  internal/platform/ios/gesture_export_test.go | 21 +++++

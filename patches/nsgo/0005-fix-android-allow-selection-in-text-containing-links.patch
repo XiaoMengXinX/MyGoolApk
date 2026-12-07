@@ -1,14 +1,14 @@
-From 35708ad458b9465005c45da342fcd3e02993d257 Mon Sep 17 00:00:00 2001
+From 63cacab4e83ad0766f6f1fed7c42a53847643f17 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Mon, 7 Dec 2026 16:38:33 +0800
-Subject: [PATCH] fix(android): allow selection in text containing links
+Date: Tue, 8 Dec 2026 04:07:50 +0800
+Subject: [PATCH 5/7] fix(android): allow selection in text containing links
 
 ---
  .../platform/android/java/dev/oneo/nsgo/NsgoView.java    | 9 ++++++---
  1 file changed, 6 insertions(+), 3 deletions(-)
 
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index beed52863..232648023 100644
+index ed63a1b89..49927b5a9 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 @@ -3329,7 +3329,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {

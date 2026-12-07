@@ -1,7 +1,7 @@
-From 78b90eeb0415ea0e680870405840f85259790f33 Mon Sep 17 00:00:00 2001
+From 32592f2dbd4c2a6bdff2468c531aaa6a203baa11 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Sat, 28 Nov 2026 05:13:41 +0800
-Subject: [PATCH 3/3] feat(updates): try ordered HTTPS mirrors
+Date: Tue, 8 Dec 2026 04:07:50 +0800
+Subject: [PATCH 2/7] feat(updates): try ordered HTTPS mirrors
 
 ---
  changelog.d/update-mirrors.md                 |   3 +
@@ -12,24 +12,24 @@ Subject: [PATCH 3/3] feat(updates): try ordered HTTPS mirrors
  cmd/nsgo/updates_test.go                      |  23 +++
  core/updates.go                               |   4 +-
  docs/architecture/updates.md                  |   1 +
- docs/public/en/building.md                    |   3 +
- internal/backend/updates.go                   |   4 +-
+ docs/public/en/building/publishing.md         |   3 +
+ internal/backend/updates.go                   |   6 +-
  internal/driver/services.go                   |   1 +
  internal/platform/macos/macos.go              |   4 +-
  internal/platform/macos/update_mirrors.go     |  12 ++
  internal/platform/macos/updates.go            |  45 ++++-
  internal/platform/macos/updates_steam.go      |   2 +-
- internal/platform/updates/download.go         |  37 +++-
- internal/platform/updates/download_test.go    |  32 ++++
- internal/platform/updates/mirrors.go          |  70 +++++++
- internal/platform/updates/sparkle_sources.go  | 171 ++++++++++++++++++
+ internal/platform/updatedownload/download.go  |  55 +++++-
+ .../platform/updatedownload/download_test.go  |  32 ++++
+ internal/platform/updates/mirrors.go          |  60 ++++++
+ internal/platform/updates/sparkle_sources.go  | 174 ++++++++++++++++++
  .../platform/updates/sparkle_sources_test.go  |  37 ++++
  internal/platform/updates/updates.go          |  34 ++--
  internal/platform/updates/updates_test.go     |  30 +++
  project/project.go                            |  11 +-
  project/validate.go                           |   2 +-
  skills/nsgo/references/shipping.md            |   2 +
- 25 files changed, 554 insertions(+), 35 deletions(-)
+ 25 files changed, 566 insertions(+), 36 deletions(-)
  create mode 100644 changelog.d/update-mirrors.md
  create mode 100644 internal/platform/macos/update_mirrors.go
  create mode 100644 internal/platform/updates/mirrors.go
@@ -46,10 +46,10 @@ index 000000000..4569c88b8
 +
 +- Try configured HTTPS mirrors for direct updates on Android, macOS and Linux.
 diff --git a/cmd/nsgo/build.go b/cmd/nsgo/build.go
-index 75ebc2140..36ea4fe49 100644
+index 39e1abdbf..99b88f0a1 100644
 --- a/cmd/nsgo/build.go
 +++ b/cmd/nsgo/build.go
-@@ -1849,6 +1849,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
+@@ -2041,6 +2041,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
  	if err := p.validatePlistMinimum(t); err != nil {
  		return err
  	}
@@ -111,10 +111,10 @@ index b38c8a16f..06c15ccab 100644
  // Keep strings as strings: YAML booleans and numbers have their own
  // native types. Reject unsupported values rather than stringify them.
 diff --git a/cmd/nsgo/tags.go b/cmd/nsgo/tags.go
-index 49133de06..343b2aee3 100644
+index 0d9d4ec52..663e2b5bd 100644
 --- a/cmd/nsgo/tags.go
 +++ b/cmd/nsgo/tags.go
-@@ -22,6 +22,9 @@ func goTags(ctx context.Context, p *project, env []string, extra ...string) ([]s
+@@ -24,6 +24,9 @@ func goTags(ctx context.Context, p *project, env []string, extra ...string) ([]s
  	if p.steamBuild(envTarget(env)) {
  		tags = append(tags, steamBuildTag)
  	}
@@ -125,10 +125,10 @@ index 49133de06..343b2aee3 100644
  	return uniqueTags(tags), nil
  }
 diff --git a/cmd/nsgo/updates.go b/cmd/nsgo/updates.go
-index 552cd6a34..993c66489 100644
+index 8bbdc9bfa..6e9255ec6 100644
 --- a/cmd/nsgo/updates.go
 +++ b/cmd/nsgo/updates.go
-@@ -149,6 +149,18 @@ func (p *project) checkUpdateFeed(target string) error {
+@@ -193,6 +193,18 @@ func (p *project) checkUpdateFeed(target string) error {
  	if p.updates() && feedTarget(target) && p.feedBase() == "" {
  		return errors.New("updates: no feed for the appcasts: set updates.feed, or release.github to the repository whose releases hold them")
  	}
@@ -147,10 +147,10 @@ index 552cd6a34..993c66489 100644
  	return nil
  }
  
-@@ -202,6 +214,9 @@ func (p *project) updateLdflags(env []string) []string {
+@@ -246,6 +258,9 @@ func (p *project) updateLdflags(env []string) []string {
  	if feed := p.appcastURL(envTarget(env)); feed != "" && p.updates() {
  		flags = append(flags, fmt.Sprintf("-X '%s.updateFeed=%s'", pkgPath, feed),
- 			fmt.Sprintf("-X %s.updateKey=%s", pkgPath, pkg.EncodePublicKey(p.updatesPublic)))
+ 			fmt.Sprintf("-X %s.updateKey=%s", pkgPath, updatekey.EncodePublic(p.updatesPublic)))
 +		if len(p.Updates.Mirrors) != 0 {
 +			flags = append(flags, fmt.Sprintf("-X %s.updateMirrors=%s", pkgPath, strings.Join(p.Updates.Mirrors, ",")))
 +		}
@@ -158,10 +158,10 @@ index 552cd6a34..993c66489 100644
  	if p.updatesAutomatic() {
  		flags = append(flags, fmt.Sprintf("-X %s.updateAutomatic=1", pkgPath))
 diff --git a/cmd/nsgo/updates_test.go b/cmd/nsgo/updates_test.go
-index c5d8c659f..aa71f920f 100644
+index 9ace0b199..b6d789e38 100644
 --- a/cmd/nsgo/updates_test.go
 +++ b/cmd/nsgo/updates_test.go
-@@ -80,6 +80,29 @@ func TestUpdatesConfig(t *testing.T) {
+@@ -87,6 +87,29 @@ func TestUpdatesConfig(t *testing.T) {
  	}
  }
  
@@ -192,7 +192,7 @@ index c5d8c659f..aa71f920f 100644
  // and check.
  func TestUpdateChannels(t *testing.T) {
 diff --git a/core/updates.go b/core/updates.go
-index 51fd83194..e68324471 100644
+index 3d1cc73d5..35fdc6297 100644
 --- a/core/updates.go
 +++ b/core/updates.go
 @@ -32,6 +32,7 @@ type UpdateCheck struct {
@@ -212,7 +212,7 @@ index 51fd83194..e68324471 100644
  	path, err := driver.UpdateDownload(ctx, d, dir, func(p driver.UpdateDownloadProgress) {
  		if progress != nil {
  			progress(UpdateDownloadProgress(p))
-@@ -196,6 +197,7 @@ func (cx *Scope) CheckForUpdates(background bool, done func(UpdateCheck)) {
+@@ -201,6 +202,7 @@ func (cx *Scope) CheckForUpdates(r UpdateRequest, done func(UpdateCheck)) {
  			c.Managed, c.Store = UpdaterManaged(u.Managed), u.Store
  			c.App, c.Current, c.Version, c.URL, c.Notes = u.App, u.Current, u.Version, u.URL, u.Notes
  			c.Download, c.Signature, c.SHA256, c.Key, c.Size = u.Download, u.Signature, u.SHA256, u.Key, u.Size
@@ -221,58 +221,63 @@ index 51fd83194..e68324471 100644
  				c.Err = errors.New(u.Err)
  			}
 diff --git a/docs/architecture/updates.md b/docs/architecture/updates.md
-index ce0564719..59b3b0906 100644
+index 98a1f3ee9..ec2851d4d 100644
 --- a/docs/architecture/updates.md
 +++ b/docs/architecture/updates.md
-@@ -89,6 +89,7 @@ Linux cannot tell a distribution's package from a downloaded one, so its package
+@@ -97,6 +97,7 @@ Linux cannot tell a distribution's package from a downloaded one, so its package
  
  - Play checks support the immediate flow only, preserve user cancellation, and resume a consented flow when its activity returns. Standalone runtime builds include the checksum-pinned Play In-App Updates SDK; embedding hosts supply it and retain its reflected entry points ([embedding](../public/en/embedding.md#android)).
  - The direct channel reads `releases/latest/download/` by default, so every release must carry the appcast of each target it updates: a target a release leaves out answers 404 until one carries it again.
 +- Direct Android, macOS and Linux builds can embed ordered HTTPS mirror prefixes. The appcast reader tries the origin last, sharing the check deadline across attempts. Android and Linux stage each download separately and verify it before accepting the source. On macOS, Sparkle's delegate uses a loopback relay that serves the original appcast bytes and the selected same-origin package. After a partial transfer the relay requires a matching byte range from the next source. Sparkle verifies the complete package and handles installation.
  - WinSparkle saves `updates.automatic` as the user's choice on the first start, so a later change in `nsgo.yaml` reaches only new installs.
+ - Windows applies a release channel the user chose from the next launch and has no phased rollouts; App Store, Google Play, the web and mini programs have no release channels.
  - Linux asks `OnQuitRequest` before restarting after its package manager finishes. Cancellation keeps the current process running; a deferred answer can finish saving first. The package is already installed on disk. On Windows, WinSparkle waits on its worker thread for the same decision, leaving the app's main thread free; denial prevents installer launch, and cleanup releases an unanswered callback before joining the updater's workers. The approved shutdown bypasses a second close request, so a tray or window-close handler cannot strand an installer beside the old process.
- - The Linux appcast lists signed items for the release's Debian package (`.deb`), Arch package (`.pkg.tar.gz`) and AppImage (`.AppImage`). The Linux backend selects the matching item—installing `.deb` through `pkexec dpkg`, `.pkg.tar.gz`/`.pkg.tar.zst` through `pkexec pacman`, or atomically replacing `$APPIMAGE` with executable permissions before restarting—and falls back to the release's page for installs outside those formats; the backend resolves ownership once at launch, before any appcast request. Android hands its APK to the system installer, which asks the user and keeps store installs out of the direct channel.
-diff --git a/docs/public/en/building.md b/docs/public/en/building.md
-index 700cdabf5..172de5aa7 100644
---- a/docs/public/en/building.md
-+++ b/docs/public/en/building.md
-@@ -643,12 +643,15 @@ updates:
+diff --git a/docs/public/en/building/publishing.md b/docs/public/en/building/publishing.md
+index 9301989c6..a12481a9f 100644
+--- a/docs/public/en/building/publishing.md
++++ b/docs/public/en/building/publishing.md
+@@ -52,6 +52,7 @@ updates:
    key: zE0hx2FZwwHy6X7LbEP3GjTTE3KWfCAp5gsaBysC+vg=  # the public key nsgo keygen prints
    # channel: store                    # direct, store, steam or none; direct by default with a key, none without
    # feed: https://example.com/hello/  # where the appcasts and installers are; by default the latest GitHub release
-+  # mirrors: [https://proxy.example.com/] # HTTPS URL prefixes, tried before the origin
++  # mirrors: [https://proxy.example.com/] # HTTPS URL prefixes tried before the origin, Android, macOS and Linux
    # automatic: false                  # check only when asked; true by default
    # automatic_downloads: true          # Sparkle downloads automatically; false by default, macOS only
- ```
+   # interval: 6h                      # how long automatic checks leave between them, an hour at least; a day by default
+@@ -61,6 +62,8 @@ updates:
+ 2. Each direct build signs its installers and writes `appcast-<target>.xml`, a [Sparkle](https://sparkle-project.org) feed. Upload them with the installers.
+ 3. `-release-notes notes.md` adds release notes to the update prompt.
  
- `nsgo keygen` prints a key pair and writes no file: put the public key in `updates.key` and commit it, and keep the secret one out of the repository, in a password manager and in `NSGO_UPDATES_KEY` where releases build, such as a GitHub Actions secret. Each direct build signs the installers with the secret key and writes `appcast-<target>.xml` beside them, a feed in [Sparkle](https://sparkle-project.org)'s format that the app reads under `feed`: upload the appcasts with the installers. Without the secret key, `build` writes no macOS or Windows appcast, as those install only signed installers, and Linux and Android apps reading an unsigned appcast open the release's page instead of installing its package.
- 
-+On Android, macOS and Linux direct builds with an HTTPS feed, `updates.mirrors` lists reverse proxies in priority order. Each proxy URL is the prefix, including its trailing slash, followed by the full original HTTPS URL. Appcasts and packages hosted on the same origin use this order, with the original URL last. The proxies serve update metadata and packages, and the updater still verifies package signatures before installing. On macOS Sparkle reads through a loopback relay; to resume an interrupted transfer the next source must support byte ranges.
++`updates.mirrors` lists HTTPS reverse proxies in priority order for direct Android, macOS and Linux builds. Each entry is a prefix, with its trailing slash, put before the full original URL. Appcasts and same-origin packages try them in order and the original URL last; the updater still verifies the package signature. On macOS Sparkle reads through a loopback relay, so a transfer resumes on the next source only when it supports byte ranges.
 +
- `-release-notes notes.md` puts a Markdown file of the release's notes, such as its changelog section, into each appcast, rendered as HTML without the file's own raw HTML. Sparkle and WinSparkle show it in their update dialogs, and the prompt on Linux and Android shows it as text below the version, up to 1,500 characters; apps read it as `core.UpdateCheck.Notes`.
- 
- | Target | How a direct build updates |
+ | Platform | How it updates |
+ | --- | --- |
+ | macOS | Sparkle downloads, verifies and installs the new disk image; the app menu gets Check for Updates… |
 diff --git a/internal/backend/updates.go b/internal/backend/updates.go
-index a35afbbb9..d37be265a 100644
+index 65115d0f8..0492e9080 100644
 --- a/internal/backend/updates.go
 +++ b/internal/backend/updates.go
-@@ -8,12 +8,12 @@ import (
+@@ -10,15 +10,15 @@ import (
+ 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
  )
  
- // Set by the nsgo tool with -ldflags -X: updateFeed is this target's appcast, updateKey the public key its downloads are signed with, and updateAutomatic "1" when the app checks on its own.
--var updateFeed, updateKey, updateAutomatic, updateChannel = "", "", "", ""
-+var updateFeed, updateKey, updateAutomatic, updateChannel, updateMirrors string
+-// Set by the nsgo tool with -ldflags -X: updateFeed is this target's appcast, updateKey the public key its downloads are signed with, updateAutomatic "1" when the app checks on its own, and updateInterval the seconds between automatic checks, "" for a day.
+-var updateFeed, updateKey, updateAutomatic, updateChannel, updateInterval = "", "", "", "", ""
++// Set by the nsgo tool with -ldflags -X: updateFeed is this target's appcast, updateKey the public key its downloads are signed with, updateMirrors the comma-separated HTTPS prefixes tried before it, updateAutomatic "1" when the app checks on its own, and updateInterval the seconds between automatic checks, "" for a day.
++var updateFeed, updateKey, updateMirrors, updateAutomatic, updateChannel, updateInterval = "", "", "", "", "", ""
  
  // updateConfig is how the app updates, as the nsgo tool set it from
  // nsgo.yaml's updates; macOS's Sparkle reads its own from Info.plist.
  func updateConfig() updates.Config {
  	info := core.App()
- 	return updates.Config{App: name, ID: id, Version: info.Version, Build: info.Build,
+ 	c := updates.Config{App: name, ID: id, Version: info.Version, Build: info.Build,
 -		Feed: updateFeed, Key: updateKey, Automatic: updateAutomatic == "1", Channel: updateChannel, Development: info.Development}
 +		Feed: updateFeed, Key: updateKey, Mirrors: updateMirrors, Automatic: updateAutomatic == "1", Channel: updateChannel, Development: info.Development}
- }
+ 	if seconds, err := strconv.ParseInt(updateInterval, 10, 64); err == nil && seconds > 0 {
+ 		c.Interval = time.Duration(seconds) * time.Second
+ 	}
 diff --git a/internal/driver/services.go b/internal/driver/services.go
-index 93a968cbb..da9a2d143 100644
+index 06c951690..2f06afcf9 100644
 --- a/internal/driver/services.go
 +++ b/internal/driver/services.go
 @@ -20,6 +20,7 @@ type Update struct {
@@ -284,10 +289,10 @@ index 93a968cbb..da9a2d143 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index 06e1fd877..f4f0f2a2f 100644
+index e42010a5b..c3794b722 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -767,7 +767,9 @@ func Run(app engine.App, opts Options) {
+@@ -769,7 +769,9 @@ func Run(app engine.App, opts Options) {
  		opts.LaunchedAtLogin = login
  		s = startOwn(app, opts)
  	})
@@ -317,12 +322,12 @@ index 000000000..bcdf18821
 +	}
 +}
 diff --git a/internal/platform/macos/updates.go b/internal/platform/macos/updates.go
-index 9b4fb458b..d90d4c6de 100644
+index 8085edfe2..03c847b55 100644
 --- a/internal/platform/macos/updates.go
 +++ b/internal/platform/macos/updates.go
-@@ -20,13 +20,21 @@ var sparkleFailure string
- var sparkleDelegate objc.ID
- var sparkleFound, sparkleNotes string
+@@ -29,13 +29,21 @@ func sparkleChannel() string {
+ 	return apple.GoString(defaults.Send(sel("stringForKey:"), apple.NSString(channelDefault)))
+ }
  
 +type sparkleSources struct {
 +	feed     string
@@ -344,7 +349,7 @@ index 9b4fb458b..d90d4c6de 100644
  	}
  	main := objc.ID(apple.Class("NSBundle")).Send(sel("mainBundle"))
  	path := apple.GoString(main.Send(sel("privateFrameworksPath"))) + "/Sparkle.framework"
-@@ -38,9 +46,9 @@ func startSparkle(c updates.Config) {
+@@ -47,9 +55,9 @@ func startSparkle(c updates.Config) {
  	if controller == 0 {
  		sparkleFailure = "updates: this direct build's Sparkle.framework could not be loaded"
  		log.Printf("nsgo: %s: %s", sparkleFailure, path)
@@ -356,10 +361,10 @@ index 9b4fb458b..d90d4c6de 100644
  		{Cmd: sel("updater:didFindValidUpdate:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, item objc.ID) {
  			sparkleFound = apple.GoString(item.Send(sel("displayVersionString")))
  			sparkleNotes = updates.NotesText(apple.GoString(item.Send(sel("itemDescription"))))
-@@ -49,11 +57,38 @@ func startSparkle(c updates.Config) {
- 		{Cmd: sel("updaterDidNotFindUpdate:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { sparkleFound, sparkleNotes = "", ""; reportSparkle() }},
- 		{Cmd: sel("updater:didAbortWithError:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ objc.ID) { apple.OnMain(reportSparkle) }},
- 		{Cmd: sel("updaterSettingsChanged:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { apple.OnMain(reportSparkle) }},
+@@ -65,11 +73,38 @@ func startSparkle(c updates.Config) {
+ 			}
+ 			return set.Send(sel("set"))
+ 		}},
 -	})
 +	}
 +	var sources sparkleSources
@@ -409,10 +414,10 @@ index 803beab53..59a490979 100644
  func sparkleStatus() driver.UpdaterState {
  	return driver.UpdaterState{Managed: driver.UpdateManagedChannel}
  }
-diff --git a/internal/platform/updates/download.go b/internal/platform/updates/download.go
-index e0aa2a6d4..613955583 100644
---- a/internal/platform/updates/download.go
-+++ b/internal/platform/updates/download.go
+diff --git a/internal/platform/updatedownload/download.go b/internal/platform/updatedownload/download.go
+index e19a06d5b..80e646998 100644
+--- a/internal/platform/updatedownload/download.go
++++ b/internal/platform/updatedownload/download.go
 @@ -12,6 +12,7 @@ import (
  	"os"
  	"path/filepath"
@@ -425,7 +430,7 @@ index e0aa2a6d4..613955583 100644
  	if name == "" || name == "." || name == string(filepath.Separator) {
  		name = "update-" + strings.ReplaceAll(update.Version, "/", "-")
  	}
-+	urls := sources(update.Download, update.Mirrors)
++	urls := Sources(update.Download, update.Mirrors)
 +	var last error
 +	for i, source := range urls {
 +		if err := ctx.Err(); err != nil {
@@ -437,9 +442,9 @@ index e0aa2a6d4..613955583 100644
 +		var path string
 +		if i < len(urls)-1 {
 +			attempt, cancel := context.WithCancel(ctx)
-+			timer := time.AfterFunc(mirrorIdleTimeout, cancel)
++			timer := time.AfterFunc(MirrorIdleTimeout, cancel)
 +			path, last = downloadSource(attempt, source, update, dir, name, key, sig, func(p driver.UpdateDownloadProgress) {
-+				timer.Reset(mirrorIdleTimeout)
++				timer.Reset(MirrorIdleTimeout)
 +				if progress != nil {
 +					progress(p)
 +				}
@@ -476,10 +481,32 @@ index e0aa2a6d4..613955583 100644
  		if err != nil {
  			return "", fmt.Errorf("updater: download: %w", err)
  		}
-diff --git a/internal/platform/updates/download_test.go b/internal/platform/updates/download_test.go
-index f83f27b06..ca7898272 100644
---- a/internal/platform/updates/download_test.go
-+++ b/internal/platform/updates/download_test.go
+@@ -147,3 +180,21 @@ func verifyFile(path string, update driver.Update, key ed25519.PublicKey, sig []
+ 	}
+ 	return nil
+ }
++
++// MirrorIdleTimeout is how long a stalled mirror holds a download before the
++// next source gets a turn; a download making progress keeps the overall
++// deadline.
++const MirrorIdleTimeout = 15 * time.Second
++
++// Sources is the order a download of original tries: each comma-separated
++// HTTPS prefix in mirrors followed by original, then original itself.
++func Sources(original, mirrors string) []string {
++	if mirrors == "" || !strings.HasPrefix(original, "https://") {
++		return []string{original}
++	}
++	prefixes := strings.Split(mirrors, ",")
++	for i, prefix := range prefixes {
++		prefixes[i] = prefix + original
++	}
++	return append(prefixes, original)
++}
+diff --git a/internal/platform/updatedownload/download_test.go b/internal/platform/updatedownload/download_test.go
+index e47335831..268be9761 100644
+--- a/internal/platform/updatedownload/download_test.go
++++ b/internal/platform/updatedownload/download_test.go
 @@ -33,6 +33,38 @@ func signedUpdateFixture(t *testing.T, url string, body []byte) driver.Update {
  	}
  }
@@ -521,10 +548,10 @@ index f83f27b06..ca7898272 100644
  	u := signedUpdateFixture(t, "https://example.com/hello-2.0.apk", body)
 diff --git a/internal/platform/updates/mirrors.go b/internal/platform/updates/mirrors.go
 new file mode 100644
-index 000000000..b65f13df4
+index 000000000..c90114887
 --- /dev/null
 +++ b/internal/platform/updates/mirrors.go
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,60 @@
 +package updates
 +
 +import (
@@ -532,27 +559,15 @@ index 000000000..b65f13df4
 +	"net/url"
 +	"strings"
 +	"time"
-+)
 +
-+// A stalled mirror should give the next source a turn, while a download
-+// making progress keeps the existing overall download deadline.
-+const mirrorIdleTimeout = 15 * time.Second
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/updatedownload"
++)
 +
 +// MirrorDownloadWait is the extra idle time a local Sparkle request needs while
 +// the relay tries the configured upstreams.
 +func (c Config) MirrorDownloadWait() time.Duration {
-+	return time.Duration(strings.Count(c.Mirrors, ",")+1) * mirrorIdleTimeout
-+}
-+
-+func sources(original, mirrors string) []string {
-+	if mirrors == "" || !strings.HasPrefix(original, "https://") {
-+		return []string{original}
-+	}
-+	prefixes := strings.Split(mirrors, ",")
-+	for i, prefix := range prefixes {
-+		prefixes[i] = prefix + original
-+	}
-+	return append(prefixes, original)
++	return time.Duration(strings.Count(c.Mirrors, ",")+1) * updatedownload.MirrorIdleTimeout
 +}
 +
 +// An appcast can link to a download on another server. Leave those URLs on
@@ -570,8 +585,10 @@ index 000000000..b65f13df4
 +	return c.Mirrors
 +}
 +
-+func fetchAppcast(ctx context.Context, c Config) ([]byte, []Item, error) {
-+	urls := sources(c.Feed, c.Mirrors)
++// fetchAppcast reads c's appcast from its sources in order and answers with the
++// first that parses, with the items r allows now (ParseAppcastItems).
++func fetchAppcast(ctx context.Context, c Config, r driver.UpdateRequest) ([]byte, []Item, error) {
++	urls := updatedownload.Sources(c.Feed, c.Mirrors)
 +	var last error
 +	for i, source := range urls {
 +		if err := ctx.Err(); err != nil {
@@ -586,7 +603,7 @@ index 000000000..b65f13df4
 +		cancel()
 +		if err == nil {
 +			var items []Item
-+			items, err = ParseAppcastItems(body)
++			items, err = ParseAppcastItems(body, r, time.Now())
 +			if err == nil {
 +				return body, items, nil
 +			}
@@ -597,10 +614,10 @@ index 000000000..b65f13df4
 +}
 diff --git a/internal/platform/updates/sparkle_sources.go b/internal/platform/updates/sparkle_sources.go
 new file mode 100644
-index 000000000..4d8eebeee
+index 000000000..8e068a5c9
 --- /dev/null
 +++ b/internal/platform/updates/sparkle_sources.go
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,174 @@
 +//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam
 +
 +package updates
@@ -618,6 +635,9 @@ index 000000000..4d8eebeee
 +	"strings"
 +	"sync"
 +	"time"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/updatedownload"
 +)
 +
 +// ServeSparkleSources gives the native updater one local URL for each
@@ -650,7 +670,7 @@ index 000000000..4d8eebeee
 +	mux.HandleFunc("GET "+prefix+"appcast.xml", func(w http.ResponseWriter, r *http.Request) {
 +		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 +		defer cancel()
-+		body, _, err := fetchAppcast(ctx, c)
++		body, _, err := fetchAppcast(ctx, c, driver.UpdateRequest{})
 +		if err != nil {
 +			http.Error(w, "could not read the appcast", http.StatusBadGateway)
 +			return
@@ -667,7 +687,7 @@ index 000000000..4d8eebeee
 +			http.NotFound(w, r)
 +			return
 +		}
-+		streamPackage(w, r, client, sources(pkg.url, c.Mirrors), pkg.size)
++		streamPackage(w, r, client, updatedownload.Sources(pkg.url, c.Mirrors), pkg.size)
 +	})
 +	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 +	go func() { _ = server.Serve(listener) }()
@@ -696,7 +716,7 @@ index 000000000..4d8eebeee
 +			return
 +		}
 +		ctx, cancel := context.WithCancel(r.Context())
-+		timer := time.AfterFunc(mirrorIdleTimeout, cancel)
++		timer := time.AfterFunc(updatedownload.MirrorIdleTimeout, cancel)
 +		n, complete := streamPackageSource(ctx, w, client, source, sent, &size, &started, timer)
 +		cancel()
 +		timer.Stop()
@@ -768,7 +788,7 @@ index 000000000..4d8eebeee
 +func (b progressingBody) Read(p []byte) (int, error) {
 +	n, err := b.Reader.Read(p)
 +	if n > 0 {
-+		b.timer.Reset(mirrorIdleTimeout)
++		b.timer.Reset(updatedownload.MirrorIdleTimeout)
 +	}
 +	return n, err
 +}
@@ -816,10 +836,10 @@ index 000000000..13cc026d8
 +	}
 +}
 diff --git a/internal/platform/updates/updates.go b/internal/platform/updates/updates.go
-index 87a89909c..9c785f76b 100644
+index f114aab68..81fa8bf1b 100644
 --- a/internal/platform/updates/updates.go
 +++ b/internal/platform/updates/updates.go
-@@ -31,6 +31,8 @@ type Config struct {
+@@ -32,6 +32,8 @@ type Config struct {
  	// Feed is this target's appcast, and Key the public EdDSA key its
  	// downloads are signed with, in base64.
  	Feed, Key string
@@ -828,14 +848,14 @@ index 87a89909c..9c785f76b 100644
  	// Automatic has the app check on its own: WinSparkle on its schedule,
  	// and nsgo.Run once a day as the app starts elsewhere.
  	Automatic bool
-@@ -116,23 +118,21 @@ func FindMatching(ctx context.Context, c Config, match func(Item) bool) driver.U
+@@ -137,23 +139,21 @@ func FindMatching(ctx context.Context, c Config, r driver.UpdateRequest, match f
  	if !c.Checks(false) {
  		return u
  	}
 -	body, err := get(ctx, c.Feed)
 -	if err == nil {
 -		var items []Item
--		if items, err = ParseAppcastItems(body); err == nil && Newer(items[0].Build, c.build()) {
+-		if items, err = ParseAppcastItems(body, r, time.Now()); err == nil && len(items) > 0 && Newer(items[0].Build, c.build()) {
 -			chosen := items[0]
 -			u.Version, u.URL, u.Notes = chosen.Version, chosen.Link, chosen.Notes
 -			// Only a package signed with the app's key is installed; an unsigned appcast, which a release built without NSGO_UPDATES_KEY writes, offers the release's page instead.
@@ -849,8 +869,8 @@ index 87a89909c..9c785f76b 100644
 -						u.Download, u.Signature, u.SHA256, u.Key, u.Size = item.Download, item.Signature, item.SHA256, c.Key, item.Size
 -						break
 -					}
-+	_, items, err := fetchAppcast(ctx, c)
-+	if err == nil && Newer(items[0].Build, c.build()) {
++	_, items, err := fetchAppcast(ctx, c, r)
++	if err == nil && len(items) > 0 && Newer(items[0].Build, c.build()) {
 +		chosen := items[0]
 +		u.Version, u.URL, u.Notes = chosen.Version, chosen.Link, chosen.Notes
 +		// Only a package signed with the app's key is installed; an unsigned appcast, which a release built without NSGO_UPDATES_KEY writes, offers the release's page instead.
@@ -868,10 +888,10 @@ index 87a89909c..9c785f76b 100644
  			}
  		}
 diff --git a/internal/platform/updates/updates_test.go b/internal/platform/updates/updates_test.go
-index cb39555dd..5d3faab71 100644
+index 94e707d2a..fd902fe40 100644
 --- a/internal/platform/updates/updates_test.go
 +++ b/internal/platform/updates/updates_test.go
-@@ -115,6 +115,36 @@ func TestFind(t *testing.T) {
+@@ -116,6 +116,36 @@ func TestFind(t *testing.T) {
  	}
  }
  
@@ -892,7 +912,7 @@ index cb39555dd..5d3faab71 100644
 +		}
 +	}
 +	t.Cleanup(func() { imageload.HTTP = was })
-+	got := Find(t.Context(), c)
++	got := Find(t.Context(), c, driver.UpdateRequest{})
 +	if got.Err != "" || got.Version != "1.2" {
 +		t.Fatalf("Find = %+v", got)
 +	}
@@ -909,10 +929,10 @@ index cb39555dd..5d3faab71 100644
  	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
  	serve(t, 200, signed)
 diff --git a/project/project.go b/project/project.go
-index 31b8e0a5a..7b8d6e89b 100644
+index 80f1f4eaa..87b7ea539 100644
 --- a/project/project.go
 +++ b/project/project.go
-@@ -553,11 +553,12 @@ type ReleaseConfig struct {
+@@ -562,11 +562,12 @@ type ReleaseConfig struct {
  
  // UpdatesConfig is nsgo.yaml's updates section.
  type UpdatesConfig struct {
@@ -927,24 +947,24 @@ index 31b8e0a5a..7b8d6e89b 100644
 +	Automatic          *bool    `yaml:"automatic"`
 +	AutomaticDownloads bool     `yaml:"automatic_downloads"`
 +	Channel            string   `yaml:"channel"`
+ 	// Interval is how long automatic checks leave between them, a Go duration such as 6h of at least MinUpdatesInterval; "" for a day.
+ 	Interval string `yaml:"interval"`
  }
- 
- // SteamConfig is nsgo.yaml's steam section.
 diff --git a/project/validate.go b/project/validate.go
-index a5f9b8f4c..3dfcb16a9 100644
+index a863c0682..94200cab9 100644
 --- a/project/validate.go
 +++ b/project/validate.go
-@@ -689,7 +689,7 @@ func (c *Config) validateUpdates() error {
- 		return err
+@@ -751,7 +751,7 @@ func (c *Config) validateUpdates() error {
+ 		}
  	}
  	if u.Key == "" {
--		if u.Channel == "" && (u.Feed != "" || u.Automatic != nil || u.AutomaticDownloads) {
-+		if u.Channel == "" && (u.Feed != "" || len(u.Mirrors) != 0 || u.Automatic != nil || u.AutomaticDownloads) {
+-		if u.Channel == "" && (u.Feed != "" || u.Automatic != nil || u.AutomaticDownloads || u.Interval != "") {
++		if u.Channel == "" && (u.Feed != "" || len(u.Mirrors) != 0 || u.Automatic != nil || u.AutomaticDownloads || u.Interval != "") {
  			return errors.New("updates: key holds no public key; make one with nsgo keygen, or set channel to store")
  		}
  		return nil
 diff --git a/skills/nsgo/references/shipping.md b/skills/nsgo/references/shipping.md
-index 1a960ba8f..5cf6dfe55 100644
+index 3320f5106..3e21233ed 100644
 --- a/skills/nsgo/references/shipping.md
 +++ b/skills/nsgo/references/shipping.md
 @@ -52,6 +52,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre
@@ -956,3 +976,6 @@ index 1a960ba8f..5cf6dfe55 100644
  ```sh
  nsgo build                       # every target nsgo.yaml lists
  nsgo build -target web           # or all, macos, windows, macos_arm64, ios, android_arm64, miniprogram_wechat, minigame_wechat, ...
+-- 
+2.54.0 (Apple Git-157)
+

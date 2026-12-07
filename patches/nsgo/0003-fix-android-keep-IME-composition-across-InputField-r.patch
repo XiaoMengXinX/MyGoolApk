@@ -1,10 +1,9 @@
-From d536f4935d5066c49e1904966a83977d48e82499 Mon Sep 17 00:00:00 2001
+From 8d72c94244db16c01c02820ec0cef856e22f49d1 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Sun, 6 Dec 2026 22:48:25 +0800
-Subject: [PATCH] fix(android): keep IME composition across InputField
+Date: Tue, 8 Dec 2026 04:07:50 +0800
+Subject: [PATCH 3/7] fix(android): keep IME composition across InputField
  reconfigures
 
-Avoid calling setSingleLine, setInputType, setSelection, setImeOptions, or setFilters when their values have not changed, and preserve system-installed filters (such as Android 17's single-line LengthFilter) when updating maxLength. Repeating setSingleLine(true) after clearing filters with an empty array caused TextView.applySingleLine on API 37 to reinstall a LengthFilter via setText(getText()), terminating active IME compositions when a field relayouts.
 ---
  .../java/dev/oneo/nsgo/InputField.java        | 65 ++++++++++++++-----
  .../inputfield/android/widget/EditText.java   | 38 ++++++++++-

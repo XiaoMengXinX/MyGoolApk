@@ -8,11 +8,11 @@ import (
 	"log"
 	"os"
 
-	"github.com/nsgo-dev/nsgo/tsx/pkg"
+	"github.com/nsgo-dev/nsgo/updater/updatekey"
 )
 
 func main() {
-	key, err := pkg.DecodeSecretKey(os.Getenv("NSGO_UPDATES_KEY"))
+	key, err := updatekey.DecodeSecret(os.Getenv("NSGO_UPDATES_KEY"))
 	if err != nil {
 		log.Fatal(err)
 	}
