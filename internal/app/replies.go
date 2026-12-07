@@ -407,12 +407,14 @@ func threadReplyLead(rootID, postAuthorID string, reply backend.Reply) []backend
 // sheet of all of them.
 func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 	a := d.a
+	// The post's other changes, such as a like, leave the replies as they are.
+	postAuthor := core.NewMemo(cx, func() string { return d.feed.Get().Author.ID })
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		r := get()
 		var kids []core.Node
 		for _, child := range r.Children {
 			child := child
-			spans := threadReplyLead(r.ID, d.feed.Get().Author.ID, child)
+			spans := threadReplyLead(r.ID, postAuthor.Get(), child)
 			hasAuthorBadge := slices.ContainsFunc(spans, func(s backend.RichSpan) bool { return s.Kind == backend.SpanAuthor })
 			body := child.Rich
 			if len(body) == 0 && child.Content != "" {
