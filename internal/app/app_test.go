@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -186,6 +187,12 @@ func (b *fakeBackend) SetDeviceProfile(model, hardwareID, salesModel, systemVers
 }
 func (b *fakeBackend) RegenerateDeviceProfile() error          { return nil }
 func (b *fakeBackend) ResetDeviceID(ctx context.Context) error { return nil }
+func (b *fakeBackend) ExportIdentity(parts backend.IdentityParts) ([]byte, error) {
+	return json.Marshal(map[string]any{"uid": b.uid, "parts": parts})
+}
+func (b *fakeBackend) RestoreIdentity([]byte, backend.IdentityParts) (backend.Backend, error) {
+	return b, nil
+}
 func (b *fakeBackend) UnreadCounts(context.Context) (backend.UnreadCounts, error) {
 	return backend.UnreadCounts{}, nil
 }

@@ -101,6 +101,12 @@ type Backend interface {
 	// ResetDeviceID makes the installation a new device, and for a signed-in
 	// account asks the device service for its CDID.
 	ResetDeviceID(ctx context.Context) error
+	// ExportIdentity returns the saved accounts with their credentials, the
+	// device identity, or both, in a form only RestoreIdentity reads.
+	ExportIdentity(parts IdentityParts) ([]byte, error)
+	// RestoreIdentity replaces the parts of the identity an export holds and
+	// returns the backend that uses them; a rejected export changes nothing.
+	RestoreIdentity(data []byte, parts IdentityParts) (Backend, error)
 	// UnreadCounts returns message-center badges.
 	UnreadCounts(ctx context.Context) (UnreadCounts, error)
 	// Notifications returns one page of message-center entries.
@@ -180,6 +186,12 @@ var ErrFeedUnavailable = errors.New("帖子不存在或已被删除")
 // ErrNoSummary is FeedSummary's error when the post has no AI summary:
 // it is too short for one, or the service cannot write one now.
 var ErrNoSummary = errors.New("backend: no summary for this post")
+
+// IdentityParts picks what of the identity ExportIdentity and
+// RestoreIdentity take: the saved accounts, the device, or both.
+type IdentityParts struct {
+	Accounts, Device bool
+}
 
 // ErrSignedOut is RefreshSession's error when the server no longer takes the
 // saved session.

@@ -58,6 +58,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
 				entry(&symbols.Block, "屏蔽规则", routeBlockRules),
 				entry(&symbols.BookmarkOutline, "本地数据", routeLocalData),
+				entry(&symbols.Upload, "备份与恢复", routeBackup),
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
 				entry(&symbols.BugReport, "诊断与反馈", routeDiagnostics),

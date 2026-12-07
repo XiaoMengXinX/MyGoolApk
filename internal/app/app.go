@@ -113,6 +113,7 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.newLocalFeatures(cx)
 	a.newBlockRules(cx)
 	a.newLocalSaves(cx)
+	a.backupFlow = core.NewSignalFunc(cx, (*backupFlow)(nil), nil)
 	a.favoriting = core.NewSignalFunc(cx, (*favoriting)(nil), nil)
 	a.messages = a.newMessageCenter(cx)
 	if active.checkSession {
@@ -153,6 +154,7 @@ type App struct {
 	localOff       *core.Signal[[]localFeature]
 	followOnDevice *core.Signal[bool]
 	saves          localSaves
+	backupFlow     *core.Signal[*backupFlow]
 	favoriting     *core.Signal[*favoriting]
 	// collectionCheck is set while the server says whether there is
 	// room for another collection.
@@ -248,7 +250,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.viewerLayer(), a.rootToasts()}
+	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.backupSheet(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.
@@ -314,6 +316,8 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.collectionsPage(cx, true)
 	case routeLocalData:
 		return a.localDataPage(cx)
+	case routeBackup:
+		return a.backupPage(cx)
 	case routeCollectionNew, routeCollectionEdit:
 		return a.collectionFormPage(cx, r)
 	case routeAccountArticles:
