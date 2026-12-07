@@ -36,6 +36,21 @@ const shellShift = -22
 
 var pageVisible = core.NewKey[func() bool]("page-visible", func() bool { return true })
 
+// onBackWhen shares the condition between predictive back and ordinary back.
+func onBackWhen(cx *core.Scope, takes func() bool, action func()) func() bool {
+	visible := pageVisible.Use(cx)
+	active := func() bool { return visible() && takes() }
+	back := func() bool {
+		if !active() {
+			return false
+		}
+		action()
+		return true
+	}
+	cx.OnBackPressWith(back, core.BackOptions{Takes: active})
+	return back
+}
+
 type route struct {
 	kind, id    string
 	replyID     string

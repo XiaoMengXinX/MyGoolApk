@@ -141,22 +141,15 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 	loaded func(string, *core.Ref), headerScroll func(string)) (core.Node, func() bool) {
 	loading := core.NewSignal(cx, true)
 	failed := core.NewSignal(cx, "")
+	canGoBack := core.NewSignal(cx, false)
 	var web core.Ref
-	deep := false // the view has pages to go back to
 	depth := a.nav.Depth()
 	visible := func() bool {
 		return a.nav.Depth() == depth && (active == nil || active())
 	}
 	// Back leaves the pages the view went on to before it leaves the view,
 	// unless a page it opened covers it: that page takes back.
-	back := func() bool {
-		if !deep || !visible() {
-			return false
-		}
-		web.GoBack()
-		return true
-	}
-	cx.OnBackPress(back)
+	back := onBackWhen(cx, func() bool { return canGoBack.Get() && visible() }, web.GoBack)
 	// A link to a post, a product or another page the app has opens there,
 	// as in the official client, and the view stays on its page.
 	native := func(n core.WebNavigation) (backend.LinkTarget, bool) {
@@ -164,7 +157,7 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 		return t, n.URL != src && t.Kind != backend.LinkExternal && (t.Kind != backend.LinkDrawing || active != nil)
 	}
 	leave := func(n core.WebNavigation) {
-		deep = n.CanGoBack
+		canGoBack.Set(n.CanGoBack)
 		failed.Set("")
 		t, ok := native(n)
 		loading.Set(!ok)
@@ -182,7 +175,7 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 	// The view may have gone to the link by the time it hears of it; it
 	// returns to the page that held the link.
 	settle := func(n core.WebNavigation) {
-		deep = n.CanGoBack
+		canGoBack.Set(n.CanGoBack)
 		loading.Set(n.Loading)
 		if _, ok := native(n); ok && n.CanGoBack {
 			web.GoBack()

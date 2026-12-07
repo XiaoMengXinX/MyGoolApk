@@ -558,6 +558,9 @@ func TestPostEditorEmojiPanelAnimatesAndTakesAndroidBack(t *testing.T) {
 		t.Fatalf("closed emoji panel height = %g", h)
 	}
 	app.Find("text:发布图文")
+	app.Back()
+	app.Advance(time.Second)
+	app.WaitForGone("text:发布图文", time.Second)
 }
 
 func TestArticleSourceEmojiPickerInsertsTheToken(t *testing.T) {

@@ -129,11 +129,10 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		}
 	}
 	if cx.Env().OS() == core.OSAndroid {
-		cx.OnBackPressWith(func() bool {
+		onBackWhen(cx, func() bool { return panel.Get() != chatPanelClosed }, func() {
 			focus.discard()
 			setPanel(chatPanelClosed)
-			return true
-		}, core.BackOptions{Takes: func() bool { return panel.Get() != chatPanelClosed }})
+		})
 	}
 	editor := newChatEditor()
 	cx.Cleanup(onEditorText(editor, text.Set))

@@ -50,6 +50,30 @@ func openTestChat(app *nsgotest.App) {
 	settle(app)
 }
 
+func TestAndroidBackClosesChatPanelThenConversation(t *testing.T) {
+	b := &chatTestBackend{fakeBackend: newFakeBackend()}
+	b.uid = "10"
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }),
+		nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}, Idiom: core.IdiomPhone}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 外观")
+	app.Press("role:switch 预测式返回手势")
+	app.Back()
+	app.Back()
+	openTestChat(app)
+	app.Press("role:button 表情")
+	emoji := "role:button " + backend.EmojiChoices()[0].Text
+	app.Find(emoji)
+	app.Back()
+	app.WaitForGone(emoji, time.Second)
+	app.Find("role:button 表情")
+	app.Back()
+	app.WaitForGone("role:button 表情", time.Second)
+	app.Find("text:酷友")
+}
+
 type profileChatBackend struct {
 	*fakeBackend
 	keys chan string

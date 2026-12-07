@@ -220,12 +220,11 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	}
 	emojiPanel := newComposerEmojiPanel(cx)
 	if cx.Env().OS() == core.OSAndroid {
-		cx.OnBackPressWith(func() bool {
+		onBackWhen(cx, func() bool { return emojiPanel.open.Get() || moreOpen.Get() }, func() {
 			focus.discard()
 			emojiPanel.setOpen(false)
 			moreOpen.Set(false)
-			return true
-		}, core.BackOptions{Takes: func() bool { return emojiPanel.open.Get() || moreOpen.Get() }})
+		})
 	}
 	closeTools := func() {
 		picker.reset()
