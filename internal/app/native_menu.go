@@ -44,8 +44,16 @@ func menuSymbol(glyph *symbol) string {
 		return "folder"
 	case &symbols.Star:
 		return "star"
+	case &symbols.Bookmark, &symbols.BookmarkOutline:
+		return "bookmark"
+	case &symbols.Favorite, &symbols.FavoriteOutline:
+		return "heart"
 	case &symbols.History:
 		return "clock.arrow.circlepath"
+	case &symbols.Refresh:
+		return "arrow.clockwise"
+	case &symbols.DoneAll:
+		return "checkmark.circle"
 	case &postTopIcon:
 		return "arrow.up.to.line"
 	case &symbols.Visibility:
@@ -74,6 +82,14 @@ func menuSymbol(glyph *symbol) string {
 		return "square.and.arrow.up"
 	case &symbols.Person:
 		return "person.text.rectangle"
+	case &symbols.PersonAdd:
+		return "person.badge.plus"
+	case &symbols.PersonRemove:
+		return "person.badge.minus"
+	case &symbols.BookmarkAdd:
+		return "plus.circle"
+	case &symbols.BookmarkRemove:
+		return "minus.circle"
 	}
 	return ""
 }
@@ -117,17 +133,20 @@ type nativeMenuSelection struct {
 
 type nativeMenuButtonSpec struct {
 	ImagePath string
-	Leading   bool
-	Stacked   bool
-	Compact   bool
-	Selected  bool
-	Hidden    bool
-	Style     string
-	Title     string
-	Icon      string
-	FontSize  float64
-	Tint      core.Color
-	Ink       core.Color
+	// Checked leads the title with a checkmark, as a chosen option.
+	Checked  bool
+	Leading  bool
+	Stacked  bool
+	Compact  bool
+	Selected bool
+	Disabled bool
+	Hidden   bool
+	Style    string
+	Title    string
+	Icon     string
+	FontSize float64
+	Tint     core.Color
+	Ink      core.Color
 }
 
 func nativeMenuTrigger(label func() string, testID string, style core.Style, trigger core.View, btnSpec func() nativeMenuButtonSpec, build func(cx *core.Scope) []nativeMenuAction) core.Node {
@@ -165,7 +184,9 @@ func nativeMenuTrigger(label func() string, testID string, style core.Style, tri
 					props["label"] = label()
 				}
 				if btnSpec != nil {
-					props["button"] = btnSpec()
+					button := btnSpec()
+					props["button"] = button
+					props["enabled"] = !button.Disabled
 				}
 				return props
 			},

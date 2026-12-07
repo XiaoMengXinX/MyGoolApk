@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"time"
@@ -26,15 +25,23 @@ func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 				a.nav.Push(route{kind: routeUserInfo, profile: &profile})
 			}),
 			core.Dynamic(func(*core.Scope) core.Node {
+				if !a.localOn(localFollows) {
+					return core.Group{}
+				}
+				glyph, title, follow := u.localFollowAction()
+				return popupAction(glyph, title, follow)
+			}),
+			core.Dynamic(func(*core.Scope) core.Node {
 				if u.uid == a.account.uid.Get() {
 					return core.Group{}
 				}
-				title := "加入黑名单"
-				if u.profile.Get().IsBlocked {
-					title = "移出黑名单"
+				title, block := u.blockAction()
+				var blockItem core.Node = core.Group{}
+				if block != nil {
+					blockItem = popupAction(&symbols.Block, title, block)
 				}
 				return core.Group{
-					popupAction(&symbols.Block, title, func() { u.confirmBlock(title) }),
+					blockItem,
 					popupAction(&symbols.Flag, "举报", func() {
 						if a.requireLogin() {
 							a.openWebPage("举报用户", "https://m.coolapk.com/mp/do?c=user&m=report&id="+url.QueryEscape(u.uid))
@@ -70,14 +77,21 @@ func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 				profile := u.profile.GetUntracked()
 				a.nav.Push(route{kind: routeUserInfo, profile: &profile})
 			}),
+			core.Dynamic(func(*core.Scope) core.Node {
+				if !a.localOn(localFollows) {
+					return core.Group{}
+				}
+				glyph, title, follow := u.localFollowAction()
+				return item(title, glyph, follow)
+			}),
 			core.Show{When: func() bool { return u.uid != a.account.uid.Get() }, Then: func(cx *core.Scope) core.Node {
 				return core.Group{
 					core.Dynamic(func(*core.Scope) core.Node {
-						title := "加入黑名单"
-						if u.profile.Get().IsBlocked {
-							title = "移出黑名单"
+						title, block := u.blockAction()
+						if block == nil {
+							return core.Group{}
 						}
-						return item(title, &symbols.Block, func() { u.confirmBlock(title) })
+						return item(title, &symbols.Block, block)
 					}),
 					item("举报", &symbols.Flag, func() {
 						if a.requireLogin() {
@@ -90,36 +104,47 @@ func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 	}
 }
 
-func (u *userPageState) confirmBlock(title string) {
+// localFollowAction names and runs the device's follow of the user, which
+// is apart from the account's.
+func (u *userPageState) localFollowAction() (*symbol, string, func()) {
 	a := u.a
-	if u.blockBusy || !a.requireLogin() {
-		return
+	if a.localFollowed(followUser, u.uid) {
+		return &symbols.PersonRemove, "取消本地关注", func() { a.setLocalFollow(localFollow{Kind: followUser, ID: u.uid}, false) }
 	}
-	profile := u.profile.GetUntracked()
-	blocked := !profile.IsBlocked
-	gen := a.account.gen
-	// The menu closes before the alert, so use the app's scope for its result.
-	a.cx.ShowAlert(core.AlertConfig{Title: title + "？", Message: profile.Author.Name, Cancelable: true,
-		Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: title}}}, func(choice int) {
-		if choice != 1 || a.account.gen != gen || u.blockBusy {
-			return
+	return &symbols.PersonAdd, "加入本地关注", func() {
+		p := u.profile.GetUntracked().Author
+		a.setLocalFollow(localFollow{Kind: followUser, ID: u.uid, Title: p.Name, LogoURL: p.AvatarURL}, true)
+	}
+}
+
+// blockAction names and runs the menu's block: the block sheet, or, when a
+// rule of the device or the account blocks the user, lifting every one. It
+// runs nothing when there is nowhere to keep a rule.
+func (u *userPageState) blockAction() (string, func()) {
+	a := u.a
+	a.blocks.local.Get()
+	cloud := a.blocks.cloud.Get()
+	p := u.profile.Get()
+	rule := backend.BlockRule{Kind: backend.RuleUser, ID: u.uid, Title: p.Author.Name, LogoURL: p.Author.AvatarURL}
+	profileBlocked := p.IsBlocked && !cloud.loaded && a.account.uid.Get() != ""
+	if a.blockedAnywhere(rule) || profileBlocked {
+		return "解除屏蔽", func() {
+			a.unblockEverywhere(rule, profileBlocked, func(err error) {
+				if err != nil {
+					a.notice("解除屏蔽失败：" + err.Error())
+					return
+				}
+				profile := u.profile.GetUntracked()
+				profile.IsBlocked = false
+				u.profile.Set(profile)
+				a.notice("已解除屏蔽")
+			})
 		}
-		u.blockBusy = true
-		backgroundErr(a, func(ctx context.Context) error { return a.backend.SetUserBlocked(ctx, u.uid, blocked) }, func(err error) {
-			u.blockBusy = false
-			if a.account.gen != gen {
-				return
-			}
-			if err != nil {
-				a.notice(title + "失败：" + err.Error())
-				return
-			}
-			profile := u.profile.GetUntracked()
-			profile.IsBlocked = blocked
-			u.profile.Set(profile)
-			a.notice("已" + title)
-		})
-	})
+	}
+	if !a.canBlock() {
+		return "", nil
+	}
+	return "屏蔽", func() { a.openBlockSheet(blockOffer{choices: []backend.BlockRule{rule}}) }
 }
 
 func (a *App) userInfoPage(cx *core.Scope, p backend.UserProfile) core.Node {

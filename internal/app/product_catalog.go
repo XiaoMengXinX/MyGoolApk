@@ -17,6 +17,10 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 	followed := core.NewSignalFunc(cx, map[string]bool{}, nil)
 	pending := core.NewSignalFunc(cx, map[string]bool{}, nil)
 	toggle := func(e backend.PageEntry, isFollowed bool) {
+		if a.usesLocalFollows() {
+			a.toggleLocalFollow(localFollow{Kind: followProduct, ID: e.ID, Title: e.Title, LogoURL: e.LogoURL})
+			return
+		}
 		if pending.GetUntracked()[e.ID] || !a.requireLogin() {
 			return
 		}
@@ -131,6 +135,9 @@ func (a *App) catalogGridRow(cx *core.Scope, get func() catalogRow, followed, pe
 			item := func() backend.PageEntry { return get().entries[i] }
 			isFollowed := func() bool {
 				e := item()
+				if a.usesLocalFollows() {
+					return a.localFollowed(followProduct, e.ID)
+				}
 				if value, ok := followed.Get()[e.ID]; ok {
 					return value
 				}

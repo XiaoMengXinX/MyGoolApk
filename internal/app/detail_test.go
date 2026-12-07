@@ -491,7 +491,7 @@ func TestPostSavesFolderChangesTogetherAndUsesServerFavoriteCount(t *testing.T) 
 		t.Fatal("folder changes were sent before Save")
 	default:
 	}
-	app.Press("role:button 保存")
+	app.Press("role:button 完成")
 	select {
 	case changes := <-b.writes:
 		if !slices.Equal(changes[0], []string{"folder3"}) || !slices.Equal(changes[1], []string{"folder1"}) {
@@ -500,7 +500,7 @@ func TestPostSavesFolderChangesTogetherAndUsesServerFavoriteCount(t *testing.T) 
 	case <-time.After(time.Second):
 		t.Fatal("Save did not submit the folder changes")
 	}
-	app.WaitForGone("role:button 保存", time.Second)
+	app.WaitForGone("role:button 完成", time.Second)
 	app.WaitFor("role:button 收藏 >> text:21", time.Second)
 }
 
@@ -522,12 +522,10 @@ func (pagedFavoriteBackend) Collections(_ context.Context, _ string, page int, _
 func TestFavoritePickerScrollsLongListsWithoutMovingSave(t *testing.T) {
 	b := pagedFavoriteBackend{newFakeBackend()}
 	b.uid = "42"
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return favoritePickerFixture(cx, b) },
-		nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}),
-		nsgotest.Size(360, 760))
+	app := openFavoritePicker(t, b)
 	app.WaitFor("role:checkbox 第一个收藏单", time.Second)
 	app.FastForward(time.Second)
-	save := app.Find("role:button 保存")
+	save := app.Find("role:button 完成")
 	before := save.WindowFrame()
 	const folders = "id:favorite-folders"
 	app.ScrollTo(folders, core.Point{Y: 12 * favoriteFolderHeight})
@@ -558,8 +556,7 @@ func (b shortFavoriteBackend) Collections(ctx context.Context, _ string, page in
 func TestFavoritePickerDoesNotGrowWhileCheckingForMore(t *testing.T) {
 	b := shortFavoriteBackend{fakeBackend: newFakeBackend(), nextPage: make(chan struct{})}
 	b.uid = "42"
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return favoritePickerFixture(cx, b) },
-		nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}), nsgotest.Size(360, 760))
+	app := openFavoritePicker(t, b)
 	app.WaitFor("role:checkbox 第二个收藏单", time.Second)
 	select {
 	case <-b.nextPage:
@@ -573,14 +570,15 @@ func TestFavoritePickerDoesNotGrowWhileCheckingForMore(t *testing.T) {
 	}
 }
 
-func favoritePickerFixture(cx *core.Scope, b backend.Backend) core.Node {
-	cx.SetTheme(newTheme())
-	floatingTopInsetKey.Provide(cx, func() core.Points { return 110 })
-	a := &App{cx: cx, backend: b, size: core.NewMemo(cx, func() sizeClass { return compact }),
-		toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
-	f := a.newFavorites(cx, &detail{a: a, id: "1"})
-	f.open()
-	return core.View{Class: "bg-background", Style: fill, Children: []core.Node{f.sheet()}}
+// openFavoritePicker opens the favorite sheet of the first post, signed
+// in, on the account's collections.
+func openFavoritePicker(t *testing.T, b backend.Backend) *nsgotest.App {
+	t.Helper()
+	app := start(t, b)
+	openCard(app)
+	app.Press("role:button 收藏")
+	settle(app)
+	return app
 }
 
 func newSummaryTestBackend(uid string, longPost, showAI bool) *streamingSummaryBackend {

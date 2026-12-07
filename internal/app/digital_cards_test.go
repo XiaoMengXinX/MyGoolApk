@@ -71,6 +71,10 @@ func (b catalogBackend) PageEntries(ctx context.Context, q backend.PageQuery) (b
 func TestProductCatalogSwitchesCategory(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		a := &App{cx: cx, backend: catalogBackend{newFakeBackend()}, images: newImageStore(t.TempDir(), "")}
+		a.account.uid = core.NewSignal(cx, "")
+		a.newLocalFeatures(cx)
+		a.newLocalSaves(cx)
+		a.newBlockRules(cx)
 		return a.productCatalog(cx, a.newPageList(cx, backend.ProductCategoriesURL, "数码库", nil, 0, ""), listSpec{})
 	}, nsgotest.Size(400, 800))
 	settle(app)

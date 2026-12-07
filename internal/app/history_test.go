@@ -42,6 +42,33 @@ func TestHistoryKeepsCloudTypeForLegacyLocalRecord(t *testing.T) {
 	}
 }
 
+func TestLocalDataHistoryShowsOnlyLocalRecords(t *testing.T) {
+	results := make(chan historyTestResult, 1)
+	results <- historyTestResult{page: backend.BrowseHistoryPage{Items: []backend.BrowseHistoryItem{
+		{Target: backend.LinkTarget{Kind: backend.LinkFeed, Param: "2"}, Title: "仅云端浏览记录"},
+	}}}
+	b := &historyTestBackend{fakeBackend: newFakeBackend(), results: results, done: t.Context().Done()}
+	b.uid = "9"
+	root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		state := loadLocalState(cx.DataDir())
+		state.History = []historyEntry{{FeedID: "1", Title: "仅本地浏览记录", ViewedAt: time.Now()}}
+		if err := writeLocalState(cx.DataDir(), state); err != nil {
+			t.Fatal(err)
+		}
+		return root(cx)
+	})
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 本地数据")
+	app.Press("role:button 查看本地浏览历史")
+	app.WaitFor("text:仅本地浏览记录", time.Second)
+	if shows(app, "text:仅云端浏览记录") || len(results) != 1 {
+		t.Fatal("opening local history queried the account's browsing history")
+	}
+}
+
 func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 	results := make(chan historyTestResult, 1)
 	now := time.Now()
@@ -57,7 +84,7 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 			Title: "某人的视频", Content: "视频正文摘要"})
 		a.recordHistory(backend.Feed{ID: "3", HistoryLabel: "好物", Author: backend.Author{Name: "某人"}, Content: "好物正文摘要"})
 		a.recordHistory(backend.Feed{ID: "1", Title: "同帖本机记录", Kind: backend.PostVote, Author: backend.Author{Name: "某人"}})
-		return a.historyPage(cx)
+		return a.historyPage(cx, false)
 	}, nsgotest.PendingAlerts())
 	if shows(app, "text:同帖本机记录") {
 		t.Fatal("local rows appeared before the first cloud response")
@@ -93,10 +120,10 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 	if !shows(app, "text:/^话题$/") || shows(app, "text:/^投票$/") {
 		t.Fatal("type badges should identify entities whose title does not already name the type")
 	}
-	app.Press("role:button 清空本机")
+	app.Press("role:button 清空本地")
 	app.Answer(0)
 	app.WaitFor("text:同帖本机记录", time.Second)
-	app.Press("role:button 清空本机")
+	app.Press("role:button 清空本地")
 	app.Answer(1)
 	app.WaitForGone("text:同帖本机记录", time.Second)
 	app.WaitFor("text:同帖旧记录", time.Second)

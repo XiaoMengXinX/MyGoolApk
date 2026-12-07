@@ -157,7 +157,18 @@ func noticeFromObject(object map[string]any, kind backend.NoticeKind) backend.No
 			said = ""
 		}
 	}
+	sender := firstAPIString(object, "fromuid", "from_uid")
+	switch firstAPIString(object, "note_type", "noteType") {
+	case "feedLike":
+		sender = firstAPIString(object, "likeUid", "like_uid", "fromuid", "from_uid")
+	case "atMe", "atCommentMe":
+		sender = firstAPIString(object, "uid", "fromuid", "from_uid")
+	}
+	if kind == backend.NoticesLikes {
+		sender = firstAPIString(object, "likeUid", "like_uid", "fromuid", "from_uid", "uid")
+	}
 	n := backend.Notification{
+		SenderUID: sender,
 		ID:        apiID(object),
 		Title:     firstAPIString(object, "fromusername", "from_username", "username", "title"),
 		Summary:   joinNonEmpty("：", firstAPIString(object, "noteTypeTitle"), said),
@@ -167,7 +178,11 @@ func noticeFromObject(object map[string]any, kind backend.NoticeKind) backend.No
 		Unread:    apiInt(object, "isnew") != 0,
 	}
 	if n.URL == "" {
-		if uid := firstAPIString(object, "fromuid", "from_uid", "uid"); uid != "" {
+		uid := n.SenderUID
+		if uid == "" {
+			uid = firstAPIString(object, "uid")
+		}
+		if uid != "" {
 			n.URL = "/u/" + uid
 		}
 	}
@@ -551,6 +566,11 @@ func (b *coolapkBackend) DeleteCollection(ctx context.Context, id string) error 
 	return err
 }
 
+func (b *coolapkBackend) RemoveUnusableCollectionItems(ctx context.Context, id string) error {
+	_, err := b.client.RemoveUnusableCollectionItemsWithCtx(ctx, id)
+	return err
+}
+
 func (b *coolapkBackend) SetCollectionFollow(ctx context.Context, id string, follow bool) error {
 	if follow {
 		_, err := b.client.FollowCollectionWithCtx(ctx, id)
@@ -825,4 +845,9 @@ func (b *coolapkBackend) SetTopicFollow(ctx context.Context, name, productID str
 		_, err = b.client.UnfollowTopicWithCtx(ctx, name)
 	}
 	return err
+}
+
+func (b *coolapkBackend) UploadCollectionCover(ctx context.Context, image backend.UploadImage) (string, error) {
+	link, err := b.client.UploadCollectionCoverWithCtx(ctx, image.Data)
+	return normalizeCoolapkImage(link), err
 }

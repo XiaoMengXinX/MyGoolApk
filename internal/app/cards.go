@@ -30,9 +30,10 @@ type pageList struct {
 	contentURL        string
 	deviceEnvironment *core.Signal[*backend.Card]
 	// split lets the caller display the tabs of a page as separate lists.
-	split     bool
-	head      []backend.PageEntry
-	inlineTab int
+	split      bool
+	head       []backend.PageEntry
+	inlineTab  int
+	homeBlocks bool
 }
 
 // newPageList lists url and fetches a selector's child only when it has its own list.
@@ -124,6 +125,10 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 			}}, nil
 		}
 	}, entryKey)
+	l.p.filter = func(rows []backend.PageEntry) []backend.PageEntry {
+		return filterEntries(rows, a.blockFilter(l.homeBlocks))
+	}
+	a.watchBlocks(cx, l.p.refilter)
 	a.trackPageList(cx, l)
 	l.p.name = strings.TrimSpace(title + " " + url)
 	return l
@@ -189,10 +194,18 @@ func (l *pageList) choose(c *backend.Card, i int) {
 		l.url, l.title = c.Items[i].URL, c.Items[i].Title
 	}
 	l.cursor, l.contentURL = backend.ListCursor{}, ""
-	l.p.items.Set(l.head)
+	l.p.setItems(l.head)
 	l.p.hasMore.Set(true)
 	l.p.moreErr.Set("")
 	l.p.restart()
+}
+
+// filterEntries leaves out the posts the rules hide.
+func filterEntries(entries []backend.PageEntry, f *backend.BlockFilter) []backend.PageEntry {
+	if f == nil {
+		return entries
+	}
+	return slices.DeleteFunc(slices.Clone(entries), f.HidesEntry)
 }
 
 // openCardItem follows an item of a card: to its page in the app where it has

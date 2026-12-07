@@ -412,3 +412,19 @@ func TestFeedDetailReturnsTheAddressedReplyThread(t *testing.T) {
 		t.Fatalf("target replies = %+v, %v", feed.TargetReplies, err)
 	}
 }
+
+func TestCollectionKeepsDeletedPostPlaceholder(t *testing.T) {
+	entries := entriesFromObjects([]map[string]any{
+		{"entityType": "itemPlaceHolder", "entityId": "31", "title": "抱歉，此动态已被删除"},
+		{"entityType": "itemPlaceHolder", "entityId": "32", "title": "抱歉，此动态已被删除"},
+	})
+	if len(entries) != 2 {
+		t.Fatalf("deleted rows = %v", entries)
+	}
+	for _, entry := range entries {
+		if entry.Card == nil || entry.Card.Kind != backend.CardNote || len(entry.Card.Note) != 1 ||
+			entry.Card.Note[0].Text != "抱歉，此动态已被删除" {
+			t.Errorf("deleted row = %+v", entry)
+		}
+	}
+}

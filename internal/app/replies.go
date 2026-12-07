@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -282,10 +281,10 @@ func (d *detail) removeReply(r backend.Reply) {
 				return
 			}
 			gone := func(x backend.Reply) bool { return x.ID == r.ID }
-			d.nested.items.Set(slices.DeleteFunc(slices.Clone(d.nested.items.GetUntracked()), gone))
-			items := slices.Clone(d.replies.items.GetUntracked())
+			d.nested.setItems(slices.DeleteFunc(slices.Clone(d.nested.sourceItems()), gone))
+			items := slices.Clone(d.replies.sourceItems())
 			if kept := slices.DeleteFunc(items, gone); len(kept) != len(items) {
-				d.replies.items.Set(kept)
+				d.replies.setItems(kept)
 				f := d.feed.GetUntracked()
 				if r.Pinned {
 					f.Pinned = slices.DeleteFunc(slices.Clone(f.Pinned), gone)
@@ -297,7 +296,7 @@ func (d *detail) removeReply(r backend.Reply) {
 			for i := range items {
 				if kept := slices.DeleteFunc(slices.Clone(items[i].Children), gone); len(kept) != len(items[i].Children) {
 					items[i].Children, items[i].ChildrenTotal = kept, items[i].ChildrenTotal-1
-					d.replies.items.Set(items)
+					d.replies.setItems(items)
 					return
 				}
 			}
@@ -367,17 +366,17 @@ func (d *detail) updateReply(id string, fn func(*backend.Reply)) {
 		return r
 	}
 	d.nested.update(id, change)
-	items := slices.Clone(d.replies.items.GetUntracked())
+	items := slices.Clone(d.replies.sourceItems())
 	for i := range items {
 		if items[i].ID == id {
 			items[i] = change(items[i])
-			d.replies.items.Set(items)
+			d.replies.setItems(items)
 			return
 		}
 		if j := slices.IndexFunc(items[i].Children, func(c backend.Reply) bool { return c.ID == id }); j >= 0 {
 			items[i].Children = slices.Clone(items[i].Children)
 			items[i].Children[j] = change(items[i].Children[j])
-			d.replies.items.Set(items)
+			d.replies.setItems(items)
 			return
 		}
 	}
@@ -536,8 +535,8 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 // composer is the bottom sheet that writes a comment or a reply.
 type composer struct {
 	isOpen     *core.Signal[bool]
-	editorArea core.Ref
 	editor     *richeditor.Session
+	editorArea core.Ref
 	text       *core.Signal[string]
 	parentID   string
 	replyTo    *core.Signal[string]
@@ -567,6 +566,7 @@ func newComposer(a *App, cx *core.Scope) *composer {
 	cx.Effect(func() { c.editor.SetEditable(!c.submitting.Get()) })
 	return c
 }
+
 func (c *composer) insertLineBreak(editor *richeditor.Session, key string) bool {
 	if key != "Enter" {
 		return false
@@ -817,12 +817,12 @@ func (d *detail) submitReply() {
 			c.clear()
 			switch {
 			case draft.ParentID == "":
-				items := slices.Clone(d.replies.items.GetUntracked())
+				items := slices.Clone(d.replies.sourceItems())
 				index := 0
 				for index < len(items) && items[index].Pinned {
 					index++
 				}
-				d.replies.items.Set(slices.Insert(items, index, reply))
+				d.replies.setItems(slices.Insert(items, index, reply))
 				f := d.feed.GetUntracked()
 				f.Stats.Comments++
 				d.feed.Set(f)
@@ -842,135 +842,13 @@ func (d *detail) submitReply() {
 	}()
 }
 
-// favorites lists the account's folders and whether the post is in each.
-type favorites struct {
-	d       *detail
-	isOpen  *core.Signal[bool]
-	folders *pager[backend.Collection]
-	changes *core.Signal[map[string]bool]
-	saving  *core.Signal[bool]
-}
-
-const favoriteFolderHeight core.Points = 64
-
-func (a *App) newFavorites(cx *core.Scope, d *detail) *favorites {
-	f := &favorites{
-		d: d, isOpen: core.NewSignal(cx, false), saving: core.NewSignal(cx, false),
-		changes: core.NewSignalFunc[map[string]bool](cx, nil, nil),
-	}
-	var cursor backend.ListCursor
-	f.folders = newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Collection], error) {
-		from := cursor
-		if page == 1 {
-			from = backend.ListCursor{}
-		}
-		return func(ctx context.Context) (pageBatch[backend.Collection], error) {
-			r, err := a.backend.Collections(ctx, d.id, page, from)
-			return pageBatch[backend.Collection]{items: r.Items, hasMore: r.HasMore, apply: func() {
-				cursor = r.Cursor
-				if len(r.Items) != 0 && f.isOpen.GetUntracked() && !cx.Env().ReduceMotion() {
-					cx.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
-						Curve: core.LayoutEaseOut, Duration: sheetExitDuration,
-					}})
-				}
-			}}, err
-		}
-	}, func(col backend.Collection) string { return col.ID })
-	return f
-}
-
-func (f *favorites) open() {
-	if !f.d.a.requireLogin() {
-		return
-	}
-	f.changes.Set(make(map[string]bool))
-	f.isOpen.Set(true)
-	if f.folders.started {
-		f.folders.reset()
-	}
-}
-
-func (f *favorites) sheet() core.Node {
-	return f.d.a.bottomSheetWithHeader(f.isOpen.Get, func() {
-		if !f.saving.GetUntracked() {
-			f.isOpen.Set(false)
-		}
-	}, label("收藏到", textBody, 500, "text-on-surface"),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			folders := pagerList(cx, f.folders, listSpec{
-				inSheet: true, noRefresh: true, quietPaging: true, estimatedSize: favoriteFolderHeight,
-				empty: "暂无收藏单", emptyHint: "在酷安中创建收藏单后可在这里选择。",
-			}, func(cx *core.Scope, get func() backend.Collection, _ core.ListRow) core.Node { return f.folderRow(get) }).list
-			folders.Viewport = core.ListViewportParent
-			folders.Style = core.Style{}
-			folders.Footer = nil
-			return column(core.Style{Gap: 8}, "",
-				core.Scroll{TestID: "favorite-folders", StyleFunc: func() core.Style {
-					return core.Style{MaxHeight: core.Pt(min(4.5*favoriteFolderHeight, cx.Env().Window().Height*0.42))}
-				}, Children: []core.Node{folders}},
-				row(core.Style{JustifyContent: core.JustifyEnd}, "",
-					filledButton("保存", func() bool { return f.isOpen.Get() && len(f.changes.Get()) > 0 && !f.saving.Get() }, f.save)))
-		}))
-}
-
-func (f *favorites) folderRow(get func() backend.Collection) core.Node {
-	checked := func() bool {
-		folder := get()
-		if next, changed := f.changes.Get()[folder.ID]; changed {
-			return next
-		}
-		return folder.Contains
-	}
-	button := tap("", func() {
-		folder := get()
-		changes := maps.Clone(f.changes.GetUntracked())
-		if _, changed := changes[folder.ID]; changed {
-			delete(changes, folder.ID)
-		} else {
-			changes[folder.ID] = !folder.Contains
-		}
-		f.changes.Set(changes)
-	}, core.Style{Direction: core.Row, MinHeight: core.Pt(favoriteFolderHeight), Padding: core.Symmetric(8, 8), Gap: 16, AlignItems: core.AlignCenter}, "",
-		icon(&symbols.Folder, 24, "text-on-surface-variant"),
-		column(fill.Merge(core.Style{Gap: 2}), "",
-			core.Text{ContentFunc: func() string { return get().Name }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 400)},
-			core.Text{ContentFunc: func() string { return formatCount(get().Count) + " 个内容" }, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}),
-		core.Show{When: checked, Then: func(*core.Scope) core.Node {
-			return icon(&symbols.Check, 24, "text-primary")
-		}},
-	)
-	button.Role, button.Checked = core.RoleCheckbox, checked
-	button.Disabled = func() bool { return !f.isOpen.Get() || f.saving.Get() }
-	button.LabelFunc = func() string { return get().Name }
-	return button
-}
-
-func (f *favorites) save() {
-	var addIDs, removeIDs []string
-	changes := f.changes.GetUntracked()
-	for _, folder := range f.folders.items.GetUntracked() {
-		if selected, changed := changes[folder.ID]; changed {
-			if selected {
-				addIDs = append(addIDs, folder.ID)
-			} else {
-				removeIDs = append(removeIDs, folder.ID)
-			}
-		}
-	}
-	f.saving.Set(true)
-	d := f.d
-	background(d.a, func(ctx context.Context) (backend.FavoriteStatus, error) {
-		return d.a.backend.SetCollections(ctx, d.id, addIDs, removeIDs)
-	}, func(status backend.FavoriteStatus, err error) {
-		f.saving.Set(false)
-		if err != nil {
-			d.a.notice("收藏失败：" + err.Error())
-			return
-		}
+// openFavorite opens the favorite sheet for the post, which keeps the
+// post's count when it saves to the account.
+func (d *detail) openFavorite() {
+	d.a.openFavorite(d.feed.GetUntracked(), func(status backend.FavoriteStatus) {
 		feed := d.feed.GetUntracked()
 		feed.Favorited, feed.Stats.Favorites = status.Favorited, status.Count
 		d.feed.Set(feed)
-		f.isOpen.Set(false)
 	})
 }
 

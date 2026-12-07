@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -23,9 +24,13 @@ func TestFeedDecorationsOpenPost(t *testing.T) {
 			b := newFakeBackend()
 			b.feed.Kind, b.feed.Title, b.feed.Price, b.feed.Answers = tc.kind, "图文标题", "¥6300", 3
 			app := start(t, b)
+			// The neighbouring tabs show the post too, out of sight.
 			sel := "text:" + tc.hit
-			if len(app.Query(sel)) > 1 {
-				sel += " >> nth=1"
+			for i, v := range app.Query(sel) {
+				if x := v.WindowFrame().Origin.X; x >= 0 && x < 360 {
+					sel += " >> nth=" + strconv.Itoa(i)
+					break
+				}
 			}
 			size := app.Find(sel).Bounds().Size
 			app.PressAt(sel, core.Point{X: size.Width / 2, Y: size.Height / 2})

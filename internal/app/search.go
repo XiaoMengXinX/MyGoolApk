@@ -199,6 +199,8 @@ func (s *searchPageState) resultTab(cx *core.Scope, keyword string, kind backend
 			return r.Entries, r.HasMore, err
 		}, entryKey),
 	}
+	l.p.filter = func(rows []backend.PageEntry) []backend.PageEntry { return filterEntries(rows, s.a.blockFilter(false)) }
+	s.a.watchBlocks(cx, l.p.refilter)
 	s.a.trackPageList(cx, l)
 	return searchResultTab{query: query, list: l}
 }
@@ -398,7 +400,7 @@ func (s *searchPageState) search(raw string, kind backend.SearchKind, measure bo
 		}
 		s.submitted.Set(next)
 	}
-	s.a.keepSearches(prependUnique(s.a.searchHistory.GetUntracked(), q, 10))
+	s.a.keepSearches(prependUnique(s.a.searchHistory.GetUntracked(), q, recentSearchLimit))
 }
 
 func isNumericFeedID(query string) bool {
@@ -548,6 +550,8 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 			return column(core.Style{}, "", rows...)
 		}))
 }
+
+const recentSearchLimit = 10
 
 // prependUnique moves s to the front of list, keeping at most n entries.
 func prependUnique(list []string, s string, n int) []string {

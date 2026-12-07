@@ -21,7 +21,6 @@ type userPageState struct {
 	err        *core.Signal[string]
 	loading    bool
 	followBusy bool
-	blockBusy  bool
 	home       *pager[backend.PageEntry]
 }
 
@@ -92,6 +91,7 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 			func(_ context.Context, entries []backend.PageEntry, _ int) ([]backend.PageEntry, bool, error) {
 				return entries, false, nil
 			}, func(e backend.PageEntry) string { return e.ID })
+		u.a.filterProfileList(cx, u.uid, u.home)
 		titles = append(titles, "主页")
 		lists = append(lists, u.home)
 		if !profile.HomeFirst {
@@ -186,8 +186,21 @@ func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.U
 				apply: func() { cursor, contentURL = r.Cursor, r.ContentURL }}, nil
 		}
 	}, func(e backend.PageEntry) string { return e.ID })
+	a.filterProfileList(cx, uid, p)
 	p.name = "user list / " + title
 	return p
+}
+
+// filterProfileList keeps the profile owner's posts accessible from their profile.
+func (a *App) filterProfileList(cx *core.Scope, uid string, p *pager[backend.PageEntry]) {
+	if uid == a.backend.SessionUID() {
+		return
+	}
+	p.filter = func(rows []backend.PageEntry) []backend.PageEntry {
+		f := a.profileBlockFilter(uid)
+		return filterEntries(rows, f)
+	}
+	a.watchBlocks(cx, p.refilter)
 }
 
 // peoplePage lists the accounts a user follows, or their followers.
@@ -457,7 +470,12 @@ func nativeCoverIcon(name, symbol string, press func()) core.View {
 
 func (u *userPageState) followButton(cx *core.Scope) core.Node {
 	a := u.a
-	followed := core.NewMemo(cx, func() bool { return u.profile.Get().IsFollowed })
+	followed := core.NewMemo(cx, func() bool {
+		if a.usesLocalFollows() {
+			return a.localFollowed(followUser, u.uid)
+		}
+		return u.profile.Get().IsFollowed
+	})
 	return dynamicShape(cx, func() bool {
 		return u.loaded.Get() && u.uid != a.backend.SessionUID()
 	}, func(cx *core.Scope, visible bool) core.Node {
@@ -480,6 +498,11 @@ func (u *userPageState) followButton(cx *core.Scope) core.Node {
 
 func (u *userPageState) toggleFollow() {
 	a := u.a
+	if a.usesLocalFollows() {
+		p := u.profile.GetUntracked().Author
+		a.toggleLocalFollow(localFollow{Kind: followUser, ID: u.uid, Title: p.Name, LogoURL: p.AvatarURL})
+		return
+	}
 	if u.followBusy || !a.requireLogin() {
 		return
 	}

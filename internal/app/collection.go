@@ -2,21 +2,37 @@ package app
 
 import (
 	"context"
-	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
+
+const routeLocalCollections = "local-collections"
 
 func (a *App) collectionsChanged() {
 	s := a.account.collections
 	s.Set(s.GetUntracked() + 1)
 }
 
-func (a *App) collectionsPage(cx *core.Scope, title string, g *tabGroup) core.Node {
-	open := core.NewSignal(cx, false)
-	checking := false
+// collectionsPage is the account's collections, the ones it follows, and
+// the device's folders. A guest has the device's alone, without tabs.
+func (a *App) collectionsPage(cx *core.Scope, preferLocal bool) core.Node {
+	if a.account.uid.GetUntracked() == "" {
+		add := iconAction(&symbols.Add, "新建收藏夹", func() { a.push(routeCollectionNew, "local") })
+		return a.screen(titled("本地收藏"), add, a.localFoldersList(cx, listSpec{pushed: true}))
+	}
+	tabs := accountTabs(accountCollections)
+	selected := 0
+	if !a.localOn(localFavorites) {
+		tabs = tabs[:2]
+	} else if preferLocal {
+		selected = len(tabs) - 1
+	}
+	g := a.newTabGroup(cx, tabs, selected)
+	g.pushed = true
+	g.local = func(cx *core.Scope, _ int) core.Node { return a.localFoldersList(cx, listSpec{pushed: true}) }
 	revision := a.account.collections.GetUntracked()
 	cx.Effect(func() {
 		next := a.account.collections.Get()
@@ -25,105 +41,27 @@ func (a *App) collectionsPage(cx *core.Scope, title string, g *tabGroup) core.No
 			g.reload(tabPage)
 		}
 	})
-	add := iconAction(&symbols.Add, "新建收藏单", func() {
-		if checking || !a.requireLogin() {
-			return
+	add := core.Dynamic(func(*core.Scope) core.Node {
+		switch {
+		case g.tabs[g.selected.Get()].Kind == tabLocal:
+			return iconAction(&symbols.Add, "新建收藏夹", func() { a.push(routeCollectionNew, "local") })
+		case g.selected.Get() == 0:
+			return iconAction(&symbols.Add, "新建收藏单", a.newCloudCollection)
 		}
-		checking = true
-		backgroundErr(a, a.backend.CheckCollectionCount, func(err error) {
-			checking = false
-			if err != nil {
-				a.notice(err.Error())
-				return
-			}
-			open.Set(true)
-		})
+		return nil
 	})
-	return a.glassScreen(cx, titled(title),
-		core.Show{When: func() bool { return g.selected.Get() == 0 }, Then: func(*core.Scope) core.Node { return add }},
-		func(cx *core.Scope) core.Node {
-			return core.Group{g.view(cx, nil), core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
-				return a.collectionEditor(cx, "", backend.CollectionDraft{}, func() { open.Set(false) }, func(backend.CollectionDetail) {
-					a.collectionsChanged()
-				})
-			}}}
-		},
-	)
-}
-
-func (a *App) collectionEditor(cx *core.Scope, id string, draft backend.CollectionDraft, close func(), onSave func(backend.CollectionDetail)) core.Node {
-	title := core.NewSignal(cx, draft.Title)
-	description := core.NewSignal(cx, draft.Description)
-	public := core.NewSignal(cx, draft.Public)
-	saving := core.NewSignal(cx, false)
-	errText := core.NewSignal(cx, "")
-	heading := "新建收藏单"
-	if id != "" {
-		heading = "编辑收藏单"
-	}
-	canSave := func() bool { return !saving.Get() && strings.TrimSpace(title.Get()) != "" }
-	save := func() {
-		saving.Set(true)
-		errText.Set("")
-		next := backend.CollectionDraft{
-			Title: strings.TrimSpace(title.GetUntracked()), Description: strings.TrimSpace(description.GetUntracked()),
-			CoverURL: draft.CoverURL, Public: public.GetUntracked(),
-		}
-		background(a, func(ctx context.Context) (backend.CollectionDetail, error) {
-			return a.backend.SaveCollection(ctx, id, next)
-		}, func(d backend.CollectionDetail, err error) {
-			saving.Set(false)
-			if err != nil {
-				errText.Set(err.Error())
-				return
-			}
-			close()
-			onSave(d)
-		})
-	}
-	dismiss := func() {
-		if !saving.GetUntracked() {
-			close()
-		}
-	}
-	field := func(name string, value *core.Signal[string], multiline bool, height core.Points) core.Node {
-		return core.Input{
-			Label: name, Placeholder: name, Value: value.Get, OnChange: value.Set,
-			Multiline: multiline, Disabled: saving.Get,
-			Class: "bg-surface-container-high text-on-surface",
-			Style: textStyle(textBody, 400).Merge(core.Style{
-				Height: core.Pt(height), Padding: core.Symmetric(8, 12), CornerRadius: 12,
-			}),
-		}
-	}
-	return a.bottomSheet(func() bool { return true }, dismiss,
-		label(heading, textTitle, 500, "text-on-surface"),
-		field("名称", title, false, 48), field("简介", description, true, 68),
-		row(core.Style{AlignItems: core.AlignCenter}, "",
-			label("公开收藏单", textBody, 400, "text-on-surface"), spacer,
-			appSwitch(public.Get, nil, func(on bool) {
-				if !saving.GetUntracked() {
-					public.Set(on)
-				}
-			}, "公开收藏单")),
-		core.Show{When: func() bool { return errText.Get() != "" }, Then: func(*core.Scope) core.Node {
-			return core.Text{ContentFunc: errText.Get, Style: textStyle(textSecondary, 400), Class: "text-error"}
-		}},
-		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", spacer,
-			textButton("取消", dismiss), filledButton("保存", canSave, save)),
-	)
+	return a.glassScreen(cx, titled("我的收藏"), add, func(cx *core.Scope) core.Node { return g.view(cx, nil) })
 }
 
 func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 	detail := core.NewSignalFunc(cx, backend.CollectionDetail{CollectionDraft: backend.CollectionDraft{Title: title}}, nil)
 	busy := core.NewSignal(cx, false)
-	editing := core.NewSignal(cx, false)
 	detailErr := core.NewSignal(cx, "")
 	closed := false
 	cx.Cleanup(func() { closed = true })
 	owned := func() bool {
 		d := detail.Get()
-		return d.Author.ID != "" && d.Author.ID == a.account.uid.Get() && !d.Default
+		return d.Author.ID != "" && d.Author.ID == a.account.uid.Get()
 	}
 	revision := 0
 	load := func() {
@@ -144,6 +82,13 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 		})
 	}
 	load()
+	// The edit page saves to the server; the detail reads it again. Its own
+	// changes it has applied already.
+	seen := a.account.collections.GetUntracked()
+	changed := func() {
+		seen = a.account.collections.GetUntracked() + 1
+		a.collectionsChanged()
+	}
 	follow := func() {
 		if busy.GetUntracked() || !a.requireLogin() {
 			return
@@ -169,7 +114,7 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 				d.Followed = next
 				detail.Set(d)
 			}
-			a.collectionsChanged()
+			changed()
 		}, func() { busy.Set(false) })
 	}
 	remove := func() {
@@ -182,13 +127,14 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 			}
 			pop := a.nav.popCurrent()
 			busy.Set(true)
-			backgroundErr(a, func(ctx context.Context) error { return a.backend.DeleteCollection(ctx, id) }, func(err error) {
+			// The alert's own scope ends with its callback; the app's keeps the request.
+			backgroundOn(a.cx, func(ctx context.Context) (struct{}, error) { return struct{}{}, a.backend.DeleteCollection(ctx, id) }, func(_ struct{}, err error) {
 				busy.Set(false)
 				if err != nil {
 					a.notice("删除失败：" + err.Error())
 					return
 				}
-				a.collectionsChanged()
+				changed()
 				if !closed {
 					pop()
 				}
@@ -256,20 +202,44 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 			description)
 	})
 	l := a.newPageList(cx, backend.CollectionURLPrefix+id, title, nil, 0, "")
-	actions := core.Show{When: func() bool { return owned() && !busy.Get() }, Then: func(*core.Scope) core.Node {
-		return row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "",
-			textButton("编辑", func() { editing.Set(true) }),
-			iconAction(&symbols.Delete, "删除收藏单", remove))
-	}}
-	editor := core.Show{When: editing.Get, Then: func(cx *core.Scope) core.Node {
-		return a.collectionEditor(cx, id, detail.GetUntracked().CollectionDraft, func() { editing.Set(false) }, func(d backend.CollectionDetail) {
-			revision++
-			current := detail.GetUntracked()
-			current.CollectionDraft = d.CollectionDraft
-			detail.Set(current)
-			a.collectionsChanged()
+	cleanup := func() {
+		cx.ShowAlert(core.AlertConfig{
+			Title: "清除失效内容？", Message: "酷安会清除这个收藏单中已失效的内容。", Cancelable: true,
+			Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清除", Role: core.AlertDestructive}},
+		}, func(choice int) {
+			if choice != 1 || !owned() || busy.GetUntracked() {
+				return
+			}
+			busy.Set(true)
+			backgroundOn(cx, func(ctx context.Context) (struct{}, error) {
+				return struct{}{}, a.backend.RemoveUnusableCollectionItems(ctx, id)
+			}, func(_ struct{}, err error) {
+				busy.Set(false)
+				if err != nil {
+					diaglog.Warnf("collections: account cleanup failed: %v", err)
+					a.notice("清除失败：" + err.Error())
+					return
+				}
+				diaglog.Infof("collections: account cleanup requested")
+				a.notice("酷安已开始清除，约5分钟后完成")
+			})
 		})
+	}
+	actions := core.Show{When: func() bool { return owned() && !busy.Get() }, Then: func(*core.Scope) core.Node {
+		return row(core.Style{AlignItems: core.AlignCenter}, "",
+			iconAction(&symbols.DoneAll, "清除失效内容", cleanup),
+			core.Show{When: func() bool { return !detail.Get().Default }, Then: func(*core.Scope) core.Node {
+				return row(core.Style{AlignItems: core.AlignCenter}, "",
+					textButton("编辑", func() { a.push(routeCollectionEdit, "cloud:"+id) }),
+					iconAction(&symbols.Delete, "删除收藏单", remove))
+			}})
 	}}
+	cx.Effect(func() {
+		if next := a.account.collections.Get(); next != seen {
+			seen = next
+			load()
+		}
+	})
 	return a.screen(func() string { return detail.Get().Title }, actions,
-		a.entryList(cx, l, listSpec{pushed: true, header: header, onRefresh: func() { load(); l.p.reload() }}), editor)
+		a.entryList(cx, l, listSpec{pushed: true, header: header, onRefresh: func() { load(); l.p.reload() }}))
 }

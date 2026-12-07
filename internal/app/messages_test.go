@@ -187,3 +187,43 @@ func TestServiceNotificationActionsFollowSelectedGroup(t *testing.T) {
 		t.Fatal("the previous group's actions are still visible")
 	}
 }
+
+type blockedMessagesBackend struct{ *fakeBackend }
+
+func (b blockedMessagesBackend) BlockRules(context.Context) (backend.BlockConfig, error) {
+	return backend.BlockConfig{Rules: []backend.BlockRule{{Kind: backend.RuleUser, ID: "7", Global: true}}}, nil
+}
+
+func (b blockedMessagesBackend) Notifications(_ context.Context, kind backend.NoticeKind, page int) (backend.NotificationPage, error) {
+	if kind != backend.NoticesAll {
+		return backend.NotificationPage{}, nil
+	}
+	if page == 1 {
+		return backend.NotificationPage{Items: []backend.Notification{{ID: "a", SenderUID: "7", Title: "已屏蔽通知"}}, HasMore: true}, nil
+	}
+	return backend.NotificationPage{Items: []backend.Notification{{ID: "b", SenderUID: "8", Title: "下一页通知"}}}, nil
+}
+
+func (b blockedMessagesBackend) Conversations(context.Context, int) (backend.ConversationPage, error) {
+	return backend.ConversationPage{Items: []backend.Conversation{
+		{Ukey: "a", UID: "7", Title: "已屏蔽会话"}, {Ukey: "b", UID: "8", Title: "普通会话"},
+	}}, nil
+}
+
+func TestGlobalBlockFiltersNotificationsAndConversations(t *testing.T) {
+	b := blockedMessagesBackend{newFakeBackend()}
+	b.uid = "10"
+	app := start(t, b)
+	app.Press("role:tab 我的")
+	settle(app)
+	app.Press("role:button 消息")
+	app.WaitFor("text:下一页通知", time.Second)
+	if shows(app, "text:已屏蔽通知") {
+		t.Fatal("notification from a blocked user is visible")
+	}
+	app.Press("role:button 私信")
+	app.WaitFor("text:普通会话", time.Second)
+	if shows(app, "text:已屏蔽会话") {
+		t.Fatal("conversation with a blocked user is visible")
+	}
+}

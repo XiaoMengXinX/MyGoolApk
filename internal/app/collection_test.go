@@ -124,8 +124,8 @@ func TestCreatingACollectionRefreshesMyCollections(t *testing.T) {
 	settle(app)
 	app.Press("role:button 新建收藏单")
 	settle(app)
-	app.Type("label:名称", "新清单")
-	app.Press("role:button 保存")
+	app.Type("label:标题", "新清单")
+	app.Press("role:button 完成创建")
 	settle(app)
 	if !shows(app, "text:新清单") {
 		t.Fatal("the new collection did not appear")

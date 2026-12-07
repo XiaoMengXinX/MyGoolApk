@@ -24,22 +24,55 @@ type accountShortcut struct {
 
 var defaultAccountShortcuts = []string{"likes", "replies", "articles", "history", "follows", "collections", "ratings", "blocks"}
 
+// defaultGuestShortcuts are a guest's: what the device keeps on its own.
+var defaultGuestShortcuts = []string{"localFollows", "collections", "blocks", "history"}
+
+func (a *App) defaultShortcuts() []string {
+	if a.account.uid.GetUntracked() == "" {
+		return defaultGuestShortcuts
+	}
+	return defaultAccountShortcuts
+}
+
+// myShortcutItems are the entries the 我的 page offers: the account's own
+// lists when signed in, and the device's, which a guest has alone. The
+// collections entry opens the account's and the device's folders together.
 func (a *App) myShortcutItems() []accountShortcut {
 	list := func(title, source string) func() { return func() { a.openList(title, source) } }
 	uid := a.account.uid.GetUntracked()
-	items := []accountShortcut{
-		{"likes", "我的赞", &symbols.FavoriteOutline, list("我的赞", backend.MyLikesURL)},
-		{"replies", "我的回复", &symbols.Comment, list("我的回复", accountReplies)},
-		{"articles", "我的图文", &symbols.Article, func() { a.push(routeAccountArticles, uid) }},
-		{"history", "浏览历史", &symbols.History, a.openHistory},
-		{"follows", "我的关注", &symbols.Tag, list("我的关注", accountFollows)},
-		{"collections", "我的收藏", &symbols.Folder, list("我的收藏", accountCollections)},
-		{"ratings", "我的点评", &symbols.Star, list("我的点评", accountRatings)},
-		{"blocks", "黑名单", &symbols.Block, list("黑名单", backend.MyBlocksURL)},
-		{"equipment", "我的装备", &symbols.Devices, func() {
-			a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(uid))
-		}},
-		{"qr", "二维码名片", &symbols.QrCode, func() { a.push(routeProfileQR, uid) }},
+	collections := "我的收藏"
+	if uid == "" {
+		collections = "本地收藏"
+	}
+	var items []accountShortcut
+	if uid != "" {
+		items = append(items,
+			accountShortcut{"likes", "我的赞", &symbols.FavoriteOutline, list("我的赞", backend.MyLikesURL)},
+			accountShortcut{"replies", "我的回复", &symbols.Comment, list("我的回复", accountReplies)},
+			accountShortcut{"articles", "我的图文", &symbols.Article, func() { a.push(routeAccountArticles, uid) }})
+	}
+	items = append(items, accountShortcut{"history", "浏览历史", &symbols.History, a.openHistory})
+	if uid != "" {
+		items = append(items, accountShortcut{"follows", "我的关注", &symbols.Tag, list("我的关注", accountFollows)})
+	}
+	if a.localOn(localFollows) {
+		items = append(items, accountShortcut{"localFollows", "本地关注", &symbols.Person, func() { a.push(routeLocalFollows, "") }})
+	}
+	if uid != "" || a.localOn(localFavorites) {
+		items = append(items, accountShortcut{"collections", collections, &symbols.Folder, list(collections, accountCollections)})
+	}
+	if uid != "" {
+		items = append(items, accountShortcut{"ratings", "我的点评", &symbols.Star, list("我的点评", accountRatings)})
+	}
+	if uid != "" || a.localOn(localBlocks) {
+		items = append(items, accountShortcut{"blocks", "屏蔽规则", &symbols.Block, a.openBlockRules})
+	}
+	if uid != "" {
+		items = append(items,
+			accountShortcut{"equipment", "我的装备", &symbols.Devices, func() {
+				a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(uid))
+			}},
+			accountShortcut{"qr", "二维码名片", &symbols.QrCode, func() { a.push(routeProfileQR, uid) }})
 	}
 	if !a.cx.Env().Desktop() {
 		items = append(items, accountShortcut{"scan", "扫一扫", &symbols.QrCodeScanner, func() { a.push(routeQRScanner, "") }})
@@ -47,9 +80,9 @@ func (a *App) myShortcutItems() []accountShortcut {
 	return items
 }
 
-func partitionShortcuts(all []accountShortcut, ids []string) (shown, hidden []accountShortcut) {
+func partitionShortcuts(all []accountShortcut, ids, defaults []string) (shown, hidden []accountShortcut) {
 	if ids == nil {
-		ids = defaultAccountShortcuts
+		ids = defaults
 	}
 	for _, id := range ids {
 		if i := slices.IndexFunc(all, func(item accountShortcut) bool { return item.id == id }); i >= 0 {
@@ -68,7 +101,8 @@ func partitionShortcuts(all []accountShortcut, ids []string) (shown, hidden []ac
 }
 
 func (a *App) myShortcuts() core.Node {
-	shown, _ := partitionShortcuts(a.myShortcutItems(), a.account.shortcuts.Get())
+	a.localOff.Get()
+	shown, _ := partitionShortcuts(a.myShortcutItems(), a.account.shortcuts.Get(), a.defaultShortcuts())
 	header := accountSectionAction("快捷入口", "更多功能", &symbols.ChevronRight, func() { a.push(routeAccountShortcuts, "") })
 	rows := []core.Node{header}
 	const columns = 4
@@ -137,7 +171,7 @@ func (a *App) accountShortcutsPage(cx *core.Scope) core.Node {
 				return column(core.Style{Padding: core.All(16)}, "", listGroup(items...), bottomSpace(24, true))
 			}
 
-			shown, hidden := partitionShortcuts(all, a.account.shortcuts.Get())
+			shown, hidden := partitionShortcuts(all, a.account.shortcuts.Get(), a.defaultShortcuts())
 			ids, titles := make([]string, len(shown)), make([]string, len(shown))
 			for i, item := range shown {
 				ids[i], titles[i] = item.id, item.title

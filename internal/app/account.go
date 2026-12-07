@@ -164,9 +164,7 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 		return column(core.Style{Height: core.Pt(96), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "", spinner())
 	})
 	shortcuts := core.Dynamic(func(cx *core.Scope) core.Node {
-		if !signedIn() {
-			return listGroup(listItem(&symbols.History, "浏览历史", nil, a.openHistory))
-		}
+		a.account.uid.Get()
 		return a.myShortcuts()
 	})
 	messages := core.View{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{
@@ -241,8 +239,9 @@ func accountTabs(source string) []pageTab {
 		}
 	case accountCollections:
 		return []pageTab{
-			{Title: "我的", Kind: tabPage, URL: backend.MyCollectionsURL},
-			{Title: "关注", Kind: tabPage, URL: backend.FollowedCollectionsURL},
+			{Title: "云端收藏", Kind: tabPage, URL: backend.MyCollectionsURL},
+			{Title: "云端关注", Kind: tabPage, URL: backend.FollowedCollectionsURL},
+			{Title: "本地收藏", Kind: tabLocal},
 		}
 	case accountReplies:
 		return []pageTab{

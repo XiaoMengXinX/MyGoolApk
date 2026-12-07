@@ -63,8 +63,29 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 			})
 	}
 	load()
+	// target is what the page is, as the device follows it.
+	target := func() localFollow {
+		d := detail.GetUntracked()
+		if productID != "" {
+			return localFollow{Kind: followProduct, ID: productID, Title: d.Title, LogoURL: d.LogoURL}
+		}
+		return localFollow{Kind: followTopic, ID: name, Title: name, LogoURL: d.LogoURL}
+	}
+	// withFollow is the detail with a guest's follow on the device.
+	withFollow := func() backend.TopicDetail {
+		d := detail.Get()
+		if a.usesLocalFollows() {
+			t := target()
+			d.Followed = a.localFollowed(t.Kind, t.ID)
+		}
+		return d
+	}
 	busy := false
 	follow := func() {
+		if a.usesLocalFollows() {
+			a.toggleLocalFollow(target())
+			return
+		}
 		if busy || !a.requireLogin() {
 			return
 		}
@@ -123,7 +144,35 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 		}
 		return actionPopup(core.PlaceBottom, core.AlignEnd, "发布", trigger, actions...)
 	}}
-	trailing := row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", search, writer)
+	more := core.Show{When: loaded.Get, Then: func(*core.Scope) core.Node {
+		follow := target
+		node := func() backend.BlockRule {
+			d := detail.GetUntracked()
+			kind := backend.NodeTopic
+			if productID != "" {
+				kind = backend.NodeProduct
+			}
+			return backend.BlockRule{Kind: backend.RuleNode, ID: backend.NodeFullID(kind, d.ID), Title: d.Title, LogoURL: d.LogoURL}
+		}
+		return actionPopup(core.PlaceBottom, core.AlignEnd, "更多", menuIcon(&symbols.More, "text-on-surface"),
+			core.Dynamic(func(*core.Scope) core.Node {
+				if !a.localOn(localFollows) {
+					return core.Group{}
+				}
+				f := follow()
+				if a.localFollowed(f.Kind, f.ID) {
+					return popupAction(&symbols.BookmarkRemove, "取消本地关注", func() { a.setLocalFollow(f, false) })
+				}
+				return popupAction(&symbols.BookmarkAdd, "加入本地关注", func() { a.setLocalFollow(follow(), true) })
+			}),
+			core.Dynamic(func(*core.Scope) core.Node {
+				if node().ID == "" || !a.canBlock() {
+					return core.Group{}
+				}
+				return popupAction(&symbols.Block, "屏蔽", func() { a.openBlockSheet(blockOffer{choices: []backend.BlockRule{node()}}) })
+			}))
+	}}
+	trailing := row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", search, writer, more)
 	return a.glassScreen(cx, shown, trailing, func(cx *core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			switch {
@@ -134,7 +183,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 			}
 			d := core.Untracked(cx, detail.Get)
 			if len(d.Tabs) == 0 {
-				head := a.topicHead(cx, detail.Get, follow, nil)
+				head := a.topicHead(cx, withFollow, follow, nil)
 				feeds := newPager(cx, func(ctx context.Context, page int) ([]backend.Feed, bool, error) {
 					r, err := a.backend.Feed(ctx, backend.FeedQuery{Kind: backend.FeedTopic, Topic: name, ProductID: productID, Page: page})
 					return r.Feeds, r.HasMore, err
@@ -144,7 +193,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 						return a.feedCard(cx, get, true, nil)
 					})
 			}
-			return a.topicTabs(cx, d, detail.Get, follow)
+			return a.topicTabs(cx, d, withFollow, follow)
 		})
 	})
 }
@@ -338,12 +387,15 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 	if url == accountRatings {
 		return a.myRatingsPage(cx)
 	}
+	if id, ok := strings.CutPrefix(url, localFolderURL); ok {
+		return a.localFolderPage(cx, id)
+	}
+	if url == accountCollections {
+		return a.collectionsPage(cx, false)
+	}
 	if tabs := accountTabs(url); tabs != nil {
 		g := a.newTabGroup(cx, tabs, 0)
 		g.pushed = true
-		if url == accountCollections {
-			return a.collectionsPage(cx, title, g)
-		}
 		return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node { return g.view(cx, nil) })
 	}
 	switch url {

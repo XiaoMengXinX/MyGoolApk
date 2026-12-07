@@ -255,6 +255,8 @@ func TestChatKeepsOlderPageAfterSending(t *testing.T) {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, backend: b, size: core.NewMemo(cx, func() sizeClass { return compact })}
 		a.newAccountState(cx)
+		a.newLocalFeatures(cx)
+		a.newBlockRules(cx)
 		a.messages = a.newMessageCenter(cx)
 		return core.View{TestID: "conversation", Style: fill, Children: []core.Node{
 			a.chatPage(cx, base64.RawURLEncoding.EncodeToString([]byte("thread\x0012\x00酷友")), nil),

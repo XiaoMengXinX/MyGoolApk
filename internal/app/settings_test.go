@@ -213,7 +213,6 @@ func TestPrivacySettingsShowDisabledStatisticsInDevelopment(t *testing.T) {
 			t.Fatalf("%s should be off and disabled in this build", name)
 		}
 	}
-	app.Find("role:switch 保存本机浏览历史")
 	app.Find("role:button 清理图片缓存")
 	app.WaitFor("text:0 B", time.Second)
 	app.Press("role:button 图片缓存上限")

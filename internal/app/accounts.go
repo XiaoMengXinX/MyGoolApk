@@ -53,10 +53,7 @@ func (a *App) accountsPage(cx *core.Scope) core.Node {
 					return row(core.Style{Height: core.Pt(64), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "", spinner())
 				}
 				rows := accounts.Get()
-				if len(rows) == 0 {
-					return core.Group{}
-				}
-				items := make([]core.Node, 0, len(rows))
+				items := make([]core.Node, 0, len(rows)+1)
 				for _, account := range rows {
 					active := account.ID == activeUID
 					name := account.Name
@@ -90,7 +87,7 @@ func (a *App) accountsPage(cx *core.Scope) core.Node {
 					}
 					items = append(items, row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", accountRow, action))
 				}
-				return listGroup(items...)
+				return listGroup(append(items, a.guestAccountRow(activeUID == ""))...)
 			}),
 			core.Dynamic(func(*core.Scope) core.Node {
 				if a.sessionBusy.Get() {
@@ -103,6 +100,33 @@ func (a *App) accountsPage(cx *core.Scope) core.Node {
 			}},
 			bottomSpace(24, true),
 		)}})
+}
+
+// guestAccountRow is the guest among the accounts: switching to it signs
+// out and keeps every account saved, to switch back to.
+func (a *App) guestAccountRow(active bool) core.Node {
+	lines := []core.Node{core.Text{Content: "游客", MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)}}
+	if active {
+		lines = append(lines, label("当前身份", textCaption, 400, "text-on-surface-variant"))
+	} else {
+		lines = append(lines, label("不登录浏览，已保存的账号保留", textCaption, 400, "text-on-surface-variant"))
+	}
+	content := []core.Node{
+		column(core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+			"bg-surface-container-highest", icon(&symbols.Person, 24, "text-on-surface-variant")),
+		column(fill, "", lines...),
+	}
+	style := fill.Merge(core.Style{Direction: core.Row, MinHeight: core.Pt(64), Padding: core.Symmetric(8, 12), Gap: 12, AlignItems: core.AlignCenter})
+	if active {
+		return row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", row(style, "", content...),
+			row(core.Style{Width: core.Pt(48), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "",
+				icon(&symbols.Check, 24, "text-primary")))
+	}
+	guest := tap("切换到游客", func() {
+		a.changeAccount("guest", func() (backend.Backend, error) { return a.backend.SwitchAccount("") }, true, "已切换到游客", nil)
+	}, style, "", content...)
+	guest.Disabled = a.sessionBusy.Get
+	return row(core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Right: 52}}, "", guest)
 }
 
 func (a *App) changeAccount(action string, work func() (backend.Backend, error), clearWebsite bool, notice string, unchanged func()) {

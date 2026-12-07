@@ -110,6 +110,10 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.diagnostics = a.newDiagnostics(cx)
 	a.handleIncomingLinks(cx, first)
 	a.newAccountState(cx)
+	a.newLocalFeatures(cx)
+	a.newBlockRules(cx)
+	a.newLocalSaves(cx)
+	a.favoriting = core.NewSignalFunc(cx, (*favoriting)(nil), nil)
 	a.messages = a.newMessageCenter(cx)
 	if active.checkSession {
 		a.refreshSession()
@@ -129,22 +133,30 @@ type appSession struct {
 
 // App owns the state the pages share.
 type App struct {
-	cx                *core.Scope
-	dir               string
-	backend           backend.Backend
-	setSession        func(appSession)
-	sessionBusy       *core.Signal[bool]
-	images            *imageStore
-	nav               *pageStack
-	tab               *core.Signal[int]
-	size              *core.Memo[sizeClass]
-	lists             []*pageList             // the server lists shown, which a post's page keeps current
-	seeds             map[string]backend.Feed // posts a card shows, until the page loads the full post
-	local             localState
-	toasts            *core.Signal[[]*appNotice]
-	nativeHDR         bool
-	toastLayers       *core.Signal[[]*toastLayer] // the layers that can show toasts, oldest first
-	account           accountState
+	cx             *core.Scope
+	dir            string
+	backend        backend.Backend
+	setSession     func(appSession)
+	sessionBusy    *core.Signal[bool]
+	images         *imageStore
+	nav            *pageStack
+	tab            *core.Signal[int]
+	size           *core.Memo[sizeClass]
+	lists          []*pageList             // the server lists shown, which a post's page keeps current
+	seeds          map[string]backend.Feed // posts a card shows, until the page loads the full post
+	local          localState
+	toasts         *core.Signal[[]*appNotice]
+	nativeHDR      bool
+	toastLayers    *core.Signal[[]*toastLayer] // the layers that can show toasts, oldest first
+	account        accountState
+	blocks         blockRules
+	localOff       *core.Signal[[]localFeature]
+	followOnDevice *core.Signal[bool]
+	saves          localSaves
+	favoriting     *core.Signal[*favoriting]
+	// collectionCheck is set while the server says whether there is
+	// room for another collection.
+	collectionCheck   bool
 	messages          *messageCenter
 	viewing           *core.Signal[*viewer] // the open viewer's pictures, nil when it is closed
 	browser           core.Ref
@@ -236,7 +248,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.viewerLayer(), a.rootToasts()}
+	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.
@@ -293,7 +305,17 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	case routePostVersion:
 		return a.postVersionPage(cx, r.id)
 	case routeHistory:
-		return a.historyPage(cx)
+		return a.historyPage(cx, r.id == "local")
+	case routeBlockRules:
+		return a.blockRulesPage(cx, r.id == "local")
+	case routeLocalFollows:
+		return a.localFollowsPage(cx)
+	case routeLocalCollections:
+		return a.collectionsPage(cx, true)
+	case routeLocalData:
+		return a.localDataPage(cx)
+	case routeCollectionNew, routeCollectionEdit:
+		return a.collectionFormPage(cx, r)
 	case routeAccountArticles:
 		return a.myArticlesPage(cx, r.id)
 	case routeAccountCards:

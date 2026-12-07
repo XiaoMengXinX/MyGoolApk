@@ -35,7 +35,7 @@ func (a *App) conversationsPage(cx *core.Scope) core.Node {
 						return
 					}
 					if len(deleted) > 0 {
-						p.items.Set(slices.DeleteFunc(slices.Clone(p.items.GetUntracked()), func(c backend.Conversation) bool {
+						p.setItems(slices.DeleteFunc(slices.Clone(p.sourceItems()), func(c backend.Conversation) bool {
 							return slices.Contains(deleted, c.Ukey)
 						}))
 						p.restart()

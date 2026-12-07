@@ -688,6 +688,20 @@ func entriesFromObjects(objects []map[string]any) []backend.PageEntry {
 				})
 			}
 			return
+		case "itemPlaceHolder":
+			if title := cleanAPIText(firstAPIString(o, "title")); title != "" {
+				id := apiID(o)
+				key := "collection-placeholder:" + id
+				if id == "" || !seen[key] {
+					seen[key] = true
+					if id == "" {
+						key = ""
+					}
+					note := &backend.Card{Kind: backend.CardNote, Note: []backend.RichSpan{{Text: title}}}
+					entries = append(entries, backend.PageEntry{Kind: backend.EntryCard, ID: key, Card: note})
+				}
+			}
+			return
 		case "collection":
 			if id := apiID(o); id != "" && !seen["collection:"+id] {
 				seen["collection:"+id] = true

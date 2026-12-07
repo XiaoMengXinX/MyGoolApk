@@ -43,7 +43,7 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, ba
 	open := func() { a.openFeed(get()) }
 	card := core.View{Class: "bg-background", Children: []core.Node{
 		through(column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "",
-			a.feedHeader(cx, get, 40, badge),
+			a.feedHeader(cx, get, 40, badge, a.feedCardMenu(get)),
 			dynamicShape(cx, func() *backend.PurchasePrice { return get().PurchasePrice }, func(_ *core.Scope, price *backend.PurchasePrice) core.Node {
 				if price == nil {
 					return core.Group{}
@@ -170,7 +170,8 @@ func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), b
 	return chip
 }
 
-func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Points, badge core.Node) core.Node {
+// feedHeader is a post's author row; menu, when set, ends it.
+func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Points, badge, menu core.Node) core.Node {
 	author := func() backend.Author { return get().Author }
 	meta := func() string {
 		f := get()
@@ -200,6 +201,7 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 				return tonalPill(kind.Label)
 			}
 		}),
+		menu,
 	))
 }
 

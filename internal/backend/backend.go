@@ -81,7 +81,8 @@ type Backend interface {
 	SavedAccounts() []Author
 	// ImportSession validates the web credentials and activates the account.
 	ImportSession(ctx context.Context, uid, username, token string) (Backend, error)
-	// SwitchAccount activates a saved account without changing its credentials.
+	// SwitchAccount activates a saved account without changing its
+	// credentials; "" signs out to a guest, keeping the account saved.
 	SwitchAccount(uid string) (Backend, error)
 	// RemoveAccount forgets the credentials. Removing the active account returns
 	// a guest backend. Removing another account returns the current backend.
@@ -146,6 +147,12 @@ type Backend interface {
 	// SetUserFollow follows or unfollows a user.
 	SetUserFollow(ctx context.Context, uid string, follow bool) error
 	SetUserBlocked(ctx context.Context, uid string, blocked bool) error
+	// BlockRules reads the signed-in account's block rules: its home feed
+	// rules and, as Global user rules, its blacklist.
+	BlockRules(ctx context.Context) (BlockConfig, error)
+	// SetBlockRule adds or removes one of the account's rules. A Global rule
+	// is a user on the blacklist; the others are home feed rules.
+	SetBlockRule(ctx context.Context, rule BlockRule, block bool) error
 	// Collections lists favorite folders and whether feedID is in each.
 	Collections(ctx context.Context, feedID string, page int, cursor ListCursor) (CollectionPage, error)
 	// SetCollections updates a feed's folder membership and returns its overall favorite status.
@@ -154,7 +161,11 @@ type Backend interface {
 	SetCollectionFollow(ctx context.Context, id string, follow bool) error
 	CheckCollectionCount(ctx context.Context) error
 	SaveCollection(ctx context.Context, id string, draft CollectionDraft) (CollectionDetail, error)
+	// UploadCollectionCover uploads a cover cropped to 20:9 and returns its
+	// URL for a draft's CoverURL.
+	UploadCollectionCover(ctx context.Context, image UploadImage) (string, error)
 	DeleteCollection(ctx context.Context, id string) error
+	RemoveUnusableCollectionItems(ctx context.Context, id string) error
 	// DeleteReply removes a comment or a nested reply of the account's.
 	DeleteReply(ctx context.Context, id string) error
 	// CreateReply publishes a comment or a nested reply.
@@ -162,6 +173,9 @@ type Backend interface {
 	// CreateFeed publishes a feed and returns the server's published post.
 	CreateFeed(ctx context.Context, draft FeedDraft) (Feed, error)
 }
+
+// ErrFeedUnavailable is the server's definitive response for a missing or deleted post.
+var ErrFeedUnavailable = errors.New("帖子不存在或已被删除")
 
 // ErrNoSummary is FeedSummary's error when the post has no AI summary:
 // it is too short for one, or the service cannot write one now.

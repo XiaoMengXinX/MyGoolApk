@@ -10,13 +10,13 @@ import (
 	"app/internal/backend"
 )
 
-func (a *App) historyPage(cx *core.Scope) core.Node {
+func (a *App) historyPage(cx *core.Scope, localOnly bool) core.Node {
 	clear := core.Show{
 		When: func() bool { return len(a.history.Get()) != 0 },
 		Then: func(cx *core.Scope) core.Node {
-			return textButton("清空本机", func() {
+			return textButton("清空本地", func() {
 				cx.ShowAlert(core.AlertConfig{
-					Title: "清空本机浏览历史？", Message: "只删除本机的浏览记录，云端记录会保留。", Cancelable: true,
+					Title: "清空本地浏览历史？", Message: "只删除本地的浏览记录，云端记录会保留。", Cancelable: true,
 					Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive}},
 				}, func(choice int) {
 					if choice == 1 {
@@ -26,11 +26,19 @@ func (a *App) historyPage(cx *core.Scope) core.Node {
 			})
 		},
 	}
+	title := "浏览历史"
+	if localOnly {
+		title = "本地浏览历史"
+	}
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		return a.historyRows(cx, a.account.uid.Get(), listSpec{empty: "暂无浏览记录", pushed: true}, nil,
+		uid := ""
+		if !localOnly {
+			uid = a.account.uid.Get()
+		}
+		return a.historyRows(cx, uid, listSpec{empty: "暂无浏览记录", pushed: true}, nil,
 			func(item backend.BrowseHistoryItem) { a.openInApp(item.Target) })
 	})
-	return a.screen(titled("浏览历史"), clear, body)
+	return a.screen(titled(title), clear, body)
 }
 
 func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, filter func([]backend.BrowseHistoryItem) []backend.BrowseHistoryItem, choose func(backend.BrowseHistoryItem)) core.Node {
@@ -73,7 +81,12 @@ func (a *App) historyRow(cx *core.Scope, entry func() backend.BrowseHistoryItem,
 					core.Show{When: func() bool { return kind() != "" }, Then: func(*core.Scope) core.Node {
 						return pill(kind, "bg-surface-container-high text-on-surface-variant")
 					}}),
-				core.Text{ContentFunc: func() string { return formatTimeNow(entry().ViewedAt) }, MaxLines: 1,
+				core.Text{ContentFunc: func() string {
+					if viewed := entry().ViewedAt; !viewed.IsZero() {
+						return formatTimeNow(viewed)
+					}
+					return ""
+				}, MaxLines: 1,
 					Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: core.NoShrink})}),
 			core.Show{When: func() bool { return entry().Subtitle != "" }, Then: func(*core.Scope) core.Node {
 				return core.Text{ContentFunc: func() string { return entry().Subtitle }, MaxLines: 1,

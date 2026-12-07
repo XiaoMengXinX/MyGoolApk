@@ -236,7 +236,7 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 	desktop := cx.Env().Desktop()
 	exportID := core.NewSignal(cx, "")
 	clear := iconActionWithDisabled(&symbols.Delete, "清空草稿箱", func() {
-		cx.ShowAlert(core.AlertConfig{Title: "清空草稿箱？", Message: "将删除这个账号在本机的所有草稿。", Actions: []core.AlertAction{
+		cx.ShowAlert(core.AlertConfig{Title: "清空草稿箱？", Message: "将删除这个账号在本地的所有草稿。", Actions: []core.AlertAction{
 			{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive},
 		}}, func(choice int) {
 			if choice == 1 {

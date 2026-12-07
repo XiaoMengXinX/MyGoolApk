@@ -46,8 +46,8 @@ func (d *detail) postBarActions(cx *core.Scope) [4]postBarAction {
 			}
 		}},
 		{glyph: &symbols.BookmarkOutline, selectedGlyph: &symbols.Bookmark, name: "收藏", selectedName: "收藏",
-			selected: core.NewMemo(cx, func() bool { return feed().Favorited }).Get,
-			count:    func() int { return feed().Stats.Favorites }, press: d.favorites.open},
+			selected: core.NewMemo(cx, func() bool { return feed().Favorited || d.a.locallySaved(feed().ID) }).Get,
+			count:    func() int { return feed().Stats.Favorites }, press: d.openFavorite},
 		{glyph: &symbols.Share, name: "转发", count: func() int { return feed().Stats.Forwards }, press: d.share.open},
 	}
 }

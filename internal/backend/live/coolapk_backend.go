@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -230,6 +231,10 @@ func (b *coolapkBackend) FeedDetail(ctx context.Context, query backend.FeedDetai
 	replyID, _ := strconv.Atoi(query.ReplyID)
 	response, err := b.client.GetFeedDetailRawWithCtx(ctx, coolapk.FeedDetailRequest{ID: feedID, FromAPI: query.FromAPI, ReplyID: replyID})
 	if err != nil {
+		var apiErr *coolapk.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == -2 && apiErr.Message == "你查看的内容不存在或已被删除" {
+			return backend.Feed{}, backend.ErrFeedUnavailable
+		}
 		return backend.Feed{}, err
 	}
 	object, err := decodeAPIObject(response.Data)
@@ -839,6 +844,7 @@ func targetFromObject(object map[string]any) *backend.Target {
 	if row := apiObject(object, "targetRow"); row != nil {
 		if title := firstAPIString(row, "title"); title != "" {
 			t := &backend.Target{
+				FullID:  nodeFullID(object),
 				Title:   title,
 				LogoURL: normalizeCoolapkImage(firstAPIString(row, "logo")),
 				Product: firstAPIString(row, "targetType") == "product",
@@ -853,9 +859,17 @@ func targetFromObject(object map[string]any) *backend.Target {
 		}
 	}
 	if title := firstAPIString(object, "ttitle"); title != "" {
-		return &backend.Target{Title: title}
+		return &backend.Target{Title: title, FullID: nodeFullID(object)}
 	}
 	return nil
+}
+
+// nodeFullID is a feed's tid, "" when it is filed under no node.
+func nodeFullID(object map[string]any) string {
+	if tid := firstAPIString(object, "tid"); tid != "0" {
+		return tid
+	}
+	return ""
 }
 
 // tagsFromAPI splits "#a#,#b#" into topic names.

@@ -5,6 +5,10 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
+
+	"app/internal/backend"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 type authorFollowCall struct {
@@ -82,5 +86,41 @@ func TestOwnPostAuthorHeader(t *testing.T) {
 	settle(app)
 	if shows(app, "role:button 关注") || shows(app, "role:button 取消关注") {
 		t.Fatal("own post offers an author follow action")
+	}
+}
+
+func TestSignedInAuthorFollowCanUseLocalData(t *testing.T) {
+	b := &authorFollowBackend{fakeBackend: newFakeBackend()}
+	b.uid = "1"
+	var dir string
+	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
+		dir = dataDir
+		return b, nil
+	}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 本地数据")
+	const option = "role:switch 登录后也使用本地关注"
+	if app.Find(option).Props.Checked {
+		t.Fatal("signed-in users should start with account follows")
+	}
+	app.Press(option)
+	app.Back()
+	app.WaitFor("role:button 本地数据", time.Second)
+	app.Back()
+	app.WaitFor("role:tab 首页", time.Second)
+	app.Press("role:tab 首页")
+	settle(app)
+	openCard(app)
+	app.Press("role:button 关注")
+	app.WaitFor("text:已关注 >> nth=0", time.Second)
+	if s := loadLocalState(dir); !s.FollowOnDevice || len(s.LocalFollows) != 1 || s.LocalFollows[0].ID != b.feed.Author.ID {
+		t.Errorf("device follow = %+v", s.LocalFollows)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.calls) != 0 {
+		t.Errorf("sent account follow requests: %+v", b.calls)
 	}
 }

@@ -20,6 +20,8 @@ const (
 	tabHeadline
 	tabPage
 	tabWeb
+	// tabLocal shows the group's local view, the device's own list.
+	tabLocal
 )
 
 // pageTab is a tab of the home, digital or discovery page. The lists are
@@ -31,6 +33,8 @@ type pageTab struct {
 	URL   string
 }
 
+const homeHotURL = "/page?url=V9_HOME_TAB_RANKING"
+
 func page(title, name string) pageTab {
 	return pageTab{Title: title, Kind: tabPage, URL: "/page?url=" + name}
 }
@@ -41,7 +45,7 @@ var homeTabs = []pageTab{
 	{Title: "话题", Kind: tabTopics},
 	{Title: "关注", Kind: tabFollow},
 	{Title: "头条", Kind: tabHeadline},
-	page("热榜", "V9_HOME_TAB_RANKING"),
+	{Title: "热榜", Kind: tabPage, URL: homeHotURL},
 	page("快讯", "V11_HOME_TAB_NEWS"),
 	page("新机", "V11_HOME_NEW"),
 	page("汽车", "V11_HOME_CAR"),
@@ -74,7 +78,12 @@ var discoveryTabs = []pageTab{
 	page("运动", "V15_YUNDONG"),
 }
 
-func entryKey(e backend.PageEntry) string { return strconv.Itoa(int(e.Kind)) + ":" + e.ID }
+func entryKey(e backend.PageEntry) string {
+	if e.ID == "" {
+		return ""
+	}
+	return strconv.Itoa(int(e.Kind)) + ":" + e.ID
+}
 
 type webTabHooks struct {
 	message func(string)
@@ -88,6 +97,8 @@ type tabGroup struct {
 	a      *App
 	tabs   []pageTab
 	lists  []*pageList
+	// local is the view of a tabLocal tab.
+	local func(*core.Scope, int) core.Node
 	// A search supplies its own lists and starts them when selected.
 	newList  func(int) *pageList
 	listView func(*core.Scope, int, listSpec) core.Node
@@ -229,6 +240,11 @@ func (g *tabGroup) list(cx *core.Scope, i int) *pageList {
 	default:
 		l = a.newPageList(cx, tab.URL, tab.Title, nil, 0, "")
 	}
+	// The home feed's block rules hide posts on the headline and hot tabs,
+	// as the official client's do.
+	if g == a.home.GetUntracked() && (tab.Kind == tabHeadline || tab.URL == homeHotURL) {
+		l.homeBlocks = true
+	}
 	g.lists[i] = l
 	return l
 }
@@ -302,6 +318,9 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					if g.tabs[i].Kind == tabTopics {
 						return topics(cx)
 					}
+					if g.tabs[i].Kind == tabLocal {
+						return g.local(cx, i)
+					}
 					if g.tabs[i].Kind == tabWeb {
 						if android && over != nil {
 							hooks := over.androidWebHooks(cx, i, g.width.Get)
@@ -313,32 +332,41 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 						}
 						return g.webTab(cx, i, webTabHooks{})
 					}
-					l, spec := g.list(cx, i), listSpec{pushed: g.pushed}
-					if g.newList != nil {
-						spec.manualStart = true
-						cx.Effect(func() {
-							if g.selected.Get() == i {
-								l.p.ensure()
-							}
-						})
+					listScope := cx
+					tabBody := func(cx *core.Scope) core.Node {
+						l, spec := g.list(listScope, i), listSpec{pushed: g.pushed}
+						if g.newList != nil {
+							spec.manualStart = true
+							cx.Effect(func() {
+								if g.selected.Get() == i {
+									l.p.ensure()
+								}
+							})
+						}
+						if over != nil {
+							spec = over.under(cx, i, spec, func() { l.p.items.Get(); l.p.loaded.Get() })
+						}
+						switch g.tabs[i].URL {
+						case backend.ProductCategoriesURL:
+							return g.a.productCatalog(cx, l, spec)
+						}
+						if l.deviceEnvironment != nil {
+							spec.header = g.a.currentDeviceRating(cx, l, func() bool { return g.selected.Get() == i })
+						}
+						if g.listView != nil {
+							return g.listView(cx, i, spec)
+						}
+						if sorts != nil {
+							return g.sortedEntryList(cx, l, spec, over, i, sorts[i])
+						}
+						return g.a.entryList(cx, l, spec)
 					}
-					if over != nil {
-						spec = over.under(cx, i, spec, func() { l.p.items.Get(); l.p.loaded.Get() })
+					if g.tabs[i].Kind == tabFollow {
+						return core.Show{When: g.a.usesLocalFollows, Then: func(cx *core.Scope) core.Node {
+							return g.a.localFollowsList(cx, listSpec{pushed: g.pushed})
+						}, Else: tabBody}
 					}
-					switch g.tabs[i].URL {
-					case backend.ProductCategoriesURL:
-						return g.a.productCatalog(cx, l, spec)
-					}
-					if l.deviceEnvironment != nil {
-						spec.header = g.a.currentDeviceRating(cx, l, func() bool { return g.selected.Get() == i })
-					}
-					if g.listView != nil {
-						return g.listView(cx, i, spec)
-					}
-					if sorts != nil {
-						return g.sortedEntryList(cx, l, spec, over, i, sorts[i])
-					}
-					return g.a.entryList(cx, l, spec)
+					return tabBody(cx)
 				},
 			}},
 		}

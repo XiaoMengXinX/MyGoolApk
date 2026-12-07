@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 type historyEntry struct {
@@ -69,7 +70,16 @@ type localState struct {
 	LivePhotoAudio       bool                         `json:"livePhotoAudio,omitempty"`
 	ImageCacheLimitMB    int64                        `json:"imageCacheLimitMB,omitempty"`
 	Searches             []string                     `json:"searches,omitempty"`
-	TradeCity            string                       `json:"tradeCity,omitempty"` // the city of the second-hand posts nearby
+	// BlockRules are the device's own block rules, apart from any account's.
+	BlockRules []backend.BlockRule `json:"blockRules,omitempty"`
+	// LocalFollows and LocalFolders are what the device follows and saves,
+	// apart from any account.
+	LocalFollows []localFollow `json:"localFollows,omitempty"`
+	LocalFolders []localFolder `json:"localFolders,omitempty"`
+	// LocalOff lists the device's features switched off; their data stays.
+	LocalOff       []localFeature `json:"localOff,omitempty"`
+	FollowOnDevice bool           `json:"followOnDevice,omitempty"`
+	TradeCity      string         `json:"tradeCity,omitempty"` // the city of the second-hand posts nearby
 	// Proxy and DNS are the advanced network settings as typed
 	// (netconf.ParseProxy, netconf.ParseDNS).
 	Proxy string `json:"proxy,omitempty"`
@@ -113,28 +123,42 @@ func loadLocalState(dir string) localState {
 }
 
 func (a *App) saveLocalState() {
-	if os.MkdirAll(a.dir, 0o700) != nil {
-		return
+	if err := writeLocalState(a.dir, a.local); err != nil {
+		diaglog.Warnf("local state: save failed: %v", err)
 	}
-	data, err := json.Marshal(a.local)
-	if err != nil {
-		return
+}
+
+// writeLocalState replaces the state file whole, so a failed write leaves
+// the one before.
+func writeLocalState(dir string, state localState) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
-	tmp, err := os.CreateTemp(a.dir, "local-state-*.tmp")
+	data, err := json.Marshal(state)
 	if err != nil {
-		return
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "local-state-*.tmp")
+	if err != nil {
+		return err
 	}
 	name := tmp.Name()
 	defer os.Remove(name)
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return
+		return err
 	}
-	if tmp.Chmod(0o600) != nil || tmp.Close() != nil {
-		return
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
 	}
-	_ = os.Rename(name, filepath.Join(a.dir, "local-state.json"))
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, filepath.Join(dir, "local-state.json"))
 }
+
+const localHistoryLimit = 100
 
 func (a *App) recordHistory(feed backend.Feed) {
 	if !a.local.HistoryEnabled || feed.ID == "" {
@@ -151,7 +175,7 @@ func (a *App) recordHistory(feed backend.Feed) {
 		if item.FeedID != feed.ID {
 			history = append(history, item)
 		}
-		if len(history) == 100 {
+		if len(history) == localHistoryLimit {
 			break
 		}
 	}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,10 +66,9 @@ type detail struct {
 	voteBusy       *core.Signal[bool]
 	replyLikeBusy  map[string]bool
 	// menu is the comment whose menu is open.
-	menu      *core.Signal[*backend.Reply]
-	composer  *composer
-	favorites *favorites
-	share     *shareSheet
+	menu     *core.Signal[*backend.Reply]
+	composer *composer
+	share    *shareSheet
 }
 
 func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *detail {
@@ -125,8 +125,11 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		return backend.Reply{}
 	}, d.fetchNested, keyOfReply)
 	d.nested.name = "thread replies"
+	filter := func(rows []backend.Reply) []backend.Reply { return filterReplies(rows, a.blockFilter(false)) }
+	d.replies.filter, d.nested.filter = filter, filter
+	a.watchBlocks(cx, d.replies.refilter)
+	a.watchBlocks(cx, d.nested.refilter)
 	d.composer = newComposer(a, cx)
-	d.favorites = a.newFavorites(cx, d)
 	if replyID != "" {
 		cx.Effect(d.revealComment)
 		cx.Effect(d.revealThreadReply)
@@ -336,6 +339,19 @@ func (d *detail) fetchReplies(ctx context.Context, query detailReplyQuery, page 
 	return result.Replies, result.HasMore, err
 }
 
+// filterReplies leaves out the replies, and the replies under them, that
+// the rules hide.
+func filterReplies(replies []backend.Reply, f *backend.BlockFilter) []backend.Reply {
+	if f == nil {
+		return replies
+	}
+	out := slices.DeleteFunc(slices.Clone(replies), f.HidesReply)
+	for i := range out {
+		out[i].Children = slices.DeleteFunc(slices.Clone(out[i].Children), f.HidesReply)
+	}
+	return out
+}
+
 func (d *detail) revealComment() {
 	replies := d.replies.items.Get()
 	loaded := d.replies.loaded.Get()
@@ -415,7 +431,11 @@ func (d *detail) load() {
 			of := repliesOf(d.feed.GetUntracked())
 			if err != nil {
 				d.err.Set(err.Error())
+				if errors.Is(err, backend.ErrFeedUnavailable) {
+					d.a.markFavoriteAvailability(map[string]bool{d.id: true})
+				}
 			} else {
+				d.a.markFavoriteAvailability(map[string]bool{d.id: false})
 				d.feed.Set(feed)
 				if feed.Vote != nil {
 					d.a.feedChanged(feed)
@@ -563,6 +583,9 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		} else if feed.ID != "" {
 			items = append(items, popupAction(&symbols.Flag, "举报帖子", func() { a.reportPostContent("feed", d.id) }))
 		}
+		if feed.ID != "" {
+			items = append(items, a.postActions(d.feed.GetUntracked, d.openFavorite)...)
+		}
 		if len(items) != 0 {
 			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作", menuIcon(&symbols.More, "text-on-surface"), items...)
 			return row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "", action, more)
@@ -575,7 +598,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
 		}
 		return "帖子"
 	}
-	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.favorites.sheet(), d.replyMenu(), d.share.view(), d.postPrivacySheet()}
+	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet()}
 	return a.glassScreen(cx, title, trailing, func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
 	})
@@ -711,9 +734,15 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 }
 
 func (d *detail) authorHeader(cx *core.Scope) core.Node {
-	followed := func() bool { return d.feed.Get().AuthorFollowed }
+	followed := func() bool {
+		f := d.feed.Get()
+		if d.a.usesLocalFollows() {
+			return d.a.localFollowed(followUser, f.Author.ID)
+		}
+		return f.AuthorFollowed
+	}
 	return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
-		core.View{Style: fill, Children: []core.Node{d.a.feedHeader(cx, d.feed.Get, 40, nil)}},
+		core.View{Style: fill, Children: []core.Node{d.a.feedHeader(cx, d.feed.Get, 40, nil, nil)}},
 		dynamicShape(cx, func() bool {
 			f := d.feed.Get()
 			uid := d.a.account.uid.Get()
@@ -734,6 +763,11 @@ func (d *detail) authorHeader(cx *core.Scope) core.Node {
 }
 
 func (d *detail) toggleAuthorFollow() {
+	if d.a.usesLocalFollows() {
+		f := d.feed.GetUntracked().Author
+		d.a.toggleLocalFollow(localFollow{Kind: followUser, ID: f.ID, Title: f.Name, LogoURL: f.AvatarURL})
+		return
+	}
 	if d.followBusy || !d.a.requireLogin() {
 		return
 	}

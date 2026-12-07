@@ -143,7 +143,10 @@ type Stats struct {
 // Target is the topic or product a post is filed under, shown as the chip
 // at the bottom left of a card. Its title opens the feed of that name.
 type Target struct {
-	ID      string // of a product, which has its own feed key
+	ID string // of a product, which has its own feed key
+	// FullID is the server's tid: the node type's digit, then its zero-padded
+	// ID ("7000005636" for product 5636, "3000125029" for topic 125029).
+	FullID  string
 	Title   string
 	LogoURL string
 	Product bool
@@ -791,6 +794,7 @@ const (
 // Notification is one message-center entry. Action words the button of a
 // service notice that leads to URL.
 type Notification struct {
+	SenderUID string
 	ID        string
 	Title     string
 	Summary   string

@@ -30,6 +30,15 @@ func settingsLabel(text string) core.Node {
 	}()}
 }
 
+// settingsNote explains a group of settings, in line with settingsLabel.
+func settingsNote(text string) core.Node {
+	return core.Text{Content: text, Class: "text-on-surface-variant", Style: func() core.Style {
+		s := textStyle(textSecondary, 400)
+		s.Padding = core.Symmetric(0, 16)
+		return s
+	}()}
+}
+
 func listGroup(items ...core.Node) core.Node {
 	return column(core.Style{CornerRadius: 28, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, "bg-surface-container-low", items...)
 }
@@ -47,6 +56,8 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 				entry(&symbols.Palette, "外观", routeAppearanceSettings),
 				entry(&symbols.Photo, "图片设置", routePictureSettings),
 				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
+				entry(&symbols.Block, "屏蔽规则", routeBlockRules),
+				entry(&symbols.BookmarkOutline, "本地数据", routeLocalData),
 				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
 				entry(&symbols.BugReport, "诊断与反馈", routeDiagnostics),
@@ -70,6 +81,27 @@ func radioSetting(title string, selected func() bool, selectItem func()) core.No
 	return item
 }
 
+func segmentedSetting(cx *core.Scope, title string, names []string, selected func() int, choose func(int)) core.Node {
+	var controls core.Node
+	if isGlassUI(cx) {
+		controls = glassSegmentedControl(cx, core.RoleRadio, names, selected, choose)
+	} else {
+		chips := make([]core.Node, len(names))
+		for i, name := range names {
+			chip := compactChip(name, func() bool { return selected() == i }, func() { choose(i) })
+			chip.Role, chip.Checked = core.RoleRadio, chip.Selected
+			chip.Style.Padding = core.Symmetric(0, 8)
+			chips[i] = chip
+		}
+		controls = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", chips...)
+	}
+	return listGroup(core.View{Role: core.RoleRadioGroup, Label: title,
+		Style: core.Style{Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 4,
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+		Children: []core.Node{label(title, textBody, 400, "text-on-surface"), controls},
+	})
+}
+
 func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 	mode := core.NewSignal(cx, a.local.ThemeMode)
 	setMode := func(i int) {
@@ -77,20 +109,6 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 		a.local.ThemeMode = i
 		a.applyAppearance()
 		a.saveLocalState()
-	}
-	names := []string{"系统", "浅色", "深色"}
-	var controls core.Node
-	if isGlassUI(cx) {
-		controls = glassSegmentedControl(cx, core.RoleRadio, names, mode.Get, setMode)
-	} else {
-		chips := make([]core.Node, len(names))
-		for i, name := range names {
-			chip := compactChip(name, func() bool { return mode.Get() == i }, func() { setMode(i) })
-			chip.Role, chip.Checked = core.RoleRadio, chip.Selected
-			chip.Style.Padding = core.Symmetric(0, 8)
-			chips[i] = chip
-		}
-		controls = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", chips...)
 	}
 	var glassSetting core.Node
 	if supportsGlass(cx) {
@@ -103,14 +121,7 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 	}
 	return a.screen(titled("外观"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
-			listGroup(core.View{Role: core.RoleRadioGroup, Label: "深色模式",
-				Style: core.Style{Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 4,
-					AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
-				Children: []core.Node{
-					label("深色模式", textBody, 400, "text-on-surface"),
-					controls,
-				},
-			}),
+			segmentedSetting(cx, "深色模式", []string{"系统", "浅色", "深色"}, mode.Get, setMode),
 			a.monetSetting(),
 			a.themeColorSetting(),
 			a.backgroundColorSetting(),
@@ -158,7 +169,6 @@ func (a *App) predictiveBackSetting() core.Node {
 
 func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
 	clipboardLink := core.NewSignal(cx, a.local.OpenClipboardLink)
-	history := core.NewSignal(cx, a.local.HistoryEnabled)
 	return a.screen(titled("隐私与存储"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			core.Show{When: func() bool { return a.account.uid.Get() != "" }, Then: func(*core.Scope) core.Node {
@@ -170,15 +180,6 @@ func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
 					clipboardLink.Set(on)
 					a.local.OpenClipboardLink = on
 					a.saveLocalState()
-				}),
-				toggleRow(&symbols.History, "保存本机浏览历史", history.Get, func(on bool) {
-					history.Set(on)
-					a.local.HistoryEnabled = on
-					if on {
-						a.saveLocalState()
-					} else {
-						a.clearLocalHistory()
-					}
 				}),
 			),
 			a.cacheSettings(cx),
@@ -251,7 +252,7 @@ func (a *App) aiSettingsPage(cx *core.Scope) core.Node {
 					}),
 				core.Show{When: custom.Get, Then: func(*core.Scope) core.Node {
 					return core.Group{
-						toggleOptionRow("缓存AI总结", "关闭时清空本机总结缓存", cache.Get,
+						toggleOptionRow("缓存AI总结", "关闭时清空本地总结缓存", cache.Get,
 							func() bool { return !a.summaryCacheBusy.Get() }, setCache),
 						toggleOptionRow("手动触发总结", "关闭后自动总结达到字数阈值的帖子",
 							manual.Get, a.aiSummaryEnabled.Get, func(on bool) {

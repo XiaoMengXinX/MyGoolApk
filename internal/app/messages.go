@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -34,7 +35,7 @@ type messageCenter struct {
 
 func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 	notices := func(kind backend.NoticeKind) *pager[backend.Notification] {
-		return newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
+		p := newBatchPager(cx, func(page int) func(context.Context) (pageBatch[backend.Notification], error) {
 			return func(ctx context.Context) (pageBatch[backend.Notification], error) {
 				r, err := a.backend.Notifications(ctx, kind, page)
 				batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore}
@@ -45,6 +46,12 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 				return batch, err
 			}
 		}, func(n backend.Notification) string { return n.ID })
+		p.filter = func(rows []backend.Notification) []backend.Notification {
+			f := a.blockFilter(false)
+			return slices.DeleteFunc(slices.Clone(rows), func(n backend.Notification) bool { return f.HidesUser(n.SenderUID) })
+		}
+		a.watchBlocks(cx, p.refilter)
+		return p
 	}
 	m := &messageCenter{
 		notices:       notices(backend.NoticesAll),
@@ -86,10 +93,16 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 }
 
 func (a *App) newConversationPager(cx *core.Scope) *pager[backend.Conversation] {
-	return newPager(cx, func(ctx context.Context, page int) ([]backend.Conversation, bool, error) {
+	p := newPager(cx, func(ctx context.Context, page int) ([]backend.Conversation, bool, error) {
 		r, err := a.backend.Conversations(ctx, page)
 		return r.Items, r.HasMore, err
 	}, func(m backend.Conversation) string { return m.Ukey })
+	p.filter = func(rows []backend.Conversation) []backend.Conversation {
+		f := a.blockFilter(false)
+		return slices.DeleteFunc(slices.Clone(rows), func(c backend.Conversation) bool { return f.HidesUser(c.UID) })
+	}
+	a.watchBlocks(cx, p.refilter)
+	return p
 }
 
 // messagesPage is the message center.

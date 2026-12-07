@@ -222,6 +222,13 @@ func (b *fakeBackend) SetFeedLike(_ context.Context, _ string, liked bool) (int,
 func (b *fakeBackend) SetReplyLike(context.Context, string, bool) (int, error) { return 0, nil }
 func (b *fakeBackend) SetUserFollow(context.Context, string, bool) error       { return nil }
 func (b *fakeBackend) SetUserBlocked(context.Context, string, bool) error      { return nil }
+func (b *fakeBackend) BlockRules(context.Context) (backend.BlockConfig, error) {
+	return backend.BlockConfig{}, nil
+}
+func (*fakeBackend) UploadCollectionCover(context.Context, backend.UploadImage) (string, error) {
+	return "https://image.coolapk.com/feed/cover.jpg", nil
+}
+func (b *fakeBackend) SetBlockRule(context.Context, backend.BlockRule, bool) error { return nil }
 func (b *fakeBackend) TopicRatingTrends(context.Context, string) (backend.RatingTrends, error) {
 	return backend.RatingTrends{}, nil
 }
@@ -263,7 +270,8 @@ func (b *fakeBackend) CheckCollectionCount(context.Context) error              {
 func (b *fakeBackend) SaveCollection(_ context.Context, _ string, draft backend.CollectionDraft) (backend.CollectionDetail, error) {
 	return backend.CollectionDetail{CollectionDraft: draft}, nil
 }
-func (b *fakeBackend) DeleteCollection(context.Context, string) error { return nil }
+func (b *fakeBackend) DeleteCollection(context.Context, string) error              { return nil }
+func (b *fakeBackend) RemoveUnusableCollectionItems(context.Context, string) error { return nil }
 func (b *fakeBackend) UserRatingTabs(context.Context, string) ([]backend.TopicTab, error) {
 	return nil, nil
 }

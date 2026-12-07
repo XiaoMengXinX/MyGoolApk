@@ -590,7 +590,7 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 	sheetOpen := core.NewSignal(cx, false)
 	confirmClear := func() {
 		cx.ShowAlert(core.AlertConfig{
-			Title: "清空本地日志？", Message: "将删除本机的诊断日志、导出文件和崩溃报告。", Cancelable: true,
+			Title: "清空本地日志？", Message: "将删除本地的诊断日志、导出文件和崩溃报告。", Cancelable: true,
 			Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive}},
 		}, func(choice int) {
 			if choice == 1 {
@@ -607,11 +607,11 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 		})
 	}
 	summary := func() string {
-		s := "本机日志 " + cacheSizeLabel(d.logSize.Get())
+		s := "本地日志 " + cacheSizeLabel(d.logSize.Get())
 		if n := d.crashes.Get(); n > 0 {
 			s += fmt.Sprintf("，%d 份崩溃报告", n)
 		}
-		return s + "。日志只保存在本机，上传和导出前会移除账号凭据、Cookie 和链接参数。"
+		return s + "。日志只保存在本地，上传和导出前会移除账号凭据、Cookie 和链接参数。"
 	}
 	return a.screen(titled("诊断与反馈"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
@@ -704,7 +704,7 @@ func (a *App) uploadSheet(cx *core.Scope, close func()) core.Node {
 				if n := d.crashes.Get(); n > 0 {
 					crashes = fmt.Sprintf("包含 %d 份崩溃报告", n)
 				}
-				return fmt.Sprintf("将上传本机日志（%s，%s）和运行环境摘要，压缩后上传。内容不含账号凭据、Cookie、私信、动态和评论正文，链接只保留域名和路径。",
+				return fmt.Sprintf("将上传本地日志（%s，%s）和运行环境摘要，压缩后上传。内容不含账号凭据、Cookie、私信、动态和评论正文，链接只保留域名和路径。",
 					cacheSizeLabel(d.logSize.Get()), crashes)
 			}, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)},
 			sheetTextField(cx, core.Input{

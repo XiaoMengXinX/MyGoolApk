@@ -18,6 +18,8 @@ ICONS = [
     ("Devices", "devices", False), ("DevicesFill", "devices", True),
     ("Explore", "explore", False), ("ExploreFill", "explore", True),
     ("Person", "person", False), ("PersonFill", "person", True),
+    ("PersonAdd", "person_add", False), ("PersonRemove", "person_remove", False),
+    ("BookmarkAdd", "bookmark_add", False), ("BookmarkRemove", "bookmark_remove", False),
     ("Tag", "tag", False),
     ("Favorite", "favorite", True), ("FavoriteOutline", "favorite", False),
     ("Bookmark", "bookmark", True), ("BookmarkOutline", "bookmark", False),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,6 +42,9 @@ type pager[T any] struct {
 	started bool
 	// blank counts the pages on end that brought nothing new.
 	blank int
+	// filter projects the raw rows using the current rules.
+	filter func([]T) []T
+	raw    []T
 }
 
 type pageBatch[T any] struct {
@@ -131,7 +135,7 @@ func (p *pager[T]) retryMore() {
 // reset drops what was loaded, as a new source asks, and loads again.
 func (p *pager[T]) reset() {
 	p.gen++
-	p.items.Set(nil)
+	p.setItems(nil)
 	p.page = 0
 	p.loading, p.started = false, false
 	p.more.Set(false)
@@ -203,10 +207,14 @@ func (p *pager[T]) load(more bool) {
 			items, hasMore := batch.items, batch.hasMore
 			var base []T
 			if more {
-				base = p.items.GetUntracked()
+				base = p.sourceItems()
 			}
 			merged := mergeByID(base, items, p.id)
-			p.items.Set(merged)
+			before := len(p.items.GetUntracked())
+			if !more {
+				before = 0
+			}
+			p.setItems(merged)
 			p.page = page
 			p.hasMore.Set(hasMore)
 			p.loaded.Set(true)
@@ -220,11 +228,14 @@ func (p *pager[T]) load(more bool) {
 				p.blank = 0
 			}
 			switch {
-			case len(merged) > len(base):
+			case len(p.items.GetUntracked()) > before:
 				p.blank = 0
-			case hasMore && len(items) == 0 && p.blank < 5:
+			case hasMore && (len(items) == 0 || len(merged) > len(base)) && p.blank < 5:
 				p.blank++
 				p.load(true)
+			case hasMore && len(merged) > len(base):
+				// Keep the footer available after consecutive hidden pages.
+				p.blank = 0
 			default:
 				p.hasMore.Set(false)
 			}
@@ -243,13 +254,38 @@ func (p *pager[T]) find(key string) (T, bool) {
 	return zero, false
 }
 
+func (p *pager[T]) sourceItems() []T {
+	if p.filter != nil {
+		return p.raw
+	}
+	return p.items.GetUntracked()
+}
+
+func (p *pager[T]) setItems(items []T) {
+	if p.filter != nil {
+		p.raw = items
+		items = p.filter(items)
+	}
+	p.items.Set(items)
+}
+
+func (p *pager[T]) refilter() {
+	if p.filter == nil || !p.loaded.GetUntracked() {
+		return
+	}
+	p.setItems(p.raw)
+	if len(p.items.GetUntracked()) == 0 {
+		p.loadMore()
+	}
+}
+
 // update replaces the loaded item with key by fn of it.
 func (p *pager[T]) update(key string, fn func(T) T) {
-	items := append([]T(nil), p.items.GetUntracked()...)
+	items := slices.Clone(p.sourceItems())
 	for i, it := range items {
 		if p.id(it) == key {
 			items[i] = fn(it)
-			p.items.Set(items)
+			p.setItems(items)
 			return
 		}
 	}
@@ -453,6 +489,9 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 				case rowFailed:
 					return statusBlock("加载失败", p.err.Get(), "重试", p.retry)
 				case rowEmpty:
+					if !spec.singlePage && (p.hasMore.Get() || p.moreErr.Get() != "") {
+						return pagerFooter(cx, p, spec.inverted)
+					}
 					return statusBlock(spec.empty, spec.emptyHint, "刷新", p.reload)
 				}
 				return pagerFooter(cx, p, spec.inverted)

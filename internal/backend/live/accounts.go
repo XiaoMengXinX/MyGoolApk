@@ -60,6 +60,9 @@ func (b *coolapkBackend) SwitchAccount(uid string) (backend.Backend, error) {
 	if uid == b.SessionUID() {
 		return b, nil
 	}
+	if uid == "" {
+		return b.activate(b.clientFor(coolapk.Session{}), b.inactiveAccounts(""))
+	}
 	for _, account := range b.accounts {
 		if account.UID == uid {
 			return b.activate(b.clientFor(account), b.inactiveAccounts(uid))
