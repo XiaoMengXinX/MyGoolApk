@@ -18,6 +18,7 @@ type richOptions struct {
 	selectable        bool
 	preview           bool // a card opens as one target, including the text in its preview
 	alignAuthorBadges bool
+	openLink          func(backend.RichSpan) bool
 	press             func() // runs on a press outside the links, which the text would otherwise take
 	hold              func() // runs on a long press
 }
@@ -187,7 +188,11 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 						span.Class = "text-primary"
 					}
 					if !o.preview && sp.URL != "" {
-						span.OnPress = func(core.PressEvent) { a.openRichSpan(cx, sp) }
+						span.OnPress = func(core.PressEvent) {
+							if o.openLink == nil || !o.openLink(sp) {
+								a.openRichSpan(cx, sp)
+							}
+						}
 					}
 					add(span)
 				default:

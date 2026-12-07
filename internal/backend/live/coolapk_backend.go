@@ -260,6 +260,18 @@ func (b *coolapkBackend) FeedDetail(ctx context.Context, query backend.FeedDetai
 	return feed, nil
 }
 
+func (b *coolapkBackend) ReplyDetail(ctx context.Context, id string) (backend.Reply, error) {
+	response, err := b.client.GetReplyDetailWithCtx(ctx, id)
+	if err != nil {
+		return backend.Reply{}, err
+	}
+	object, err := decodeAPIObject(response.Data)
+	if err != nil {
+		return backend.Reply{}, err
+	}
+	return replyFromObject(object), nil
+}
+
 func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
 	key := fmt.Sprintf("reply:%s:%s:%d:%d", q.FeedID, q.ParentID, q.Sort, q.Of)
 	cursor := b.cursor(key, q.Page)

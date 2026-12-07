@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -426,6 +427,13 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 			// A press on a reply answers it, and a long one opens its menu.
 			kids = append(kids, a.richText(cx, func() ([]backend.RichSpan, string) { return spans, "" },
 				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface", alignAuthorBadges: hasAuthorBadge,
+					openLink: func(span backend.RichSpan) bool {
+						if !isThreadPreviewLink(span, r.ID) {
+							return false
+						}
+						d.openThreadAt(r, child.ID)
+						return true
+					},
 					press: func() { d.openComposer(child.ID, displayName(child.Author.Name)) },
 					hold:  func() { d.menu.Set(&child) }}))
 			if len(child.Images) > 0 {
@@ -443,24 +451,59 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 	})
 }
 
+func isThreadPreviewLink(span backend.RichSpan, parentID string) bool {
+	u, err := url.Parse(span.URL)
+	return err == nil && u.Path == "/feed/replyList" && u.Query().Get("id") == parentID &&
+		(u.Host == "" || backend.IsCoolapkHost(u.Hostname()))
+}
+
 // openThread lists all the replies under comment r in the thread sheet.
 func (d *detail) openThread(r backend.Reply) {
+	d.openThreadAt(r, "")
+}
+
+func (d *detail) openThreadAt(r backend.Reply, replyID string) {
 	diaglog.Infof("nav: open replies sheet")
 	d.threadY = 0
+	d.threadTarget = replyID
 	d.thread.Set(&r)
 	d.nested.reset()
 }
 
+type threadReplyQuery struct {
+	parent   *backend.Reply
+	targetID string
+}
+
 // fetchNested lists the replies under the comment parent names, none without one.
-func (d *detail) fetchNested(ctx context.Context, parent backend.Reply, page int) ([]backend.Reply, bool, error) {
-	if parent.ID == "" {
+func (d *detail) fetchNested(ctx context.Context, q threadReplyQuery, page int) ([]backend.Reply, bool, error) {
+	if q.parent == nil || q.parent.ID == "" {
 		return nil, false, nil
 	}
+	parent := q.parent
 	r, err := d.a.backend.Replies(ctx, backend.ReplyQuery{FeedID: d.id, ParentID: parent.ID, Page: page})
-	if page == 1 && len(parent.Children) > 0 {
-		r.Replies = slices.Concat(parent.Children, r.Replies)
+	if err != nil || page != 1 || q.targetID == "" {
+		return r.Replies, r.HasMore, err
 	}
-	return r.Replies, r.HasMore, err
+	for _, child := range parent.Children {
+		if child.ID != q.targetID {
+			continue
+		}
+		if !slices.ContainsFunc(child.Rich, func(span backend.RichSpan) bool { return isThreadPreviewLink(span, parent.ID) }) {
+			return slices.Concat(parent.Children, r.Replies), r.HasMore, nil
+		}
+		if slices.ContainsFunc(r.Replies, func(reply backend.Reply) bool { return reply.ID == child.ID }) {
+			break
+		}
+		full, err := d.a.backend.ReplyDetail(ctx, child.ID)
+		if err != nil {
+			diaglog.Warnf("thread replies: load complete reply failed: %v", err)
+			return r.Replies, r.HasMore, nil
+		}
+		r.Replies = slices.Concat([]backend.Reply{full}, r.Replies)
+		break
+	}
+	return r.Replies, r.HasMore, nil
 }
 
 // threadSheet is the sheet of a comment and all the replies under it.
@@ -497,6 +540,7 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 		if !d.covered() {
 			diaglog.Infof("nav: close replies sheet")
 			d.thread.Set(nil)
+			d.threadTarget = ""
 			d.threadY = 0
 		}
 	}, "bg-background", 0, sheetDragHandle,

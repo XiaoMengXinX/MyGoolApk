@@ -71,6 +71,9 @@ func (b *fakeBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.
 	b.mu.Unlock()
 	return backend.ReplyPage{Replies: []backend.Reply{{ID: "r1", Author: backend.Author{ID: "8", Name: "评论者"}, Content: "热评内容"}}}, nil
 }
+func (b *fakeBackend) ReplyDetail(context.Context, string) (backend.Reply, error) {
+	return backend.Reply{}, errors.ErrUnsupported
+}
 func (b *fakeBackend) Search(_ context.Context, q backend.SearchQuery) (backend.SearchPage, error) {
 	if q.Keyword == "" {
 		return backend.SearchPage{HotSearches: []backend.CardItem{{Title: "新机资讯"}}}, nil

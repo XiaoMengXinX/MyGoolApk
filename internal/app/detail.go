@@ -114,15 +114,8 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		return query
 	}, d.fetchReplies, keyOfReply)
 	d.replies.name = "comments"
-	d.nested = newQueryPager(cx, func() backend.Reply {
-		if p := d.thread.GetUntracked(); p != nil {
-			parent := *p
-			if d.threadTarget == "" {
-				parent.Children = nil
-			}
-			return parent
-		}
-		return backend.Reply{}
+	d.nested = newQueryPager(cx, func() threadReplyQuery {
+		return threadReplyQuery{parent: d.thread.GetUntracked(), targetID: d.threadTarget}
 	}, d.fetchNested, keyOfReply)
 	d.nested.name = "thread replies"
 	filter := func(rows []backend.Reply) []backend.Reply { return filterReplies(rows, a.blockFilter(false)) }
@@ -132,8 +125,8 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 	d.composer = newComposer(a, cx)
 	if replyID != "" {
 		cx.Effect(d.revealComment)
-		cx.Effect(d.revealThreadReply)
 	}
+	cx.Effect(d.revealThreadReply)
 	d.load()
 	return d
 }
@@ -370,8 +363,7 @@ func (d *detail) revealComment() {
 				d.replies.list.ScrollToIndexAt(i, 0, d.commentsInset()+commentsHeaderHeight, false)
 			}
 			if nested {
-				d.threadTarget = id
-				d.openThread(reply)
+				d.openThreadAt(reply, id)
 			}
 		})
 		return

@@ -30,6 +30,7 @@ type Backend interface {
 	// Replies returns comments of a post, or of one comment when
 	// ReplyQuery.ParentID is set, in the order ReplyQuery.Sort names.
 	Replies(ctx context.Context, q ReplyQuery) (ReplyPage, error)
+	ReplyDetail(ctx context.Context, id string) (Reply, error)
 	// Search returns global feed or user results. An empty keyword loads hot searches.
 	Search(ctx context.Context, q SearchQuery) (SearchPage, error)
 	SearchComposerTopics(ctx context.Context, keyword string, page int) (SearchPage, error)

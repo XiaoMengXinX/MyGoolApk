@@ -890,6 +890,46 @@ type manyRepliesBackend struct {
 	items []backend.Reply
 }
 
+type longReplyBackend struct {
+	*fakeBackend
+	target backend.Reply
+}
+
+func (b longReplyBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
+	if q.ParentID != "619900918" {
+		return backend.ReplyPage{}, fmt.Errorf("unexpected thread %q", q.ParentID)
+	}
+	if q.Page == 1 {
+		return backend.ReplyPage{Replies: []backend.Reply{{ID: "100", Content: "第一条回复"}}, HasMore: true}, nil
+	}
+	return backend.ReplyPage{Replies: []backend.Reply{b.target, {ID: "101", Content: "后续回复"}}}, nil
+}
+
+func (b longReplyBackend) ReplyDetail(_ context.Context, id string) (backend.Reply, error) {
+	if id != b.target.ID {
+		return backend.Reply{}, fmt.Errorf("unexpected reply %q", id)
+	}
+	return b.target, nil
+}
+
+func TestLongThreadReplyLoadsFullTextBeforeItsPage(t *testing.T) {
+	full := backend.Reply{ID: "620074543", Content: "完整回复"}
+	b := longReplyBackend{fakeBackend: newFakeBackend(), target: full}
+	d := &detail{a: &App{backend: b}, id: "75443580"}
+	parent := &backend.Reply{ID: "619900918", Children: []backend.Reply{{ID: full.ID,
+		Content: "截断的预览", Rich: []backend.RichSpan{{Kind: backend.SpanLink, Text: "查看更多", URL: "/feed/replyList?id=619900918"}},
+	}}}
+	query := threadReplyQuery{parent: parent, targetID: full.ID}
+	first, hasMore, err := d.fetchNested(t.Context(), query, 1)
+	if err != nil || !hasMore || len(first) != 2 || first[0].Content != full.Content {
+		t.Fatalf("first page = %+v, more=%v, err=%v", first, hasMore, err)
+	}
+	second, hasMore, err := d.fetchNested(t.Context(), query, 2)
+	if err != nil || hasMore || len(second) != 2 || second[0].ID != full.ID || second[1].ID != "101" {
+		t.Fatalf("second page = %+v, more=%v, err=%v", second, hasMore, err)
+	}
+}
+
 func (b manyRepliesBackend) Replies(_ context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
 	if q.Page > 1 {
 		return backend.ReplyPage{}, nil
