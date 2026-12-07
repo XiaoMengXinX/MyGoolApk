@@ -956,27 +956,72 @@ const (
 )
 
 func (d *detail) commentList(cx *core.Scope) core.Node {
-	y := core.NewAnimatedValue(cx, 0)
-	headerOffset := core.NewSignal(cx, core.Points(0))
 	d.commentsInset = func() core.Points { return floatingTopInset(cx) }
-	d.jumpToComments = func() {
-		d.replies.list.ScrollTo(core.Point{Y: max(0, headerOffset.GetUntracked()-d.commentsInset())}, true)
-	}
 	var video videoViewport
 	listVideoViewport.Provide(cx, &video)
 	bottomPad := core.Points(24)
-	if isGlassUI(cx) {
+	glass := isGlassUI(cx)
+	if glass {
 		bottomPad = 82
 	}
 	view := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: bottomPad, skeleton: skeletonCard,
-		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true, offset: core.AnimatedXY{Y: y},
+		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true,
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node {
 		return d.replyRow(cx, get, "bg-background")
 	})
 	list := &view.list
 	list.HideIndicator = true
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
+
+	headerOffset := core.NewSignal(cx, core.Points(0))
+	d.jumpToComments = func() {
+		d.replies.list.ScrollTo(core.Point{Y: max(0, headerOffset.GetUntracked()-d.commentsInset())}, true)
+	}
+	var inline core.Node
+	var position func() core.AnimatedNode
+	if cx.Env().OS() == core.OSIOS {
+		y := core.NewAnimatedValue(cx, 0)
+		list.OffsetValues = core.AnimatedXY{Y: y}
+		offset := core.NewMemoFunc(cx, func() core.AnimatedNode {
+			h := float64(headerOffset.Get())
+			if h <= 0 {
+				return nil
+			}
+			stop := float64(d.commentsInset())
+			if stop >= h {
+				return core.Constant(h)
+			}
+			return core.Interpolate(y, core.Interpolation{Input: []float64{0, h - stop}, Output: []float64{h, stop},
+				ExtrapolateLeft: core.ExtrapolateExtend, ExtrapolateRight: core.ExtrapolateClamp})
+		}, nil)
+		position = offset.Get
+	} else {
+		// The native scroller can stretch its content beyond the offset it
+		// reports. Only the inline bar should participate in that stretch.
+		scrollY := core.NewSignal(cx, core.Points(0))
+		onScroll := list.OnScroll
+		list.OnScroll = func(e core.ScrollEvent) {
+			if !e.Stale {
+				scrollY.Set(min(e.Offset.Y, max(0, e.ContentSize.Height-e.Size.Height)))
+			}
+			if onScroll != nil {
+				onScroll(e)
+			}
+		}
+		pinned := core.NewMemo(cx, func() bool {
+			h := headerOffset.Get()
+			return h > 0 && scrollY.Get() >= h-d.commentsInset()
+		})
+		inline = core.Show{When: func() bool { return !pinned.Get() }, Then: d.commentsHeader}
+		offset := core.NewMemoFunc(cx, func() core.AnimatedNode {
+			if pinned.Get() {
+				return core.Constant(float64(d.commentsInset()))
+			}
+			return nil
+		}, nil)
+		position = offset.Get
+	}
 	list.Header = column(core.Style{}, "",
 		core.View{
 			OnLayout: func(b core.Bounds) {
@@ -989,39 +1034,26 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 				core.View{Class: "bg-surface-container-low", Style: core.Style{Height: core.Pt(8)}},
 			},
 		},
-		core.View{TestID: "comments-start", Style: core.Style{Height: core.Pt(commentsHeaderHeight)}},
+		core.View{TestID: "comments-start", Style: core.Style{Height: core.Pt(commentsHeaderHeight)}, Children: []core.Node{inline}},
 	)
-	// Keep the bar outside the scroller so popups anchor to its pinned position.
-	position := core.NewMemoFunc(cx, func() core.AnimatedNode {
-		h := float64(headerOffset.Get())
-		if h <= 0 {
-			return nil
-		}
-		stop := float64(floatingTopInset(cx))
-		if stop >= h {
-			return core.Constant(h)
-		}
-		return core.Interpolate(y, core.Interpolation{Input: []float64{0, h - stop}, Output: []float64{h, stop},
-			ExtrapolateLeft: core.ExtrapolateExtend, ExtrapolateRight: core.ExtrapolateClamp})
-	}, nil)
-	var scrollbar core.Node = core.Group{}
-	if !isGlassUI(cx) {
+	var scrollbar core.Node
+	if !glass {
 		scrollbar = ui.Scrollbar{Scroll: func() *core.Ref { return &d.replies.list }}
 	}
+	// The overlay stays at the pin position and gives the sort popup a stable anchor.
 	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
 		view,
-		core.View{
-			PointerEvents: core.PointerEventsBoxNone,
-			Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
-			StyleFunc: func() core.Style {
-				if p := position.Get(); p != nil {
-					return core.Style{Animated: &core.AnimatedStyle{TranslateY: p}}
-				}
-				return core.Style{Display: core.DisplayNone}
-			},
-			ScrollTarget: func() *core.Ref { return &d.replies.list },
-			Children:     []core.Node{d.commentsHeader(cx)},
-		},
+		core.Show{When: func() bool { return position() != nil }, Then: func(cx *core.Scope) core.Node {
+			return core.View{
+				PointerEvents: core.PointerEventsBoxNone,
+				Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+				StyleFunc: func() core.Style {
+					return core.Style{Animated: &core.AnimatedStyle{TranslateY: position()}}
+				},
+				ScrollTarget: func() *core.Ref { return &d.replies.list },
+				Children:     []core.Node{d.commentsHeader(cx)},
+			}
+		}},
 		scrollbar,
 	}}
 }
@@ -1048,7 +1080,7 @@ func (d *detail) commentsHeader(cx *core.Scope) core.Node {
 		}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
 	})
 	sortPicker := func(embedded bool) core.Node {
-		return dynamicShape(d.cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
+		return dynamicShape(cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
 			// The values are backend.ReplySort's; only a post's replies can be its author's.
 			sorts := []option{{"默认", "0"}, {"最新", "1"}, {"热门", "2"}}
 			if of == backend.RepliesOfPost {

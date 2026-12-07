@@ -162,15 +162,20 @@ func newPostTextEditor(plugins ...*richeditor.Plugin) *richeditor.Session {
 // The rich editor lays out its scroll view absolutely. Size its viewport from
 // the last laid-out block so the surrounding composer scrolls as one document.
 func growPostEditor(cx *core.Scope, field *richeditor.View, minimum core.Points) {
+	height := editorContentHeight(cx, field, minimum)
+	field.Style = core.Style{FlexShrink: core.NoShrink}
+	field.StyleFunc = func() core.Style { return core.Style{Height: core.Pt(height())} }
+}
+
+func editorContentHeight(cx *core.Scope, field *richeditor.View, minimum core.Points) func() core.Points {
 	bottom := field.Styles.Content.Padding.Bottom
 	mounted := core.NewSignal(cx, false)
 	field.OnLayout = func(core.Bounds) { mounted.Set(true) }
 	ref := new(richeditor.Ref)
 	field.Ref = ref
-	field.Style = core.Style{FlexShrink: core.NoShrink}
-	field.StyleFunc = func() core.Style {
+	return func() core.Points {
 		if !mounted.Get() {
-			return core.Style{Height: core.Pt(minimum)}
+			return minimum
 		}
 		doc := field.Editor.State().Doc
 		pos := richeditor.SelectionAtEnd(doc).To()
@@ -180,6 +185,6 @@ func growPostEditor(cx *core.Scope, field *richeditor.View, minimum core.Points)
 		if ok {
 			h = max(h, core.Points(rect.Y+rect.Height)+bottom)
 		}
-		return core.Style{Height: core.Pt(h)}
+		return h
 	}
 }

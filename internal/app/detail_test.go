@@ -356,6 +356,66 @@ func TestReplyEmojiPanelAnimatesTheSheet(t *testing.T) {
 	}
 }
 
+func TestCommentEditorGrowsThenScrolls(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
+		c := newComposer(a, cx)
+		d := &detail{a: a, cx: cx, feed: core.NewSignalFunc(cx, backend.Feed{}, nil), composer: c}
+		return column(fill, "bg-background", textButton("写评论", func() { c.isOpen.Set(true) }), c.sheet(d))
+	}, nsgotest.Size(390, 844))
+	app.Press("role:button 写评论")
+	const field = "id:comment-editor"
+	const input = "role:textbox 内容"
+	initial := app.Find(field).Frame.Size.Height
+	scroll := app.Find(field + " >> id:rich-editor-scroll")
+	viewportHeight := scroll.Frame.Size.Height
+	app.Type(input, strings.Repeat("一行评论\n", 5)+"最后一行")
+	app.FastForward(time.Second)
+	expanded := app.Find(field).Frame.Size.Height
+	if expanded <= initial {
+		t.Fatalf("comment editor height = %v, initial = %v", expanded, initial)
+	}
+	if scroll.Offset.Y != 0 {
+		t.Fatalf("the editor scrolled to %v while its content still fit", scroll.Offset.Y)
+	}
+	if height := scroll.Frame.Size.Height; height != viewportHeight {
+		t.Fatalf("scroll viewport resized during expansion: %v -> %v", viewportHeight, height)
+	}
+	app.Submit(input)
+	app.FastForward(time.Second)
+	if height := app.Find(field).Frame.Size.Height; height <= expanded {
+		t.Fatalf("ending with an empty line left height %v, previously %v", height, expanded)
+	}
+	app.Type(input, strings.Repeat("\n新增一行评论", 16))
+	app.FastForward(time.Second)
+	limited := app.Find(field).Frame.Size.Height
+	app.Type(input, strings.Repeat("\n更多评论", 8))
+	app.FastForward(time.Second)
+	if height := app.Find(field).Frame.Size.Height; height != limited || limited < expanded {
+		t.Fatalf("editor heights initial=%v expanded=%v limited=%v final=%v", initial, expanded, limited, height)
+	}
+	for range 3 {
+		previous := scroll.Offset.Y
+		app.Submit(input)
+		app.FastForward(time.Second)
+		if offset := scroll.Offset.Y; offset <= previous {
+			t.Fatalf("return at the bottom moved the scroll offset from %v to %v", previous, offset)
+		}
+	}
+	caret := app.FindMounted("id:comment-editor >> id:rich-editor-caret").WindowFrame()
+	viewport := app.Find(field).WindowFrame()
+	if caret.Size.Height == 0 || caret.Origin.Y < viewport.Origin.Y || caret.Origin.Y+caret.Size.Height > viewport.Origin.Y+viewport.Size.Height {
+		t.Fatalf("caret %v outside comment viewport %v", caret, viewport)
+	}
+	app.Key("mod+a")
+	app.Key("backspace")
+	app.FastForward(time.Second)
+	if height := app.Find(field).Frame.Size.Height; height != initial {
+		t.Fatalf("clearing the editor left height %v, want %v", height, initial)
+	}
+}
+
 func TestAndroidBackClosesCommentEmojiBeforeTheSheet(t *testing.T) {
 	app, _ := newEditorTestApp(t, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
 	app.OpenLinks("coolmarket://feed/1")

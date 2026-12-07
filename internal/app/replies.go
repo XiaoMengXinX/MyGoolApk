@@ -536,6 +536,7 @@ func (d *detail) threadSheet(cx *core.Scope) core.Node {
 // composer is the bottom sheet that writes a comment or a reply.
 type composer struct {
 	isOpen     *core.Signal[bool]
+	editorArea core.Ref
 	editor     *richeditor.Session
 	text       *core.Signal[string]
 	parentID   string
@@ -548,12 +549,14 @@ type composer struct {
 
 func newComposer(a *App, cx *core.Scope) *composer {
 	c := &composer{
-		isOpen: core.NewSignal(cx, false), editor: newComposerEditor(postEditorSchema, composerEmojiPaste,
-			&richeditor.Plugin{Key: "composer-tag", HandleKeyDown: deleteComposerTag}),
-		text: core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
+		isOpen: core.NewSignal(cx, false),
+		text:   core.NewSignal(cx, ""), replyTo: core.NewSignal(cx, ""),
 		submitting: core.NewSignal(cx, false), err: core.NewSignal(cx, ""),
 		forward: core.NewSignal(cx, false),
 	}
+	c.editor = newComposerEditor(postEditorSchema, composerEmojiPaste,
+		&richeditor.Plugin{Key: "composer-tag", HandleKeyDown: deleteComposerTag},
+		&richeditor.Plugin{Key: "comment-break", HandleKeyDown: c.insertLineBreak})
 	c.pictures = newComposerPictures(a, cx, c.submitting.Get)
 	cx.Cleanup(onEditorText(c.editor, func(text string) {
 		if text != c.text.GetUntracked() {
@@ -563,6 +566,22 @@ func newComposer(a *App, cx *core.Scope) *composer {
 	}))
 	cx.Effect(func() { c.editor.SetEditable(!c.submitting.Get()) })
 	return c
+}
+func (c *composer) insertLineBreak(editor *richeditor.Session, key string) bool {
+	if key != "Enter" {
+		return false
+	}
+	state := editor.State()
+	return richeditor.SplitBlock(state, func(split *richeditor.Transaction) {
+		// A new paragraph has no laid-out caret yet. Reveal it after the
+		// commit so the editor scrolls to the new line's measured position.
+		tr := state.Tr()
+		tr.Transform = split.Transform
+		editor.Dispatch(tr)
+		c.editorArea.Measure(func(_, _ core.Bounds, _ bool) {
+			editor.Dispatch(editor.State().Tr().ScrollIntoView())
+		})
+	})
 }
 
 func (c *composer) clear() {
@@ -611,16 +630,41 @@ func (c *composer) sheet(d *detail) core.Node {
 		}
 		return "说点什么…"
 	})
-	field := core.Dynamic(func(*core.Scope) core.Node {
+	field := core.Dynamic(func(cx *core.Scope) core.Node {
 		view := emojiEditorView(c.editor, "内容", hint.Get(), core.Symmetric(8, 4))
 		view.AutoFocus = true
-		view.Style = core.Style{Height: core.Pt(82), FlexShrink: core.NoShrink}
+		view.Style = core.Style{FlexShrink: core.NoShrink}
+		const minimum, maximum core.Points = 82, 168
+		contentHeight := editorContentHeight(cx, &view, minimum)
+		env := cx.Env()
+		limit := core.NewMemo(cx, func() core.Points {
+			available := env.Window().Height - max(env.KeyboardHeight(), env.SafeArea().Bottom)
+			return max(minimum, min(maximum, available/3))
+		})
+		height := core.NewMemo(cx, func() core.Points { return min(contentHeight(), limit.Get()) })
+		// Keep the scroll viewport at the height the editor can grow to, so
+		// revealing the caret doesn't scroll content that will fit as it expands.
+		view.StyleFunc = func() core.Style { return core.Style{Height: core.Pt(limit.Get())} }
+		previous := minimum
+		cx.Effect(func() {
+			next := height.Get()
+			if next != previous && !env.ReduceMotion() {
+				cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+			}
+			previous = next
+		})
 		view.OnFocus = func() {
 			picker.reset()
 			focus.discard()
 			emojiPanel.setOpen(false)
 		}
-		return view
+		return core.View{
+			Ref:       &c.editorArea,
+			TestID:    "comment-editor",
+			Style:     core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden},
+			StyleFunc: func() core.Style { return core.Style{Height: core.Pt(height.Get())} },
+			Children:  []core.Node{view},
+		}
 	})
 	toolStyle := core.Style{Width: core.Pt(40), Height: core.Pt(44), CornerRadius: 20, FlexShrink: core.NoShrink,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden}
