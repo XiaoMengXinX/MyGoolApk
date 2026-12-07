@@ -60,6 +60,9 @@ func (a *App) setMenu(cx *core.Scope) {
 	destination := func(i int, title, key string) desktop.MenuItem {
 		return desktop.MenuItem{Label: title, Shortcut: key, When: core.MenuNotEditing, OnSelect: func() { a.selectDestination(i) }}
 	}
+	// Windows draws the Win32 menu bar light whatever the appearance, so
+	// Windows and Linux show it only after Alt, as their apps commonly do.
+	desktop.SetMenuBar(cx, desktop.MenuBarAutoHide)
 	desktop.SetApplicationMenu(cx, []desktop.MenuItem{
 		{Label: "MyGoolApk", Items: []desktop.MenuItem{
 			{Role: desktop.MenuAbout},
