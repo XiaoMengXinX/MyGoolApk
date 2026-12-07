@@ -284,29 +284,39 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 		return sideScroll{Style: core.Style{FlexGrow: 0}, Children: []core.Node{
 			row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8}, "", kids...)}}
 	})
-	return column(fill, "", chips,
-		pagerList(cx, m.service, listSpec{empty: "暂无通知"},
-			func(cx *core.Scope, get func() backend.Notification, _ core.ListRow) core.Node {
-				body := column(core.Style{Padding: core.Symmetric(12, 16), Gap: 6}, "",
-					row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-						core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 500))},
-						labelFunc(func() string { return formatTime(time.Now(), get().CreatedAt) }, textCaption, 400, "text-on-surface-variant")),
-					core.Text{ContentFunc: func() string { return get().Summary }, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)},
-					core.Dynamic(func(cx *core.Scope) core.Node {
-						if get().Action == "" {
-							return core.Group{}
-						}
-						return row(core.Style{Padding: core.Edges{Top: 4}, AlignItems: core.AlignCenter}, "",
-							core.Text{ContentFunc: func() string { return get().Action }, Class: "text-primary", Style: fill.Merge(textStyle(textSecondary, 500))},
-							icon(&symbols.ChevronRight, 20, "text-on-surface-variant"))
-					}))
-				return column(core.Style{Padding: core.Symmetric(4, 16)}, "",
-					tap("通知", func() { a.openURL(get().URL) }, core.Style{CornerRadius: 12}, "bg-surface-container-low", body))
-			}),
-		a.serviceNoticeActions())
+	// On glass the help buttons float over the list's end, which leaves room for them.
+	glass := isGlassUI(cx)
+	spec := listSpec{empty: "暂无通知"}
+	if glass {
+		spec.bottom = 72
+	}
+	list := pagerList(cx, m.service, spec,
+		func(cx *core.Scope, get func() backend.Notification, _ core.ListRow) core.Node {
+			body := column(core.Style{Padding: core.Symmetric(12, 16), Gap: 6}, "",
+				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+					core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 500))},
+					labelFunc(func() string { return formatTime(time.Now(), get().CreatedAt) }, textCaption, 400, "text-on-surface-variant")),
+				core.Text{ContentFunc: func() string { return get().Summary }, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)},
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					if get().Action == "" {
+						return core.Group{}
+					}
+					return row(core.Style{Padding: core.Edges{Top: 4}, AlignItems: core.AlignCenter}, "",
+						core.Text{ContentFunc: func() string { return get().Action }, Class: "text-primary", Style: fill.Merge(textStyle(textSecondary, 500))},
+						icon(&symbols.ChevronRight, 20, "text-on-surface-variant"))
+				}))
+			return column(core.Style{Padding: core.Symmetric(4, 16)}, "",
+				tap("通知", func() { a.openURL(get().URL) }, core.Style{CornerRadius: 12}, "bg-surface-container-low", body))
+		})
+	if glass {
+		return column(fill, "", chips, core.View{Style: fill, Children: []core.Node{list, a.serviceNoticeActions(true)}})
+	}
+	return column(fill, "", chips, list, a.serviceNoticeActions(false))
 }
 
-func (a *App) serviceNoticeActions() core.Node {
+// serviceNoticeActions are a sender's help links: a bar under the list, or
+// on glass, buttons floating over its end.
+func (a *App) serviceNoticeActions(floating bool) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		var actions []core.Node
 		switch a.messages.sender.Get() {
@@ -321,6 +331,14 @@ func (a *App) serviceNoticeActions() core.Node {
 			}
 		case "notify_activity":
 			actions = []core.Node{textButton("最新活动", func() { a.openList("活动", "/page?url=V11_ACTIVITIES") })}
+		}
+		if floating {
+			if len(actions) == 0 {
+				return core.Group{}
+			}
+			return row(core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0),
+				Padding: core.Edges{Bottom: 8}, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea},
+				JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Gap: 12, PointerEvents: core.PointerEventsBoxNone}, "", actions...)
 		}
 		return column(core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container-low",
 			row(core.Style{JustifyContent: core.JustifySpaceEvenly, AlignItems: core.AlignCenter}, "", actions...))

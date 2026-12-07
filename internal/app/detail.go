@@ -701,7 +701,9 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		default:
 			return core.Group{}
 		}
-		return core.View{TestID: "post-body", Selectable: true, Children: []core.Node{body}}
+		// iOS highlights a selection in the system blue unless the text names its color.
+		return core.View{TestID: "post-body", Selectable: true, Children: []core.Node{body},
+			StyleFunc: func() core.Style { return core.Style{SelectionColor: cx.Palette().Accent.Faded(0.24)} }}
 	})
 	media := dynamicShape(cx, func() feedShape {
 		f := get()
