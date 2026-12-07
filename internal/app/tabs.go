@@ -412,7 +412,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			g.tabRefs[i].Reveal(core.RevealOptions{})
 		}
 	})
-	pager := core.Scroll{
+	scroller := core.Scroll{
 		TestID:     "pages",
 		Horizontal: true, HideIndicator: true, Ref: &g.pages,
 		Behavior:     core.ScrollBehavior{Paging: true, NoScroll: slide.byPan},
@@ -475,6 +475,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 		trailing = g.foldedChips(cx, over, sorts)
 	}
 	strip := g.strip(cx, trailing)
+	pager := edgeBackStrip(cx, scroller)
 	if over != nil {
 		return over.view(cx, g.head, strip, pager)
 	}
