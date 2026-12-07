@@ -1,8 +1,8 @@
 name: MyGoolApk
 id: com.lemonfish.mycoolapkgo
-version: 0.2.0
+version: 0.2.1
 # Increment for each public build, including rebuilds of the same version.
-build_number: 116
+build_number: 117
 
 icon:
   png: assets/Icon.png
