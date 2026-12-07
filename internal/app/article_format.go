@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
-	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/base/textview"
 	"github.com/nsgo-dev/nsgo/base/textview/highlight"
@@ -498,23 +498,14 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 				if open() {
 					angle = 90
 				}
-				return core.Style{Transform: core.Transform{Rotate: angle}}
+				return core.Style{
+					Transform:  core.Transform{Rotate: angle},
+					Transition: core.Transition{Duration: 220 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionTransform},
+				}
 			}, Children: []core.Node{icon(&symbols.ChevronRight, 16, "text-on-surface-variant")}})
 		}
 		trigger.OnPress, trigger.Role, trigger.Label = nil, core.RoleNone, ""
-		popup := base.Popover{
-			Label: title, Trigger: trigger, Open: open, OnOpenChange: func(on bool, _ base.Reason) { setOpen(on) },
-			Placement: core.PlaceTop, Align: core.AlignStart, Offset: 8, Margin: 8, Children: items,
-			PopupStyle: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4,
-				Transition: core.Transition{Duration: 140 * time.Millisecond, Easing: core.EaseOut,
-					Properties: core.TransitionOpacity | core.TransitionTransform}},
-			StartingStyle: core.Style{Opacity: core.Alpha(0.08), Transform: core.Transform{TranslateY: 4}},
-			EndingStyle:   core.Style{Opacity: core.Alpha(0.08), Transform: core.Transform{TranslateY: 4}},
-		}
-		if glass {
-			return anchoredFormatPopover(cx, popup)
-		}
-		return popup
+		return formatGroupPopover(cx, title, trigger, open, setOpen, items)
 	}
 	linkOpen := core.NewSignal(cx, false)
 	link := formatChip("链接", func() bool {
@@ -590,58 +581,229 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 	})}
 }
 
-func anchoredFormatPopover(cx *core.Scope, popup base.Popover) base.Popover {
-	position := core.NewSignal(cx, core.OverlayPosition{})
-	entered := core.NewSignal(cx, false)
-	var cancelFrame func()
-	popup.OnPosition = func(p core.OverlayPosition) {
-		if position.GetUntracked().Bounds.Size.Width == 0 {
-			// The first layout can shift the menu left to fit the viewport.
-			// Commit its collapsed pose at the measured pivot before scaling.
-			cancelFrame = cx.RequestAnimationFrame(func(time.Time) { entered.Set(true) })
-		}
-		position.Set(p)
+var (
+	// Telegram-style Liquid Glass popover springs: gentle ~2.9% elastic settle on
+	// open (response ~0.34s, ζ ≈ 0.75) and crisp critically-damped retract on close.
+	formatPopoverOpenSpring  = core.SpringConfig{Stiffness: 350, Damping: 28, Mass: 1}
+	formatPopoverCloseSpring = core.SpringConfig{Stiffness: 560, Damping: 44, Mass: 1}
+)
+
+// formatPopoverChipMotion computes each chip's outward fan-out offset and stagger
+// delay relative to the trigger center so options blossom smoothly from the button.
+func formatPopoverChipMotion(index, count int, pivotX, popupWidth float64) (tuckX, liftY, delay float64) {
+	if count <= 0 || popupWidth <= 0 {
+		return 0, 0, 0
 	}
-	popup.OnClose = func() {
-		if cancelFrame != nil {
-			cancelFrame()
-			cancelFrame = nil
-		}
-		position.Set(core.OverlayPosition{})
-		entered.Set(false)
+	chipX := (float64(index) + 0.5) / float64(count) * popupWidth
+	delta := pivotX - chipX
+	tuckX = min(28, max(-28, delta*0.24))
+	dist := min(1, math.Abs(delta)/popupWidth)
+	liftY = dist * 6
+	delay = dist * 0.16
+	return tuckX, liftY, delay
+}
+
+func formatGroupPopover(cx *core.Scope, title string, trigger core.View, open func() bool, setOpen func(bool), items []core.Node) core.Node {
+	anchor, panel := new(core.Ref), new(core.Ref)
+	shown := core.NewSignal(cx, false)
+	position := core.NewSignal(cx, core.OverlayPosition{})
+	progress := core.NewAnimatedValue(cx, 0)
+	iosGlass := isIOSGlass(cx)
+	minAlpha := 0.0
+	if iosGlass {
+		// UIKit needs positive opacity when mounting a glass button.
+		minAlpha = 0.08
 	}
 
-	const properties = core.TransitionTransform | core.TransitionOpacity
-	popup.PopupStyle.Transition = core.Transition{}
-	popup.PopupStyleFunc = func() core.Style {
-		p := position.Get()
-		if p.Bounds.Size.Width == 0 {
-			// UIKit needs positive opacity when mounting a glass button.
-			return core.Style{Opacity: core.Alpha(0.08), Transform: core.Transform{Scale: 0.001},
-				PointerEvents: core.PointerEventsNone}
+	var run *core.AnimationRun
+	stopRun := func() {
+		if run != nil {
+			run.Stop()
+			run = nil
 		}
-		s := core.Style{TransformOrigin: core.ObjectPosition{
-			X: core.PositionAxis{Offset: core.Pt(p.Anchor.Origin.X + p.Anchor.Size.Width/2 - p.Bounds.Origin.X)},
-			Y: core.PositionAxis{Offset: core.Pt(p.Anchor.Origin.Y + p.Anchor.Size.Height/2 - p.Bounds.Origin.Y)},
-		}}
-		if cx.Env().ReduceMotion() {
-			return s
-		}
-		if !entered.Get() {
-			s.Transform = core.Transform{Scale: 0.24}
-			s.Opacity = core.Alpha(0.08)
-			s.PointerEvents = core.PointerEventsNone
-		} else {
-			s.Opacity = core.Alpha(1)
-			s.Transition = core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: properties}
-		}
-		return s
 	}
-	popup.StartingStyle = core.Style{}
-	popup.EndingStyle = core.Style{Transform: core.Transform{Scale: 0.18},
-		Opacity: core.Alpha(0.08), PointerEvents: core.PointerEventsNone,
-		Transition: core.Transition{Duration: 125 * time.Millisecond, Easing: core.EaseIn, Properties: properties}}
-	return popup
+	cx.Cleanup(stopRun)
+
+	startOpen := func() {
+		stopRun()
+		if core.Untracked(cx, cx.Env().ReduceMotion) {
+			progress.Set(1)
+			return
+		}
+		noteFrameActivity()
+		run = cx.StartAnimation(core.Spring(progress, 1, formatPopoverOpenSpring), nil)
+	}
+	startClose := func() {
+		stopRun()
+		if core.Untracked(cx, cx.Env().ReduceMotion) || position.GetUntracked().Bounds.Size.Width == 0 {
+			progress.Set(0)
+			shown.Set(false)
+			position.Set(core.OverlayPosition{})
+			return
+		}
+		noteFrameActivity()
+		run = cx.StartAnimation(core.Spring(progress, 0, formatPopoverCloseSpring), func(finished bool) {
+			if finished && !core.Untracked(cx, open) {
+				shown.Set(false)
+				position.Set(core.OverlayPosition{})
+			}
+		})
+	}
+
+	var wasOpen bool
+	cx.Effect(func() {
+		is := open()
+		if is == wasOpen {
+			return
+		}
+		wasOpen = is
+		cx.Untrack(func() {
+			if is {
+				if shown.GetUntracked() {
+					// Re-opened mid-close: reverse smoothly from current spring pose.
+					startOpen()
+					return
+				}
+				progress.Set(0)
+				position.Set(core.OverlayPosition{})
+				shown.Set(true)
+				return
+			}
+			if panel.HoldsFocus() {
+				anchor.Focus()
+			}
+			if shown.GetUntracked() {
+				startClose()
+			}
+		})
+	})
+
+	outerScale := core.Interpolate(progress, core.Interpolation{
+		Input: []float64{0, 1}, Output: []float64{0.34, 1}, Extrapolate: core.ExtrapolateExtend,
+	})
+	outerLift := core.Interpolate(progress, core.Interpolation{
+		Input: []float64{0, 1}, Output: []float64{10, 0}, Extrapolate: core.ExtrapolateExtend,
+	})
+	outerOpacity := core.Interpolate(progress, core.Interpolation{
+		Input: []float64{0, 0.35, 1}, Output: []float64{minAlpha, 1, 1}, Extrapolate: core.ExtrapolateClamp,
+	})
+
+	close := func() { setOpen(false) }
+	triggerWrap := core.View{
+		Ref: anchor, Role: core.RoleButton, Label: title,
+		Expanded: open, ShowsExpanded: true,
+		OnPress:  func(core.PressEvent) { setOpen(!core.Untracked(cx, open)) },
+		Children: []core.Node{trigger},
+	}
+
+	return core.Group{
+		triggerWrap,
+		core.Show{When: shown.Get, Then: func(cx *core.Scope) core.Node {
+			type popoverPivot struct{ pivotX, width int }
+			pivot := core.NewMemo(cx, func() popoverPivot {
+				p := position.Get()
+				if p.Bounds.Size.Width <= 0 || cx.Env().ReduceMotion() {
+					return popoverPivot{}
+				}
+				px := float64(p.Anchor.Origin.X + p.Anchor.Size.Width/2 - p.Bounds.Origin.X)
+				return popoverPivot{pivotX: int(math.Round(px)), width: int(math.Round(float64(p.Bounds.Size.Width)))}
+			})
+			animatedItems := make([]core.Node, len(items))
+			for i, item := range items {
+				i := i
+				chipMotion := core.NewMemoFunc(cx, func() *core.AnimatedStyle {
+					pv := pivot.Get()
+					if pv.width <= 0 {
+						return nil
+					}
+					tuckX, liftY, delay := formatPopoverChipMotion(i, len(items), float64(pv.pivotX), float64(pv.width))
+					tx := core.Interpolate(progress, core.Interpolation{
+						Input: []float64{0, 1}, Output: []float64{tuckX, 0}, Extrapolate: core.ExtrapolateExtend,
+					})
+					ty := core.Interpolate(progress, core.Interpolation{
+						Input: []float64{0, 1}, Output: []float64{liftY, 0}, Extrapolate: core.ExtrapolateExtend,
+					})
+					var scale core.AnimatedNode
+					if delay < 0.01 {
+						scale = core.Interpolate(progress, core.Interpolation{
+							Input: []float64{0, 0.84, 1}, Output: []float64{0.92, 1, 1},
+							ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend,
+						})
+					} else {
+						scale = core.Interpolate(progress, core.Interpolation{
+							Input: []float64{0, delay, 1}, Output: []float64{0.84, 0.84, 1},
+							ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend,
+						})
+					}
+					return &core.AnimatedStyle{TranslateX: tx, TranslateY: ty, Scale: scale}
+				}, func(a, b *core.AnimatedStyle) bool { return false })
+				animatedItems[i] = core.View{
+					StyleFunc: func() core.Style {
+						if m := chipMotion.Get(); m != nil {
+							return core.Style{Animated: m}
+						}
+						return core.Style{}
+					},
+					Children: []core.Node{item},
+				}
+			}
+
+			popup := core.Overlay{
+				Anchor: anchor, AnchorContent: true, Placement: core.PlaceTop, Align: core.AlignStart,
+				Offset: 8, Margin: 8, Role: core.RoleDialog, Ref: panel,
+				OnCancel: close,
+				OnPosition: func(p core.OverlayPosition) {
+					first := position.GetUntracked().Bounds.Size.Width == 0
+					position.Set(p)
+					if first && core.Untracked(cx, open) {
+						startOpen()
+					}
+				},
+				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4},
+				StyleFunc: func() core.Style {
+					p := position.Get()
+					if p.Bounds.Size.Width == 0 {
+						return core.Style{
+							Opacity:       core.Alpha(float32(minAlpha)),
+							Transform:     core.Transform{Scale: 0.001},
+							PointerEvents: core.PointerEventsNone,
+						}
+					}
+					s := core.Style{TransformOrigin: core.ObjectPosition{
+						X: core.PositionAxis{Offset: core.Pt(p.Anchor.Origin.X + p.Anchor.Size.Width/2 - p.Bounds.Origin.X)},
+						Y: core.PositionAxis{Offset: core.Pt(p.Anchor.Origin.Y + p.Anchor.Size.Height/2 - p.Bounds.Origin.Y)},
+					}}
+					if !open() {
+						s.PointerEvents = core.PointerEventsNone
+					}
+					if !cx.Env().ReduceMotion() {
+						s.Animated = &core.AnimatedStyle{
+							Scale:      outerScale,
+							TranslateY: outerLift,
+							Opacity:    outerOpacity,
+						}
+					}
+					return s
+				},
+				Children: animatedItems,
+			}
+			if core.Untracked(cx, cx.Env().Desktop) {
+				popup.OnPressOutside = func(core.Point) { close() }
+				return popup
+			}
+			// Transparent backdrop takes outside taps on touch screens; removed as
+			// soon as closing starts so taps pass through immediately.
+			return core.Group{
+				core.Show{When: open, Then: func(*core.Scope) core.Node {
+					return core.Overlay{
+						Style:    fillAbs,
+						Children: []core.Node{core.View{Style: fill, NoFocus: true, OnPress: func(core.PressEvent) { close() }}},
+					}
+				}},
+				popup,
+			}
+		}},
+	}
 }
 
 // Leave a writable paragraph after the rule, joining the rest of the

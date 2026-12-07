@@ -470,6 +470,27 @@ func TestArticleListOptionsAlignWithTheirTrigger(t *testing.T) {
 	}
 }
 
+func TestArticleFormatPopoverChipMotionFansOutFromTrigger(t *testing.T) {
+	// Left-anchored trigger (e.g. 标题): nearest chip stays near trigger, outer chips tuck left and stagger slightly.
+	tuck0, lift0, delay0 := formatPopoverChipMotion(0, 3, 28, 240)
+	tuck1, lift1, delay1 := formatPopoverChipMotion(1, 3, 28, 240)
+	tuck2, lift2, delay2 := formatPopoverChipMotion(2, 3, 28, 240)
+	if !(tuck2 < tuck1 && tuck1 < tuck0) {
+		t.Fatalf("expected outer chips to tuck progressively toward left trigger, got tuck=%.2f, %.2f, %.2f", tuck0, tuck1, tuck2)
+	}
+	if !(delay0 < delay1 && delay1 < delay2) || !(lift0 < lift1 && lift1 < lift2) {
+		t.Fatalf("expected progressive stagger from left trigger, got delay=(%.3f,%.3f,%.3f) lift=(%.2f,%.2f,%.2f)",
+			delay0, delay1, delay2, lift0, lift1, lift2)
+	}
+
+	// Right-shifted popover (trigger near right end): chips on the left tuck right (+), right chip stays near trigger.
+	rtuck0, _, _ := formatPopoverChipMotion(0, 3, 210, 240)
+	rtuck2, _, _ := formatPopoverChipMotion(2, 3, 210, 240)
+	if rtuck0 <= 0 || rtuck0 <= rtuck2 {
+		t.Fatalf("expected left chip to fan out from right-aligned trigger, got rtuck0=%.2f rtuck2=%.2f", rtuck0, rtuck2)
+	}
+}
+
 func TestArticleToolbarExportsRichFormatting(t *testing.T) {
 	app, _ := newEditorTestApp(t)
 	app.Press("role:button 发帖")
