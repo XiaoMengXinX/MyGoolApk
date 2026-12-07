@@ -13,9 +13,19 @@ func swipesByPan(cx *core.Scope) bool {
 	return os == core.OSIOS || os == core.OSAndroid
 }
 
-// swipeActivation starts a pan that goes clearly sideways, and leaves a drag
-// that goes down or up first to the scroll views in the pages.
-var swipeActivation = core.PanActivation{ActiveOffsetX: 24, FailOffsetY: 12}
+// swipeActivation starts a horizontal page drag without fighting vertical list
+// scrolling or inner horizontal carousels: ActiveOffsetX sits just above the
+// platform scroll slop (10pt iOS / 8dp Android), and FailOffsetY gives enough
+// vertical slack so fast diagonal thumb flicks are not rejected on their first
+// move sample while vertical drags still yield to the inner scroll view.
+var swipeActivation = core.PanActivation{ActiveOffsetX: 11, FailOffsetY: 16}
+
+func swipeActivationFor(os core.OS) core.PanActivation {
+	if os == core.OSAndroid {
+		return core.PanActivation{ActiveOffsetX: 10, FailOffsetY: 16}
+	}
+	return swipeActivation
+}
 
 // headed keeps a head and a bar over lists that swipe sideways: the head
 // scrolls away with the shown list while the bar stays at the top. Each list
@@ -367,8 +377,35 @@ type pageSlide struct {
 	hold  *core.AnimationRun
 }
 
-// pageSpring settles the row on a page, critically damped.
-var pageSpring = core.SpringConfig{Stiffness: 320, Damping: 36}
+// pageSpring settles the row on a page, critically damped (ζ ≈ 1.0, ~305ms).
+var pageSpring = core.SpringConfig{Stiffness: 420, Damping: 41}
+
+const (
+	swipeFlickVelocity = 320.0
+	swipeFlickMinDrag  = 16.0
+	swipeMaxVelocity   = 3200.0
+)
+
+func pageSlideTarget(from, current, velocity, width float64, count int, cancelled bool) int {
+	if count <= 1 || width <= 0 {
+		return 0
+	}
+	if cancelled {
+		return max(0, min(int(math.Round(-current/width)), count-1))
+	}
+	start := max(0, min(int(math.Round(-from/width)), count-1))
+	to := -(current + velocity*0.22) / width
+	i := int(math.Round(to))
+	if i == start {
+		if velocity <= -swipeFlickVelocity && current <= from-swipeFlickMinDrag {
+			i = start + 1
+		} else if velocity >= swipeFlickVelocity && current >= from+swipeFlickMinDrag {
+			i = start - 1
+		}
+	}
+	i = max(start-1, min(i, start+1))
+	return max(0, min(i, count-1))
+}
 
 func newPageSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *pageSlide {
 	s := &pageSlide{cx: cx, byPan: swipesByPan(cx), width: width, count: count, value: core.NewAnimatedValue(cx, 0), spring: pageSpring}
@@ -400,7 +437,7 @@ func (s *pageSlide) row(pages []core.Node, settle func(i int)) core.View {
 			}
 			return core.Style{}
 		}
-		v.PanValues, v.OnPan, v.PanActivation = core.AnimatedXY{X: s.value}, s.pan(settle), swipeActivation
+		v.PanValues, v.OnPan, v.PanActivation = core.AnimatedXY{X: s.value}, s.pan(settle), swipeActivationFor(s.cx.Env().OS())
 	}
 	return v
 }
@@ -422,12 +459,13 @@ func (s *pageSlide) pan(settle func(i int)) func(core.PanEvent) {
 			}
 		case core.GestureEnded, core.GestureCancelled:
 			s.releasePan()
-			start := int(math.Round(-s.from / w))
-			to := -(float64(e.Values.X) + float64(e.Velocity.X)*0.2) / w
-			i := max(start-1, min(int(math.Round(to)), start+1))
-			i = max(0, min(i, s.count-1))
+			cancelled := e.Phase == core.GestureCancelled
+			vx := float64(e.Velocity.X)
+			i := pageSlideTarget(s.from, float64(e.Values.X), vx, w, s.count, cancelled)
 			spring := s.spring
-			spring.Velocity = float64(e.Velocity.X)
+			if !cancelled {
+				spring.Velocity = max(-swipeMaxVelocity, min(vx, swipeMaxVelocity))
+			}
 			s.slide(i, &spring)
 			settle(i)
 		}
