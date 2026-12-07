@@ -34,6 +34,8 @@ func composedEditor(body richeditor.View, focused func() bool, viewport func() *
 				// The composer owns the scroll offset, including while a selection is active.
 				content = scrollComposerSelection(content, viewport)
 				view.Children[i] = core.View{Style: scroll.Style, OnLayout: scroll.OnLayout, Children: []core.Node{content}}
+				// The form's viewport clips the editor: a handle's knob hangs out above its first line.
+				view.Style.Overflow = core.Visible
 				return view
 			}
 		}
@@ -52,7 +54,7 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 			responder := *handle.Responder
 			grant, move := responder.OnGrant, responder.OnMove
 			release, terminate := responder.OnRelease, responder.OnTerminate
-			var origin core.Point
+			var origin, start core.Point
 			var finger core.ResponderEvent
 			var stop func() bool
 			moveHandle := func(bounds core.Bounds) {
@@ -73,13 +75,17 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 				if previous != nil && *previous == bounds.Origin.Y {
 					return
 				}
-				const edge, step = core.Points(24), core.Points(12)
+				// A handle often starts near an edge, its knob beyond the
+				// line: the form scrolls only once the finger has moved on
+				// toward that edge.
+				const edge, step, toward = core.Points(24), core.Points(12), core.Points(12)
 				top, bottom := area.Origin.Y, area.Origin.Y+area.Size.Height
+				y0, y1 := start.Y, finger.PagePosition.Y
 				var y core.Points
 				switch {
-				case finger.PagePosition.Y < top+edge && bounds.Origin.Y < top:
+				case y1 < top+edge && y1 < y0-toward && bounds.Origin.Y < top:
 					y = top - step
-				case finger.PagePosition.Y > bottom-edge && bounds.Origin.Y+bounds.Size.Height > bottom:
+				case y1 > bottom-edge && y1 > y0+toward && bounds.Origin.Y+bounds.Size.Height > bottom:
 					y = bottom + step
 				default:
 					return
@@ -95,7 +101,7 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 			}
 			responder.OnGrant = func(e core.ResponderEvent) {
 				bounds, _ := content.Ref.Bounds()
-				origin = bounds.Origin
+				origin, start = bounds.Origin, e.PagePosition
 				grant(e)
 			}
 			responder.OnMove = func(e core.ResponderEvent) {
