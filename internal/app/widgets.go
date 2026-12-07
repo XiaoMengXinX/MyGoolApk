@@ -184,17 +184,38 @@ func appSwitch(on, disabled func() bool, set func(bool), name string) core.Node 
 // simpleTabs shares the available width when the tabs fit and scrolls on
 // narrow screens. The indicator follows the page slide on the main thread.
 func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, titles ...string) core.Node {
-	glass := isGlassUI(cx)
+	if isGlassUI(cx) {
+		refs := make([]*core.Ref, len(titles))
+		for i := range refs {
+			refs[i] = new(core.Ref)
+		}
+		cx.Effect(func() {
+			if idx := selected.Get(); idx >= 0 && idx < len(refs) {
+				refs[idx].Reveal(core.RevealOptions{})
+			}
+		})
+		strip := row(core.Style{AlignItems: core.AlignCenter}, "", glassTabLensCapsule(cx, glassTabLensOpts{
+			titles:    titles,
+			selected:  selected.Get,
+			pageWidth: slide.width.Get,
+			offset:    slide.offset,
+			tabRefs:   refs,
+			capsuleH:  glassTabCapsuleHeight(cx),
+			onSelect:  selected.Set,
+		}))
+		children := []core.Node{strip}
+		if floatingTopInsetKey.Use(cx) == nil {
+			children = append([]core.Node{glassTopBackdrop(cx)}, children...)
+		}
+		return column(core.Style{
+			FlexShrink: core.NoShrink, Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: 8},
+		}, "", children...)
+	}
 	tabs := make([]core.Node, len(titles))
 	refs := make([]core.Ref, len(titles))
 	for i, title := range titles {
 		i := i
 		tabStyle := fill.Merge(core.Style{Height: core.Pct(100), JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden})
-		if glass {
-			tabStyle.Height = core.Pt(32)
-			tabStyle.CornerRadius = 16
-			tabStyle.BorderCurve = core.BorderCurveContinuous
-		}
 		tabs[i] = pressable(core.View{
 			Ref: &refs[i], Role: core.RoleTab, Label: title,
 			Style:   tabStyle,
@@ -209,11 +230,7 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 	}
 	cx.Effect(func() { refs[selected.Get()].Reveal(core.RevealOptions{}) })
 	n := len(titles)
-	stripMargin := core.Points(16)
-	if glass {
-		stripMargin = 32
-	}
-	stripWidth := func() core.Points { return max(slide.width.Get()-stripMargin, core.Points(56*n)) }
+	stripWidth := func() core.Points { return max(slide.width.Get()-16, core.Points(56*n)) }
 	move := core.NewMemoFunc(cx, func() core.AnimatedNode {
 		w, tab := float64(slide.width.Get()), float64(stripWidth())/float64(n)
 		if n < 2 || w <= 0 || tab <= 0 {
@@ -222,40 +239,6 @@ func simpleTabs(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, ti
 		return core.Interpolate(slide.offset, core.Interpolation{Input: []float64{0, float64(n-1) * w},
 			Output: []float64{0, float64(n-1) * tab}, Extrapolate: core.ExtrapolateClamp})
 	}, func(a, b core.AnimatedNode) bool { return false })
-	if glass {
-		pill := core.View{
-			PointerEvents: core.PointerEventsNone,
-			Style:         core.Style{Position: core.Absolute, Top: core.Pt(4), Bottom: core.Pt(4), Left: core.Pt(0), Width: core.Pct(100 / float32(n)), Padding: core.Symmetric(0, 4)},
-			StyleFunc: func() core.Style {
-				if m := move.Get(); m != nil {
-					return core.Style{Animated: &core.AnimatedStyle{TranslateX: m}}
-				}
-				return core.Style{}
-			},
-			Children: []core.Node{core.View{
-				Class: "bg-on-surface/10",
-				Style: core.Style{FlexGrow: 1, CornerRadius: 16, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
-			}},
-		}
-		strip := core.View{
-			Style:     core.Style{Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
-			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 20, false) },
-			Children: []core.Node{
-				sideScroll{Style: core.Style{Height: core.Pt(40)}, Children: []core.Node{
-					row(core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 4)}, "",
-						core.View{Style: core.Style{Height: core.Pct(100), Direction: core.Row, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink},
-							StyleFunc: func() core.Style { return core.Style{Width: core.Pt(stripWidth())} },
-							Children:  append([]core.Node{pill}, tabs...)})}},
-			},
-		}
-		children := []core.Node{strip}
-		if floatingTopInsetKey.Use(cx) == nil {
-			children = append([]core.Node{glassTopBackdrop(cx)}, children...)
-		}
-		return column(core.Style{
-			FlexShrink: core.NoShrink, Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: 8},
-		}, "", children...)
-	}
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
 		Style:         core.Style{Position: core.Absolute, Bottom: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100 / float32(n)), AlignItems: core.AlignCenter},

@@ -22,6 +22,6 @@ func main() {
 		nsgo.WindowSize(1200, 800),
 		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
 		app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
-		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(),
+		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(), app.TabLensComponent(),
 	)
 }

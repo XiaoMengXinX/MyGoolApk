@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -472,40 +471,50 @@ func glassTabCapsuleHeight(cx *core.Scope) core.Points {
 }
 
 // strip is MD3 primary tabs: each as wide as its label, the selected one in
-// primary, over an outline-variant rule. On iOS Liquid Glass it becomes a
-// floating glass capsule strip (evenly segmented when all tabs fit, scrollable
-// when they overflow) with a main-thread sliding selection pill.
+// primary, over an outline-variant rule. On Apple Liquid Glass it becomes a
+// floating glass capsule strip with a Telegram-style Liquid Lens indicator.
 func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
-	glass := isGlassUI(cx)
-	capsuleH := glassTabCapsuleHeight(cx)
-	segmentH := capsuleH - 2*glassTabInset
+	if isGlassUI(cx) {
+		capsuleH := glassTabCapsuleHeight(cx)
+		titles := make([]string, len(g.tabs))
+		for i, tab := range g.tabs {
+			titles[i] = tab.Title
+		}
+		capsule := glassTabLensCapsule(cx, glassTabLensOpts{
+			titles:     titles,
+			selected:   g.selected.Get,
+			pos:        g.pos.Get,
+			pageWidth:  g.width.Get,
+			offset:     g.slide.offset,
+			tabRefs:    g.tabRefs,
+			capsuleH:   capsuleH,
+			liquidSort: g.liquidSort,
+			onSelect:   g.selectTab,
+			onReselect: func(int) { g.scrollToTop() },
+		})
+		barChildren := []core.Node{capsule}
+		if trailing != nil {
+			barChildren = append(barChildren, trailing)
+		}
+		barStyle := core.Style{Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: glassTabBottom}, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}
+		if g.liquidSort && isIOSGlass(cx) {
+			barStyle.MinHeight = core.Pt(max(optionMenuTouchHeight, capsuleH) + glassTabTop + glassTabBottom)
+		}
+		barRow := through(row(barStyle, "", barChildren...))
+		if g.head != nil && !g.liquidSort && floatingTopInsetKey.Use(cx) == nil {
+			return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{FlexShrink: core.NoShrink},
+				Children: []core.Node{glassTopBackdrop(cx), barRow}}
+		}
+		return barRow
+	}
 	// centers are the middles of the tabs in the strip, known once laid out.
 	centers := make([]core.Points, len(g.tabs))
 	laid := core.NewSignal(cx, 0)
-	capsuleW := core.NewSignal(cx, core.Points(0))
-	var naturalWidth core.Points = 8
-	textScale := effectiveTextScale(cx)
-	for _, tab := range g.tabs {
-		naturalWidth += core.Points(utf8.RuneCountInString(tab.Title))*15*textScale + 28
-	}
-	evenFill := core.NewMemo(cx, func() bool {
-		cw := capsuleW.Get()
-		return glass && cw > 0 && len(g.tabs) > 0 && naturalWidth <= cw
-	})
 	tabs := make([]core.Node, len(g.tabs), len(g.tabs)+1)
-	tabPad := core.Points(16)
-	if glass {
-		tabPad = 14
-	}
 	for i, tab := range g.tabs {
 		i := i
-		tabStyle := core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, tabPad),
+		tabStyle := core.Style{Height: core.Pct(100), Padding: core.Symmetric(0, 16),
 			JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, Overflow: core.Hidden}
-		if glass {
-			tabStyle.Height = core.Pt(segmentH)
-			tabStyle.CornerRadius = segmentH / 2
-			tabStyle.BorderCurve = core.BorderCurveContinuous
-		}
 		tabView := core.View{
 			Ref: g.tabRefs[i], Role: core.RoleTab, Label: tab.Title,
 			Style: tabStyle,
@@ -532,95 +541,7 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 					}},
 			},
 		}
-		if glass {
-			tabView.StyleFunc = func() core.Style {
-				if evenFill.Get() {
-					return core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Padding: core.Symmetric(0, 4)}
-				}
-				return core.Style{}
-			}
-		}
 		tabs[i] = pressable(tabView)
-	}
-	if glass {
-		pillWidth := func() core.Points {
-			if evenFill.Get() {
-				return max((capsuleW.Get()-8)/core.Points(len(g.tabs))-4, 48)
-			}
-			return 54
-		}
-		move := core.NewMemoFunc(cx, func() core.AnimatedNode {
-			laid.Get()
-			pw := float64(pillWidth())
-			w := float64(g.width.Get())
-			if len(centers) < 2 || w <= 0 {
-				return nil
-			}
-			in, out := make([]float64, len(centers)), make([]float64, len(centers))
-			for i, c := range centers {
-				in[i], out[i] = float64(i)*w, float64(c)-pw/2
-			}
-			return core.Interpolate(g.slide.offset, core.Interpolation{Input: in, Output: out, Extrapolate: core.ExtrapolateClamp})
-		}, func(a, b core.AnimatedNode) bool { return false })
-		pill := core.View{
-			PointerEvents: core.PointerEventsNone,
-			Class:         "bg-on-surface/10",
-			Style: core.Style{
-				Position: core.Absolute, Top: core.Pt(glassTabInset), Left: core.Pt(0), Height: core.Pt(segmentH),
-				CornerRadius: segmentH / 2, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
-			},
-			StyleFunc: func() core.Style {
-				pw := pillWidth()
-				if m := move.Get(); m != nil {
-					return core.Style{Width: core.Pt(pw), Animated: &core.AnimatedStyle{TranslateX: m}}
-				}
-				return core.Style{Width: core.Pt(pw), Left: core.Pt(centers[0] - pw/2)}
-			},
-		}
-		children := append([]core.Node{pill}, tabs...)
-		tabRow := core.View{
-			Style: core.Style{Direction: core.Row, Height: core.Pct(100), Padding: core.Symmetric(0, 4), AlignItems: core.AlignCenter},
-			StyleFunc: func() core.Style {
-				if evenFill.Get() {
-					return core.Style{Width: core.Pt(capsuleW.Get())}
-				}
-				return core.Style{}
-			},
-			Children: children,
-		}
-		scroll := sideScroll{Style: core.Style{Height: core.Pt(capsuleH)}, Children: []core.Node{tabRow}}
-		revealed := false
-		capsule := core.View{
-			Style:     fill.Merge(core.Style{Height: core.Pt(capsuleH), CornerRadius: capsuleH / 2, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}),
-			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, capsuleH/2, false) },
-			OnLayout: func(b core.Bounds) {
-				if b.Size.Width > 0 {
-					previous := capsuleW.GetUntracked()
-					if absPoints(b.Size.Width-previous) >= 0.5 {
-						capsuleW.Set(b.Size.Width)
-					}
-					if !revealed || (g.liquidSort && b.Size.Width < previous-0.5) {
-						revealed = true
-						g.tabRefs[g.selected.GetUntracked()].Reveal(core.RevealOptions{})
-					}
-				}
-			},
-			Children: []core.Node{scroll},
-		}
-		barChildren := []core.Node{capsule}
-		if trailing != nil {
-			barChildren = append(barChildren, trailing)
-		}
-		barStyle := core.Style{Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: glassTabBottom}, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}
-		if g.liquidSort && isIOSGlass(cx) {
-			barStyle.MinHeight = core.Pt(max(optionMenuTouchHeight, capsuleH) + glassTabTop + glassTabBottom)
-		}
-		barRow := through(row(barStyle, "", barChildren...))
-		if g.head != nil && !g.liquidSort && floatingTopInsetKey.Use(cx) == nil {
-			return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{FlexShrink: core.NoShrink},
-				Children: []core.Node{glassTopBackdrop(cx), barRow}}
-		}
-		return barRow
 	}
 	const bar = 32
 	// The indicator goes from tab to tab as the pages' offset goes from page
