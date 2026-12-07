@@ -54,6 +54,7 @@ func onBackWhen(cx *core.Scope, takes func() bool, action func()) func() bool {
 type route struct {
 	kind, id    string
 	replyID     string
+	comments    bool // a post opens at its comments
 	title       string
 	topic       *backend.TopicDetail
 	profile     *backend.UserProfile

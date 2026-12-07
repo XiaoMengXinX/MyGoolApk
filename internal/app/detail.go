@@ -57,6 +57,9 @@ type detail struct {
 	// depth is how many pages the stack holds with this one on top.
 	depth int
 
+	// holdComments keeps a post opened at its comments scrolled to them.
+	holdComments *core.Signal[bool]
+
 	likeBusy       bool
 	followBusy     bool
 	deleting       bool
@@ -95,6 +98,7 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		asked:            core.NewSignal(cx, false),
 		documents:        core.NewSignal(cx, new(postDocuments)),
 		markdown:         core.NewSignal(cx, true),
+		holdComments:     core.NewSignal(cx, false),
 	}
 	d.share = newShareSheet(cx, a, "https://www.coolapk1s.com/feed/"+id, func() backend.MessageDraft {
 		feed := sharedFeedFromPost(d.feed.GetUntracked())
@@ -498,9 +502,10 @@ func (d *detail) refresh() {
 	d.load()
 }
 
-func (a *App) detailPage(cx *core.Scope, id, replyID string) core.Node {
+func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core.Node {
 	d := a.newDetail(cx, id, replyID, a.seeds[id])
 	delete(a.seeds, id)
+	d.holdComments.Set(comments)
 	isVote := core.NewMemo(cx, func() bool { return d.feed.Get().Vote != nil })
 	content := func(cx *core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -1004,6 +1009,13 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	view := pagerList(cx, d.replies, listSpec{pushed: true,
 		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: bottomPad, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true,
+		// A post opened at its comments has room to scroll to them before they load.
+		footer: core.View{StyleFunc: func() core.Style {
+			if d.holdComments.Get() && !d.replies.loaded.Get() {
+				return core.Style{Height: core.Pt(cx.Env().Window().Height)}
+			}
+			return core.Style{}
+		}},
 	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node {
 		return d.replyRow(cx, get, "bg-background")
 	})
@@ -1015,6 +1027,21 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	d.jumpToComments = func() {
 		d.replies.list.ScrollTo(core.Point{Y: max(0, headerOffset.GetUntracked()-d.commentsInset())}, true)
 	}
+	// A post opened at its comments stays at them while the post above
+	// grows, until the reader drags the list.
+	list.OnScrollDragStart = func(core.ScrollEvent) { d.holdComments.Set(false) }
+	cx.Effect(func() {
+		h := headerOffset.Get()
+		d.replies.loaded.Get()
+		if !d.holdComments.Get() || h <= 0 {
+			return
+		}
+		d.replies.list.Measure(func(_, _ core.Bounds, ok bool) {
+			if ok && d.holdComments.GetUntracked() {
+				d.replies.list.ScrollTo(core.Point{Y: max(0, h-d.commentsInset())}, false)
+			}
+		})
+	})
 	var inline core.Node
 	var position func() core.AnimatedNode
 	if cx.Env().OS() == core.OSIOS {
@@ -1202,6 +1229,7 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 			}
 		}
 		return core.View{
+			TestID:        "post-bar",
 			PointerEvents: core.PointerEventsBoxNone,
 			Style: core.Style{
 				Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0),
@@ -1220,9 +1248,10 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 		Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
 		icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
 		label("写评论", textSecondary, 400, "text-on-surface-variant"))
-	return column(core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container", row(
-		core.Style{Height: core.Pt(64), Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter}, "",
-		append([]core.Node{reply}, actionNodes("text-on-surface-variant")...)...))
+	return core.View{TestID: "post-bar", Class: "bg-surface-container",
+		Style: core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}},
+		Children: []core.Node{row(core.Style{Height: core.Pt(64), Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter}, "",
+			append([]core.Node{reply}, actionNodes("text-on-surface-variant")...)...)}}
 }
 
 func barAction(glyph *symbol, class string, count func() int, name string, fn func()) core.Node {

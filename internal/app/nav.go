@@ -39,14 +39,19 @@ const (
 func (a *App) push(kind, id string) { a.nav.Push(route{kind: kind, id: id}) }
 
 // openFeed shows a post, starting from what its card already shows.
-func (a *App) openFeed(f backend.Feed) {
+func (a *App) openFeed(f backend.Feed) { a.pushFeed(f, false) }
+
+// openFeedComments shows a post at its comments.
+func (a *App) openFeedComments(f backend.Feed) { a.pushFeed(f, true) }
+
+func (a *App) pushFeed(f backend.Feed, comments bool) {
 	if f.ID == "" {
 		return
 	}
 	if f.Author.ID != "" && f.Kind != backend.PostComment {
 		a.seeds[f.ID] = f
 	}
-	a.push(routeFeed, f.ID)
+	a.nav.Push(route{kind: routeFeed, id: f.ID, comments: comments})
 }
 
 func (a *App) openUser(u backend.Author) {

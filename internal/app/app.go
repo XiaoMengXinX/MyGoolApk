@@ -117,6 +117,8 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.newLocalSaves(cx)
 	a.backupFlow = core.NewSignalFunc(cx, (*backupFlow)(nil), nil)
 	a.favoriting = core.NewSignalFunc(cx, (*favoriting)(nil), nil)
+	a.cardShare = newShareSheet(cx, a, "", nil)
+	a.cardLiking = map[string]bool{}
 	a.messages = a.newMessageCenter(cx)
 	if active.checkSession {
 		a.refreshSession()
@@ -161,6 +163,10 @@ type App struct {
 	saves          localSaves
 	backupFlow     *core.Signal[*backupFlow]
 	favoriting     *core.Signal[*favoriting]
+	// cardShare shares the post whose card's share button was pressed;
+	// cardLiking holds the posts whose like a card is sending.
+	cardShare  *shareSheet
+	cardLiking map[string]bool
 	// collectionCheck is set while the server says whether there is
 	// room for another collection.
 	collectionCheck   bool
@@ -257,7 +263,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.backupSheet(), a.viewerLayer(), a.rootToasts()}
+	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.cardShare.view(), a.backupSheet(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.
@@ -265,7 +271,7 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 	scrolledUnder.Provide(cx, core.NewSignal(cx, false))
 	switch r.kind {
 	case routeFeed:
-		return a.detailPage(cx, r.id, r.replyID)
+		return a.detailPage(cx, r.id, r.replyID, r.comments)
 	case routeEvent:
 		return a.eventPage(cx, r.id)
 	case routeLogin:

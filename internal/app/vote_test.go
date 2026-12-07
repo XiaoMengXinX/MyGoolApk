@@ -98,7 +98,7 @@ func TestVersusOpinionHasItsOwnPost(t *testing.T) {
 		t.Fatal("the opinion card did not open its own post")
 	}
 	for _, action := range []string{"写评论", "点赞", "跳到评论区", "收藏", "转发"} {
-		app.Find("role:button /^" + action + "$/")
+		app.Find("id:post-bar >> role:button /^" + action + "$/")
 	}
 }
 

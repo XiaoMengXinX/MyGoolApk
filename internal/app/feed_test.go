@@ -29,10 +29,10 @@ func TestFeedFooterWrapsCountsWhenTopicsDoNotFit(t *testing.T) {
 			}
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				a := &App{}
-				return a.feedFooter(cx, func() backend.Feed { return feed }, func() {})
+				return a.feedFooter(cx, func() backend.Feed { return feed })
 			})
 			topic := app.Find("role:button " + tc.topic).Bounds()
-			counts := app.Find("role:button 查看帖子").Bounds()
+			counts := app.Find("id:feed-counts").Bounds()
 			if wrapped := counts.Origin.Y > topic.Origin.Y; wrapped != tc.wrap {
 				t.Errorf("counts at %v, topic at %v, want wrapped = %v", counts, topic, tc.wrap)
 			}

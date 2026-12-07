@@ -658,7 +658,7 @@ func TestAGuestIsSentToLoginToLike(t *testing.T) {
 	app := start(t, b)
 	openCard(app)
 	settle(app)
-	app.Press("role:button 点赞")
+	app.Press("id:post-bar >> role:button 点赞")
 	settle(app)
 	if shows(app, "text:4") {
 		t.Error("a guest liked the post")
@@ -671,7 +671,7 @@ func TestLikingAPostCountsIt(t *testing.T) {
 	app := start(t, b)
 	openCard(app)
 	settle(app)
-	app.Press("role:button 点赞")
+	app.Press("id:post-bar >> role:button 点赞")
 	settle(app)
 	if !shows(app, "text:4") {
 		t.Fatalf("the like count did not change:\n%s", app.Dump())

@@ -35,6 +35,12 @@ func (s *shareSheet) open() {
 	s.stage.Set(shareActions)
 }
 
+// openFor shares another page, for a sheet shared by the cards that open it.
+func (s *shareSheet) openFor(link string, draft func() backend.MessageDraft) {
+	s.link, s.draft = link, draft
+	s.open()
+}
+
 func (s *shareSheet) close() {
 	diaglog.Infof("share: closed sheet")
 	s.stage.Set(shareClosed)

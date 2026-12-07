@@ -53,7 +53,7 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, ba
 			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) },
 				func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s) }),
 		)),
-		a.feedFooter(cx, get, open),
+		a.feedFooter(cx, get),
 	}}
 	post := pressFeedCard(cx, card, "查看帖子", open)
 	if !divider {
@@ -109,7 +109,7 @@ func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) co
 	return hoverGroup(card, "card", fillAbs)
 }
 
-func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed, open func()) core.Node {
+func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed) core.Node {
 	return dynamicShape(cx, func() [2]bool {
 		f := get()
 		return [2]bool{f.Target != nil && f.Rating == nil, f.Relation != nil}
@@ -133,12 +133,12 @@ func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed, open func()) c
 		if len(chips) > 0 {
 			topics = through(row(core.Style{Gap: 6, MaxWidth: core.Pct(100), MinWidth: core.Pt(0)}, "", chips...))
 		}
-		// The counts open the post as the card does, under the card's hover.
+		// The counts are buttons: like, the post's comments and its share sheet.
 		stats := core.Show{
 			When: func() bool { return get().Vote == nil },
 			Then: func(*core.Scope) core.Node {
-				return link("查看帖子", open, core.Style{Height: core.Pt(32), AutoMargin: core.SideLeft,
-					JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, feedStats(get))
+				return core.View{TestID: "feed-counts", Style: core.Style{AutoMargin: core.SideLeft, Margin: core.Edges{Right: -8}, FlexShrink: core.NoShrink},
+					Children: []core.Node{a.feedStats(get)}}
 			},
 		}
 		return through(row(core.Style{
@@ -653,21 +653,30 @@ func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward, open func
 	})
 }
 
-// feedStats shows a card's counts; the post page makes them actions.
-func feedStats(get func() backend.Feed) core.Node {
-	return row(core.Style{Gap: 16, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
+// feedStats shows a card's counts as its like, comment and share buttons.
+func (a *App) feedStats(get func() backend.Feed) core.Node {
+	return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			m := core.NewMemo(cx, func() bool { return get().Liked })
 			return core.Dynamic(func(cx *core.Scope) core.Node {
+				glyph, class, name := &symbols.FavoriteOutline, "text-on-surface-variant", "点赞"
 				if m.Get() {
-					return statCount(&symbols.Favorite, "text-primary", func() int { return get().Stats.Likes })
+					glyph, class, name = &symbols.Favorite, "text-primary", "取消点赞"
 				}
-				return statCount(&symbols.FavoriteOutline, "text-on-surface-variant", func() int { return get().Stats.Likes })
+				return statButton(glyph, class, name, func() int { return get().Stats.Likes }, func() { a.toggleCardLike(get()) })
 			})
 		}),
-		statCount(&symbols.Comment, "text-on-surface-variant", func() int { return get().Stats.Comments }),
-		statCount(&symbols.Share, "text-on-surface-variant", func() int { return get().Stats.Forwards }),
+		statButton(&symbols.Comment, "text-on-surface-variant", "查看评论", func() int { return get().Stats.Comments }, func() { a.openFeedComments(get()) }),
+		statButton(&symbols.Share, "text-on-surface-variant", "分享帖子", func() int { return get().Stats.Forwards }, func() { a.shareFeed(get()) }),
 	)
+}
+
+// statButton is a count a card's reader can press, with room around it for a finger.
+func statButton(glyph *symbol, class, name string, n func() int, press func()) core.Node {
+	// It reaches 4pt above and below the row it lines up in.
+	return tap(name, press, core.Style{Height: core.Pt(40), Margin: core.Symmetric(-4, 0), Padding: core.Symmetric(0, 8), CornerRadius: 20,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "",
+		statCount(glyph, class, n))
 }
 
 func statCount(glyph *symbol, class string, n func() int) core.Node {
