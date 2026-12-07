@@ -5,14 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      ios_only:
-        description: Build only the iOS package
-        type: boolean
-        default: false
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.ios_only || false }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -24,7 +19,6 @@ env:
 jobs:
   test:
     name: Test & Check
-    if: ${{ !inputs.ios_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -44,16 +38,18 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         run: go vet ./...
 
-      - name: Check Android & macOS targets
+      - name: Check Android, macOS & Windows targets
         working-directory: ${{ env.APP_DIR }}
-        run: go tool nsgo check -target android_arm64,macos_arm64,macos_x64
+        run: go tool nsgo check -target android_arm64,macos_arm64,macos_x64,windows_x64,windows_arm64
 
       - name: Run headless tests
         working-directory: ${{ env.APP_DIR }}
         run: go tool nsgo test ./...
 
+  # nsgo check compiles only Go: the patched NSGo runtime's Java and the app's
+  # Android components compile in an APK build.
   build-android:
-    name: Build Android APKs
+    name: Build Android APK
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -72,41 +68,16 @@ jobs:
           rebuild-android-runtime: "true"
           setup-android-ndk: "true"
 
-      - name: Build Android APKs
+      - name: Build Android ARM64 APK
         working-directory: ${{ env.APP_DIR }}
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          NSGO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          NSGO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          args=()
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            args+=(-keystore "$RUNNER_TEMP/release.keystore")
-            if [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
-              args+=(-key-alias "$ANDROID_KEY_ALIAS")
-            fi
-          fi
-          sh scripts/build-android.sh "${args[@]}"
+        run: sh scripts/build-android.sh -target android_arm64
 
-      - name: Upload Android APKs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mygoolapk-android
-          path: |
-            ${{ env.APP_DIR }}/dist/releases/*-android-*.apk
-            ${{ env.APP_DIR }}/dist/releases/*-android-*.apk.sha256
-          if-no-files-found: error
-          retention-days: 14
-
-  build-apple:
-    name: Build iOS & macOS
+  # The iOS check reads the SDK from Xcode, so it runs on macOS.
+  check-ios:
+    name: Check iOS
     needs: test
-    if: ${{ !cancelled() && (inputs.ios_only || needs.test.result == 'success') }}
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -128,33 +99,3 @@ jobs:
       - name: Check iOS target
         working-directory: ${{ env.APP_DIR }}
         run: go tool nsgo check -target ios
-
-      - name: Build iOS IPA (unsigned)
-        working-directory: ${{ env.APP_DIR }}
-        run: sh scripts/build.sh -target ios .
-
-      - name: Build macOS Universal DMG (ad-hoc signed)
-        if: ${{ !inputs.ios_only }}
-        working-directory: ${{ env.APP_DIR }}
-        run: sh scripts/build.sh -target macos_universal .
-
-      - name: Upload iOS IPA artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mygoolapk-ios
-          path: |
-            ${{ env.APP_DIR }}/dist/releases/*-ios.ipa
-            ${{ env.APP_DIR }}/dist/releases/*-ios.ipa.sha256
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload macOS Universal DMG artifact
-        if: ${{ !inputs.ios_only }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mygoolapk-macos-universal
-          path: |
-            ${{ env.APP_DIR }}/dist/releases/*-macos-universal.dmg
-            ${{ env.APP_DIR }}/dist/releases/*-macos-universal.dmg.sha256
-          if-no-files-found: error
-          retention-days: 14
