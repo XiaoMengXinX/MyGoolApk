@@ -21,7 +21,6 @@ func TabLensComponent() nsgo.Option {
 const (
 	tabLensInset         = 3.0
 	tabLensLiftedInset   = 6.0
-	tabLensMacLiftInset  = 3.0
 	tabLensHangTime      = 0.23
 	tabLensTapHoldTime   = 0.25
 	tabLensSwipeHoldTime = 0.06
@@ -690,7 +689,6 @@ type tabLensConfig struct {
 	accent       core.Color
 	restingPill  core.Color
 	reduceMotion bool
-	resizing     bool
 }
 
 type glassTabLensOpts struct {
@@ -726,7 +724,6 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 			accent:       accent,
 			restingPill:  accent.Faded(0.16),
 			reduceMotion: cx.Env().ReduceMotion(),
-			resizing:     isMacResizing(cx),
 		}
 	}
 
@@ -773,8 +770,7 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 
 	// macOS Liquid Glass and headless iOS-mocked tests: Go lays out RoleTab items
 	// inside sideScroll for clicks, wheel/drag scrolling, hover and nsgotest.
-	// On real macOS Glass, macTabLens renders the lifted NSGlassEffectView droplet
-	// + LiquidLensFlex + masked accent labels right over the capsule.
+	// On macOS, the native overlay draws the selection at its resting position.
 	useMacLens := runtime.GOOS == "darwin" && isMacGlass(cx)
 	spans := make([]tabLensSpan, n)
 	laid := core.NewSignal(cx, 0)
@@ -939,15 +935,11 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 					PropsFunc: func() map[string]any {
 						laid.Get()
 						copied := append([]tabLensSpan(nil), spans...)
-						props := map[string]any{
+						return map[string]any{
 							"config":  makeConfig(),
 							"spans":   copied,
 							"scrollX": scrollX,
 						}
-						if opts.offset != nil {
-							props["offset"] = opts.offset
-						}
-						return props
 					},
 				},
 			},

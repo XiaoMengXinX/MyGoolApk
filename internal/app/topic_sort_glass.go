@@ -44,6 +44,7 @@ type sortGlassLayout struct {
 	ink, accent                               core.Color
 	active                                    bool
 	docked                                    bool
+	keepDockedFace, menuOpen                  bool
 	reduceMotion                              bool
 }
 
@@ -119,7 +120,7 @@ func (l sortGlassLayout) frameAt(i int, scrollX, scrollY, progress float64, dock
 			// it never overlaps the right edge of the inline chip.
 			frame.menu = smooth(unit((p - 0.35) / 0.55))
 		} else {
-			shrink := 1 - smooth(unit((p - 0.35) / 0.55))
+			shrink := 1 - smooth(unit((p-0.35)/0.55))
 			w *= shrink
 			h *= shrink
 			frame.text = 1 - smooth(unit(p/0.26))
@@ -247,6 +248,10 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 					active:       active,
 					docked:       docked,
 					reduceMotion: cx.Env().ReduceMotion(),
+				}
+				if s.menuOpen != nil {
+					layout.keepDockedFace = true
+					layout.menuOpen = s.menuOpen.Get()
 				}
 				palette := cx.Palette()
 				layout.ink, _ = palette.Color("on-surface")

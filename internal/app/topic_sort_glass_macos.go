@@ -134,5 +134,10 @@ func (g *topicSortGlass) placeLens(lens *topicSortLens, f sortLensFrame) {
 	})
 	lens.label.Send(glassSel("setAlphaValue:"), f.text)
 	lens.chevron.Send(glassSel("setFrame:"), topicSortGlassRect{x: chevronX, width: lens.chevronWidth, height: frame.height})
+	rotation := 0.0
+	if g.layout.menuOpen {
+		rotation = 180
+	}
+	lens.chevron.Send(glassSel("setFrameCenterRotation:"), rotation)
 	lens.chevron.Send(glassSel("setAlphaValue:"), f.menu)
 }

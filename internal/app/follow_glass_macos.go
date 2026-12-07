@@ -293,19 +293,16 @@ func (g *macFollowGlass) makeLabel(spec followGlassSpec) *macFollowLabel {
 		}
 	}
 
-	for _, r := range spec.title {
-		lbl := objc.ID(objc.GetClass("NSTextField")).Send(glassSel("labelWithString:"), lensString(string(r)))
-		lbl.Send(glassSel("setWantsLayer:"), true)
-		lbl.Send(glassSel("setFont:"), font)
-		lbl.Send(glassSel("setAlignment:"), int64(1))
-		lbl.Send(glassSel("setAccessibilityElement:"), false)
-		sz := objc.Send[appleSize](lbl, glassSel("intrinsicContentSize"))
-		if sz.height > maxH {
-			maxH = sz.height
-		}
-		glyphs = append(glyphs, wrapGlyph(lbl, x, (maxH-sz.height)/2, sz.width, sz.height, false, false))
-		x += sz.width
-	}
+	// Shape the title as one run so AppKit's label padding is applied once.
+	lbl := objc.ID(objc.GetClass("NSTextField")).Send(glassSel("labelWithString:"), lensString(spec.title))
+	lbl.Send(glassSel("setWantsLayer:"), true)
+	lbl.Send(glassSel("setFont:"), font)
+	lbl.Send(glassSel("setAlignment:"), int64(1))
+	lbl.Send(glassSel("setAccessibilityElement:"), false)
+	sz := objc.Send[appleSize](lbl, glassSel("intrinsicContentSize"))
+	maxH = max(maxH, sz.height)
+	glyphs = append(glyphs, wrapGlyph(lbl, x, (maxH-sz.height)/2, sz.width, sz.height, false, false))
+	x += sz.width
 
 	for i := range glyphs {
 		contentH := glyphs[i].baseRect.height - 2*blurPad

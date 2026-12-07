@@ -20,20 +20,15 @@ type macTabLens struct {
 	regularHost    objc.ID // NSView holding regularRow, masked by regularMask
 	regularRow     objc.ID // NSView holding unselected NSTextFields
 	regularMask    objc.ID // CAShapeLayer (even-odd) cleanly cutting out the lens region
-	lensGlass      objc.ID // NSGlassEffectView lifted droplet lens
-	lensContent    objc.ID // NSView
 	selectedMask   objc.ID // CALayer mask clipping accent labels to the lens
 	selectedRow    objc.ID // NSView holding accent NSTextFields
-	timer          objc.ID // NSTimer at 120Hz while animating
 	regularLabels  []objc.ID
 	selectedLabels []objc.ID
 	spans          []tabLensSpan
 	scrollX        float64
-	lensHeight     float64
 
 	cfg    tabLensConfig
 	hasCfg bool
-	engine tabLensEngine
 	closed bool
 }
 
@@ -61,15 +56,7 @@ func initMacTabLensNative() {
 			Fn: func(self objc.ID, cmd objc.SEL) {
 				objc.SendSuper[objc.ID](self, cmd)
 				if t := n.hosts[self]; t != nil {
-					t.applyVisuals(appleNow())
-				}
-			},
-		},
-		{
-			Cmd: glassSel("mgMacTabLensTick:"),
-			Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
-				if t := n.hosts[self]; t != nil {
-					t.tick()
+					t.applyVisuals()
 				}
 			},
 		},
@@ -110,15 +97,6 @@ func newTabLens(*core.NativeContext) core.NativeComponent {
 	host.Send(glassSel("addSubview:"), regularHost)
 	regularHost.Send(glassSel("release"))
 
-	lensGlass := objc.ID(objc.GetClass("NSGlassEffectView")).Send(glassSel("new"))
-	lensGlass.Send(glassSel("setWantsLayer:"), true)
-	lensContent := objc.ID(macFollowGlassNative.flipped).Send(glassSel("new"))
-	lensContent.Send(glassSel("setWantsLayer:"), true)
-	lensGlass.Send(glassSel("setContentView:"), lensContent)
-	lensContent.Send(glassSel("release"))
-	host.Send(glassSel("addSubview:"), lensGlass)
-	lensGlass.Send(glassSel("release"))
-
 	selectedRow := objc.ID(macFollowGlassNative.flipped).Send(glassSel("new"))
 	selectedRow.Send(glassSel("setWantsLayer:"), true)
 	selectedMask := objc.ID(objc.GetClass("CALayer")).Send(glassSel("new"))
@@ -130,16 +108,13 @@ func newTabLens(*core.NativeContext) core.NativeComponent {
 	selectedRow.Send(glassSel("release"))
 
 	t := &macTabLens{
-		host:          host,
-		restingPill:   restingPill,
-		regularHost:   regularHost,
-		regularRow:    regularRow,
-		regularMask:   regularMask,
-		lensGlass:     lensGlass,
-		lensContent:   lensContent,
-		selectedMask:  selectedMask,
-		selectedRow:   selectedRow,
-		engine:        newTabLensEngine(),
+		host:         host,
+		restingPill:  restingPill,
+		regularHost:  regularHost,
+		regularRow:   regularRow,
+		regularMask:  regularMask,
+		selectedMask: selectedMask,
+		selectedRow:  selectedRow,
 	}
 	macTabLensNative.hosts[host] = t
 	return t
@@ -152,7 +127,6 @@ func (t *macTabLens) SetProp(name string, value any) {
 	if t.closed {
 		return
 	}
-	now := appleNow()
 	switch name {
 	case "config":
 		cfg := value.(tabLensConfig)
@@ -160,7 +134,6 @@ func (t *macTabLens) SetProp(name string, value any) {
 		had := t.hasCfg
 		t.cfg = cfg
 		t.hasCfg = true
-		t.engine.reduceMotion = cfg.reduceMotion
 		if !had || !slices.Equal(prev.titles, cfg.titles) || math.Abs(prev.fontSize-cfg.fontSize) >= 0.2 {
 			t.rebuildLabels(cfg)
 		} else if prev.ink != cfg.ink || prev.accent != cfg.accent {
@@ -174,37 +147,17 @@ func (t *macTabLens) SetProp(name string, value any) {
 			}
 		}
 		t.restingPill.Send(glassSel("setBackgroundColor:"), macNSColor(cfg.restingPill).Send(glassSel("CGColor")))
-		if had && prev.selected != cfg.selected {
-			if t.engine.isTrackingSwipe(now) {
-				t.engine.syncSwipeSelected(cfg.selected)
-			} else {
-				t.engine.selectTab(cfg.selected, true, now)
-			}
-		} else if !had && len(t.spans) > 0 {
-			t.engine.selectTab(cfg.selected, false, now)
-		}
-		t.applyVisuals(now)
-		t.updateTimer(now)
+		t.applyVisuals()
 
 	case "spans":
 		spans := value.([]tabLensSpan)
 		t.spans = spans
-		t.engine.setLayout(spans, t.cfg.selected, now)
 		t.layoutLabels()
-		t.applyVisuals(now)
-		t.updateTimer(now)
+		t.applyVisuals()
 
 	case "scrollX":
 		t.scrollX = value.(float64)
-		t.applyVisuals(now)
-
-	case "offset":
-		if !t.hasCfg {
-			return
-		}
-		t.engine.setPagerOffset(value.(float64), t.cfg.pageWidth, now)
-		t.applyVisuals(now)
-		t.updateTimer(now)
+		t.applyVisuals()
 	}
 }
 
@@ -247,7 +200,6 @@ func (t *macTabLens) rebuildLabels(cfg tabLensConfig) {
 func (t *macTabLens) layoutLabels() {
 	bounds := objc.Send[appleRect](t.host, glassSel("bounds"))
 	lh := max(0, bounds.height-2*tabLensInset)
-	t.lensHeight = lh
 	for i := range t.selectedLabels {
 		if i >= len(t.spans) {
 			break
@@ -261,8 +213,8 @@ func (t *macTabLens) layoutLabels() {
 	}
 }
 
-func (t *macTabLens) applyVisuals(now float64) {
-	if !t.hasCfg || t.closed || len(t.engine.spans) == 0 {
+func (t *macTabLens) applyVisuals() {
+	if !t.hasCfg || t.closed || t.cfg.selected < 0 || t.cfg.selected >= len(t.spans) {
 		return
 	}
 	bounds := objc.Send[appleRect](t.host, glassSel("bounds"))
@@ -270,7 +222,6 @@ func (t *macTabLens) applyVisuals(now float64) {
 		return
 	}
 	lh := max(0, bounds.height-2*tabLensInset)
-	t.lensHeight = lh
 
 	appleCATransactionBegin()
 	defer appleCATransactionCommit()
@@ -281,76 +232,25 @@ func (t *macTabLens) applyVisuals(now float64) {
 	t.selectedRow.Send(glassSel("setFrame:"), rowFrame)
 	t.layoutLabels()
 
-	baseX := t.engine.curX - t.scrollX
-	baseW := t.engine.curW
-	baseH := lh
-	lift := unit(t.engine.liftAmount)
-	expand := tabLensMacLiftInset * lift
-	flex := t.engine.flexAnim.flex
+	span := t.spans[t.cfg.selected]
+	selection := appleRect{x: span.x - t.scrollX, width: span.width, height: lh}
+	maskRadius := lh / 2
+	pill := selection
+	pill.y = tabLensInset
+	t.restingPill.Send(glassSel("setFrame:"), pill)
+	t.restingPill.Send(glassSel("setCornerRadius:"), maskRadius)
 
-	lensW := max(1, (baseW+2*expand)*flex.scaleX)
-	lensH := max(1, (baseH+2*expand)*flex.scaleY)
-	cx := baseX + baseW/2 + flex.driftX*flex.scaleX
-	cy := tabLensInset + baseH/2 + flex.driftY*flex.scaleY
-
-	t.restingPill.Send(glassSel("setFrame:"), appleRect{x: baseX, y: tabLensInset, width: baseW, height: baseH})
-	t.restingPill.Send(glassSel("setCornerRadius:"), baseH/2)
-	t.restingPill.Send(glassSel("setOpacity:"), float32(1.0-lift*0.85))
-
-	lensFrame := appleRect{x: cx - lensW/2, y: cy - lensH/2, width: lensW, height: lensH}
-	t.lensGlass.Send(glassSel("setFrame:"), lensFrame)
-	t.lensGlass.Send(glassSel("setCornerRadius:"), min(lensW, lensH)/2)
-	if t.cfg.resizing {
-		t.lensGlass.Send(glassSel("setAlphaValue:"), 0.0)
-	} else {
-		t.lensGlass.Send(glassSel("setAlphaValue:"), lift)
-	}
-
-	localMaskFrame := appleRect{x: cx - lensW/2, y: cy - tabLensInset - lensH/2, width: lensW, height: lensH}
-	maskRadius := min(lensW, lensH) / 2
-	t.selectedMask.Send(glassSel("setFrame:"), localMaskFrame)
+	t.selectedMask.Send(glassSel("setFrame:"), selection)
 	t.selectedMask.Send(glassSel("setCornerRadius:"), maskRadius)
 
 	outerPath := objc.ID(objc.GetClass("NSBezierPath")).Send(glassSel("bezierPathWithRect:"), appleRect{width: bounds.width, height: lh})
-	holePath := objc.ID(objc.GetClass("NSBezierPath")).Send(glassSel("bezierPathWithRoundedRect:xRadius:yRadius:"), localMaskFrame, maskRadius, maskRadius)
+	holePath := objc.ID(objc.GetClass("NSBezierPath")).Send(glassSel("bezierPathWithRoundedRect:xRadius:yRadius:"), selection, maskRadius, maskRadius)
 	outerPath.Send(glassSel("appendBezierPath:"), holePath)
 	t.regularMask.Send(glassSel("setPath:"), outerPath.Send(glassSel("CGPath")))
 }
 
-func (t *macTabLens) updateTimer(now float64) {
-	if t.closed {
-		return
-	}
-	if t.engine.isMoving(now) {
-		if t.timer == 0 {
-			tm := objc.ID(objc.GetClass("NSTimer")).Send(
-				glassSel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
-				1.0/120.0, t.host, glassSel("mgMacTabLensTick:"), objc.ID(0), true,
-			)
-			objc.ID(objc.GetClass("NSRunLoop")).Send(glassSel("mainRunLoop")).Send(glassSel("addTimer:forMode:"), tm, appleCommonModes())
-			t.timer = tm.Send(glassSel("retain"))
-		}
-	} else if t.timer != 0 {
-		t.timer.Send(glassSel("invalidate"))
-		t.timer.Send(glassSel("release"))
-		t.timer = 0
-	}
-}
-
-func (t *macTabLens) tick() {
-	now := appleNow()
-	t.engine.stepTo(now, t.lensHeight)
-	t.applyVisuals(now)
-	t.updateTimer(now)
-}
-
 func (t *macTabLens) Close() {
 	t.closed = true
-	if t.timer != 0 {
-		t.timer.Send(glassSel("invalidate"))
-		t.timer.Send(glassSel("release"))
-		t.timer = 0
-	}
 	delete(macTabLensNative.hosts, t.host)
 	if t.host != 0 {
 		t.host.Send(glassSel("release"))

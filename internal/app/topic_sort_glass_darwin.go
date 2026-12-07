@@ -121,7 +121,7 @@ func (g *topicSortGlass) render() {
 	defer appleCATransactionCommit()
 	// Keep the glass lens drawn at the exact slot frame until Go flips the
 	// native trailing menu visible, avoiding any 1-frame blink or double pill.
-	hideDocked := (wantDocked && g.layout.docked) || (!g.layout.active && g.scrollY >= g.layout.end)
+	hideDocked := (wantDocked && g.layout.docked && !g.layout.keepDockedFace) || (!g.layout.active && g.scrollY >= g.layout.end)
 	progress := g.spring.progress
 	for i := range g.lenses {
 		lens := &g.lenses[i]

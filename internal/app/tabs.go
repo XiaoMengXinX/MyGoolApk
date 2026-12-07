@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
@@ -296,6 +297,9 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 				sorts[i].source = core.NewSignal[*topicSortSource](cx, nil)
 				sorts[i].docked = core.NewSignal(cx, false)
 				sorts[i].inBar = core.NewSignal(cx, false)
+				if isMacGlass(cx) {
+					sorts[i].menuOpen = core.NewSignal(cx, false)
+				}
 			}
 		}
 	}
@@ -502,7 +506,7 @@ func glassTabCapsuleHeight(cx *core.Scope) core.Points {
 
 // strip is MD3 primary tabs: each as wide as its label, the selected one in
 // primary, over an outline-variant rule. On Apple Liquid Glass it becomes a
-// floating glass capsule strip with a Telegram-style Liquid Lens indicator.
+// floating glass capsule strip.
 func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 	if isGlassUI(cx) {
 		capsuleH := glassTabCapsuleHeight(cx)
@@ -739,12 +743,13 @@ const glassTabBottom = 8
 var topicSortPadding = core.Edges{Top: topicHeadBottom + glassTabTop - glassTabBottom, Bottom: 4}
 
 type tabSort struct {
-	card   *core.Signal[*backend.Card]
-	height *core.Signal[core.Points]
-	slot   *core.Signal[core.Bounds]
-	source *core.Signal[*topicSortSource]
-	docked *core.Signal[bool]
-	inBar  *core.Signal[bool]
+	card     *core.Signal[*backend.Card]
+	height   *core.Signal[core.Points]
+	slot     *core.Signal[core.Bounds]
+	source   *core.Signal[*topicSortSource]
+	docked   *core.Signal[bool]
+	inBar    *core.Signal[bool]
+	menuOpen *core.Signal[bool]
 }
 
 func (s tabSort) rowHeight() core.Points {
@@ -947,11 +952,21 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 					// and toggle the UIButton's own hidden state on handoff.
 					menu.Hidden = func() bool { return docked == nil || !docked.Get() }
 				} else {
+					// The native overlay keeps drawing the same capsule through docking.
+					menu.menu.Style.GlassEffect = core.GlassNone
+					menu.menu.Style.BackdropFilters = nil
+					menu.menu.Trigger = core.View{Style: core.Style{Opacity: core.Alpha(0)}, Children: []core.Node{menu.menu.Trigger}}
+					openChanged := menu.menu.OnOpenChange
+					menu.menu.OnOpenChange = func(open bool, reason base.Reason) {
+						openChanged(open, reason)
+						sorts[i].menuOpen.Set(open)
+					}
+					cx.Cleanup(func() { sorts[i].menuOpen.Set(false) })
 					triggerStyleFunc = func() core.Style {
-						if docked != nil && docked.Get() {
-							return core.Style{Opacity: core.Alpha(1)}
+						if !docked.Get() {
+							return core.Style{PointerEvents: core.PointerEventsNone}
 						}
-						return core.Style{Opacity: core.Alpha(0)}
+						return core.Style{}
 					}
 				}
 			}
