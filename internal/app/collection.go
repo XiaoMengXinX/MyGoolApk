@@ -195,41 +195,64 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 			})
 		})
 	}
-	header := core.Dynamic(func(cx *core.Scope) core.Node {
+	type collectionHeaderShape struct {
+		errText     string
+		loaded      bool
+		canFollow   bool
+		coverURL    string
+		description string
+	}
+	header := dynamicShape(cx, func() collectionHeaderShape {
 		d := detail.Get()
-		if err := detailErr.Get(); err != "" {
-			return errorBanner(err, load, func() { detailErr.Set("") })
+		return collectionHeaderShape{
+			errText:     detailErr.Get(),
+			loaded:      d.Author.ID != "",
+			canFollow:   d.Public && d.Author.ID != a.account.uid.Get(),
+			coverURL:    d.CoverURL,
+			description: d.Description,
 		}
-		if d.Author.ID == "" {
+	}, func(cx *core.Scope, shape collectionHeaderShape) core.Node {
+		if shape.errText != "" {
+			return errorBanner(shape.errText, load, func() { detailErr.Set("") })
+		}
+		if !shape.loaded {
 			return core.Group{}
 		}
-		visibility := "私密"
-		if d.Public {
-			visibility = "公开"
+		meta := func() string {
+			d := detail.Get()
+			visibility := "私密"
+			if d.Public {
+				visibility = "公开"
+			}
+			return joinNonEmpty([]string{visibility, formatCount(d.Items) + "个内容", formatCount(d.Followers) + "人关注"}, "  ")
 		}
-		meta := joinNonEmpty([]string{visibility, formatCount(d.Items) + "个内容", formatCount(d.Followers) + "人关注"}, "  ")
 		var cover core.Node
-		if d.CoverURL != "" {
-			cover = a.clippedPic(cx, d.CoverURL, 72, 72, 12)
+		if shape.coverURL != "" {
+			cover = a.clippedPic(cx, shape.coverURL, 72, 72, 12)
 		}
 		var action core.Node
-		if d.Public && d.Author.ID != a.account.uid.Get() {
-			text := "关注"
-			if d.Followed {
-				text = "取消关注"
-			}
-			action = filledButton(text, func() bool { return !busy.Get() }, follow)
+		if shape.canFollow {
+			action = followActionButton(cx, followButtonSpec{
+				followed:           func() bool { return detail.Get().Followed },
+				enabled:            func() bool { return !busy.Get() },
+				onPress:            follow,
+				height:             36,
+				hPad:               18,
+				followedText:       "取消关注",
+				followedLabel:      "取消关注",
+				glassFollowedClass: "text-primary",
+			})
 		}
 		var description core.Node
-		if d.Description != "" {
-			description = label(d.Description, textBody, 400, "text-on-surface")
+		if shape.description != "" {
+			description = label(shape.description, textBody, 400, "text-on-surface")
 		}
 		return column(core.Style{Padding: core.All(16), Gap: 12}, "bg-surface-container-low",
 			row(core.Style{AlignItems: core.AlignCenter, Gap: 12}, "", cover,
 				column(fill.Merge(core.Style{Gap: 4}), "",
-					tap("收藏单作者", func() { a.openUser(d.Author) }, core.Style{AlignSelf: core.AlignStart},
-						"", label(displayName(d.Author.Name), textBody, 500, "text-on-surface")),
-					label(meta, textSecondary, 400, "text-on-surface-variant")), action),
+					tap("收藏单作者", func() { a.openUser(detail.GetUntracked().Author) }, core.Style{AlignSelf: core.AlignStart},
+						"", core.Text{ContentFunc: func() string { return displayName(detail.Get().Author.Name) }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)}),
+					core.Text{ContentFunc: meta, MaxLines: 2, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}), action),
 			description)
 	})
 	l := a.newPageList(cx, backend.CollectionURLPrefix+id, title, nil, 0, "")

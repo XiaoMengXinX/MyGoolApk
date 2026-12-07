@@ -458,44 +458,23 @@ func nativeCoverIcon(name, symbol string, press func()) core.View {
 func (u *userPageState) followButton(cx *core.Scope) core.Node {
 	a := u.a
 	followed := core.NewMemo(cx, func() bool { return u.profile.Get().IsFollowed })
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		if !u.loaded.Get() || u.uid == a.backend.SessionUID() {
+	return dynamicShape(cx, func() bool {
+		return u.loaded.Get() && u.uid != a.backend.SessionUID()
+	}, func(cx *core.Scope, visible bool) core.Node {
+		if !visible {
 			return core.Group{}
 		}
-		if isGlassUI(cx) {
-			if followed.Get() {
-				s := glassClear(profileActionHeight/2, true).Merge(core.Style{
-					Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 16),
-					Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible,
-				})
-				if isIOSGlass(cx) {
-					s.GlassEffect, s.BackdropFilters = core.GlassNone, nil
-					return nativeGlassSizedControl("取消关注", s, func(cx *core.Scope) nativeMenuButtonSpec {
-						return nativeMenuButtonSpec{Style: "clear", Title: "已关注", FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: onCover}
-					}, nil, u.toggleFollow, label("已关注", textSecondary, 500, ""))
-				}
-				return tap("取消关注", u.toggleFollow, s, "", coverText(func() string { return "已关注" }, textSecondary, 500, onCover, 1))
-			}
-			s := core.Style{
-				Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 18),
-				CornerRadius: profileActionHeight / 2, BorderCurve: core.BorderCurveContinuous,
-				Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible,
-			}
-			if isIOSGlass(cx) {
-				return nativeSizedGlassAction("关注", "plus", s, func() bool { return true }, u.toggleFollow,
-					icon(&symbols.Add, 18, ""), label("关注", textSecondary, 600, ""))
-			}
-			return tap("关注", u.toggleFollow, glassClear(profileActionHeight/2, true).Merge(s), "bg-primary",
-				icon(&symbols.Add, 18, "text-on-primary"), label("关注", textSecondary, 600, "text-on-primary"))
-		}
-		style := core.Style{Direction: core.Row, Height: core.Pt(profileActionHeight), Padding: core.Symmetric(0, 24),
-			CornerRadius: profileActionHeight / 2, Gap: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-		if followed.Get() {
-			style.BorderWidth, style.BorderColor = 1, onCoverDim
-			return tap("取消关注", u.toggleFollow, style, "", coverText(func() string { return "已关注" }, textSecondary, 500, onCover, 1))
-		}
-		return tap("关注", u.toggleFollow, style, "bg-primary",
-			icon(&symbols.Add, 18, "text-on-primary"), label("关注", textSecondary, 500, "text-on-primary"))
+		return followActionButton(cx, followButtonSpec{
+			followed:           followed.Get,
+			onPress:            u.toggleFollow,
+			height:             profileActionHeight,
+			hPad:               16,
+			clearGlass:         true,
+			unfollowIcon:       &symbols.Add,
+			unfollowSF:         "plus",
+			glassFollowedColor: onCover,
+			nonGlassOnCover:    true,
+		})
 	})
 }
 

@@ -711,51 +711,25 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 }
 
 func (d *detail) authorHeader(cx *core.Scope) core.Node {
-	type followState struct{ visible, followed bool }
+	followed := func() bool { return d.feed.Get().AuthorFollowed }
 	return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 		core.View{Style: fill, Children: []core.Node{d.a.feedHeader(cx, d.feed.Get, 40, nil)}},
-		dynamicShape(cx, func() followState {
+		dynamicShape(cx, func() bool {
 			f := d.feed.Get()
 			uid := d.a.account.uid.Get()
-			return followState{f.Author.ID != "" && f.Author.ID != uid, f.AuthorFollowed}
-		}, func(_ *core.Scope, state followState) core.Node {
-			if !state.visible {
+			return f.Author.ID != "" && f.Author.ID != uid
+		}, func(cx *core.Scope, visible bool) core.Node {
+			if !visible {
 				return core.Group{}
 			}
-			if isIOSGlass(cx) {
-				style := core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 14), FlexShrink: core.NoShrink,
-					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Visible}
-				if state.followed {
-					return nativeGlassText("取消关注", "已关注", "text-on-surface-variant", style, nil, d.toggleAuthorFollow)
-				}
-				return nativeSizedGlassAction("关注", "", style, nil, d.toggleAuthorFollow, label("关注", textSecondary, 600, ""))
-			}
-			if isGlassUI(cx) {
-				if state.followed {
-					button := tap("取消关注", d.toggleAuthorFollow, glassRegular(16, true).Merge(core.Style{
-						Height: core.Pt(32), Padding: core.Symmetric(0, 14),
-						FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
-					}), "", label("已关注", textSecondary, 500, "text-on-surface-variant"))
-					button.HitSlop = core.Symmetric(8, 0)
-					return button
-				}
-				button := tap("关注", d.toggleAuthorFollow, glassClear(16, true).Merge(core.Style{
-					Height: core.Pt(32), Padding: core.Symmetric(0, 14),
-
-					FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
-				}), "bg-primary", label("关注", textSecondary, 600, "text-on-primary"))
-				button.HitSlop = core.Symmetric(8, 0)
-				return button
-			}
-			action, text, border, foreground := "关注", "关注", "border-primary", "text-primary"
-			if state.followed {
-				action, text, border, foreground = "取消关注", "已关注", "border-outline-variant", "text-on-surface-variant"
-			}
-			button := tap(action, d.toggleAuthorFollow, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 16),
-				CornerRadius: 16, BorderWidth: 1, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-				border, label(text, textSecondary, 500, foreground))
-			button.HitSlop = core.Symmetric(8, 0)
-			return button
+			return followActionButton(cx, followButtonSpec{
+				followed:           followed,
+				onPress:            d.toggleAuthorFollow,
+				height:             32,
+				hPad:               14,
+				glassFollowedClass: "text-on-surface-variant",
+				nonGlassOutlined:   true,
+			})
 		}))
 }
 

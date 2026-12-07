@@ -260,11 +260,12 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 			column(fill.Merge(core.Style{Gap: 4}), "",
 				core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 600)},
 				core.Text{ContentFunc: counts, MaxLines: 2, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}),
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				if followed.Get() {
-					return tonalButton("已关注", follow)
-				}
-				return filledButton("关注", func() bool { return true }, follow)
+			followActionButton(cx, followButtonSpec{
+				followed:           followed.Get,
+				onPress:            follow,
+				height:             36,
+				hPad:               18,
+				glassFollowedClass: "text-primary",
 			})),
 		dynamicShape(cx, func() bool { return get().Intro != "" }, func(cx *core.Scope, has bool) core.Node {
 			if !has {
