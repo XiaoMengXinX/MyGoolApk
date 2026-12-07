@@ -239,7 +239,7 @@ func glassBottomScrim(cx *core.Scope) core.Style {
 }
 
 // glassSegmentedControl renders a compact Apple iOS 26/27 segmented control:
-// one outer Liquid Glass capsule with a spring-animated concentric neutral
+// one outer Liquid Glass capsule with a spring-animated concentric tinted
 // selection pill inside (avoiding glass-on-glass).
 func glassSegmentedControl(cx *core.Scope, role core.Role, labels []string, selected func() int, onSelect func(int)) core.Node {
 	n := len(labels)
@@ -269,7 +269,7 @@ func glassSegmentedControl(cx *core.Scope, role core.Role, labels []string, sele
 	})
 	pill := core.View{
 		PointerEvents: core.PointerEventsNone,
-		Class:         "bg-on-surface/10",
+		Class:         "bg-primary/16",
 		Style: core.Style{
 			Position:     core.Absolute,
 			Top:          core.Pt(3),

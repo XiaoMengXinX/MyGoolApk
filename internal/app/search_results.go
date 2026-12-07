@@ -141,7 +141,7 @@ func searchFilterChips(options []option, inset core.Points, selected func() stri
 				chips[i] = dynamicShape(cx, on, func(cx *core.Scope, chosen bool) core.Node {
 					if chosen {
 						return pressable(core.View{
-							Class: "bg-primary",
+							Class: "bg-primary-container",
 							Role:  core.RoleButton, Label: opt.label, Selected: on,
 							OnPress: func(core.PressEvent) {},
 							Style: glassClear(pillR, true).Merge(core.Style{
@@ -152,7 +152,7 @@ func searchFilterChips(options []option, inset core.Points, selected func() stri
 							}),
 							HitSlop: core.Symmetric(8, 0),
 							Children: []core.Node{
-								core.Text{Content: opt.label, MaxLines: 1, Class: "text-on-primary", Style: pillTextStyle(600)},
+								core.Text{Content: opt.label, MaxLines: 1, Class: "text-on-primary-container", Style: pillTextStyle(600)},
 							},
 						})
 					}
@@ -229,9 +229,9 @@ func (a *App) tradeSearchFilters(cx *core.Scope, tab searchResultTab) core.Node 
 		searchFilterBar(order, area),
 		a.bottomSheet(cityOpen.Get, func() { cityOpen.Set(false) },
 			label("只看同城", textTitle, 500, "text-on-surface"),
-			core.Input{Value: cityInput.Get, OnChange: cityInput.Set, OnSubmit: func(string) { apply() },
+			sheetTextField(cx, core.Input{Value: cityInput.Get, OnChange: cityInput.Set, OnSubmit: func(string) { apply() },
 				Placeholder: "城市，如深圳", Label: "城市", ReturnKeyType: core.ReturnKeySearch, Class: "bg-surface-container-high text-on-surface",
-				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 8})},
+				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 8})}),
 			filledButton("应用", func() bool { return name() != "" }, apply)),
 	}
 }

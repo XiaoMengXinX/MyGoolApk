@@ -23,6 +23,7 @@ func birthdayPicker(cx *core.Scope, date *core.Signal[time.Time], now time.Time)
 		start = today
 	}
 	selected := core.NewSignal(cx, start)
+	glass := isGlassUI(cx)
 	var refs [3]core.Ref
 	wheels := make([]core.Node, 0, len(refs))
 
@@ -94,7 +95,10 @@ func birthdayPicker(cx *core.Scope, date *core.Signal[time.Time], now time.Time)
 						return []core.Span{{Content: number()}, {Content: suffix, Style: core.Style{FontSize: zoomed(textCaption)}}}
 					}, MaxLines: 1, Style: textStyle(textTitle, 400), ClassFunc: func() string {
 						if isSelected() {
-							return "text-on-secondary-container"
+							if glass {
+								return "text-primary"
+							}
+							return "text-on-primary-container"
 						}
 						return "text-on-surface-variant/65"
 					}})
@@ -110,9 +114,15 @@ func birthdayPicker(cx *core.Scope, date *core.Signal[time.Time], now time.Time)
 			Top: core.Pt(2 * birthdayRowHeight), Height: core.Pt(birthdayRowHeight), CornerRadius: 14},
 		ClassFunc: func() string {
 			if date.Get().IsZero() {
+				if glass {
+					return "bg-on-surface/8"
+				}
 				return "bg-surface-container-high"
 			}
-			return "bg-secondary-container"
+			if glass {
+				return "bg-primary/20"
+			}
+			return "bg-primary-container"
 		},
 	}
 	wheelRow := row(core.Style{Height: core.Pt(5 * birthdayRowHeight), FlexShrink: core.NoShrink, Overflow: core.Hidden}, "",

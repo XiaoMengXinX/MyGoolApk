@@ -129,10 +129,10 @@ func themeWith(overrides []schemeRole) *core.Theme {
 		p.AccentText = role("on-primary")
 		p.AccentHover = p.AccentText.Faded(0.08).Over(p.Accent)
 		p.AccentPressed = p.AccentText.Faded(0.12).Over(p.Accent)
-		p.Selection = role("secondary-container")
+		p.Selection = role("primary-container")
 		p.Focus = p.Accent
 		p.Scrollbar = role("outline")
-		p.SetColor("accent-container", role("secondary-container"))
+		p.SetColor("accent-container", role("primary-container"))
 		p.Danger = role("error")
 	}
 	// The stars of ratings are gold, as the official client's.

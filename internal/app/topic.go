@@ -561,7 +561,7 @@ func glassSidebarRail(cx *core.Scope, selected func() int, rail []core.Node) cor
 	})
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
-		Class:         "bg-on-surface/10",
+		Class:         "bg-primary/16",
 		Style: core.Style{
 			Position:     core.Absolute,
 			Top:          core.Pt(glassSidebarPadY),
@@ -603,14 +603,14 @@ func categoryTab(title string, selected func() bool, pick func()) core.Node {
 		Role: core.RoleTab, Label: title, OnPress: func(core.PressEvent) { pick() },
 		ClassFunc: func() string {
 			if selected() {
-				return "bg-secondary-container"
+				return "bg-primary-container"
 			}
 			return ""
 		},
 		Style: core.Style{Height: core.Pt(48), CornerRadius: 24, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
 		Children: []core.Node{core.Text{Content: title, MaxLines: 1, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
 			if selected() {
-				return "text-on-secondary-container"
+				return "text-on-primary-container"
 			}
 			return "text-on-surface-variant"
 		}}},

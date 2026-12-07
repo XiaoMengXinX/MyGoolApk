@@ -911,14 +911,14 @@ func composerTopicChip(cx *core.Scope, name string, selected func() bool, insert
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "",
 		core.Text{Content: name, MaxLines: 1, Style: textStyle(textSecondary, 400), ClassFunc: func() string {
 			if selected() {
-				return "text-on-secondary-container"
+				return "text-on-primary-container"
 			}
 			return "text-on-surface-variant"
 		}})
 	chip.Selected = selected
 	chip.ClassFunc = func() string {
 		if selected() {
-			return "bg-secondary-container"
+			return "bg-primary-container"
 		}
 		return background
 	}

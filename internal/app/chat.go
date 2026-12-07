@@ -217,7 +217,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		button.Disabled = sending.Get
 		button.ClassFunc = func() string {
 			if target == chatPanelAttachments && panel.Get() == target {
-				return "bg-secondary-container"
+				return "bg-primary-container"
 			}
 			return ""
 		}

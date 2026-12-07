@@ -237,7 +237,7 @@ func (a *App) glassRail(cx *core.Scope, dests []destination) core.Node {
 	})
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
-		Class:         "bg-on-surface/10",
+		Class:         "bg-primary/16",
 		Style: core.Style{
 			Position: core.Absolute, Top: core.Pt(padY), Left: core.Pt(padX), Right: core.Pt(padX),
 			Height: core.Pt(itemH), CornerRadius: 16, BorderCurve: core.BorderCurveContinuous,
@@ -330,7 +330,7 @@ func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
 	})
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
-		Class:         "bg-on-surface/10",
+		Class:         "bg-primary/16",
 		Style: core.Style{
 			Position: core.Absolute, Top: core.Pt(4), Bottom: core.Pt(4), Left: core.Pt(4),
 			Width: core.Pt(core.Points(seg)), CornerRadius: 22, BorderCurve: core.BorderCurveContinuous,
@@ -408,7 +408,7 @@ func (a *App) navItem(i int, d destination, rail bool) core.Node {
 	on := func() bool { return a.tab.Get() == i }
 	selected := core.NewMemo(a.cx, on)
 	pill := core.View{
-		Class: "bg-secondary-container",
+		Class: "bg-primary-container",
 		Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), CornerRadius: 16,
 			Transition: fadeThrough},
 		StyleFunc: func() core.Style {
@@ -420,7 +420,7 @@ func (a *App) navItem(i int, d destination, rail bool) core.Node {
 	}
 	glyph := core.Dynamic(func(cx *core.Scope) core.Node {
 		if selected.Get() {
-			return icon(d.filled, 24, "text-on-secondary-container")
+			return icon(d.filled, 24, "text-on-primary-container")
 		}
 		return icon(d.outline, 24, "text-on-surface-variant")
 	})

@@ -707,12 +707,12 @@ func (a *App) uploadSheet(cx *core.Scope, close func()) core.Node {
 				return fmt.Sprintf("将上传本机日志（%s，%s）和运行环境摘要，压缩后上传。内容不含账号凭据、Cookie、私信、动态和评论正文，链接只保留域名和路径。",
 					cacheSizeLabel(d.logSize.Get()), crashes)
 			}, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)},
-			core.Input{
+			sheetTextField(cx, core.Input{
 				Label: "问题描述", Placeholder: "简单描述问题（可选）", Value: u.note.Get, OnChange: u.note.Set,
 				MaxLength: noteLimit, Disabled: func() bool { return sending },
 				Class: "bg-surface-container-high text-on-surface",
 				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(8, 12), CornerRadius: 12}),
-			},
+			}),
 			buttons(textButton("取消", dismiss), filledButton(map[bool]string{false: "上传", true: "上传中…"}[sending],
 				func() bool { return !sending }, func() { d.send(cx, u) })),
 		}

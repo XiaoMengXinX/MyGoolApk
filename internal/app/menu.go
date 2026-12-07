@@ -108,11 +108,13 @@ func withMenuMotion(menu base.Menu) base.Menu {
 	if menu.Align == core.AlignEnd {
 		origin.X = core.PositionEnd
 	}
+	if menu.Placement == core.PlaceTop {
+		origin.Y = core.PositionEnd
+	}
 	menu.PopupStyle.TransformOrigin = origin
 	if glassUI {
 		shift := core.Points(-3)
 		if menu.Placement == core.PlaceTop {
-			menu.PopupStyle.TransformOrigin.Y = core.PositionEnd
 			shift = -shift
 		}
 		const properties = core.TransitionOpacity | core.TransitionTransform
@@ -330,6 +332,7 @@ const (
 	optionMenuInBar
 	optionMenuCompactPill
 	optionMenuTabStrip
+	optionMenuAbove
 )
 
 func optionMenu(cx *core.Scope, name string, align core.Align, options []option, selected func() string, apply func(string)) optionMenuNode {
@@ -517,8 +520,12 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 	if macGlass && variant != optionMenuInBar {
 		triggerStyle = triggerStyle.Merge(glassRegular(macPillH/2, true))
 	}
-	return optionMenuNode{menu: withMenuMotion(base.Menu{Placement: core.PlaceBottom, Align: align, Margin: 8,
-		// The anchor is the press area; the panel meets the button's bottom.
+	placement := core.PlaceBottom
+	if variant == optionMenuAbove {
+		placement = core.PlaceTop
+	}
+	return optionMenuNode{menu: withMenuMotion(base.Menu{Placement: placement, Align: align, Margin: 8,
+		// The offset puts the popup at the visible button's edge inside the press area.
 		Offset: menuOffset,
 		Open:   open.Get,
 		OnOpenChange: func(v bool, _ base.Reason) {

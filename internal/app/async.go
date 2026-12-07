@@ -143,13 +143,21 @@ func (a *App) noticeStack() core.Node {
 		Toast: func(cx *core.Scope, get func() *appNotice) core.Node {
 			n := core.Untracked(cx, get)
 			close := func() { a.dismissNotice(n) }
+			starting := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{TranslateY: 16}}
+			ending := core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}}
+			iosGlass := isIOSGlass(cx)
+			if iosGlass {
+				// UIKit needs the glass and its ancestors at full opacity to sample the backdrop.
+				starting = core.Style{Transform: core.Transform{TranslateY: 24}}
+				ending = core.Style{Transform: core.Transform{TranslateY: 24}}
+			}
 			// Android clips translucent views to their bounds while compositing.
 			// Leave room for the shadow without changing the stack's layout.
 			const shadowOutset = 20 // 16dp blur plus 4dp offset
 			return toast.Toast{Label: n.text, SwipeDirection: toast.SwipeDown,
 				Status: n.status.Get, OnDismissRequest: close,
-				StartingStyle: core.Style{Opacity: core.Alpha(0), Transform: core.Transform{TranslateY: 16}},
-				EndingStyle:   core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}},
+				StartingStyle: starting,
+				EndingStyle:   ending,
 				StyleFunc: func() core.Style {
 					duration := motion.Duration
 					if n.status.Get() == toast.Ending {
@@ -166,17 +174,15 @@ func (a *App) noticeStack() core.Node {
 				Style: core.Style{Margin: core.All(-shadowOutset), Padding: core.All(shadowOutset)},
 				Children: []core.Node{func() core.Node {
 					if isGlassUI(cx) {
-						return core.View{
-							Class: "bg-surface-container-high/94",
-							Style: glassRegular(24, false).Merge(core.Style{
-								Direction: core.Row, AlignItems: core.AlignCenter,
-								Padding: core.Edges{Left: 18, Right: 6, Top: 4, Bottom: 4}, Gap: 8, Overflow: core.Hidden,
-							}),
-							Children: []core.Node{
-								core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 500))},
-								plainIconAction(&symbols.Close, "关闭提示", close),
-							},
+						style := core.Style{AlignItems: core.AlignCenter, Padding: core.Edges{Left: 18, Right: 6, Top: 4, Bottom: 4}, Gap: 8}
+						children := []core.Node{
+							core.Text{Content: n.text, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 500))},
+							plainIconAction(&symbols.Close, "关闭提示", close),
 						}
+						if iosGlass {
+							return row(style, "", append([]core.Node{glassTintedFill("surface-container-high", 0, 0.22, 24, false)}, children...)...)
+						}
+						return row(glassRegular(24, false).Merge(style).Merge(core.Style{Overflow: core.Hidden}), "bg-surface-container-high/94", children...)
 					}
 					return core.View{
 						Class: "bg-surface-container-high",

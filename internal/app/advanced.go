@@ -128,12 +128,12 @@ func (a *App) networkFieldSheet(cx *core.Scope, title, placeholder, hint string,
 	}
 	return a.bottomSheet(func() bool { return true }, dismiss,
 		label(title, textTitle, 500, "text-on-surface"),
-		core.Input{
+		sheetTextField(cx, core.Input{
 			Label: title, Placeholder: placeholder, Value: text.Get, OnChange: edit,
 			OnSubmit: func(string) { save() },
 			Class:    "bg-surface-container-high text-on-surface",
 			Style:    textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(8, 12), CornerRadius: 12}),
-		},
+		}),
 		core.Dynamic(func(*core.Scope) core.Node {
 			if e := errText.Get(); e != "" {
 				return core.Text{Content: e, Style: textStyle(textSecondary, 400), Class: "text-error"}

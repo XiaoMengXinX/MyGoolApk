@@ -163,9 +163,9 @@ func (a *articleComposer) editorOptions(cx *core.Scope, publishing func() bool, 
 		valid := func() bool { return postImageURL(href()) != "" && !strings.HasPrefix(href(), "//") }
 		close := func() { linkOpen.Set(false) }
 		return a.app.bottomSheet(linkOpen.Get, close,
-			core.Input{Label: "Markdown文件链接", Placeholder: "https://", Value: address.Get, OnChange: address.Set,
+			sheetTextField(cx, core.Input{Label: "Markdown文件链接", Placeholder: "https://", Value: address.Get, OnChange: address.Set,
 				Class: "bg-surface-container-high text-on-surface",
-				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})},
+				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})}),
 			filledButton("导入", valid, func() {
 				target := href()
 				cx.DismissKeyboard()

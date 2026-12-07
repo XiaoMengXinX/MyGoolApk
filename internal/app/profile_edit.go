@@ -255,7 +255,7 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 		case backend.ProfileBio:
 			bioInput := input("个人签名", "输入签名", bio, true)
 			bioInput.MaxLength = profileBioLimit
-			edit = column(core.Style{Gap: 4}, "", bioInput, core.Text{
+			edit = column(core.Style{Gap: 4}, "", sheetTextField(cx, bioInput), core.Text{
 				ContentFunc: func() string { return fmt.Sprintf("%d/%d", textUnits(bio.Get()), profileBioLimit) },
 				ClassFunc: func() string {
 					if textUnits(bio.Get()) > profileBioLimit {
@@ -275,7 +275,7 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 			edit = birthdayPicker(cx, birthday, time.Now())
 			extra = textButton("设为保密", func() { birthday.Set(time.Time{}) })
 		case backend.ProfileRegion:
-			edit = core.Group{input("省份", "省份", province, false), input("城市", "城市", city, false)}
+			edit = core.Group{sheetTextField(cx, input("省份", "省份", province, false)), sheetTextField(cx, input("城市", "城市", city, false))}
 			extra = textButton("设为保密", func() { province.Set(""); city.Set("") })
 		}
 		submit := func() {

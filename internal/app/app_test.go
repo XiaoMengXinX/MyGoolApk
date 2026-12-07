@@ -415,6 +415,17 @@ func TestSearchShowsResults(t *testing.T) {
 	}
 }
 
+func TestSearchKeepsFocusWhenKeyboardAppears(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.Press("role:button 搜索")
+	const input = "id:search-field"
+	app.Focus(input)
+	app.SetEnvironment(core.Environment{KeyboardHeight: 300})
+	if !app.Find(input).Focused {
+		t.Fatal("search field lost focus when the keyboard appeared")
+	}
+}
+
 func TestGlassSearchBackdropCoversInputTabsAndFilters(t *testing.T) {
 	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
 		return newFakeBackend(), nil

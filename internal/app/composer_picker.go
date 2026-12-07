@@ -262,12 +262,8 @@ func pickerSearchField(cx *core.Scope, name string, query *core.Signal[string]) 
 		query.Set(strings.TrimSpace(s))
 		field.Blur()
 	}
-	fieldClass := "bg-surface-container-high text-on-surface"
-	if isGlassUI(cx) {
-		fieldClass = "bg-on-surface/6 text-on-surface"
-	}
 	return row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
-		core.Input{Ref: &field, Label: name, Placeholder: name,
+		sheetTextField(cx, core.Input{Ref: &field, Label: name, Placeholder: name,
 			Value: input.Get, OnChange: func(s string) {
 				input.Set(s)
 				if strings.TrimSpace(s) == "" {
@@ -275,10 +271,10 @@ func pickerSearchField(cx *core.Scope, name string, query *core.Signal[string]) 
 				}
 			},
 			ReturnKeyType: core.ReturnKeySearch, OnSubmit: search,
-			Class: fieldClass,
+			Class: "bg-surface-container-high text-on-surface",
 			Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{
 				Height: core.Pt(48), Padding: core.Symmetric(0, 16), CornerRadius: 24,
-			})},
+			})}),
 		iconAction(&symbols.Search, name, func() { search(input.GetUntracked()) }))
 }
 

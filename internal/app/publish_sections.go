@@ -110,9 +110,9 @@ func publishSectionForm(cx *core.Scope, opt backend.PublishSectionOption, saved 
 	input := func(key, title string) {
 		value := core.NewSignal(cx, initial[key])
 		values[key] = value
-		fields = append(fields, core.Input{Label: title, Placeholder: title, Value: value.Get, OnChange: value.Set,
+		fields = append(fields, sheetTextField(cx, core.Input{Label: title, Placeholder: title, Value: value.Get, OnChange: value.Set,
 			Class: "bg-surface-container-high text-on-surface",
-			Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})})
+			Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})}))
 	}
 	category := core.NewSignal(cx, "")
 	switch opt.ID {

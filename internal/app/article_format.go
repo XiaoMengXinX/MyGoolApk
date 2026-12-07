@@ -551,9 +551,9 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 			return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
 		}
 		return app.bottomSheet(linkOpen.Get, close,
-			core.Input{Label: "链接地址", Placeholder: "https://", Value: address.Get, OnChange: address.Set,
+			sheetTextField(cx, core.Input{Label: "链接地址", Placeholder: "https://", Value: address.Get, OnChange: address.Set,
 				Class: "bg-surface-container-high text-on-surface",
-				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})},
+				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})}),
 			filledButton("应用链接", valid, func() {
 				state := editor.State()
 				if source {

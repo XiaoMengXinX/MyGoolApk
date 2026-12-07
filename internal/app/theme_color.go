@@ -370,7 +370,7 @@ func themePresetTile(name string, seed core.Color, on func() bool, press func())
 	tile.Role, tile.Checked = core.RoleRadio, on
 	tile.ClassFunc = func() string {
 		if on() {
-			return "bg-secondary-container"
+			return "bg-primary-container"
 		}
 		return "bg-surface-container-high"
 	}
@@ -392,7 +392,8 @@ func appearanceColorPicker(cx *core.Scope, title string, start core.Color, actio
 				TrackStyle: fillAbs.Merge(core.Style{Top: core.Pt(6), Bottom: core.Pt(6), CornerRadius: 10}),
 				ThumbStyle: thumb, FillThumb: true},
 			base.ColorField{Label: "十六进制色值", Digits: true, Class: "bg-surface-container-high text-on-surface",
-				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(44), Padding: core.Symmetric(6, 12), CornerRadius: 12})},
+				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(44), Padding: core.Symmetric(6, 12), CornerRadius: 12}),
+				Field: func(field core.Input) core.Node { return sheetTextField(cx, field) }},
 		}},
 		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "",
 			actions, spacer, filledButton("保存", func() bool { return true }, func() { save(color.GetUntracked()) })),

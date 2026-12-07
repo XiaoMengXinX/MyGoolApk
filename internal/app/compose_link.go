@@ -143,7 +143,7 @@ func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], li
 				})
 			}()
 		})
-		return a.bottomSheetWithHeader(shown, close, label(dialogTitle, textTitle, 500, "text-on-surface"), field,
+		return a.bottomSheetWithHeader(shown, close, label(dialogTitle, textTitle, 500, "text-on-surface"), sheetTextField(cx, field),
 			core.Show{When: func() bool { return failure.Get() != "" }, Then: func(*core.Scope) core.Node {
 				return labelFunc(failure.Get, textCaption, 400, "text-error")
 			}}, add)

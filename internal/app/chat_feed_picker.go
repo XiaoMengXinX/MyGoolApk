@@ -31,7 +31,7 @@ func (a *App) chatFeedPicker(cx *core.Scope, open func() bool, close func(), cho
 					search := func(s string) { query.Set(strings.TrimSpace(s)) }
 					return column(fill, "",
 						row(core.Style{Padding: core.Symmetric(8, 12), AlignItems: core.AlignCenter}, "",
-							core.Input{Label: "搜索我的动态", Placeholder: "搜索我的动态", Value: keyword.Get,
+							sheetTextField(cx, core.Input{Label: "搜索我的动态", Placeholder: "搜索我的动态", Value: keyword.Get,
 								OnChange: func(s string) {
 									keyword.Set(s)
 									if strings.TrimSpace(s) == "" {
@@ -39,7 +39,7 @@ func (a *App) chatFeedPicker(cx *core.Scope, open func() bool, close func(), cho
 									}
 								},
 								ReturnKeyType: core.ReturnKeySearch, OnSubmit: search,
-								Class: "bg-surface-container-high text-on-surface", Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{Height: core.Pt(44), CornerRadius: 22, Padding: core.Symmetric(0, 16)})},
+								Class: "bg-surface-container-high text-on-surface", Style: fill.Merge(textStyle(textBody, 400)).Merge(core.Style{Height: core.Pt(44), CornerRadius: 22, Padding: core.Symmetric(0, 16)})}),
 							iconAction(&symbols.Search, "搜索", func() { search(keyword.GetUntracked()) })),
 						core.Dynamic(func(cx *core.Scope) core.Node {
 							term := query.Get()

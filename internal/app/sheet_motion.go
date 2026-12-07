@@ -22,6 +22,7 @@ func iosSheet(open func() bool, onClose func(), class string, style func() core.
 		}
 		started := time.Now()
 		noteFrameActivity()
+		var height, exitHeight core.Points
 		var finishExit func()
 		cx.OnExit(func(done func()) {
 			if reduced {
@@ -29,12 +30,13 @@ func iosSheet(open func() bool, onClose func(), class string, style func() core.
 				return
 			}
 			noteFrameActivity()
+			exitHeight = height
 			finishExit = done
 		})
 		motion := func(property core.TransitionProperty) core.Transition {
 			tr := core.Transition{Properties: property, Duration: sheetEnterDuration, Easing: core.EaseOut}
 			if !cx.Present() {
-				tr.Duration, tr.Easing = sheetExitDuration, core.EaseIn
+				tr.Duration, tr.Easing = sheetExitDuration, core.EaseInOut
 			}
 			return tr
 		}
@@ -65,11 +67,16 @@ func iosSheet(open func() bool, onClose func(), class string, style func() core.
 				Background: core.RGBA(0, 0.32), Animated: &core.AnimatedStyle{Opacity: scrim},
 			})}},
 		}
-		var height core.Points
+		var panelStyle core.Style
 		clock := core.NewAnimatedValue(cx, 0)
 		var hold *core.AnimationRun
 		panel := core.View{
-			Class: class, Style: core.Style{Animated: &core.AnimatedStyle{TranslateY: down}}, StyleFunc: style,
+			Class: class, Style: core.Style{Animated: &core.AnimatedStyle{TranslateY: down}}, StyleFunc: func() core.Style {
+				if cx.Present() {
+					panelStyle = style()
+				}
+				return panelStyle
+			},
 			Role: core.RoleDialog, NoFocus: true, OnPress: func(core.PressEvent) {},
 			PanActivation:    core.PanActivation{ActiveOffsetY: 8, FailOffsetX: 12},
 			PanScrollHandoff: true,
@@ -109,6 +116,10 @@ func iosSheet(open func() bool, onClose func(), class string, style func() core.
 					s.Transform.TranslateYPercent = 100
 				}
 				if !cx.Present() {
+					// Keep the sheet anchored while its content or keyboard insets change.
+					if exitHeight > 0 {
+						s.Height = core.Pt(exitHeight)
+					}
 					s.PointerEvents = core.PointerEventsNone
 				}
 				return s

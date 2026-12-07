@@ -63,6 +63,24 @@ func (a *App) bottomSheetWithHeader(open func() bool, onClose func(), header cor
 	return a.sheet(open, onClose, "bg-surface-container-low", sheetSidePadding, sheetDragHandle, header, children...)
 }
 
+func sheetTextField(cx *core.Scope, field core.Input) core.Node {
+	if !isGlassUI(cx) {
+		return field
+	}
+	radius := core.Points(24)
+	if field.Multiline {
+		radius = 16
+	}
+	field.Class = "text-on-surface"
+	field.Style.Padding.Left = max(field.Style.Padding.Left, 16)
+	field.Style.Padding.Right = max(field.Style.Padding.Right, 16)
+	// A native text view must stay above the glass throughout editor layout and focus changes.
+	style := field.Style
+	return core.View{Style: core.Style{Height: style.Height, Width: style.Width, MinWidth: style.MinWidth,
+		FlexGrow: style.FlexGrow, FlexShrink: style.FlexShrink, FlexBasis: style.FlexBasis},
+		StyleFunc: func() core.Style { return glassSurfaceStyle(cx, radius, false) }, Children: []core.Node{field}}
+}
+
 // sheet is a bottom sheet of class whose content keeps side from its edges.
 // A header is part of the drag area above the body.
 // A window wider than a phone's shows it as a dialog in its middle, as
@@ -81,7 +99,9 @@ func (a *App) sheetWithBack(open func() bool, onClose func(), onBack func() bool
 			return a.sheetDialog(cx, open, onClose, onBack, class, side, content...)
 		}
 		requestClose := func() {
-			cx.DismissKeyboard()
+			if cx.Env().OS() != core.OSIOS || cx.Env().KeyboardHeight() > 0 {
+				cx.DismissKeyboard()
+			}
 			onClose()
 		}
 		return bottomSheetOf(cx, open, requestClose, onBack, class, side, dragArea, header, append(slices.Clone(children), a.modalToasts(open)))

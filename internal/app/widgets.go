@@ -347,7 +347,7 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 		Role: core.RoleButton, Label: name, Selected: on, OnPress: func(core.PressEvent) { fn() },
 		ClassFunc: func() string {
 			if on() {
-				return "bg-secondary-container border-transparent"
+				return "bg-primary-container border-transparent"
 			}
 			return "border-outline-variant"
 		},
@@ -363,10 +363,10 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 		// The chip takes presses over 48dp, as Material 3 asks of a target.
 		HitSlop: core.Edges{Top: 8, Bottom: 8},
 		Children: []core.Node{
-			core.Show{When: leads, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 18, "text-on-secondary-container") }},
+			core.Show{When: leads, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 18, "text-on-primary-container") }},
 			core.Text{Content: name, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
 				if on() {
-					return "text-on-secondary-container"
+					return "text-on-primary-container"
 				}
 				return "text-on-surface-variant"
 			}}},
@@ -396,7 +396,7 @@ func segmentedControl(cx *core.Scope, role core.Role, labels []string, selected 
 			OnPress: func(core.PressEvent) { onSelect(i) },
 			ClassFunc: func() string {
 				if isSelected() {
-					return "bg-secondary-container"
+					return "bg-primary-container"
 				}
 				return ""
 			},
@@ -408,11 +408,11 @@ func segmentedControl(cx *core.Scope, role core.Role, labels []string, selected 
 			},
 			Children: []core.Node{
 				core.Show{When: isSelected, Then: func(*core.Scope) core.Node {
-					return icon(&symbols.Check, 16, "text-on-secondary-container")
+					return icon(&symbols.Check, 16, "text-on-primary-container")
 				}},
 				core.Text{Content: text, MaxLines: 1, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
 					if isSelected() {
-						return "text-on-secondary-container"
+						return "text-on-primary-container"
 					}
 					return "text-on-surface"
 				}},

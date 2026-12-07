@@ -309,9 +309,11 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 	glass := isGlassUI(cx)
 	tileRadius := core.Points(12)
 	tileClass, previewClass := "bg-surface-container-high", "bg-surface-container-highest"
+	selectedClass := "bg-primary-container"
 	if glass {
 		tileRadius = 16
 		tileClass, previewClass = "bg-on-surface/8", "bg-on-surface/16"
+		selectedClass = "bg-primary/20"
 	}
 	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(tileHeight), CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
@@ -335,10 +337,7 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 				if g.tabs[g.selected.Get()] != tab {
 					return tileClass
 				}
-				if glass {
-					return "bg-primary/20"
-				}
-				return "bg-secondary-container"
+				return selectedClass
 			}
 			v.OnPress = func(core.PressEvent) {
 				p.applySelection(tabs, tab)
