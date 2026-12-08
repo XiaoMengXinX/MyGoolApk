@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,7 +17,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+
+	"app/internal/diaglog"
 )
 
 // fallbackDNS answers when the system names no DNS server, as a VPN that
@@ -36,14 +40,43 @@ type Settings struct {
 }
 
 type switcher struct {
-	current atomic.Pointer[http.Transport]
+	current atomic.Pointer[transports]
 }
 
+// transports are the settings' transport and one like it that opens a new
+// connection over IPv4 for every request, for a retry.
+type transports struct {
+	pooled, fresh *http.Transport
+}
+
+// RoundTrip sends a GET or HEAD again, once and on a new IPv4 connection, when
+// the connection broke under it. Some networks corrupt part of the TLS traffic
+// between the device and the server, which then fails the connection with an
+// alert while other connections at the same moment go through; the failures
+// were seen on an IPv6 path.
 func (s *switcher) RoundTrip(r *http.Request) (*http.Response, error) {
-	return s.current.Load().RoundTrip(r)
+	t := s.current.Load()
+	resp, err := t.pooled.RoundTrip(r)
+	if err == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Body != nil && r.Body != http.NoBody ||
+		r.Context().Err() != nil || !connectionBroke(err) {
+		return resp, err
+	}
+	diaglog.Warnf("net: retrying %s %s on a new IPv4 connection after %v", r.Method, r.URL.Host, err)
+	return t.fresh.RoundTrip(r)
 }
 
-func (s *switcher) CloseIdleConnections() { s.current.Load().CloseIdleConnections() }
+func (s *switcher) CloseIdleConnections() { s.current.Load().pooled.CloseIdleConnections() }
+
+// connectionBroke reports whether err is a connection that failed in transit:
+// a TLS alert from the peer, a reset or an early end, rather than a response,
+// a timeout, a name that did not resolve or a certificate that did not verify.
+func connectionBroke(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "remote error" {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+}
 
 var (
 	installOnce sync.Once
@@ -66,22 +99,34 @@ func Install() {
 func Apply(s Settings) {
 	Install()
 	if old := active.current.Swap(transport(s)); old != nil {
-		old.CloseIdleConnections()
+		old.pooled.CloseIdleConnections()
 	}
 }
 
-func transport(s Settings) *http.Transport {
+func transport(s Settings) *transports {
 	// Without a proxy of its own, a request keeps the environment's
 	// (HTTP_PROXY and the like), as http.DefaultTransport does.
 	t := base.Clone()
 	if s.Proxy != nil {
 		t.Proxy = http.ProxyURL(s.Proxy)
 	}
-	t.DialContext = dialer(s.DNS)
+	dial := dialer(s.DNS)
+	t.DialContext = dial
 	if s.InsecureTLS {
 		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
-	return t
+	fresh := t.Clone()
+	fresh.DisableKeepAlives = true
+	fresh.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, "tcp4", address)
+		var addrErr *net.AddrError
+		if errors.As(err, &addrErr) && ctx.Err() == nil {
+			// An IPv6-only network, as behind NAT64, has no IPv4 route.
+			return dial(ctx, network, address)
+		}
+		return conn, err
+	}
+	return &transports{pooled: t, fresh: fresh}
 }
 
 // dialer resolves with servers, or with the system's and then fallbackDNS

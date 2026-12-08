@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -63,5 +65,36 @@ func TestApplySendsRequestsThroughTheProxy(t *testing.T) {
 	resp.Body.Close()
 	if string(body) != "via proxy http://example.invalid/page" {
 		t.Fatalf("got %q", body)
+	}
+}
+
+func TestGetRetriesOnceOnANewConnectionAfterTheConnectionBreaks(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	s := &switcher{}
+	s.current.Store(transport(Settings{}))
+	client := &http.Client{Transport: s}
+
+	resp, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "ok" || requests.Load() != 2 {
+		t.Fatalf("GET = %q after %d requests", body, requests.Load())
+	}
+
+	requests.Store(0)
+	if _, err := client.Post(server.URL, "text/plain", strings.NewReader("x")); err == nil || requests.Load() != 1 {
+		t.Fatalf("POST = %v after %d requests, want one failed request", err, requests.Load())
 	}
 }
