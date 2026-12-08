@@ -1035,7 +1035,7 @@ func TestFullscreenKeyboardKeepsSelectedLine(t *testing.T) {
 	app.Press("role:button 全屏编辑")
 	app.FastForward(time.Second)
 	app.Type("role:textbox 图文正文", strings.Repeat("一行正文\n", 18)+"当前行\n下一行")
-	app.Press("text:当前行")
+	app.Press("id:rich-editor-content >> text:当前行")
 	env.KeyboardHeight = 310
 	app.SetEnvironment(env)
 	visible := app.FindMounted("id:fullscreen-body").Bounds()
