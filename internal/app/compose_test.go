@@ -1014,7 +1014,7 @@ func TestArticleFollowsCaretWithoutSoftwareKeyboard(t *testing.T) {
 			app.FastForward(pageMotion + nativePageMotion)
 			app.Press("role:radio Markdown")
 			form := app.FindMounted("id:fullscreen-body").Bounds()
-			line := app.FindMounted("id:fullscreen-body >> text:End of article").Bounds()
+			line := app.FindMounted("id:fullscreen-body >> id:rich-editor-content >> text:End of article").Bounds()
 			if line.Origin.Y < form.Origin.Y || line.Origin.Y+line.Size.Height > form.Origin.Y+form.Size.Height {
 				t.Fatalf("converted Markdown did not show the current line: %v outside %v", line, form)
 			}
