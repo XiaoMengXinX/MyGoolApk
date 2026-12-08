@@ -47,6 +47,8 @@ type headed struct {
 	// translation.
 	ys    []*core.AnimatedValue
 	lifts *core.Memo[[]core.AnimatedNode]
+	// pulls follow how far the lists are pulled past their tops to refresh.
+	pulls []*core.AnimatedValue
 	// offsets are where the lists are: where each said it scrolled to, or
 	// where it was sent since, which it may not tell (a report from before
 	// it got there is stale, and some platforms send no other).
@@ -75,10 +77,11 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, list func(i i
 		cx.Cleanup(func() { hosted.Set(false) })
 	}
 	h.rests, h.ends = make([]*core.Signal[core.Points], count), make([][2]core.Ref, count)
-	h.ys = make([]*core.AnimatedValue, count)
+	h.ys, h.pulls = make([]*core.AnimatedValue, count), make([]*core.AnimatedValue, count)
 	for i := range h.rests {
 		h.rests[i] = core.NewSignal(cx, core.Points(0))
 		h.ys[i] = core.NewAnimatedValue(cx, 0)
+		h.pulls[i] = core.NewAnimatedValue(cx, 0)
 	}
 	// The nodes live as long as the head's height they are for.
 	h.lifts = core.NewMemoFunc(cx, func() []core.AnimatedNode {
@@ -188,6 +191,7 @@ func (h *headed) under(cx *core.Scope, i int, spec listSpec, rows func()) listSp
 	}
 	spec.onScroll = h.scrolled(i)
 	spec.offset = core.AnimatedXY{Y: h.ys[i]}
+	spec.pull = h.pulls[i]
 	cx.Effect(func() {
 		rows()
 		h.rowsChanged(i)

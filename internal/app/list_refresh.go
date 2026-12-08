@@ -15,6 +15,7 @@ const (
 type pagerListView struct {
 	list       core.List
 	refreshTop func() core.Points
+	pull       *core.AnimatedValue
 }
 
 func (v pagerListView) Render(cx *core.Scope) core.Node {
@@ -23,7 +24,10 @@ func (v pagerListView) Render(cx *core.Scope) core.Node {
 		return list
 	}
 
-	pull := core.NewAnimatedValue(cx, 0)
+	pull := v.pull
+	if pull == nil {
+		pull = core.NewAnimatedValue(cx, 0)
+	}
 	active := list.Refreshing
 	visible := core.NewSignal(cx, false)
 	closing := core.NewSignal(cx, false)

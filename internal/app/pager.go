@@ -368,6 +368,8 @@ type listSpec struct {
 	onScroll func(core.ScrollEvent)
 	// offset follows the list's offset on the platform's main thread.
 	offset core.AnimatedXY
+	// pull, when set, follows how far a refreshable list is pulled past its top.
+	pull *core.AnimatedValue
 	// inverted puts the first row at the bottom, as a chat does.
 	inverted bool
 	// inSheet says the list is in a sheet, under no top bar of its own.
@@ -521,7 +523,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Refreshing:        p.refreshing.Get,
 		Style:             fill,
 	}
-	return pagerListView{list: list, refreshTop: spec.refreshTop}
+	return pagerListView{list: list, refreshTop: spec.refreshTop, pull: spec.pull}
 }
 
 // pagerFooter ends the list: a spinner while more is coming, a retry after

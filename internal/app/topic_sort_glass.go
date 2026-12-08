@@ -222,6 +222,13 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 		if source == nil {
 			return nil
 		}
+		// The chips move with the content. macOS keeps a list's offset at its
+		// top while the content is pulled down to refresh, which PullValue
+		// follows instead; iOS reports that pull as a negative offset.
+		var scrollY core.AnimatedNode = over.ys[i]
+		if cx.Env().OS() == core.OSMacOS {
+			scrollY = core.Sub(over.ys[i], over.pulls[i])
+		}
 		return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs, Children: []core.Node{core.Native{
 			Component: topicSortGlassComponent, Style: fillAbs,
 			PropsFunc: func() map[string]any {
@@ -259,7 +266,7 @@ func (s tabSort) glassLayer(over *headed, i int, l *pageList) core.Node {
 				for i, chip := range source.bounds {
 					layout.chips[i] = chip.Get()
 				}
-				return map[string]any{"layout": layout, "scrollX": source.x, "scrollY": over.ys[i]}
+				return map[string]any{"layout": layout, "scrollX": source.x, "scrollY": scrollY}
 			},
 			OnEvent: func(name string, data any) {
 				v, ok := data.(bool)
