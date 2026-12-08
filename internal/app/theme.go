@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"runtime"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -97,6 +98,23 @@ func inkShift(cx *core.Scope, size core.Points) core.Points {
 	switch cx.Env().OS() {
 	case core.OSIOS, core.OSMacOS:
 		return 0.0875 * zoomed(size)
+	}
+	return 0
+}
+
+// emojiLift is how far an inline emoji in text of size rises from where
+// VerticalAlignMiddle puts its middle, half the x-height above the baseline,
+// to the middle of the ideographs, as measured: PingFang draws them 0.06 em
+// higher on iOS and macOS, Noto Sans CJK 0.09 em on Android, Microsoft YaHei
+// 0.08 em on Windows. Other fonts, as a vendor's, may differ a little.
+func emojiLift(size core.Points) core.Points {
+	switch runtime.GOOS {
+	case "ios", "darwin":
+		return 0.06 * zoomed(size)
+	case "android":
+		return 0.09 * zoomed(size)
+	case "windows":
+		return 0.08 * zoomed(size)
 	}
 	return 0
 }

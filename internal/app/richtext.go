@@ -156,7 +156,8 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 						if n >= len(emoji[sp.Name]) {
 							e := &inlineEmoji{image: core.Image{
 								Source: core.ImageSource{URI: "asset:emoji/" + sp.Name + ".png"},
-								Style:  core.Style{Width: core.Pt(size), Height: core.Pt(size)},
+								Style: core.Style{Width: core.Pt(size), Height: core.Pt(size),
+									Transform: core.Transform{TranslateY: -emojiLift(o.size), Scale: 1}},
 							}}
 							if textRef != nil {
 								e.visible = core.NewSignal(cx, false)

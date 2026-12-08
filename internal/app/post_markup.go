@@ -345,9 +345,10 @@ func postImageURL(source string) string {
 func postEmojiSpan(in textview.Custom) core.Span {
 	_, spans := backend.RichTextFromAPI(in.Text)
 	if len(spans) == 1 && spans[0].Kind == backend.SpanEmoji {
-		size := core.Pt(textBody * 1.25)
+		size := core.Pt(zoomed(textBody) * 1.25)
 		return core.Span{Content: in.Text, Style: core.Style{VerticalAlign: core.VerticalAlignMiddle},
-			Attachment: core.Image{Source: core.Src("asset:emoji/" + spans[0].Name + ".png"), Style: core.Style{Width: size, Height: size}}}
+			Attachment: core.Image{Source: core.Src("asset:emoji/" + spans[0].Name + ".png"), Style: core.Style{Width: size, Height: size,
+				Transform: core.Transform{TranslateY: -emojiLift(textBody), Scale: 1}}}}
 	}
 	return core.Span{Content: in.Text}
 }

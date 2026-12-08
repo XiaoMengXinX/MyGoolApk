@@ -174,7 +174,7 @@ func emojiEditorView(editor *richeditor.Session, name, placeholder string, paddi
 		NodeViews: map[string]richeditor.NodeView{"emoji": func(_ *core.Scope, props richeditor.NodeProps) core.Node {
 			return core.Image{SourceFunc: func() core.ImageSource {
 				return core.Src("asset:emoji/" + props.Node().AttrStr("name") + ".png")
-			}, Style: core.Style{Width: core.Pt(22), Height: core.Pt(22)}}
+			}, Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), Transform: core.Transform{TranslateY: -emojiLift(textBody), Scale: 1}}}
 		}},
 	}
 }
