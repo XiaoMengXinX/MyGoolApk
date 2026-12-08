@@ -1,7 +1,7 @@
-From b0dc209999fe9503d5babd6da1cb0fc5877a7dac Mon Sep 17 00:00:00 2001
+From 4aafb4e5d06e6b9a0d73d9cdffe06bf919d51d10 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Tue, 8 Dec 2026 19:19:40 +0800
-Subject: [PATCH 8/9] fix(android): leave a drag to the scroll view under it
+Date: Tue, 8 Dec 2026 22:16:13 +0800
+Subject: [PATCH 3/4] fix(android): leave a drag to the scroll view under it
  that can still scroll
 
 ---
@@ -10,10 +10,10 @@ Subject: [PATCH 8/9] fix(android): leave a drag to the scroll view under it
  2 files changed, 41 insertions(+), 1 deletion(-)
 
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index c0d9cdda1..9503011db 100644
+index d2196356b..a90bcac39 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-@@ -7694,13 +7694,43 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -7719,13 +7719,43 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              int decision = decide(pan, panX, panY);
              if (decision < 0) {
                  panState = -1;

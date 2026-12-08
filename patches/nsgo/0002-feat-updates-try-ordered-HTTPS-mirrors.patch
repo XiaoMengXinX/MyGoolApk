@@ -1,7 +1,7 @@
-From 32592f2dbd4c2a6bdff2468c531aaa6a203baa11 Mon Sep 17 00:00:00 2001
+From 99962aa726d0314bb3e7e3175a2a6864441c66f9 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Tue, 8 Dec 2026 04:07:50 +0800
-Subject: [PATCH 2/7] feat(updates): try ordered HTTPS mirrors
+Subject: [PATCH 2/4] feat(updates): try ordered HTTPS mirrors
 
 ---
  changelog.d/update-mirrors.md                 |   3 +
@@ -24,12 +24,13 @@ Subject: [PATCH 2/7] feat(updates): try ordered HTTPS mirrors
  internal/platform/updates/mirrors.go          |  60 ++++++
  internal/platform/updates/sparkle_sources.go  | 174 ++++++++++++++++++
  .../platform/updates/sparkle_sources_test.go  |  37 ++++
- internal/platform/updates/updates.go          |  34 ++--
+ internal/platform/updates/state.go            |   2 +
+ internal/platform/updates/updates.go          |  32 ++--
  internal/platform/updates/updates_test.go     |  30 +++
  project/project.go                            |  11 +-
  project/validate.go                           |   2 +-
  skills/nsgo/references/shipping.md            |   2 +
- 25 files changed, 566 insertions(+), 36 deletions(-)
+ 26 files changed, 566 insertions(+), 36 deletions(-)
  create mode 100644 changelog.d/update-mirrors.md
  create mode 100644 internal/platform/macos/update_mirrors.go
  create mode 100644 internal/platform/updates/mirrors.go
@@ -46,10 +47,10 @@ index 000000000..4569c88b8
 +
 +- Try configured HTTPS mirrors for direct updates on Android, macOS and Linux.
 diff --git a/cmd/nsgo/build.go b/cmd/nsgo/build.go
-index 39e1abdbf..99b88f0a1 100644
+index 3a960e32d..492318b74 100644
 --- a/cmd/nsgo/build.go
 +++ b/cmd/nsgo/build.go
-@@ -2041,6 +2041,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
+@@ -2311,6 +2311,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
  	if err := p.validatePlistMinimum(t); err != nil {
  		return err
  	}
@@ -111,7 +112,7 @@ index b38c8a16f..06c15ccab 100644
  // Keep strings as strings: YAML booleans and numbers have their own
  // native types. Reject unsupported values rather than stringify them.
 diff --git a/cmd/nsgo/tags.go b/cmd/nsgo/tags.go
-index 0d9d4ec52..663e2b5bd 100644
+index 6c18c70db..2374ab19c 100644
 --- a/cmd/nsgo/tags.go
 +++ b/cmd/nsgo/tags.go
 @@ -24,6 +24,9 @@ func goTags(ctx context.Context, p *project, env []string, extra ...string) ([]s
@@ -289,10 +290,10 @@ index 06c951690..2f06afcf9 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index e42010a5b..c3794b722 100644
+index 43c22f1f6..6ca517003 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -769,7 +769,9 @@ func Run(app engine.App, opts Options) {
+@@ -776,7 +776,9 @@ func Run(app engine.App, opts Options) {
  		opts.LaunchedAtLogin = login
  		s = startOwn(app, opts)
  	})
@@ -322,7 +323,7 @@ index 000000000..bcdf18821
 +	}
 +}
 diff --git a/internal/platform/macos/updates.go b/internal/platform/macos/updates.go
-index 8085edfe2..03c847b55 100644
+index 99559be70..6a08ca978 100644
 --- a/internal/platform/macos/updates.go
 +++ b/internal/platform/macos/updates.go
 @@ -29,13 +29,21 @@ func sparkleChannel() string {
@@ -835,11 +836,11 @@ index 000000000..13cc026d8
 +		t.Fatalf("relay sent status %d, body %q", router.Code, router.Body.String())
 +	}
 +}
-diff --git a/internal/platform/updates/updates.go b/internal/platform/updates/updates.go
-index f114aab68..81fa8bf1b 100644
---- a/internal/platform/updates/updates.go
-+++ b/internal/platform/updates/updates.go
-@@ -32,6 +32,8 @@ type Config struct {
+diff --git a/internal/platform/updates/state.go b/internal/platform/updates/state.go
+index 294bfe787..14d49902d 100644
+--- a/internal/platform/updates/state.go
++++ b/internal/platform/updates/state.go
+@@ -19,6 +19,8 @@ type Config struct {
  	// Feed is this target's appcast, and Key the public EdDSA key its
  	// downloads are signed with, in base64.
  	Feed, Key string
@@ -848,7 +849,11 @@ index f114aab68..81fa8bf1b 100644
  	// Automatic has the app check on its own: WinSparkle on its schedule,
  	// and nsgo.Run once a day as the app starts elsewhere.
  	Automatic bool
-@@ -137,23 +139,21 @@ func FindMatching(ctx context.Context, c Config, r driver.UpdateRequest, match f
+diff --git a/internal/platform/updates/updates.go b/internal/platform/updates/updates.go
+index 1258bccd0..4f8228e73 100644
+--- a/internal/platform/updates/updates.go
++++ b/internal/platform/updates/updates.go
+@@ -71,23 +71,21 @@ func FindMatching(ctx context.Context, c Config, r driver.UpdateRequest, match f
  	if !c.Checks(false) {
  		return u
  	}
@@ -929,10 +934,10 @@ index 94e707d2a..fd902fe40 100644
  	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
  	serve(t, 200, signed)
 diff --git a/project/project.go b/project/project.go
-index 80f1f4eaa..87b7ea539 100644
+index e656420f6..cc55961d9 100644
 --- a/project/project.go
 +++ b/project/project.go
-@@ -562,11 +562,12 @@ type ReleaseConfig struct {
+@@ -564,11 +564,12 @@ type ReleaseConfig struct {
  
  // UpdatesConfig is nsgo.yaml's updates section.
  type UpdatesConfig struct {
@@ -951,10 +956,10 @@ index 80f1f4eaa..87b7ea539 100644
  	Interval string `yaml:"interval"`
  }
 diff --git a/project/validate.go b/project/validate.go
-index a863c0682..94200cab9 100644
+index 522ba8974..b42fc2ff5 100644
 --- a/project/validate.go
 +++ b/project/validate.go
-@@ -751,7 +751,7 @@ func (c *Config) validateUpdates() error {
+@@ -754,7 +754,7 @@ func (c *Config) validateUpdates() error {
  		}
  	}
  	if u.Key == "" {
@@ -964,7 +969,7 @@ index a863c0682..94200cab9 100644
  		}
  		return nil
 diff --git a/skills/nsgo/references/shipping.md b/skills/nsgo/references/shipping.md
-index 3320f5106..3e21233ed 100644
+index ce1be2482..ef153e5b8 100644
 --- a/skills/nsgo/references/shipping.md
 +++ b/skills/nsgo/references/shipping.md
 @@ -52,6 +52,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre

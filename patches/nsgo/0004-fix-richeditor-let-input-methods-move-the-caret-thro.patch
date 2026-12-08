@@ -1,8 +1,8 @@
-From bd2e2c3312a5a364456c8786cbe7c6efe7a9fc10 Mon Sep 17 00:00:00 2001
+From 6a7465e394451c9a99e8f958a69b69eacb44053a Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Tue, 8 Dec 2026 19:19:40 +0800
-Subject: [PATCH] fix(richeditor): let input methods move the caret through the
- sink's text
+Date: Tue, 8 Dec 2026 22:16:13 +0800
+Subject: [PATCH 4/4] fix(richeditor): let input methods move the caret through
+ the sink's text
 
 ---
  base/richeditor/input.go                   | 215 ++++++++++++++++++---
@@ -357,7 +357,7 @@ index 14f97022b..8969a0ce6 100644
  		v.takeTouchSelection()
  	}
 diff --git a/base/richeditor/touch_test.go b/base/richeditor/touch_test.go
-index c821fd81f..00e58e5da 100644
+index 75c66750e..6a0faaf78 100644
 --- a/base/richeditor/touch_test.go
 +++ b/base/richeditor/touch_test.go
 @@ -455,8 +455,8 @@ func TestDesktopDoesNotOpenTouchHandlesOrEditMenu(t *testing.T) {
@@ -590,7 +590,7 @@ index 9e9c5582e..e6ae39822 100644
 +	}
 +}
 diff --git a/cmd/nsgo/harmony/items_test.go b/cmd/nsgo/harmony/items_test.go
-index c57e9e5bd..87f746e7e 100644
+index 8be4ef67f..10d7d7055 100644
 --- a/cmd/nsgo/harmony/items_test.go
 +++ b/cmd/nsgo/harmony/items_test.go
 @@ -65,7 +65,7 @@ var unsupportedEvents = map[string]string{
@@ -603,10 +603,10 @@ index c57e9e5bd..87f746e7e 100644
  		EventAnimation EventBuffer`,
  	"overlays, navigation and windows": `EventRequestClose EventModalSize
 diff --git a/core/element.go b/core/element.go
-index bbea32b19..93246b92e 100644
+index b600da780..3462b66c8 100644
 --- a/core/element.go
 +++ b/core/element.go
-@@ -520,6 +520,13 @@ type Input struct {
+@@ -522,6 +522,13 @@ type Input struct {
  	OnEditAction func(EditAction)
  	// OnTextCommand, set, takes the editing commands the platform's key bindings give the input, so the field no longer runs them on its own text: an editor that draws its own text, behind a hidden sink, runs them on its document instead. macOS and iOS report them, named by Cocoa's NSResponder selectors ("moveToBeginningOfParagraph:", "deleteToEndOfParagraph:", "yank:"): macOS from Control and Emacs keys and ~/Library/KeyBindings alike, iOS from a hardware keyboard's standard Control and Emacs keys; neither while an input method composes.
  	OnTextCommand func(command string)
@@ -640,10 +640,10 @@ index 5e873a377..e7e00c64b 100644
  func (t *Tree) inputScrollContent(n *node) Size {
  	in := n.input
 diff --git a/core/ops.go b/core/ops.go
-index e12ef9f00..70f3490bc 100644
+index 17e981026..4ff39cdea 100644
 --- a/core/ops.go
 +++ b/core/ops.go
-@@ -423,7 +423,7 @@ func (t *Tree) setInput(n *node, v Input) {
+@@ -426,7 +426,7 @@ func (t *Tree) setInput(n *node, v Input) {
  	}
  	in.noScale, in.maxScale = v.NoFontScaling, v.MaxFontSizeMultiplier
  	in.selection, in.keyPress, in.composition = v.OnSelectionChange, v.OnKeyPress, v.OnCompositionChange
@@ -652,7 +652,7 @@ index e12ef9f00..70f3490bc 100644
  	if in.suggest != nil {
  		if in.selection == nil {
  			in.selection = func(TextRange) {}
-@@ -453,7 +453,7 @@ func (t *Tree) setInput(n *node, v Input) {
+@@ -456,7 +456,7 @@ func (t *Tree) setInput(n *node, v Input) {
  		SubmitBehavior: v.SubmitBehavior, ReturnKey: v.ReturnKeyType, AutoCapitalize: v.AutoCapitalize,
  		NoAutoCorrect: v.NoAutoCorrect, AutoComplete: v.AutoComplete, KeyboardAppearance: v.IOS.KeyboardAppearance,
  		HideCaret: v.HideCaret, HideIndicator: hideIndicator, PasteBehavior: v.PasteBehavior, Disabled: read(v.Disabled),
@@ -662,10 +662,10 @@ index e12ef9f00..70f3490bc 100644
  	in.valueFn = nil
  	if v.Value != nil {
 diff --git a/core/tree.go b/core/tree.go
-index 0a1f6a0f1..2421eb5f4 100644
+index 62f34c767..d718e62ff 100644
 --- a/core/tree.go
 +++ b/core/tree.go
-@@ -798,6 +798,7 @@ type inputNode struct {
+@@ -823,6 +823,7 @@ type inputNode struct {
  	paste       func(PasteEvent)
  	editAction  func(EditAction)
  	textCommand func(string)
@@ -673,7 +673,7 @@ index 0a1f6a0f1..2421eb5f4 100644
  	// measured is what a multiline field is measured with: its value, or
  	// its placeholder while empty; sized the value's text, for
  	// OnContentSizeChange.
-@@ -2549,13 +2550,13 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
+@@ -2656,13 +2657,13 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
  	in := &inputNode{valueFn: v.Value, value: v.DefaultValue, autoFocus: v.AutoFocus, accessory: v.InputAccessoryViewID,
  		selection: v.OnSelectionChange, keyPress: v.OnKeyPress, composition: v.OnCompositionChange,
  		contentSize: v.OnContentSizeChange, caret: v.OnCaretMove, paste: v.OnPaste, editAction: v.OnEditAction, textCommand: v.OnTextCommand,
@@ -689,7 +689,7 @@ index 0a1f6a0f1..2421eb5f4 100644
  	n.ownExtra().input = in
  	in.suggest = v.Suggest
  	if in.suggest != nil {
-@@ -3197,6 +3198,13 @@ func (t *Tree) Dispatch(ev driver.Event) {
+@@ -3311,6 +3312,13 @@ func (t *Tree) Dispatch(ev driver.Event) {
  			cmd := ev.Text
  			t.within(n.owner, func() { fn(cmd) })
  		}
@@ -717,35 +717,35 @@ index 9a65684fd..cb6e17e72 100644
  - Keys go to the session's plugins by ProseMirror's names, `Mod` left for the view to resolve through `core`'s `mod`, then to caret movement. Moves keep a goal x by geometry.
  - Words, for double clicks and taps, long presses, sweeps, word moves (`MoveWord`, from Option or Ctrl with the arrows and Cocoa's word commands) and word deletion, are the platform's within a textblock: `Scope.WordRange` and `Scope.NextWord` ask its word breaker (Apple's dictionary tokenizer) or else Unicode word boundaries, each inline leaf a word of its own. A press takes the word of the character under it, which `TextRangeBoxes` tells: the caret nearest a press on a character's trailing half stands after it.
 diff --git a/internal/driver/events.go b/internal/driver/events.go
-index f36991406..29ae16f27 100644
+index 818aa6507..3a5e41b93 100644
 --- a/internal/driver/events.go
 +++ b/internal/driver/events.go
-@@ -310,6 +310,8 @@ const (
- 	EventTextCommand
- 	// EventSelectionAction is a custom action chosen from a selection area's native selection menu (Text is the SelectionAction's Name). It has no EventMask bit.
- 	EventSelectionAction
+@@ -314,6 +314,8 @@ const (
+ 	EventOverlayArea
+ 	// EventOverlayPlaced says where a platform that places overlays itself (OverlayPlacedByPlatform) put overlay ID: Point its origin in the root view, Index the side of its anchor it went on (OverlaySideBottom, ...) and Size its size there, less than the overlay's where the screen had no room for it, which the core then lays it out in. It has no EventMask bit.
+ 	EventOverlayPlaced
 +	// EventCaretDrag follows a keyboard's caret control, such as iOS's trackpad on a held space bar, on input ID whose InputConfig.ReportCaretDrag is set: Phase as it begins, moves and ends, and Point its offset from where it began, in points. It has no EventMask bit.
 +	EventCaretDrag
  )
  
- // SharedItem is text or a file copied from an incoming share.
+ // EventOverlayArea's Index.
 diff --git a/internal/driver/kindnames_gen.go b/internal/driver/kindnames_gen.go
-index 9f96f5ce3..e15c38d50 100644
+index 80c46a8e1..1fe43500c 100644
 --- a/internal/driver/kindnames_gen.go
 +++ b/internal/driver/kindnames_gen.go
-@@ -266,6 +266,7 @@ var eventKindNames = map[EventKind]string{
- 	EventIdleTime:              "EventIdleTime",
- 	EventTextCommand:           "EventTextCommand",
+@@ -268,6 +268,7 @@ var eventKindNames = map[EventKind]string{
  	EventSelectionAction:       "EventSelectionAction",
+ 	EventOverlayArea:           "EventOverlayArea",
+ 	EventOverlayPlaced:         "EventOverlayPlaced",
 +	EventCaretDrag:             "EventCaretDrag",
  }
  
  // String returns the kind's name, as a log or an event prints it.
 diff --git a/internal/driver/mount.go b/internal/driver/mount.go
-index a1c21d039..7cdff35e4 100644
+index 004f5da2a..9ddda47c4 100644
 --- a/internal/driver/mount.go
 +++ b/internal/driver/mount.go
-@@ -1117,6 +1117,9 @@ type InputConfig struct {
+@@ -1208,6 +1208,9 @@ type InputConfig struct {
  	// commands (such as macOS Cocoa doCommandBySelector: actions) via
  	// EventTextCommand rather than applying them to the native field's own buffer.
  	ReportTextCommands bool
@@ -755,7 +755,7 @@ index a1c21d039..7cdff35e4 100644
  }
  
  // Equal reports whether a and b describe the same input configuration.
-@@ -1133,7 +1136,7 @@ func (a InputConfig) Equal(b InputConfig) bool {
+@@ -1224,7 +1227,7 @@ func (a InputConfig) Equal(b InputConfig) bool {
  		a.SelectionColor == b.SelectionColor && a.CaretColor == b.CaretColor &&
  		a.AccentColor == b.AccentColor && a.HideCaret == b.HideCaret &&
  		a.HideIndicator == b.HideIndicator && a.PasteBehavior == b.PasteBehavior &&
@@ -861,7 +861,7 @@ index de7255946..13488cf10 100644
  	if in == nil || !in.fs.Config.ReportTextCommands || in.fs.Config.Disabled {
  		return false
 diff --git a/internal/platform/ios/input_export_test.go b/internal/platform/ios/input_export_test.go
-index 277b33e67..05e86abd3 100644
+index dd9e8d656..8dac55b05 100644
 --- a/internal/platform/ios/input_export_test.go
 +++ b/internal/platform/ios/input_export_test.go
 @@ -275,3 +275,33 @@ func InputInkRightForTest(testID string) (ink, content float64, ok bool) {
@@ -979,10 +979,10 @@ index f7f5c17e1..d27108003 100644
  }
  
 diff --git a/nsgotest/model.go b/nsgotest/model.go
-index 929cbf3a3..ba2566519 100644
+index 28acc0432..88e7fb65a 100644
 --- a/nsgotest/model.go
 +++ b/nsgotest/model.go
-@@ -745,7 +745,7 @@ func (a *App) apply(b *driver.MountBatch) {
+@@ -774,7 +774,7 @@ func (a *App) apply(b *driver.MountBatch) {
  				held := it
  				v.held = &held
  			} else if a.edits[it.ID] <= it.Count {
@@ -991,7 +991,7 @@ index 929cbf3a3..ba2566519 100644
  				resized = append(resized, v)
  			}
  		case driver.ItemSelection:
-@@ -2448,3 +2448,14 @@ func (a *App) evictCanvasImages(reserve int, pass uint64) {
+@@ -2494,3 +2494,14 @@ func (a *App) evictCanvasImages(reserve int, pass uint64) {
  		unkept--
  	}
  }
@@ -1007,7 +1007,7 @@ index 929cbf3a3..ba2566519 100644
 +	v.Text = text
 +}
 diff --git a/nsgotest/nsgotest_test.go b/nsgotest/nsgotest_test.go
-index b28cb2d4d..9aa577adc 100644
+index b3e4927bb..4fd6f016b 100644
 --- a/nsgotest/nsgotest_test.go
 +++ b/nsgotest/nsgotest_test.go
 @@ -1142,7 +1142,7 @@ func TestFieldSelectAllKeyYieldsToApplicationMenu(t *testing.T) {
@@ -1020,7 +1020,7 @@ index b28cb2d4d..9aa577adc 100644
  			}
  		})
 diff --git a/nsgotest/steps.go b/nsgotest/steps.go
-index 36553bae2..f008d9474 100644
+index b8b123e87..07e08b052 100644
 --- a/nsgotest/steps.go
 +++ b/nsgotest/steps.go
 @@ -637,8 +637,9 @@ func (a *App) tabTo(selector string, v *View) {
