@@ -475,7 +475,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 		trailing = g.foldedChips(cx, over, sorts)
 	}
 	strip := g.strip(cx, trailing)
-	pager := edgeBackStrip(cx, scroller)
+	pager := edgeBackStrip(cx, fill, scroller)
 	if over != nil {
 		return over.view(cx, g.head, strip, pager)
 	}

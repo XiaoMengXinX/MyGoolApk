@@ -564,7 +564,7 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 		shown = i
 		selected.Set(i)
 	})
-	return edgeBackStrip(cx, core.Scroll{
+	return edgeBackStrip(cx, fill, core.Scroll{
 		Horizontal: true, HideIndicator: true, Ref: &ref,
 		Behavior:     core.ScrollBehavior{Paging: true, NoScroll: slide.byPan},
 		OffsetValues: slide.scroll(),
@@ -596,13 +596,13 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 // goes back, as UIKit's edge swipe takes it.
 const backEdgeWidth core.Points = 20
 
-// edgeBackStrip lays a strip over the left edge of a pushed iOS page's
-// swiping pages: a drag from there reaches the navigation's edge swipe
-// instead of turning the page, on any of the pages.
-func edgeBackStrip(cx *core.Scope, pages core.Node) core.Node {
+// edgeBackStrip lays a strip over the left edge of what swipes sideways on a
+// pushed iOS page, in a view of style: a drag from there reaches the
+// navigation's edge swipe instead of turning the pages, on any of them.
+func edgeBackStrip(cx *core.Scope, style core.Style, pages core.Node) core.Node {
 	if cx.Env().OS() != core.OSIOS || scrolledUnder.Use(cx) == nil {
 		return pages
 	}
-	return core.View{Style: fill, Children: []core.Node{pages, core.View{TestID: "back-edge",
+	return core.View{Style: style, Children: []core.Node{pages, core.View{TestID: "back-edge",
 		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0), Bottom: core.Pt(0), Width: core.Pt(backEdgeWidth)}}}}
 }

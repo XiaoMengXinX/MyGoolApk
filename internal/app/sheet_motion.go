@@ -142,8 +142,26 @@ func iosSheet(open func() bool, onClose func(), class string, style func() core.
 			},
 			Children: []core.Node{panel},
 		}
+		// A drag from the left edge to the right lowers the sheet by as much as
+		// the finger moves, as a drag down does.
+		edge := core.View{
+			TestID: "sheet-back-edge",
+			Style:  core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0), Bottom: core.Pt(0), Width: core.Pt(backEdgeWidth)},
+			StyleFunc: func() core.Style {
+				if !cx.Present() {
+					return core.Style{PointerEvents: core.PointerEventsNone}
+				}
+				return core.Style{}
+			},
+			PanActivation: core.PanActivation{ActiveOffsetX: 8, FailOffsetY: 12},
+			PanValues:     core.AnimatedXY{X: drag},
+			OnPan: func(e core.PanEvent) {
+				e.Values.Y, e.Velocity.Y = e.Values.X, e.Velocity.X
+				panel.OnPan(e)
+			},
+		}
 		return core.Overlay{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100)},
 			PointerEvents: core.PointerEventsBoxNone, OnCancel: close,
-			Children: []core.Node{backdrop, surface}}
+			Children: []core.Node{backdrop, surface, edge}}
 	}}
 }

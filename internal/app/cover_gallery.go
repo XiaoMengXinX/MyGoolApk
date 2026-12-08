@@ -112,7 +112,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		return pager
 	}
 	if !hoverable {
-		return column(core.Style{Gap: 8}, "", pager, pageIndicators(at.Get, count, nil))
+		return column(core.Style{Gap: 8}, "", edgeBackStrip(cx, core.Style{}, pager), pageIndicators(at.Get, count, nil))
 	}
 	pager.OnScrollEnd = func(e core.ScrollEvent) {
 		if !e.Stale && e.Size.Width > 0 {
