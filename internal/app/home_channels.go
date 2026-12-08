@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"time"
@@ -269,6 +270,28 @@ const (
 	channelGap        = 8
 )
 
+// channelTile is the look of a channel tile, shown or hidden: its height,
+// corner, color, title and the mark in its corner.
+type channelTile struct {
+	height, radius core.Points
+	class          string
+	title, mark    core.Style
+}
+
+func newChannelTile(cx *core.Scope) channelTile {
+	t := channelTile{
+		height: scaledPillHeight(cx, lineHeight(textSecondary), channelTileHeight, 28),
+		radius: 12, class: "bg-surface-container-high",
+		title: textStyle(textSecondary, 500).Merge(core.Style{Padding: core.Edges{Left: 4, Right: 4}}),
+		mark: core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Width: core.Pt(32), Height: core.Pt(24),
+			JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, CornerRadius: 12, Overflow: core.Hidden},
+	}
+	if isGlassUI(cx) {
+		t.radius, t.class = 16, "bg-on-surface/8"
+	}
+	return t
+}
+
 type reorderDrag struct {
 	from, to int
 	settling bool
@@ -296,7 +319,8 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 	drag := core.NewSignal(cx, idle)
 	offset := core.NewSignal(cx, core.Point{})
 	motion := core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionTransform}
-	tileHeight := scaledPillHeight(cx, lineHeight(textSecondary), channelTileHeight, 28)
+	tile := newChannelTile(cx)
+	tileHeight := tile.height
 	rowStep := tileHeight + channelGap
 	step := func(w core.Points) core.Points { return (w + channelGap) / channelColumns }
 	origin := func(i int) core.Point {
@@ -306,20 +330,13 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 		at := origin(i)
 		return core.Style{Left: core.Pt(at.X), Top: core.Pt(at.Y), Width: core.Pt(max(0, step(width.Get())-channelGap))}
 	}
-	glass := isGlassUI(cx)
-	tileRadius := core.Points(12)
-	tileClass, previewClass := "bg-surface-container-high", "bg-surface-container-highest"
-	selectedClass := "bg-primary-container"
-	if glass {
-		tileRadius = 16
-		tileClass, previewClass = "bg-on-surface/8", "bg-on-surface/16"
-		selectedClass = "bg-primary/20"
+	tileClass, previewClass, selectedClass := tile.class, "bg-surface-container-highest", "bg-primary-container"
+	if isGlassUI(cx) {
+		previewClass, selectedClass = "bg-on-surface/16", "bg-primary/20"
 	}
-	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(tileHeight), CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(tileHeight), CornerRadius: tile.radius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
-	removeStyle := core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Width: core.Pt(32), Height: core.Pt(24),
-		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter, CornerRadius: 12, Overflow: core.Hidden}
-	titleStyle := textStyle(textSecondary, 500).Merge(core.Style{Padding: core.Edges{Left: 4, Right: 4}})
+	removeStyle, titleStyle := tile.mark, tile.title
 	revealOrder := func() {
 		drag.Set(idle)
 		p.gridTabs.Set(p.draft.GetUntracked())
@@ -449,26 +466,24 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 		OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) }, Children: nodes}
 }
 
-func (p *homeChannelPicker) channelOptions(*core.Scope) core.Node {
+func (p *homeChannelPicker) channelOptions(cx *core.Scope) core.Node {
 	tabs := p.draft.Get()
 	if slices.Equal(tabs, p.config.defaults) && len(p.config.available) == len(tabs) {
 		return core.Group{}
 	}
+	// Hidden channels are tiles like the shown ones, with an add mark where
+	// those have their remove mark.
+	tile := newChannelTile(cx)
 	var children []core.Node
 	for _, tab := range p.config.available {
 		if slices.Contains(tabs, tab) {
 			continue
 		}
-		tileRadius := core.Points(12)
-		tileClass := "bg-surface-container-high"
-		if glassUI {
-			tileRadius = 16
-			tileClass = "bg-on-surface/8"
-		}
 		children = append(children, tap("添加"+tab.Title, func() { p.setDraft(append(slices.Clone(tabs), tab)) },
-			core.Style{Direction: core.Row, Height: core.Pt(channelTileHeight), Padding: core.Symmetric(0, 10), Gap: 4, AlignItems: core.AlignCenter,
-				CornerRadius: tileRadius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, tileClass,
-			icon(&symbols.Add, 18, "text-on-surface-variant"), label(tab.Title, textSecondary, 500, "text-on-surface")))
+			core.Style{Height: core.Pt(tile.height), CornerRadius: tile.radius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+				JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}, tile.class,
+			core.Text{Content: tab.Title, MaxLines: 1, Class: "text-on-surface", Style: tile.title},
+			core.View{Style: tile.mark, Children: []core.Node{icon(&symbols.Add, 16, "text-on-surface-variant")}}))
 	}
 	reset := textButton("恢复默认", func() { p.setDraft(p.config.defaults) })
 	header := core.Style{AlignItems: core.AlignCenter, Margin: core.Edges{Top: 12}}
@@ -479,5 +494,6 @@ func (p *homeChannelPicker) channelOptions(*core.Scope) core.Node {
 		row(header, "",
 			core.Text{Content: "已隐藏频道", Style: fill.Merge(textStyle(textBody, 500)), Class: "text-on-surface"},
 			reset),
-		row(core.Style{Wrap: core.Wrap, Gap: channelGap}, "", children...))
+		core.View{Style: core.Style{Display: core.DisplayGrid, GridTemplateColumns: core.GridTracks(fmt.Sprintf("repeat(%d, 1fr)", channelColumns)), Gap: channelGap},
+			Children: children})
 }
