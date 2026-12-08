@@ -20,6 +20,7 @@ func main() {
 	netconf.Install()
 	nsgo.Run(app.Root(live.New),
 		nsgo.WindowSize(1200, 800),
+		nsgo.UseAuthoredFontSizes(),
 		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
 		app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
 		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(), app.TabLensComponent(), app.WordBreakComponent(),
