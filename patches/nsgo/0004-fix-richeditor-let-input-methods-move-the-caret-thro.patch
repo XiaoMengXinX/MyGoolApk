@@ -1,16 +1,17 @@
-From 7700426fb76e780336e3e8d604accb21a881c39f Mon Sep 17 00:00:00 2001
+From 21e403201deacfae3e892f6375dae0d872616e2f Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Tue, 8 Dec 2026 22:16:13 +0800
-Subject: [PATCH 4/4] fix(richeditor): let input methods move the caret through
- the sink's text
+Subject: [PATCH] fix(richeditor): let input methods move the caret through the
+ sink's text
 
 ---
- base/richeditor/input.go                      | 215 ++++++++++++++++--
+ .github/workflows/test.yml                    |   4 +
+ base/richeditor/input.go                      | 220 ++++++++++++++++--
  base/richeditor/textcommand.go                |   1 -
  base/richeditor/touch.go                      |   2 -
  base/richeditor/touch_test.go                 |   4 +-
  base/richeditor/view.go                       |  42 ++--
- base/richeditor/view_test.go                  | 116 +++++++++-
+ base/richeditor/view_test.go                  | 116 ++++++++-
  cmd/nsgo/harmony/items_test.go                |   2 +-
  core/element.go                               |   7 +
  core/input.go                                 |   8 +
@@ -23,18 +24,47 @@ Subject: [PATCH 4/4] fix(richeditor): let input methods move the caret through
  internal/platform/ios/input.go                |  61 ++++-
  internal/platform/ios/input_export_test.go    |  30 +++
  internal/platform/ios/input_test.go           |  43 ++++
- .../platform/ios/richeditor_input_test.go     |  60 +++++
  internal/platform/macos/input.go              |  14 +-
+ .../testdata/richeditor/input_test.go         |  61 +++++
  nsgotest/input.go                             |   4 +
  nsgotest/model.go                             |  13 +-
  nsgotest/nsgotest_test.go                     |   2 +-
- nsgotest/steps.go                             |  89 ++++++--
+ nsgotest/steps.go                             |  89 +++++--
  nsgotest/views.go                             |   1 +
- 25 files changed, 644 insertions(+), 96 deletions(-)
- create mode 100644 internal/platform/ios/richeditor_input_test.go
+ 26 files changed, 654 insertions(+), 96 deletions(-)
+ create mode 100644 internal/testhost/testdata/richeditor/input_test.go
 
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index b8bb20891..48f56a826 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -598,6 +598,7 @@ jobs:
+             go tool nsgo test -target android -device emulator-5554 -timeout 2m -run '^TestGreets$' ./examples/hello -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+             go tool nsgo test -target android -device emulator-5554 -timeout 2m ./internal/testhost/testdata/press -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+             go tool nsgo test -target android -device emulator-5554 -timeout 3m -run '^Test(Mobile|Android)HardwareKey|^TestPressedPositionsReachTheApp$' ./internal/testhost/testdata/keys -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
++            go tool nsgo test -target android -device emulator-5554 -timeout 1m ./internal/testhost/testdata/richeditor || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+             go tool nsgo test -target android -device emulator-5554 -timeout 2m ./internal/testhost/testdata/webhistory -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+   android-emulator-c:
+     name: Android emulator (C)
+@@ -909,6 +910,7 @@ jobs:
+           go tool nsgo test -target ios_simulator -timeout 1m ./internal/testhost/testdata/webhistory
+           go tool nsgo test -target ios_simulator -timeout 1m ./internal/testhost/testdata/deviceidentity
+           go tool nsgo test -target ios_simulator -timeout 1m -run '^TestKeyCodesFollowPositionsOnIOS$' ./internal/testhost/testdata/keys
++          go tool nsgo test -target ios_simulator -timeout 1m ./internal/testhost/testdata/richeditor
+           go tool nsgo test -target ios_simulator -timeout 2m -run '^Test(IOSCaptureIsSRGB|Apple(Content|Native|Image|Scroll)ClipKeepsOuterDecoration)$' ./internal/testhost/testdata/capture
+           go tool nsgo test -target ios_simulator -timeout 1m -run '^Test(Scroll|List)PastItsEndComesBackToIt$' ./nsgotest
+           go tool nsgo test -target ios_simulator -timeout 1m ./internal/testhost/testdata/frameclock
+@@ -989,6 +991,8 @@ jobs:
+         run: go tool nsgo test -run '^(TestRefFocusUsesNativeKeyboardStops|TestNativeLabeledByProvider)$' ./internal/platform/windows
+       - name: Test typing after a RichEdit input leaves read-only
+         run: go tool nsgo test -run '^TestRichEditResumesTypingAfterReadonly$' ./internal/platform/windows
++      - name: Test rich editor input across paragraphs
++        run: go tool nsgo test -target windows ./internal/testhost/testdata/richeditor
+       - name: Test native clipboard representations and files
+         run: go tool nsgo test -run '^(TestNativeClipboardItems|TestNativeClipboardFiles)$' ./internal/platform/windows
+       - name: Test native dev window frame and full screen
 diff --git a/base/richeditor/input.go b/base/richeditor/input.go
-index ea605b4ae..8180a5605 100644
+index ea605b4ae..f83f579a2 100644
 --- a/base/richeditor/input.go
 +++ b/base/richeditor/input.go
 @@ -1,6 +1,8 @@
@@ -91,7 +121,7 @@ index ea605b4ae..8180a5605 100644
  	if b := v.textblockAt(v.s.State().Selection.From()); b != nil {
  		v.buildText(b)
  	}
-@@ -111,40 +120,202 @@ func (v *rv) sinkChanged(text string) {
+@@ -111,40 +120,207 @@ func (v *rv) sinkChanged(text string) {
  	}
  }
  
@@ -184,13 +214,18 @@ index ea605b4ae..8180a5605 100644
 +	atoms   wordAtoms
 +}
 +
-+// A single-line UITextField keeps these stand-ins for line breaks and inline nodes.
 +const sinkBreak, sinkAtom = "\u2029", "\u2063"
 +
 +var sinkReplacer = strings.NewReplacer("\n", sinkBreak, "\r", sinkBreak, "\ufffc", sinkAtom)
++var windowsSinkReplacer = strings.NewReplacer("\n", " ", "\r", " ", "\u2028", " ", "\u2029", " ", "\v", " ", "\ufffc", sinkAtom)
 +
 +// sinkTextOf joins doc's textblocks and preserves UTF-16 offsets within each one.
-+func sinkTextOf(doc *Node) (string, []sinkBlock) {
++func sinkTextOf(doc *Node, os core.OS) (string, []sinkBlock) {
++	separator, replacer := sinkBreak, sinkReplacer
++	if os == core.OSWindows {
++		// Single-line RichEdit truncates the field at a paragraph or line separator.
++		separator, replacer = " ", windowsSinkReplacer
++	}
 +	var text strings.Builder
 +	var blocks []sinkBlock
 +	at := 0
@@ -199,11 +234,11 @@ index ea605b4ae..8180a5605 100644
 +			return true
 +		}
 +		if blocks != nil {
-+			text.WriteString(sinkBreak)
++			text.WriteString(separator)
 +			at++
 +		}
 +		t, atoms := wordText(n)
-+		t = sinkReplacer.Replace(t)
++		t = replacer.Replace(t)
 +		blocks = append(blocks, sinkBlock{at: at, pos: pos + 1, atoms: atoms})
 +		text.WriteString(t)
 +		at += utf16Len(t)
@@ -261,7 +296,7 @@ index ea605b4ae..8180a5605 100644
 +	if v.held {
 +		if st.Doc != v.sinkDoc {
 +			v.sinkDoc = st.Doc
-+			v.sinkText, v.sinkBlocks = sinkTextOf(st.Doc)
++			v.sinkText, v.sinkBlocks = sinkTextOf(st.Doc, v.cx.Env().OS())
 +		}
 +		text = v.sinkText
 +		at := v.sinkAt(st.Selection.Head())
@@ -311,7 +346,7 @@ index ea605b4ae..8180a5605 100644
  		v.sink.Set("")
  	}
  }
-@@ -158,7 +329,6 @@ func (v *rv) keys(cx *core.Scope) {
+@@ -158,7 +334,6 @@ func (v *rv) keys(cx *core.Scope) {
  	apple := core.Untracked(cx, cx.Env().AppleKeys)
  	bind := func(key, name string, def func()) {
  		cx.OnKeyWith(key, core.KeyOptions{When: core.KeyAlways, Repeat: true}, func() {
@@ -319,7 +354,7 @@ index ea605b4ae..8180a5605 100644
  			if !v.s.HandleKey(name) && def != nil {
  				def()
  			}
-@@ -446,7 +616,6 @@ func (v *rv) pressDown(pt core.Point, clicks int, mods core.Modifiers) {
+@@ -446,7 +621,6 @@ func (v *rv) pressDown(pt core.Point, clicks int, mods core.Modifiers) {
  	default:
  		sel = NewTextSelection(r, nil)
  	}
@@ -707,7 +742,7 @@ index 62f34c767..d718e62ff 100644
  		if devtools.Available && t.devDrawn != nil {
  			t.devDrawnGesture(ev)
 diff --git a/docs/architecture/richeditor.md b/docs/architecture/richeditor.md
-index 9a65684fd..a9f028b51 100644
+index 9a65684fd..3e44a2604 100644
 --- a/docs/architecture/richeditor.md
 +++ b/docs/architecture/richeditor.md
 @@ -41,7 +41,7 @@ Markdown uses an `inlineImage` leaf when the schema defines it and an image shar
@@ -715,7 +750,7 @@ index 9a65684fd..a9f028b51 100644
  - An inline leaf with a `NodeView` mounts its view as a text attachment. It takes one position in both the document and the laid-out text. The span keeps the fallback text for copying. A press selects the whole node, and its `NodeProps` provide the current position, selection state, and attribute edits.
  - Geometry reads laid-out text through `Ref.TextCaretAt`, `TextCaretBox` and `TextRangeBoxes`, which every backend's `TextHitTester` answers, so carets and hit tests follow the app's fonts. A layout's report bumps `geo`, which redraws the selection and the caret.
 -- Input is the code `Editor`'s sink: an invisible `Input` at the caret, mounted behind the scroll view so it never steals taps on the caret or handles. While an input method composes, its text shows in the line and the document waits; the commit is one transaction tagged with the composition's id, which the history groups. On macOS the sink reports, through `Input.OnTextCommand`, the commands AppKit's key bindings give it (Control and Emacs keys, `~/Library/KeyBindings`) rather than running them on its own text, and on iOS those a hardware keyboard's standard Control and Emacs keys give, and the view runs them on the document (`textcommand.go`): one an arrow or delete key also gives goes to the keymap under that key's name first, and kills (`deleteToEndOfParagraph:` and the like) fill the session's kill buffer, consecutive ones joined, which `yank:` inserts.
-+- Input is the code `Editor`'s sink: an invisible `Input` at the caret, mounted behind the scroll view so it never steals taps on the caret or handles. While the caret is in a textblock, the sink holds the text of the document's textblocks, with U+2029 for block boundaries and line breaks within a block, and U+2063 for an inline node. These preserve offsets in a single-line `UITextField`. The view sets the caret in the sink and follows its selection as an input method moves it, as an Android keyboard's space bar swipe does. iOS's space bar trackpad reports through `Input.OnCaretDrag` instead, and the view moves the caret through its own lines by the drag's offset. While an input method composes, its text shows in the line and the document waits; the commit is one transaction tagged with the composition's id, which the history groups. On macOS the sink reports, through `Input.OnTextCommand`, the commands AppKit's key bindings give it (Control and Emacs keys, `~/Library/KeyBindings`) rather than running them on its own text, and on iOS those a hardware keyboard's standard Control and Emacs keys give, and the view runs them on the document (`textcommand.go`): one an arrow or delete key also gives goes to the keymap under that key's name first, and kills (`deleteToEndOfParagraph:` and the like) fill the session's kill buffer, consecutive ones joined, which `yank:` inserts.
++- Input is the code `Editor`'s sink: an invisible `Input` at the caret, mounted behind the scroll view so it never steals taps on the caret or handles. While the caret is in a textblock, the sink holds the document's textblocks with U+2063 for an inline node. Block boundaries and CR or LF each take one UTF-16 unit: normally U+2029, which a single-line `UITextField` preserves. On Windows they take a space, as do literal U+2028, U+2029 and vertical tabs, because a single-line RichEdit truncates its text at those breaks. The view sets the caret in the sink and follows its selection as an input method moves it, as an Android keyboard's space bar swipe does. iOS's space bar trackpad reports through `Input.OnCaretDrag` instead, and the view moves the caret through its own lines by the drag's offset. While an input method composes, its text shows in the line and the document waits; the commit is one transaction tagged with the composition's id, which the history groups. On macOS the sink reports, through `Input.OnTextCommand`, the commands AppKit's key bindings give it (Control and Emacs keys, `~/Library/KeyBindings`) rather than running them on its own text, and on iOS those a hardware keyboard's standard Control and Emacs keys give, and the view runs them on the document (`textcommand.go`): one an arrow or delete key also gives goes to the keymap under that key's name first, and kills (`deleteToEndOfParagraph:` and the like) fill the session's kill buffer, consecutive ones joined, which `yank:` inserts.
  - Touch screens (`touch.go`): a tap places the caret (a second tap on the caret toggles its edit menu), a double tap (within 300 ms and 24 points) selects a word, a triple tap selects the textblock, and a long press selects the word under the finger (or places the caret on blank space) and arms a touch-responder sweep extending by whole words. While a touch selection stays active and focused, draggable start/end handles (`SelectionHandle`, 32-point hit targets above the start line and below the end line) extend or reverse the selection across blocks and inline leaves, scrolling the dragged end into view. The system edit menu opens on the sink (`Ref.OpenEditMenu` / `Input.OnEditAction`: `UIEditMenuInteraction` on iOS, floating `ActionMode` on Android) clear of the selection and handles, offering Cut, Copy, Paste and Select All as applicable; Paste runs the sink's `OnPaste`, while Cut, Copy and Select All run as undoable editor commands. Changing the session’s editability refreshes an open menu’s actions while preserving the selection. Any non-touch selection change or blur drops the handles and closes the menu.
  - Keys go to the session's plugins by ProseMirror's names, `Mod` left for the view to resolve through `core`'s `mod`, then to caret movement. Moves keep a goal x by geometry.
  - Words, for double clicks and taps, long presses, sweeps, word moves (`MoveWord`, from Option or Ctrl with the arrows and Cocoa's word commands) and word deletion, are the platform's within a textblock: `Scope.WordRange` and `Scope.NextWord` ask its word breaker (Apple's dictionary tokenizer) or else Unicode word boundaries, each inline leaf a word of its own. A press takes the word of the character under it, which `TextRangeBoxes` tells: the caret nearest a press on a character's trailing half stands after it.
@@ -959,30 +994,71 @@ index 278e44b61..8c0f2e17b 100644
 +		}
 +	}
 +}
-diff --git a/internal/platform/ios/richeditor_input_test.go b/internal/platform/ios/richeditor_input_test.go
+diff --git a/internal/platform/macos/input.go b/internal/platform/macos/input.go
+index 2a2c78263..947d28e8d 100644
+--- a/internal/platform/macos/input.go
++++ b/internal/platform/macos/input.go
+@@ -494,7 +494,9 @@ func (in *input) selectRange(r driver.TextRange) bool {
+ }
+ 
+ // replaceText sets the text without reporting it, keeping the caret
+-// where it was, at the end if it was there.
++// where it was, at the end if it was there. The caret it leaves is the
++// app's, not the user's: a selection the app sets with the text lands
++// after it, and reporting this one would undo it.
+ func (in *input) replaceText(text string) {
+ 	old := driver.UTF16Len(in.text())
+ 	caret, ok := in.selection()
+@@ -511,7 +513,9 @@ func (in *input) replaceText(text string) {
+ 	}
+ 	in.applying = false
+ 	in.updatePlaceholder()
+-	in.selectionChanged()
++	if r, ok := in.selection(); ok {
++		in.fs.SetSelection(r)
++	}
+ }
+ 
+ // styleLines styles a text view's lines after its text is replaced.
+@@ -762,9 +766,11 @@ func usedTextHeight(tv objc.ID) float64 {
+ 	return 0
+ }
+ 
+-// selectionChanged reports the user's selection.
++// selectionChanged reports the user's selection. During an edit, which
++// moves the selection before its text changes, it waits: changed reports
++// the selection after the text.
+ func (in *input) selectionChanged() {
+-	if in == nil || in.applying || in.focusing || !in.fs.Events.Has(driver.EventSelectionChange) {
++	if in == nil || in.applying || in.focusing || in.editing || !in.fs.Events.Has(driver.EventSelectionChange) {
+ 		return
+ 	}
+ 	e := in.editor()
+diff --git a/internal/testhost/testdata/richeditor/input_test.go b/internal/testhost/testdata/richeditor/input_test.go
 new file mode 100644
-index 000000000..743a63afd
+index 000000000..9948edc94
 --- /dev/null
-+++ b/internal/platform/ios/richeditor_input_test.go
-@@ -0,0 +1,60 @@
-+//go:build ios && nsgotest
-+
-+package ios_test
++++ b/internal/testhost/testdata/richeditor/input_test.go
+@@ -0,0 +1,61 @@
++package richeditor_test
 +
 +import (
 +	"strings"
 +	"testing"
 +
++	_ "github.com/nsgo-dev/nsgo"
 +	"github.com/nsgo-dev/nsgo/base/richeditor"
 +	"github.com/nsgo-dev/nsgo/core"
 +	"github.com/nsgo-dev/nsgo/nsgotest"
 +)
 +
++func TestMain(m *testing.M) { nsgotest.Main(m) }
++
 +func TestRichEditorTypingPreservesCodeBlock(t *testing.T) {
 +	const title = "代码与链接"
 +	s, err := richeditor.NewSession(richeditor.SessionConfig{
 +		Extensions: richeditor.StarterKit(richeditor.StarterOptions{}),
-+		Markdown:   "# " + title + "\n\nInline `code`.\n\n```python\nprint(1)\n\nprint(2)\n```\n",
++		Markdown:   "# " + title + "\n\nInline `code`.\n\n```python\n# 🙂\u2028a\u2029b\vc\nprint(1)\n\nprint(2)\n```\n",
 +	})
 +	if err != nil {
 +		t.Fatal(err)
@@ -1025,46 +1101,6 @@ index 000000000..743a63afd
 +		t.Fatalf("typing after a code newline:\ngot  %q\nwant %q", got, want)
 +	}
 +}
-diff --git a/internal/platform/macos/input.go b/internal/platform/macos/input.go
-index 2a2c78263..947d28e8d 100644
---- a/internal/platform/macos/input.go
-+++ b/internal/platform/macos/input.go
-@@ -494,7 +494,9 @@ func (in *input) selectRange(r driver.TextRange) bool {
- }
- 
- // replaceText sets the text without reporting it, keeping the caret
--// where it was, at the end if it was there.
-+// where it was, at the end if it was there. The caret it leaves is the
-+// app's, not the user's: a selection the app sets with the text lands
-+// after it, and reporting this one would undo it.
- func (in *input) replaceText(text string) {
- 	old := driver.UTF16Len(in.text())
- 	caret, ok := in.selection()
-@@ -511,7 +513,9 @@ func (in *input) replaceText(text string) {
- 	}
- 	in.applying = false
- 	in.updatePlaceholder()
--	in.selectionChanged()
-+	if r, ok := in.selection(); ok {
-+		in.fs.SetSelection(r)
-+	}
- }
- 
- // styleLines styles a text view's lines after its text is replaced.
-@@ -762,9 +766,11 @@ func usedTextHeight(tv objc.ID) float64 {
- 	return 0
- }
- 
--// selectionChanged reports the user's selection.
-+// selectionChanged reports the user's selection. During an edit, which
-+// moves the selection before its text changes, it waits: changed reports
-+// the selection after the text.
- func (in *input) selectionChanged() {
--	if in == nil || in.applying || in.focusing || !in.fs.Events.Has(driver.EventSelectionChange) {
-+	if in == nil || in.applying || in.focusing || in.editing || !in.fs.Events.Has(driver.EventSelectionChange) {
- 		return
- 	}
- 	e := in.editor()
 diff --git a/nsgotest/input.go b/nsgotest/input.go
 index f7f5c17e1..d27108003 100644
 --- a/nsgotest/input.go
