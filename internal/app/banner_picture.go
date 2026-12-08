@@ -24,6 +24,13 @@ const (
 	bannerColorCount
 )
 
+// bannerStrip is the least width to height of a banner that is a strip of
+// text made for a phone's width, which bannerStripWidth caps.
+const (
+	bannerStrip      = 6
+	bannerStripWidth = 400
+)
+
 func (a *App) bannerPicture(cx *core.Scope, url string) core.Node {
 	path := a.imageFile(cx, func() string { return url })
 	type result struct {
@@ -73,7 +80,7 @@ func readBannerStencil(path string) *bannerStencil {
 	defer f.Close()
 	cfg, _, err := image.DecodeConfig(f)
 	// Short UI strips are wide and small enough to decode at their original resolution.
-	if err != nil || cfg.Height <= 0 || cfg.Width/6 < cfg.Height || cfg.Width > (1<<20)/cfg.Height {
+	if err != nil || cfg.Height <= 0 || cfg.Width/bannerStrip < cfg.Height || cfg.Width > (1<<20)/cfg.Height {
 		return nil
 	}
 	if _, err = f.Seek(0, 0); err != nil {

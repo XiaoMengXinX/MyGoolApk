@@ -418,6 +418,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 	if ratio <= 0 {
 		ratio = 3
 	}
+	strip := ratio >= bannerStrip
 	pos := core.NewSignal(cx, 0)
 	width := core.NewSignal(cx, core.Points(0))
 	var ref core.Ref
@@ -444,6 +445,13 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 			}
 		})
 	}
+	frame := fill.Merge(core.Style{CornerRadius: 12})
+	if strip {
+		// A strip keeps the size it has on a phone, centered in the row.
+		frame.Width = core.Pct(100)
+		frame.MaxWidth = core.Pt(bannerStripWidth)
+		frame.AlignSelf = core.AlignCenter
+	}
 	pages := make([]core.Node, len(items))
 	for i, it := range items {
 		pages[i] = core.View{
@@ -451,7 +459,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 				return core.Style{Width: core.Pt(width.Get()), Height: core.Pct(100), Padding: core.Symmetric(0, margin)}
 			},
 			Children: []core.Node{tap(it.Title, func() { a.openCardItem(it) },
-				fill.Merge(core.Style{CornerRadius: 12}), "bg-surface-container-high",
+				frame, "bg-surface-container-high",
 				a.bannerPicture(cx, it.Pic))},
 		}
 	}
@@ -462,7 +470,11 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 		Style:    core.Style{Direction: core.Row},
 		// The pictures keep the shape between the margins.
 		StyleFunc: func() core.Style {
-			return core.Style{Height: core.Pt(max(width.Get()-2*margin, 0) / core.Points(ratio))}
+			w := max(width.Get()-2*margin, 0)
+			if strip {
+				w = min(w, bannerStripWidth)
+			}
+			return core.Style{Height: core.Pt(w / core.Points(ratio))}
 		},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && absPoints(b.Size.Width-width.GetUntracked()) >= 0.5 {
