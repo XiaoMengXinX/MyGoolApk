@@ -170,14 +170,8 @@ func (a *App) targetChip(cx *core.Scope, get func() *backend.Target) core.Node {
 }
 
 func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), background, foreground string) core.Node {
-	radius := core.Points(8)
-	padRight := core.Points(8)
-	if isGlassUI(cx) {
-		radius = 16
-		padRight = 10
-	}
 	chip := tap("", open, core.Style{Direction: core.Row, Height: core.Pt(32), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
-		Padding: core.Edges{Left: 6, Right: padRight}, Gap: 4, AlignItems: core.AlignCenter, CornerRadius: radius, BorderCurve: core.BorderCurveContinuous}, background,
+		Padding: core.Edges{Left: 6, Right: 8}, Gap: 4, AlignItems: core.AlignCenter, CornerRadius: 8}, background,
 		dynamicShape(cx, func() bool { return logo() != "" }, func(cx *core.Scope, has bool) core.Node {
 			if has {
 				return a.clippedPicFrom(cx, logo, 18, 18, 5)
