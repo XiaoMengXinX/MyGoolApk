@@ -21,6 +21,6 @@ git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ANDROID_HOME=~/Library/Android/sdk sh nsgo/internal/platform/android/runtime/build.sh
 ```
 
-`go.mod` replaces the module with `../nsgo`, so the checkout goes beside `app-nsgo`. Drop a patch once upstream merges it, and the replace once none is left.
+`go.mod` replaces the module with `../nsgo`, so the checkout goes beside `app-nsgo`. Drop a patch when the version pinned in `go.mod` includes its fix, and drop the replace once all patches have been removed.
 
 Local development can select a separate patched framework worktree with a Go workspace. Keep that workspace file local.
