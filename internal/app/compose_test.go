@@ -929,6 +929,91 @@ func TestArticleDetectsTrailingTopicsBeyondPickerLimit(t *testing.T) {
 	}
 }
 
+func TestArticleToolRowsShareAvailableWidth(t *testing.T) {
+	const heading = "role:button /^标题$/"
+	const table = "role:button /^表格$/"
+	const topic = "role:button #推荐话题"
+	for _, tc := range []struct {
+		name string
+		os   core.OS
+	}{
+		{"plain", core.OSWindows}, {"glass", core.OSMacOS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, _ := newEditorTestApp(t, nsgotest.Size(1440, 760), nsgotest.Environment(core.Environment{
+				OS: tc.os, Idiom: core.IdiomDesktop, OSVersion: core.OSVersion{Major: 27},
+			}))
+			app.Press("role:button 发帖")
+			app.Press("role:menuitem 写图文")
+			app.FastForward(time.Second)
+			app.Type("label:图文正文", "#相机#")
+			scrollFrame := func(selector string) core.Bounds {
+				t.Helper()
+				for view := app.Find(selector); view != nil; view = view.Parent {
+					if view.Kind == nsgotest.KindScroll && view.Scroll.Horizontal {
+						return view.WindowFrame()
+					}
+				}
+				t.Fatalf("no horizontal scroll view for %s", selector)
+				return core.Bounds{}
+			}
+			checkRows := func() core.Bounds {
+				t.Helper()
+				formats, topics := scrollFrame(heading), scrollFrame(topic)
+				if formats.Origin.X != topics.Origin.X || formats.Size.Width != topics.Size.Width {
+					t.Fatalf("format viewport %v, topic viewport %v", formats, topics)
+				}
+				first, last := app.Find("role:button #相机").WindowFrame(), app.Find(topic).WindowFrame()
+				left := first.Origin.X - topics.Origin.X
+				right := topics.Origin.X + topics.Size.Width - last.Origin.X - last.Size.Width
+				if left <= 0 || absPoints(left-right) > 1 {
+					t.Fatalf("topic group margins = %g, %g", left, right)
+				}
+				return formats
+			}
+			wide := checkRows()
+			if tc.os == core.OSMacOS {
+				dock := app.Find("id:compose-tools").WindowFrame()
+				if wide.Size.Width != dock.Size.Width || wide.Size.Width >= app.Find("id:compose-form").Frame.Size.Width {
+					t.Fatalf("format viewport %v, dock %v", wide, dock)
+				}
+			} else {
+				if pane := app.Find("id:compose-form").WindowFrame(); wide.Size.Width != pane.Size.Width {
+					t.Fatalf("format viewport %v, editor pane %v", wide, pane)
+				}
+				first, last := app.Find(heading).WindowFrame(), app.Find(table).WindowFrame()
+				left := first.Origin.X - wide.Origin.X
+				right := wide.Origin.X + wide.Size.Width - last.Origin.X - last.Size.Width
+				if left <= 0 || absPoints(left-right) > 1 {
+					t.Fatalf("format group margins = %g, %g", left, right)
+				}
+			}
+			app.Resize(360, 760)
+			app.FastForward(time.Second)
+			narrow := checkRows()
+			if first := app.Find(heading).WindowFrame(); first.Origin.X != narrow.Origin.X+12 {
+				t.Fatalf("first format at %g in %v", first.Origin.X, narrow)
+			}
+			app.Type("label:图文正文", " #摄影记录与器材分享# #城市风光摄影作品交流# #镜头使用心得#")
+			app.Scroll("role:button #相机", 1000)
+			lastTopic := app.Find(topic).WindowFrame()
+			if right := narrow.Origin.X + narrow.Size.Width - lastTopic.Origin.X - lastTopic.Size.Width; absPoints(right-12) > 1 {
+				t.Fatalf("last topic has %g trailing space", right)
+			}
+			app.Scroll(heading, 1000)
+			last := app.Find(table).WindowFrame()
+			if right := narrow.Origin.X + narrow.Size.Width - last.Origin.X - last.Size.Width; absPoints(right-12) > 1 {
+				t.Fatalf("last format has %g trailing space", right)
+			}
+			app.Press("role:button 全屏编辑")
+			app.FastForward(time.Second)
+			if full := scrollFrame(table); full.Size.Width != narrow.Size.Width || app.Exists(topic) {
+				t.Fatalf("fullscreen format viewport %v, before fullscreen %v", full, narrow)
+			}
+		})
+	}
+}
+
 func TestComposeFieldFollowsWrappedText(t *testing.T) {
 	app, _ := newEditorTestApp(t)
 	app.Press("role:button 发帖")

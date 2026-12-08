@@ -351,7 +351,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			editorEditMenu.CloseEditMenu()
 		}
 	}
-	floatingFormats := article != nil && isGlassUI(cx)
+	glassTools := isGlassUI(cx)
+	floatingFormats := article != nil && glassTools
 	formatsVisible := func() bool { return article != nil && !publishing.Get() && article.markdownTools.Get() }
 	var formatClearance core.Node
 	if floatingFormats {
@@ -452,6 +453,11 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	if article != nil && cx.Env().Desktop() {
 		articleLane = core.Style{Width: core.Pct(100), MaxWidth: core.Pt(pageMaxWidth), AlignSelf: core.AlignCenter}
 	}
+	var toolLane core.Style
+	const dockGutter = 12
+	if glassTools {
+		toolLane = core.Style{Width: core.Pct(100), MaxWidth: core.Pt(560), AlignSelf: core.AlignCenter}
+	}
 	full := func() bool { return article != nil && article.fullscreen.Get() }
 	exitFullscreen := func() {
 		preview.Set(false)
@@ -497,7 +503,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				return nil
 			}
 			article.markdown.Get()
-			return column(articleLane, "", article.formatBar(cx, a))
+			return column(toolLane, "", article.formatBar(cx, a))
 		})
 		var editorOptions core.Node
 		editorOptions, importSheet = article.editorOptions(cx, publishing.Get, toggleMarkdown, blur, errText.Set)
@@ -719,7 +725,6 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	keyboard := composeToolIcon(&symbols.KeyboardHide, "收起键盘", blur)
 	toolbar := row(core.Style{Padding: core.Symmetric(0, 4), AlignItems: core.AlignCenter}, "",
 		emoji, addImages, mention, tags, moreButton, keyboard)
-	glassTools := isGlassUI(cx)
 	topicInset := core.Points(7)
 	if glassTools {
 		topicInset = 5
@@ -747,20 +752,19 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				appendChip(topic.Title, func() bool { return strings.Contains(text.Get(), tag) })
 			}
 		}
-		return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(44), FlexShrink: core.NoShrink},
-			Children: []core.Node{row(core.Style{Padding: core.Edges{Top: topicInset, Left: 12, Right: 12}, Gap: 8}, "", chips...)}}
+		return composeChipStrip(core.Style{Padding: core.Edges{Top: topicInset, Left: 12, Right: 12}, Gap: 8}, chips...)
 	})
 	var tools core.Node = column(core.Style{}, "", topicStrip, toolbar)
 	var toolDivider core.Node = core.View{Class: "bg-surface-container-highest", Style: core.Style{Height: core.Pt(1), FlexShrink: core.NoShrink}}
 	if glassTools {
 		toolDivider = nil
 		dock := core.View{TestID: "compose-tools",
-			Style: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(560), AlignSelf: core.AlignCenter,
+			Style: toolLane.Merge(core.Style{
 				FlexShrink: core.NoShrink, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous,
-				Overflow: core.Hidden, Padding: core.Symmetric(4, 0)},
+				Overflow: core.Hidden, Padding: core.Symmetric(4, 0)}),
 			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 28, false) },
 			Children:  []core.Node{topicStrip, toolbar}}
-		tools = column(core.Style{Padding: core.Edges{Top: 4, Right: 12, Bottom: 8, Left: 12}}, "", dock)
+		tools = column(core.Style{Padding: core.Edges{Top: 4, Right: dockGutter, Bottom: 8, Left: dockGutter}}, "", dock)
 	}
 	bottomTools := core.Dynamic(func(*core.Scope) core.Node {
 		if publishing.Get() {
@@ -789,7 +793,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	withFloatingFormats := func(body, formats core.Node) core.Node {
 		return core.View{Style: fill, Children: []core.Node{body,
 			core.View{PointerEvents: core.PointerEventsBoxNone,
-				Style:    core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)},
+				Style:    core.Style{Position: core.Absolute, Left: core.Pt(dockGutter), Right: core.Pt(dockGutter), Bottom: core.Pt(0)},
 				Children: []core.Node{formats}},
 		}}
 	}
@@ -898,6 +902,12 @@ func composeTool(name string, action func(), face core.Node) core.View {
 
 func composeToolIcon(glyph *symbol, name string, action func()) core.View {
 	return composeTool(name, action, icon(glyph, 24, "text-on-surface-variant"))
+}
+
+func composeChipStrip(style core.Style, chips ...core.Node) core.Node {
+	return sideScroll{KeepKeyboard: true, Style: core.Style{
+		Height: core.Pt(articleFormatBarHeight), FlexShrink: core.NoShrink, JustifyContent: core.JustifySpaceAround,
+	}, Children: []core.Node{row(style, "", chips...)}}
 }
 
 func composerTopicChip(cx *core.Scope, name string, selected func() bool, insert func()) core.View {

@@ -465,11 +465,6 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 		}
 		return formatChip(f.name, active, disabled, apply)
 	}
-	strip := func(items ...core.Node) core.Node {
-		return sideScroll{KeepKeyboard: true, Style: core.Style{Height: core.Pt(articleFormatBarHeight), FlexShrink: core.NoShrink}, Children: []core.Node{
-			row(core.Style{Padding: core.Symmetric(6, 12), Gap: 4, AlignItems: core.AlignCenter}, "", items...),
-		}}
-	}
 	group := func(title string, choices ...format) core.Node {
 		open := func() bool { return openGroup.Get() == title }
 		setOpen := func(on bool) {
@@ -515,7 +510,7 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 		openGroup.Set("")
 		linkOpen.Set(true)
 	})
-	toolbar := strip(
+	toolbar := composeChipStrip(core.Style{Padding: core.Symmetric(6, 12), Gap: 4, AlignItems: core.AlignCenter},
 		group("标题", format{"一级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 1}},
 			format{"二级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 2}},
 			format{"三级标题", "toggleHeading", "heading", richeditor.Attrs{"level": 3}}),
