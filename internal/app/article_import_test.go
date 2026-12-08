@@ -95,6 +95,68 @@ func TestArticleSourcePasteKeepsMarkdown(t *testing.T) {
 	}
 }
 
+func TestArticleSourceClipboard(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, selected, after string
+		touch                         bool
+	}{
+		{name: "keyboard/select-all", selected: "# 标题\n正文"},
+		{name: "keyboard/partial", before: "前", selected: "🙂文\n**后", after: "文**"},
+		{name: "keyboard/only-line-breaks", before: "甲", selected: "\n\n\n", after: "乙"},
+		{name: "keyboard/single-line", before: "甲\n", selected: "🙂", after: "乙"},
+		{name: "touch/select-all-with-blank-lines", selected: "\nalpha\n\nomega\n", touch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := tc.before + tc.selected + tc.after
+			env := core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}
+			if tc.touch {
+				env = core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}
+			}
+			var article *articleComposer
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				cx.SetTheme(newTheme())
+				article = newArticleComposer(&App{cx: cx}, cx)
+				article.setSource(text)
+				field := article.field(article.source)
+				field.AutoFocus = true
+				return field
+			}, nsgotest.Environment(env))
+			if !tc.touch {
+				if tc.before == "" && tc.after == "" {
+					app.Key("mod+a")
+				} else {
+					state := article.source.State()
+					from := markdownCursorAt(state.Doc, len(tc.before))
+					to := markdownCursorAt(state.Doc, len(tc.before)+len(tc.selected))
+					article.source.Dispatch(state.Tr().SetSelection(richeditor.TextSelectionAt(state.Doc, from, to)))
+				}
+			}
+			for _, action := range []core.EditAction{core.EditCopy, core.EditCut} {
+				app.Clipboard = "sentinel"
+				if tc.touch {
+					app.LongPress("text:alpha")
+					app.ChooseEditAction(core.EditSelectAll)
+					app.ChooseEditAction(action)
+				} else if action == core.EditCopy {
+					app.Key("mod+c")
+				} else {
+					app.Key("mod+x")
+				}
+				if got := app.Clipboard; got != tc.selected {
+					t.Errorf("action %v copied %q, want %q", action, got, tc.selected)
+				}
+				want := text
+				if action == core.EditCut {
+					want = tc.before + tc.after
+				}
+				if got := article.sourceText(); got != want {
+					t.Fatalf("action %v left %q, want %q", action, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestArticlePasteRestoresEmojiAndPreservesCode(t *testing.T) {
 	const token = "[qqdoge]"
 	nsgotest.Start(t, func(cx *core.Scope) core.Node {

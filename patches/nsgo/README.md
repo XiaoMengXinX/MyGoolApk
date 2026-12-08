@@ -10,6 +10,7 @@ These patches apply in order to the NSGo release named in `go.mod` ([v0.5.1-nigh
 6. `0006`: `nsgo.UseAuthoredFontSizes()` lets the app use its own font sizes as the baseline for Dynamic Type on iPhone. Upstream PR [#3542](https://github.com/nsgo-dev/nsgo/pull/3542).
 7. `0007`: vertical caret movement in `richeditor` crosses paragraph gaps and keeps its goal column through short and wrapped lines. Upstream PR [#3544](https://github.com/nsgo-dev/nsgo/pull/3544).
 8. `0008`: Android updates a focused input's editable text in place, so an editor's value updates do not interrupt Gboard's held backspace. Upstream PR [#3545](https://github.com/nsgo-dev/nsgo/pull/3545).
+9. `0009`: `richeditor.Plugin.ClipboardTextSerializer` lets the Markdown source editor preserve line breaks when copying or cutting a selection.
 
 `0001`, `0003` and `0008` change the Android runtime's Java. After applying the patches, rebuild `classes.dex` and `classes.jar` with a JDK 17+ and an Android SDK with platform 36. CI does this through `rebuild-android-runtime`.
 

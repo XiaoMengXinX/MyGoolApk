@@ -107,7 +107,10 @@ func backspaceAfterArticleList(state *richeditor.State, dispatch func(*richedito
 func newArticleSourceEditor() *richeditor.Session {
 	var plain string
 	return newPostTextEditor(&richeditor.Plugin{
-		Key: "article-source-paste",
+		Key: "article-source-clipboard",
+		ClipboardTextSerializer: func(slice *richeditor.Slice) string {
+			return markdownSourceText(slice.Content)
+		},
 		// Replace the parsed slice with the original clipboard text in source mode.
 		TransformPastedText: func(_ *richeditor.Session, text string) string {
 			plain = text
@@ -150,10 +153,12 @@ func (a *articleComposer) activeEditor() *richeditor.Session {
 	return a.editor
 }
 
-func (a *articleComposer) sourceText() string { return markdownSourceText(a.source.State().Doc) }
+func (a *articleComposer) sourceText() string {
+	return markdownSourceText(a.source.State().Doc.Content)
+}
 
-func markdownSourceText(doc *richeditor.Node) string {
-	return doc.TextBetween(0, doc.Content.Size, "\n", "")
+func markdownSourceText(content *richeditor.Fragment) string {
+	return content.TextBetween(0, content.Size, "\n", "")
 }
 
 func markdownSourceDocument(doc *richeditor.Node) *richeditor.Node {
@@ -211,7 +216,7 @@ func (a *articleComposer) changeMode(markdown bool) error {
 		}
 	} else if source := a.source.State().Doc; a.modeSource == nil || !source.Eq(a.modeSource) {
 		marked, markers := markArticleTags(source)
-		doc, err := richeditor.ParseMarkdown(a.editor.State().Schema, markdownSourceText(marked))
+		doc, err := richeditor.ParseMarkdown(a.editor.State().Schema, markdownSourceText(marked.Content))
 		if err != nil {
 			return err
 		}
