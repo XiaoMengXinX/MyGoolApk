@@ -285,7 +285,10 @@ func (d *detail) startSummary(feed backend.Feed, mode backend.SummaryMode, auto 
 			}
 		}
 	}
-	ctx := d.cx.Context()
+	// Context reads the running owner's, which a press that rebuilds the
+	// summary's block closes.
+	var ctx context.Context
+	d.cx.Run(func() { ctx = d.cx.Context() })
 	go func() {
 		s, err := d.a.backend.FeedSummary(ctx, req, func(piece string) {
 			d.cx.Post(func() { d.summary.Set(d.summary.GetUntracked() + piece) })

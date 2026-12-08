@@ -12,10 +12,10 @@ import (
 	"app/internal/diaglog"
 )
 
-// background runs work off the graph, then done on it with what work
-// returned.
+// background runs work off the graph for as long as the session lasts, then
+// done on it with what work returned.
 func background[T any](a *App, work func(context.Context) (T, error), done func(T, error)) {
-	runBackground(a.cx, a.cx.Context(), work, done)
+	backgroundOn(a.cx, work, done)
 }
 
 // backgroundOn keeps the request alive until its owning page or session closes.

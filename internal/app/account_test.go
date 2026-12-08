@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"app/internal/backend"
@@ -29,5 +30,37 @@ func TestMyRepliesOpensReceivedRepliesTab(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:这是收到的回复") {
 		t.Fatalf("received replies are missing:\n%s", app.Dump())
+	}
+}
+
+type flakyProfileBackend struct {
+	*fakeBackend
+	failed *bool
+}
+
+func (b flakyProfileBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {
+	if !*b.failed {
+		*b.failed = true
+		return backend.UserProfile{}, errors.New("资料加载失败")
+	}
+	if err := ctx.Err(); err != nil {
+		return backend.UserProfile{}, err
+	}
+	return b.fakeBackend.User(ctx, uid)
+}
+
+func TestAccountRetryLoadsTheProfileAfterAFailure(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	app := start(t, flakyProfileBackend{b, new(bool)})
+	app.Press("role:tab 我的")
+	settle(app)
+	if !shows(app, "text:资料加载失败") {
+		t.Fatalf("the failure is missing:\n%s", app.Dump())
+	}
+	app.Press("role:button 重试")
+	settle(app)
+	if !shows(app, "text:用户 10") {
+		t.Fatalf("the profile did not load on retry:\n%s", app.Dump())
 	}
 }
