@@ -1,7 +1,9 @@
 package app
 
 import (
+	"fmt"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -89,17 +91,22 @@ func (a *App) ratingSummary(cx *core.Scope, get func() backend.Feed) core.Node {
 		kids := []core.Node{ratingScore(r, 16)}
 		if len(r.Sides) > 0 {
 			parts := make([]core.Node, len(r.Sides))
+			longest := 0
 			for i, s := range r.Sides {
+				longest = max(longest, utf8.RuneCountInString(s.Name))
 				parts[i] = row(core.Style{Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween,
 					Padding: core.Symmetric(5, 8), CornerRadius: 8},
 					"bg-surface-container-low",
-					core.Text{Content: s.Name, Class: "text-on-surface-variant",
-						Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: core.Shrink(1)})},
+					core.Text{Content: s.Name, MaxLines: 1, Class: "text-on-surface-variant",
+						Style: textStyle(textCaption, 400).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})},
 					row(core.Style{Gap: 2, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter}, "",
 						label(strconv.Itoa(s.Stars), textCaption, 600, "text-on-surface"), icon(&symbols.Star, 12, "text-star")))
 			}
+			// Equal columns as wide as the longest side's name, its stars and
+			// the padding, counting each character as a full-width one.
+			track := (core.Points(longest)*textCaption+22)*effectiveTextScale(cx) + 22
 			kids = append(kids, core.View{PointerEvents: core.PointerEventsNone, Children: parts,
-				Style: core.Style{Display: core.DisplayGrid, GridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", Gap: 6}})
+				Style: core.Style{Display: core.DisplayGrid, GridTemplateColumns: core.GridTracks(fmt.Sprintf("repeat(auto-fill, minmax(%.0fpx, 1fr))", float64(track))), Gap: 6}})
 		}
 		if len(r.Sections) > 0 {
 			s := r.Sections[0]
@@ -121,9 +128,11 @@ func (d *detail) ratingDetail(cx *core.Scope, f backend.Feed, docs map[int]postD
 	if t := f.Target; t != nil {
 		box = append(box, a.ratingTarget(cx, t, r.Owner))
 	}
-	line := func(name string, n int, word core.Node, size core.Points) core.Node {
-		return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
-			core.Text{Content: name, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textSecondary, 400).Merge(core.Style{Width: core.Pt(64)})},
+	// Each line is a name, its stars and its word in a grid row, so the names
+	// share the width of the longest one.
+	var lines []core.Node
+	line := func(name string, n int, word core.Node, size core.Points) {
+		lines = append(lines, core.Text{Content: name, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textSecondary, 400)},
 			stars(float64(n), size), word)
 	}
 	scorer := "评分"
@@ -131,10 +140,14 @@ func (d *detail) ratingDetail(cx *core.Scope, f backend.Feed, docs map[int]postD
 		scorer = "机主评分"
 	}
 	if r.Stars > 0 {
-		box = append(box, line(scorer, r.Stars, ratingWord(r.Stars, r.Word), 20))
+		line(scorer, r.Stars, ratingWord(r.Stars, r.Word), 20)
 	}
 	for _, s := range r.Sides {
-		box = append(box, line(s.Name, s.Stars, label(s.Word, textCaption, 500, "text-on-surface-variant"), 16))
+		line(s.Name, s.Stars, label(s.Word, textCaption, 500, "text-on-surface-variant"), 16)
+	}
+	if len(lines) > 0 {
+		box = append(box, core.View{Children: lines, Style: core.Style{Display: core.DisplayGrid,
+			GridTemplateColumns: "max-content max-content 1fr", ColumnGap: 12, RowGap: 10, AlignItems: core.AlignCenter}})
 	}
 	kids := []core.Node{column(core.Style{Padding: core.All(16), Gap: 10, CornerRadius: 12}, "bg-surface-container-low", box...)}
 	for i, s := range r.Sections {
