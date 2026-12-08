@@ -403,12 +403,12 @@ func (b discussionOnlyBackend) PageEntries(ctx context.Context, q backend.PageQu
 	}
 }
 
-func TestSingleTopicDiscussionKeepsSortWithoutATab(t *testing.T) {
+func TestSingleTopicDiscussionKeepsItsTabAndSort(t *testing.T) {
 	app := start(t, discussionOnlyBackend{newFakeBackend()})
 	app.Press("role:button 一加15 >> nth=1")
 	app.WaitFor("text:最新", time.Second)
-	if shows(app, "role:tab 讨论") {
-		t.Fatal("a topic with only discussion showed a tab")
+	if !shows(app, "role:tab 讨论") {
+		t.Fatalf("a topic with only discussion has no tab bar:\n%s", app.Dump())
 	}
 	app.Press("text:最新")
 	app.WaitFor("text:最新话题动态", time.Second)

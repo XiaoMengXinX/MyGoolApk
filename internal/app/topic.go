@@ -207,11 +207,6 @@ func (a *App) topicTabs(cx *core.Scope, d backend.TopicDetail, get func() backen
 			tabs[i].Kind, hasWeb = tabWeb, true
 		}
 	}
-	if len(tabs) == 1 && !hasWeb {
-		tab := tabs[0]
-		list := a.newPageList(cx, tab.URL, tab.Title, nil, 0, "")
-		return a.entryList(cx, list, listSpec{pushed: true, header: a.topicHead(cx, get, follow, nil)})
-	}
 	g := a.newTabGroup(cx, tabs, d.Selected)
 	g.pushed = true
 	g.liquidSort = isGlassUI(cx)
