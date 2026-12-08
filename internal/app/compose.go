@@ -357,7 +357,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	var formatClearance core.Node
 	if floatingFormats {
 		formatClearance = core.Show{When: formatsVisible, Then: func(*core.Scope) core.Node {
-			return core.View{Style: core.Style{Height: core.Pt(articleFormatBarHeight), FlexShrink: core.NoShrink}}
+			return core.View{Style: core.Style{Height: core.Pt(composeChipStripHeight), FlexShrink: core.NoShrink}}
 		}}
 	}
 	bodyFocused := core.NewSignal(cx, false)
@@ -390,7 +390,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				caret.Origin.Y -= bounds.Origin.Y
 				margin := core.Symmetric(12, 0)
 				if floatingFormats && formatsVisible() {
-					margin.Bottom += articleFormatBarHeight
+					margin.Bottom += composeChipStripHeight
 				}
 				frame.RevealBox(caret, core.RevealOptions{Vertical: core.ScrollAlignNearest, Margin: margin})
 				revealOnMount = false
@@ -904,9 +904,11 @@ func composeToolIcon(glyph *symbol, name string, action func()) core.View {
 	return composeTool(name, action, icon(glyph, 24, "text-on-surface-variant"))
 }
 
+const composeChipStripHeight core.Points = 44
+
 func composeChipStrip(style core.Style, chips ...core.Node) core.Node {
 	return sideScroll{KeepKeyboard: true, Style: core.Style{
-		Height: core.Pt(articleFormatBarHeight), FlexShrink: core.NoShrink, JustifyContent: core.JustifySpaceAround,
+		Height: core.Pt(composeChipStripHeight), FlexShrink: core.NoShrink, JustifyContent: core.JustifySpaceAround,
 	}, Children: []core.Node{row(style, "", chips...)}}
 }
 

@@ -422,8 +422,6 @@ func (a *articleComposer) historyActions(publishing func() bool) core.Node {
 		action(&symbols.Undo, "撤销", richeditor.Undo), action(&symbols.Redo, "重做", richeditor.Redo))
 }
 
-const articleFormatBarHeight core.Points = 44
-
 func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 	editor := a.activeEditor()
 	source := editor == a.source
