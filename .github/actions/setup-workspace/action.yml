@@ -1,5 +1,5 @@
 name: Set up MyGoolApk build workspace
-description: Clones replaced sibling dependencies (CoolapkApi-Go and patched NSGo), optionally rebuilds the patched NSGo Android runtime, and configures Go.
+description: Clones replaced sibling dependencies, configures Go, and prepares Android build tools and caching when requested.
 
 inputs:
   app-dir:
@@ -151,3 +151,12 @@ runs:
         go-version-file: ${{ inputs.app-dir }}/go.mod
         cache: true
         cache-dependency-path: ${{ inputs.app-dir }}/go.sum
+
+    - name: Cache Android Gradle dependencies
+      if: inputs.setup-android-ndk == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches/modules-2/files-2.1
+          ~/.gradle/caches/modules-2/metadata-*
+        key: android-gradle-dependencies-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/android/*.gradle', inputs.app-dir)) }}
