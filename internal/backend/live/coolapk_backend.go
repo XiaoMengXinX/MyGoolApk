@@ -410,6 +410,13 @@ func feedFromObject(object map[string]any) backend.Feed {
 			break
 		}
 	}
+	feed.Source, _ = backend.RichTextFromAPI(firstAPIString(object, "infoHtml"))
+	if rows := apiObjects(object, "replyRows"); len(rows) > 0 {
+		reply := replyFromObject(rows[0])
+		if reply.ID != "" && (reply.Content != "" || len(reply.Images) > 0) {
+			feed.HotReply = &reply
+		}
+	}
 	feed.Kind = postKindFromAPI(feedType)
 	if feed.Title == "" && feed.Kind != backend.PostText {
 		feed.Title = firstAPIString(object, "title")

@@ -52,6 +52,7 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, ba
 			}),
 			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) },
 				func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s) }),
+			a.hotReplyPreview(cx, get),
 		)),
 		a.feedFooter(cx, get),
 	}}
@@ -92,6 +93,57 @@ func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divide
 		},
 	}
 	return column(core.Style{}, "", activity, post)
+}
+
+// hotReplyPreview shows the comment a list sends with a post under its text,
+// led by its likes, and opens the post at that comment.
+func (a *App) hotReplyPreview(cx *core.Scope, get func() backend.Feed) core.Node {
+	has := func() bool { return get().HotReply != nil }
+	return core.Show{When: has, Then: func(cx *core.Scope) core.Node {
+		reply := func() backend.Reply {
+			if r := get().HotReply; r != nil {
+				return *r
+			}
+			return backend.Reply{}
+		}
+		spans := func() ([]backend.RichSpan, string) {
+			r := reply()
+			body := r.Rich
+			if len(body) == 0 && r.Content != "" {
+				body = []backend.RichSpan{{Kind: backend.SpanText, Text: r.Content}}
+			}
+			lead := []backend.RichSpan{
+				{Kind: backend.SpanUser, Text: displayName(r.Author.Name), URL: "/u/" + r.Author.ID},
+				{Kind: backend.SpanText, Text: "："},
+			}
+			return append(lead, body...), ""
+		}
+		open := func() { a.openFeedReply(get(), reply().ID) }
+		// The likes lead the first line as a tag attached in the text, which
+		// wraps under them from the box's edge. The tag's text sits on the
+		// line's baseline, so both texts share it; its line box leaves more
+		// room below the glyphs than above, so the tag rises by that much to
+		// center its background on the name (measured on Pixel 7 Pro).
+		count := func() string { return formatCount(reply().Likes) + "赞" }
+		tag := &core.View{PointerEvents: core.PointerEventsNone,
+			Style: core.Style{Padding: core.Edges{Right: 6},
+				Transform: core.Transform{TranslateY: -zoomed(1.5), Scale: 1}},
+			Children: []core.Node{pill(count, "bg-primary-container text-on-primary-container")},
+		}
+		likes := func() []core.Span {
+			if reply().Likes <= 0 {
+				return nil
+			}
+			return []core.Span{{Content: count() + " ", Attachment: tag, Style: core.Style{VerticalAlign: core.VerticalAlignBaseline}}}
+		}
+		// The box opens the comments; the name and links in the text open their own pages.
+		return core.View{Class: "bg-surface-container", Style: core.Style{CornerRadius: 12, Overflow: core.Hidden}, Children: []core.Node{
+			tap("查看热评", open, fillAbs, ""),
+			through(column(core.Style{Padding: core.Symmetric(10, 12)}, "",
+				a.richText(cx, spans, richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface",
+					maxLines: 3, press: open, lead: likes}))),
+		}}
+	}}
 }
 
 func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) core.View {
@@ -187,10 +239,7 @@ func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), b
 // feedHeader is a post's author row; menu, when set, ends it.
 func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Points, badge, menu core.Node) core.Node {
 	author := func() backend.Author { return get().Author }
-	meta := func() string {
-		f := get()
-		return joinNonEmpty([]string{formatTime(time.Now(), f.PublishedAt), f.Device, f.Location}, "  ")
-	}
+	meta := func() string { return feedMeta(get()) }
 	return through(row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 		// The avatar and the name open the author as one; the room beside them
 		// is the card's.
@@ -202,6 +251,9 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 			)),
 		core.View{Style: core.Style{FlexGrow: 1}, PointerEvents: core.PointerEventsNone},
 		badge,
+		core.Show{When: func() bool { return get().Private }, Then: func(*core.Scope) core.Node {
+			return pill(func() string { return "私密" }, "bg-surface-container-highest text-on-surface-variant")
+		}},
 		// A rating heads its text with its own tags.
 		dynamicShape(cx, func() backend.PostKind { return get().Kind }, func(cx *core.Scope, kind backend.PostKind) core.Node {
 			switch kind {
@@ -217,6 +269,21 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 		}),
 		menu,
 	))
+}
+
+// feedMeta is the line under a post's author: when or why it shows, the
+// device and place it was posted from, and whether it was edited.
+func feedMeta(f backend.Feed) string {
+	// A list that says why it shows the post says so in place of the time.
+	when := f.Source
+	if when == "" {
+		when = formatTime(time.Now(), f.PublishedAt)
+	}
+	edited := ""
+	if f.Edited {
+		edited = "已编辑"
+	}
+	return joinNonEmpty([]string{when, f.Device, f.Location, edited}, "  ")
 }
 
 // avatar is a user's picture in a circle, or a gray disc without one.

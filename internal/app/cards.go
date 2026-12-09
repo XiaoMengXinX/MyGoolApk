@@ -231,7 +231,15 @@ func filterEntries(entries []backend.PageEntry, f *backend.BlockFilter) []backen
 	if f == nil {
 		return entries
 	}
-	return slices.DeleteFunc(slices.Clone(entries), f.HidesEntry)
+	entries = slices.DeleteFunc(slices.Clone(entries), f.HidesEntry)
+	for i, e := range entries {
+		if e.Feed != nil && e.Feed.HotReply != nil && f.HidesReply(*e.Feed.HotReply) {
+			feed := *e.Feed
+			feed.HotReply = nil
+			entries[i].Feed = &feed
+		}
+	}
+	return entries
 }
 
 // openCardItem follows an item of a card: to its page in the app where it has

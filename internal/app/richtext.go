@@ -19,8 +19,9 @@ type richOptions struct {
 	preview           bool // a card opens as one target, including the text in its preview
 	alignAuthorBadges bool
 	openLink          func(backend.RichSpan) bool
-	press             func() // runs on a press outside the links, which the text would otherwise take
-	hold              func() // runs on a long press
+	press             func()             // runs on a press outside the links, which the text would otherwise take
+	lead              func() []core.Span // leads the text's first line, as a hot comment's likes do
+	hold              func()             // runs on a long press
 }
 
 type inlineEmoji struct {
@@ -131,6 +132,11 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 					} else {
 						offset++ // The layout uses a single U+FFFC for each attachment.
 					}
+				}
+			}
+			if o.lead != nil {
+				for _, span := range o.lead() {
+					add(span)
 				}
 			}
 			for _, sp := range spans {

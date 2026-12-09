@@ -44,14 +44,19 @@ func (a *App) openFeed(f backend.Feed) { a.pushFeed(f, false) }
 // openFeedComments shows a post at its comments.
 func (a *App) openFeedComments(f backend.Feed) { a.pushFeed(f, true) }
 
-func (a *App) pushFeed(f backend.Feed, comments bool) {
+// openFeedReply shows a post at one of its comments, as a notice's link does.
+func (a *App) openFeedReply(f backend.Feed, replyID string) { a.pushFeedAt(f, true, replyID) }
+
+func (a *App) pushFeed(f backend.Feed, comments bool) { a.pushFeedAt(f, comments, "") }
+
+func (a *App) pushFeedAt(f backend.Feed, comments bool, replyID string) {
 	if f.ID == "" {
 		return
 	}
 	if f.Author.ID != "" && f.Kind != backend.PostComment {
 		a.seeds[f.ID] = f
 	}
-	a.nav.Push(route{kind: routeFeed, id: f.ID, comments: comments})
+	a.nav.Push(route{kind: routeFeed, id: f.ID, comments: comments, replyID: replyID})
 }
 
 func (a *App) openUser(u backend.Author) {

@@ -452,12 +452,14 @@ type Feed struct {
 	BigCover    bool
 	Author      Author
 	PublishedAt time.Time
-	Device      string
-	Location    string
-	Target      *Target
-	Relation    *CardItem
-	Tags        []string
-	Title       string
+	// Source is why a list shows the post ("来自头条推荐"), "" in most lists.
+	Source   string
+	Device   string
+	Location string
+	Target   *Target
+	Relation *CardItem
+	Tags     []string
+	Title    string
 	// Price is what a second-hand post asks, as "¥2100", "" for the others.
 	Price   string
 	Content string
@@ -489,7 +491,10 @@ type Feed struct {
 	HistoryLabel string
 	// Pinned are the comments the author keeps at the top, which the post's
 	// own page tells.
-	Pinned          []Reply
+	Pinned []Reply
+	// HotReply is the comment a list card previews under the post, nil
+	// when the list sends none.
+	HotReply        *Reply
 	Liked           bool
 	Favorited       bool
 	AuthorFollowed  bool
