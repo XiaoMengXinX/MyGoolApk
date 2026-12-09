@@ -161,6 +161,11 @@ func deleteChatCharacter(editor *richeditor.Session, key string) bool {
 	return editor.Run(richeditor.DeleteSelection)
 }
 
+// editorKnobRoom is how far above the first line the editor's start
+// selection handle reaches with its knob (10pt, centered in 16pt); the
+// editor's own scroll view clips whatever of it lies above the content.
+const editorKnobRoom core.Points = 13
+
 func emojiEditorView(editor *richeditor.Session, name, placeholder string, padding core.Edges) richeditor.View {
 	return richeditor.View{
 		Editor: editor, Label: name, Placeholder: placeholder,

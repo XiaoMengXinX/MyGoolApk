@@ -222,8 +222,11 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		}
 		return button
 	}
-	field := emojiEditorView(editor, "私信", "发私信…", core.Edges{Top: 12, Bottom: 12, Right: 12})
-	field.Style = fill.Merge(core.Style{Height: core.Pt(48)})
+	// The field reaches above the pill by what its text sits lower, to keep
+	// the start handle's knob inside it; it lays out 48 high.
+	const lift = editorKnobRoom - 12
+	field := emojiEditorView(editor, "私信", "发私信…", core.Edges{Top: editorKnobRoom, Bottom: 12, Right: 12})
+	field.Style = fill.Merge(core.Style{Height: core.Pt(48 + lift), Margin: core.Edges{Top: -lift}})
 	field.OnFocus = func() {
 		focus.discard()
 		setPanel(chatPanelClosed)

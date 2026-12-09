@@ -679,7 +679,7 @@ func (c *composer) sheet(d *detail) core.Node {
 		return "说点什么…"
 	})
 	field := core.Dynamic(func(cx *core.Scope) core.Node {
-		view := emojiEditorView(c.editor, "内容", hint.Get(), core.Symmetric(8, 4))
+		view := emojiEditorView(c.editor, "内容", hint.Get(), core.Edges{Top: editorKnobRoom, Right: 4, Bottom: 16 - editorKnobRoom, Left: 4})
 		view.AutoFocus = true
 		view.Style = core.Style{FlexShrink: core.NoShrink}
 		const minimum, maximum core.Points = 82, 168
