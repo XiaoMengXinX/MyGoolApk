@@ -208,13 +208,19 @@ func (a *App) screen(title func() string, trailing core.Node, body ...core.Node)
 // scrolling body on Apple platforms (iOS/macOS) so content visibly passes and
 // refracts underneath it. Elsewhere it behaves identically to screen.
 func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Node, body func(cx *core.Scope) core.Node, belowTitle ...core.Node) core.Node {
+	return a.glassScreenHeading(cx, a.titleText(title), trailing, body, belowTitle...)
+}
+
+// glassScreenHeading is glassScreen with heading in place of a title, a node
+// that fills the room between the way back and trailing.
+func (a *App) glassScreenHeading(cx *core.Scope, heading, trailing core.Node, body func(cx *core.Scope) core.Node, belowTitle ...core.Node) core.Node {
 	if !isGlassUI(cx) {
-		return a.screen(title, trailing, append(belowTitle, body(cx))...)
+		return a.screenBackHeading(func() { a.nav.Pop() }, heading, trailing, append(belowTitle, body(cx))...)
 	}
 	env := a.cx.Env()
 	barItems := []core.Node{
 		glassCircleButton(&symbols.Back, "返回", "text-on-surface", func() { a.nav.Pop() }),
-		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(core.Style{FontSize: zoomed(18), LineHeight: zoomed(24), FontWeight: 600})},
+		heading,
 	}
 	if trailing != nil {
 		barItems = append(barItems, trailing)
@@ -235,10 +241,23 @@ func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Nod
 
 // screenBack is screen with a way back of the page's own.
 func (a *App) screenBack(back func(), title func() string, trailing core.Node, body ...core.Node) core.Node {
+	return a.screenBackHeading(back, a.titleText(title), trailing, body...)
+}
+
+// titleText is the title of a page's top bar.
+func (a *App) titleText(title func() string) core.Node {
+	text := textStyle(textTitle, 400)
+	if a.glass() {
+		text = core.Style{FontSize: zoomed(18), LineHeight: zoomed(24), FontWeight: 600}
+	}
+	return core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(text)}
+}
+
+func (a *App) screenBackHeading(back func(), heading, trailing core.Node, body ...core.Node) core.Node {
 	// The bar takes surface-container while rows are under it, as Material
 	// 3's on-scroll state of a top app bar.
 	top := core.Dynamic(func(cx *core.Scope) core.Node {
-		v := a.pageTitleBar(backAction(back), title, trailing)
+		v := a.pageHeadingBar(backAction(back), heading, trailing)
 		under := scrolledUnder.Use(cx)
 		if under != nil && !a.glass() {
 			v.Style.Transition = core.Transition{Duration: 200 * time.Millisecond, Easing: emphasized, Properties: core.TransitionBackground}
@@ -255,15 +274,16 @@ func (a *App) screenBack(back func(), title func() string, trailing core.Node, b
 }
 
 func (a *App) pageTitleBar(leading core.Node, title func() string, trailing core.Node) core.View {
+	return a.pageHeadingBar(leading, a.titleText(title), trailing)
+}
+
+func (a *App) pageHeadingBar(leading, heading, trailing core.Node) core.View {
 	bar := core.Style{Height: core.Pt(topBarHeight), Padding: core.Edges{Right: 12, Left: 4}, Gap: 4, AlignItems: core.AlignCenter}
-	text := textStyle(textTitle, 400)
 	glass := a.glass()
 	if glass {
 		bar.Height, bar.Padding.Left, bar.Gap = core.Pt(glassTopBarHeight), glassBarGutter, 10
-		text = core.Style{FontSize: zoomed(18), LineHeight: zoomed(24), FontWeight: 600}
 	}
-	top := a.underStatusBar(row(bar, "", leading,
-		core.Text{ContentFunc: title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(text)}, trailing)).(core.View)
+	top := a.underStatusBar(row(bar, "", leading, heading, trailing)).(core.View)
 	if glass {
 		inset := top.StyleFunc
 		top.StyleFunc = func() core.Style {

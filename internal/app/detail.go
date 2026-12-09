@@ -598,8 +598,17 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return "帖子"
 	}
+	// A post names its author in the bar, as the official client does.
+	byAuthor := core.NewMemo(cx, func() bool { return !isVote.Get() && d.feed.Get().Author.ID != "" })
+	heading := core.Dynamic(func(cx *core.Scope) core.Node {
+		if byAuthor.Get() {
+			return d.authorHeading(cx)
+		}
+		return a.titleText(title)
+	})
+	follow := core.Show{When: byAuthor.Get, Then: d.followAuthorButton}
 	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet()}
-	return a.glassScreen(cx, title, trailing, func(cx *core.Scope) core.Node {
+	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", follow, trailing), func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
 	})
 }
@@ -729,7 +738,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 	}
 	summary := core.Show{When: func() bool { return d.summaryAction.Get() != summaryNone && !d.summaryError.Get() }, Then: d.summaryCard}
 	return column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: 20, Left: 16}, Gap: 16}, "bg-background",
-		d.authorHeader(cx), cover, title, question,
+		cover, title, question,
 		dynamicShape(cx, func() bool { return get().BigCover }, func(_ *core.Scope, big bool) core.Node {
 			if big {
 				return core.Group{media, summary, text}
@@ -738,7 +747,21 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		}), target)
 }
 
-func (d *detail) authorHeader(cx *core.Scope) core.Node {
+// authorHeading is the post's author in the top bar: the avatar and name,
+// over when and where it was posted.
+func (d *detail) authorHeading(cx *core.Scope) core.Node {
+	a := d.a
+	author := func() backend.Author { return d.feed.Get().Author }
+	return link("作者主页", func() { a.openUser(author()) },
+		core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignCenter, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+		a.avatar(cx, author, 36),
+		column(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, "",
+			authorName(cx, author, textBody),
+			core.Text{ContentFunc: func() string { return feedMeta(d.feed.Get()) }, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}))
+}
+
+// followAuthorButton follows the post's author, who is not the account.
+func (d *detail) followAuthorButton(cx *core.Scope) core.Node {
 	followed := func() bool {
 		f := d.feed.Get()
 		if d.a.usesLocalFollows() {
@@ -746,25 +769,23 @@ func (d *detail) authorHeader(cx *core.Scope) core.Node {
 		}
 		return f.AuthorFollowed
 	}
-	return row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
-		core.View{Style: fill, Children: []core.Node{d.a.feedHeader(cx, d.feed.Get, 40, nil, nil)}},
-		dynamicShape(cx, func() bool {
-			f := d.feed.Get()
-			uid := d.a.account.uid.Get()
-			return f.Author.ID != "" && f.Author.ID != uid
-		}, func(cx *core.Scope, visible bool) core.Node {
-			if !visible {
-				return core.Group{}
-			}
-			return followActionButton(cx, followButtonSpec{
-				followed:           followed,
-				onPress:            d.toggleAuthorFollow,
-				height:             32,
-				hPad:               14,
-				glassFollowedClass: "text-on-surface-variant",
-				nonGlassOutlined:   true,
-			})
-		}))
+	return dynamicShape(cx, func() bool {
+		f := d.feed.Get()
+		uid := d.a.account.uid.Get()
+		return f.Author.ID != "" && f.Author.ID != uid
+	}, func(cx *core.Scope, visible bool) core.Node {
+		if !visible {
+			return core.Group{}
+		}
+		return followActionButton(cx, followButtonSpec{
+			followed:           followed,
+			onPress:            d.toggleAuthorFollow,
+			height:             32,
+			hPad:               14,
+			glassFollowedClass: "text-on-surface-variant",
+			nonGlassOutlined:   true,
+		})
+	})
 }
 
 func (d *detail) toggleAuthorFollow() {
