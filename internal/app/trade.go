@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // tradeBrandsPage browses what second-hand posts sell: a rail of the kinds
@@ -168,16 +169,30 @@ func (a *App) tradeCity() string {
 }
 
 // tradeCityPage lists the second-hand posts of one city: the one the
-// account last asked for, else the city of its profile.
+// account last chose, else the city of its profile. The city is chosen from
+// the region picker.
 func (a *App) tradeCityPage(cx *core.Scope, title string) core.Node {
-	city := a.tradeCity()
-	shown := core.NewSignal(cx, city)
-	typed := core.NewSignal(cx, city)
-	var field core.Ref
-	show := func(string) {
-		field.Blur()
-		name := strings.TrimSuffix(strings.TrimSpace(typed.GetUntracked()), "市")
-		if name == "" || name == shown.GetUntracked() {
+	shown := core.NewSignal(cx, a.tradeCity())
+	choosing := core.NewSignal(cx, false)
+	province, city := core.NewSignal(cx, ""), core.NewSignal(cx, "")
+	opened := core.NewSignal(cx, 0)
+	open := func() {
+		province.Set("")
+		city.Set("")
+		if i, j, ok := matchRegion("", shown.GetUntracked(), false); ok {
+			province.Set(chinaRegions[i].short)
+			city.Set(chinaRegions[i].places(false)[j].short)
+		}
+		opened.Set(opened.GetUntracked() + 1)
+		choosing.Set(true)
+		diaglog.Infof("trade: city picker opened")
+	}
+	choose := func() {
+		// The second-hand list names a city by its short name ("深圳").
+		name := city.GetUntracked()
+		choosing.Set(false)
+		diaglog.Infof("trade: city picker closed changed=%t", name != shown.GetUntracked())
+		if name == shown.GetUntracked() {
 			return
 		}
 		a.local.TradeCity = name
@@ -185,21 +200,33 @@ func (a *App) tradeCityPage(cx *core.Scope, title string) core.Node {
 		shown.Set(name)
 	}
 	bar := row(core.Style{Padding: core.Edges{Top: 4, Right: 16, Bottom: 8, Left: 16}, Gap: 8, AlignItems: core.AlignCenter}, "",
-		row(fill.Merge(core.Style{Height: core.Pt(40), Padding: core.Symmetric(0, 16), CornerRadius: 20, AlignItems: core.AlignCenter}), "bg-surface-container-high",
-			core.Input{Ref: &field, Value: typed.Get, OnChange: typed.Set, OnSubmit: show, Placeholder: "城市，如 大连", Label: "城市",
-				ReturnKeyType: core.ReturnKeySearch, Class: "text-on-surface",
-				Style: func() core.Style {
-					st := textStyle(textSecondary, 400)
-					st.FlexGrow, st.MinWidth = 1, core.Pt(0)
-					return st
-				}()}),
-		tonalButton("查看", func() { show("") }))
+		core.Text{ContentFunc: func() string {
+			if name := shown.Get(); name != "" {
+				return "当前城市：" + name
+			}
+			return "未选择城市"
+		}, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 500))},
+		tonalButton("切换城市", open))
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		name := shown.Get()
 		if name == "" {
-			return statusBlock("选择城市", "输入城市名查看当地的二手帖子。", "", nil)
+			return statusBlock("选择城市", "选择城市后查看当地的二手帖子。", "选择城市", open)
 		}
 		return a.entryList(cx, a.newPageList(cx, backend.TradeListURL("", name), title, nil, 0, ""), listSpec{pushed: true})
 	})
-	return a.screen(titled(title), nil, bar, column(fill, "", list))
+	cancel := func() {
+		choosing.Set(false)
+		diaglog.Infof("trade: city picker closed changed=false")
+	}
+	sheet := a.bottomSheet(choosing.Get, cancel,
+		column(core.Style{Gap: sheetGap}, "",
+			label("选择城市", textTitle, 500, "text-on-surface"),
+			// Built anew on each opening, to show the city chosen before.
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				opened.Get()
+				return regionPicker(cx, province, city, false)
+			}),
+			row(core.Style{Gap: 8}, "", spacer, textButton("取消", cancel),
+				filledButton("确定", func() bool { return city.Get() != "" }, choose))))
+	return a.screen(titled(title), nil, bar, column(fill, "", list), sheet)
 }

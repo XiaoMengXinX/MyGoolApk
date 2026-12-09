@@ -240,7 +240,13 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 		bio := core.NewSignal(cx, p.Bio)
 		gender := core.NewSignal(cx, p.Gender)
 		birthday := core.NewSignal(cx, p.Birthday)
-		province, city := core.NewSignal(cx, p.Province), core.NewSignal(cx, p.City)
+		// The picker shows the region the profile keeps, by the short names
+		// Coolapk takes.
+		province, city := core.NewSignal(cx, ""), core.NewSignal(cx, "")
+		if i, j, ok := matchRegion(p.Province, p.City, true); ok {
+			province.Set(chinaRegions[i].short)
+			city.Set(chinaRegions[i].cities[j].short)
+		}
 		input := func(name, placeholder string, value *core.Signal[string], multiline bool) core.Input {
 			height := core.Points(50)
 			if multiline {
@@ -251,6 +257,7 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(height), Padding: core.All(12), CornerRadius: 12})}
 		}
 		var edit, extra core.Node
+		var submit func()
 		switch kind {
 		case backend.ProfileBio:
 			bioInput := input("个人签名", "输入签名", bio, true)
@@ -273,12 +280,14 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 			)
 		case backend.ProfileBirthday:
 			edit = birthdayPicker(cx, birthday, time.Now())
-			extra = textButton("设为保密", func() { birthday.Set(time.Time{}) })
+			// Keeping it private saves at once, as the choice needs no more.
+			extra = textButton("设为保密", func() { birthday.Set(time.Time{}); submit() })
 		case backend.ProfileRegion:
-			edit = core.Group{sheetTextField(cx, input("省份", "省份", province, false)), sheetTextField(cx, input("城市", "城市", city, false))}
-			extra = textButton("设为保密", func() { province.Set(""); city.Set("") })
+			edit = regionPicker(cx, province, city, true)
+			extra = textButton("设为保密", func() { province.Set(""); city.Set(""); submit() })
 		}
-		submit := func() {
+		regionChosen := func() bool { return kind != backend.ProfileRegion || city.Get() != "" }
+		submit = func() {
 			p.Bio, p.Gender = strings.TrimSpace(bio.GetUntracked()), gender.GetUntracked()
 			p.Province, p.City = strings.TrimSpace(province.GetUntracked()), strings.TrimSpace(city.GetUntracked())
 			p.Birthday = birthday.GetUntracked()
@@ -293,7 +302,7 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 				cx.DismissKeyboard()
 				dismiss()
 			}), filledButton("保存", func() bool {
-				return !saving.Get() && (kind != backend.ProfileBio || textUnits(bio.Get()) <= profileBioLimit)
+				return !saving.Get() && regionChosen() && (kind != backend.ProfileBio || textUnits(bio.Get()) <= profileBioLimit)
 			}, submit)))
 	}))
 	return a.screen(titled("编辑资料"), nil,
