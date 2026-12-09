@@ -103,6 +103,29 @@ func TestDailyNewsCarouselIsClassifiedAsOneCard(t *testing.T) {
 	}
 }
 
+func TestFabCardOpensTopicWriters(t *testing.T) {
+	objects, err := decodeAPIObjects(json.RawMessage(`[
+		{"entityType":"card","entityTemplate":"fabCard","entities":[
+			{"entityType":"fab","title":"发布科技资讯→","url":"/feed/writer?type=topic&tag=今日热点&orderBy=lastupdate"},
+			{"entityType":"fab","title":"无话题","url":"/feed/writer?type=topic"}
+		]}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	if len(entries) != 1 || entries[0].Card == nil || entries[0].Card.Kind != backend.CardFab {
+		t.Fatalf("entries = %+v", entries)
+	}
+	items := entries[0].Card.Items
+	if len(items) != 1 || items[0].Title != "发布科技资讯" {
+		t.Fatalf("items = %+v", items)
+	}
+	if target := backend.ResolveLink(items[0].URL); target.Kind != backend.LinkTopicWriter || target.Param != "今日热点" {
+		t.Errorf("link = %+v", target)
+	}
+}
+
 func TestDailyNewsPresentation(t *testing.T) {
 	objects, err := decodeAPIObjects(json.RawMessage(`[
 		{"entityType":"card","entityTemplate":"imageTextGridCard","entities":[{"entityType":"imageText","title":"芯片开售","url":"/feed/1","pic":"https://image.coolapk.com/a.jpg"},{"entityType":"imageText","title":"手机销量","url":"/feed/2","pic":"https://image.coolapk.com/b.jpg"}]},

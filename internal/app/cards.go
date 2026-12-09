@@ -28,6 +28,8 @@ type pageList struct {
 	url, title        string
 	contentURL        string
 	deviceEnvironment *core.Signal[*backend.Card]
+	// fab is the page's own ways to post (CardFab), nil when it has none.
+	fab *core.Signal[*backend.Card]
 	// split lets the caller display the tabs of a page as separate lists.
 	split      bool
 	head       []backend.PageEntry
@@ -37,7 +39,8 @@ type pageList struct {
 
 // newPageList lists url and fetches a selector's child only when it has its own list.
 func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.PageEntry, chosen int, source string) *pageList {
-	l := &pageList{chosen: core.NewSignal(cx, chosen), pageTitle: core.NewSignal(cx, title), head: head, url: source, inlineTab: -1}
+	l := &pageList{chosen: core.NewSignal(cx, chosen), pageTitle: core.NewSignal(cx, title), head: head, url: source, inlineTab: -1,
+		fab: core.NewSignal[*backend.Card](cx, nil)}
 	if url == backend.DigitalPhoneURL && (cx.Env().OS() == core.OSIOS || cx.Env().OS() == core.OSAndroid) {
 		l.deviceEnvironment = core.NewSignal[*backend.Card](cx, nil)
 	}
@@ -65,8 +68,17 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 				return pageBatch[backend.PageEntry]{unchanged: true}, nil
 			}
 			var pageTitle string
-			if page == 1 && src == "" {
+			var fab *backend.Card
+			readPage := page == 1 && src == ""
+			if readPage {
 				pageTitle = r.Title
+				r.Entries = slices.DeleteFunc(r.Entries, func(e backend.PageEntry) bool {
+					if e.Card != nil && e.Card.Kind == backend.CardFab {
+						fab = e.Card
+						return true
+					}
+					return false
+				})
 				for i, e := range r.Entries {
 					c := e.Card
 					if c == nil || !c.Chooses() {
@@ -118,6 +130,9 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 					l.setChosen(picked)
 					if pageTitle != "" {
 						l.pageTitle.Set(pageTitle)
+					}
+					if readPage {
+						l.fab.Set(fab)
 					}
 				}
 			}}, nil

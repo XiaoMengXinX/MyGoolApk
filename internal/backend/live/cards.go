@@ -46,6 +46,7 @@ var cardKinds = map[string]backend.CardKind{
 	"listCard":                backend.CardList,
 	"productConfigList":       backend.CardConfigs,
 	"subTabFeedCard6":         backend.CardLowestPrice,
+	"fabCard":                 backend.CardFab,
 }
 
 // cardFromObject reads a server card, or nil when the app does not show it
@@ -69,6 +70,13 @@ func cardFromObject(o map[string]any) *backend.Card {
 		}
 		c.Title, c.Price = "到手价", amount
 		c.Subtitle = firstAPIString(extra, "update_time")
+		return c
+	}
+	if kind == backend.CardFab {
+		c.Items = fabItems(entities)
+		if len(c.Items) == 0 {
+			return nil
+		}
 		return c
 	}
 	page := firstAPIString(extra, "cardPageName")
@@ -191,6 +199,28 @@ func cardFromObject(o map[string]any) *backend.Card {
 		}
 	}
 	return c
+}
+
+// fabItems reads the topics a fabCard posts to. Its items link the
+// official writer with a topic (/feed/writer?type=topic&tag=…), which opens
+// the writer for that topic.
+func fabItems(entities []map[string]any) []backend.CardItem {
+	var items []backend.CardItem
+	for _, e := range entities {
+		link, err := url.Parse(firstAPIString(e, "url"))
+		if err != nil || link.Path != "/feed/writer" {
+			continue
+		}
+		tag := link.Query().Get("tag")
+		if tag == "" {
+			continue
+		}
+		items = append(items, backend.CardItem{
+			Title: strings.TrimSpace(strings.TrimSuffix(firstAPIString(e, "title"), "→")),
+			URL:   "/feed/writer?type=feed&targetType=topic&tag=" + url.QueryEscape(tag),
+		})
+	}
+	return items
 }
 
 // dimensionRatio reads the shape a card's extraData asks its pictures to

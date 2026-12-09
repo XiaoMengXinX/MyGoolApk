@@ -235,6 +235,9 @@ const (
 	CardLowestPrice
 	// CardFooterLink opens the full list at the end of a preview.
 	CardFooterLink
+	// CardFab is the page's own ways to post (fabCard): each item opens the
+	// writer for a topic. The page offers them by its title, not as a row.
+	CardFab
 )
 
 // Card is a card of a server page.

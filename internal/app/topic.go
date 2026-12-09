@@ -417,7 +417,7 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 	})
 	// A page that ends with tabs swipes between their lists as the home tabs
 	// do, under the cards before them.
-	return a.glassScreen(cx, l.pageTitle.Get, nil, func(cx *core.Scope) core.Node {
+	return a.glassScreen(cx, l.pageTitle.Get, a.fabMenu(l), func(cx *core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			n := at.Get()
 			if n < 0 {
@@ -440,6 +440,22 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 			}
 			return g.view(cx, nil)
 		})
+	})
+}
+
+// fabMenu offers the topics the page of l posts to, as the official client's
+// floating button does.
+func (a *App) fabMenu(l *pageList) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		c := l.fab.Get()
+		if c == nil {
+			return core.Group{}
+		}
+		items := make([]core.Node, len(c.Items))
+		for i, it := range c.Items {
+			items[i] = popupAction(&symbols.Comment, it.Title, func() { a.openURL(it.URL) })
+		}
+		return actionPopup(core.PlaceBottom, core.AlignEnd, "发布", menuIcon(&symbols.Add, "text-on-surface"), items...)
 	})
 }
 
