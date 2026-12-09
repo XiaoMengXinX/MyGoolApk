@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -375,6 +376,8 @@ type listSpec struct {
 	// inSheet says the list is in a sheet, under no top bar of its own.
 	inSheet     bool
 	manualStart bool
+	// width, when set, follows the list's width.
+	width *core.Signal[core.Points]
 }
 
 // pagerList shows a pager as a virtual list with its loading, empty, error
@@ -522,6 +525,14 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		OnRefresh:         refresh,
 		Refreshing:        p.refreshing.Get,
 		Style:             fill,
+	}
+	if spec.width != nil {
+		list.OnLayout = func(b core.Bounds) {
+			// Fractions of a point would lay the rows out again for nothing.
+			if math.Abs(float64(b.Size.Width-spec.width.GetUntracked())) >= 1 {
+				spec.width.Set(b.Size.Width)
+			}
+		}
 	}
 	return pagerListView{list: list, refreshTop: spec.refreshTop, pull: spec.pull}
 }

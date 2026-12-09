@@ -461,9 +461,12 @@ type Feed struct {
 	Tags     []string
 	Title    string
 	// Price is what a second-hand post asks, as "¥2100", "" for the others.
-	Price   string
-	Content string
-	Rich    []RichSpan
+	Price string
+	// TradeSource names the market a second-hand post links to ("闲鱼"),
+	// and TradePlace where the seller is ("广东 中山").
+	TradeSource, TradePlace string
+	Content                 string
+	Rich                    []RichSpan
 	// Markup is the original body of a detail response, before whitespace
 	// and formatting are flattened for a feed card.
 	Markup    string

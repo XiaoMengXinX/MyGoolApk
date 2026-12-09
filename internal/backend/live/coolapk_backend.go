@@ -472,6 +472,10 @@ func feedFromObject(object map[string]any) backend.Feed {
 		} else if value == "价格面议" {
 			feed.Price = value
 		}
+		if apiInt(trade, "is_link") == 1 {
+			feed.TradeSource = firstAPIString(trade, "link_source")
+		}
+		feed.TradePlace = joinPlace(firstAPIString(trade, "province"), firstAPIString(trade, "city"))
 	}
 	if link := firstAPIString(object, "extra_url"); link != "" {
 		feed.Link = &backend.Link{
@@ -560,6 +564,18 @@ func blocksFromObject(object map[string]any) []backend.Block {
 		}
 	}
 	return blocks
+}
+
+// joinPlace names a province and a city in it, once when they are the same
+// (a municipality).
+func joinPlace(province, city string) string {
+	switch {
+	case province == "" || province == city:
+		return city
+	case city == "":
+		return province
+	}
+	return province + " " + city
 }
 
 // postKindFromAPI maps the feedType of a post.

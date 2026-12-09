@@ -640,18 +640,44 @@ func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]
 	firstRank := core.NewMemo(cx, func() int {
 		return slices.IndexFunc(rows(l.p.items.Get()), func(e backend.PageEntry) bool { return e.Ranked })
 	})
-	return pagerRows(cx, l.p, rows, entryKey, spec,
-		func(cx *core.Scope, get func() backend.PageEntry, r core.ListRow) core.Node {
-			return a.entryView(cx, get, l, func(cx *core.Scope) core.Node {
-				item := func() backend.CardItem { return catalogItem(get()) }
-				if get().Timeline {
-					return a.timelineRow(cx, item, r.First, func() bool { return r.Index() == len(rows(l.p.items.Get()))-1 })
+	// Second-hand and picture lists show their posts in a staggered grid as
+	// wide as the list.
+	width := core.NewSignal(cx, cx.Env().Window().Width)
+	spec.width = width
+	lines := func(items []backend.PageEntry) []entryLine {
+		return entryLines(rows(items), width.Get(), l.p.loaded.Get() && !l.p.hasMore.Get())
+	}
+	return pagerRows(cx, l.p, lines, func(line entryLine) string { return line.key }, spec,
+		func(cx *core.Scope, getLine func() entryLine, _ core.ListRow) core.Node {
+			return dynamicShape(cx, func() string {
+				if line := getLine(); line.entry == nil {
+					return line.key
 				}
-				return a.ratedItemRow(cx, item, func() int {
-					if !get().Ranked {
-						return 0
+				return ""
+			}, func(cx *core.Scope, band string) core.Node {
+				if band != "" {
+					// The band's key names its posts, so it is built again only
+					// when the key changes, not as other pages arrive.
+					return a.staggerBand(cx, core.Untracked(cx, getLine))
+				}
+				get := func() backend.PageEntry {
+					if e := getLine().entry; e != nil {
+						return *e
 					}
-					return r.Index() - firstRank.Get() + 1
+					return backend.PageEntry{}
+				}
+				index := func() int { return getLine().index }
+				return a.entryView(cx, get, l, func(cx *core.Scope) core.Node {
+					item := func() backend.CardItem { return catalogItem(get()) }
+					if get().Timeline {
+						return a.timelineRow(cx, item, func() bool { return index() == 0 }, func() bool { return index() == len(rows(l.p.items.Get()))-1 })
+					}
+					return a.ratedItemRow(cx, item, func() int {
+						if !get().Ranked {
+							return 0
+						}
+						return index() - firstRank.Get() + 1
+					})
 				})
 			})
 		})
