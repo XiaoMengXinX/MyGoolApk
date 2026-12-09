@@ -267,10 +267,13 @@ func (g *tabGroup) reload(kinds ...tabKind) {
 // view shows the tabs of g over its swiping pages.
 func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) core.Node {
 	var over *headed
+	var listRefs []*core.Signal[*core.Ref]
 	android := cx.Env().OS() == core.OSAndroid
 	webScrolls := make(map[int]*core.Ref)
 	if g.head != nil {
+		listRefs = make([]*core.Signal[*core.Ref], len(g.tabs))
 		for i, tab := range g.tabs {
+			listRefs[i] = core.NewSignal[*core.Ref](cx, nil)
 			if tab.Kind == tabWeb && !android {
 				webScrolls[i] = new(core.Ref)
 			}
@@ -279,10 +282,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			if ref := webScrolls[i]; ref != nil {
 				return ref
 			}
-			if l := g.lists[i]; l != nil {
-				return &l.p.list
-			}
-			return nil
+			return listRefs[i].Get()
 		})
 		over.clearTabBackdrop = g.liquidSort
 	}
@@ -347,6 +347,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 							})
 						}
 						if over != nil {
+							listRefs[i].Set(&l.p.list)
 							spec = over.under(cx, i, spec, func() { l.p.items.Get(); l.p.loaded.Get() })
 						}
 						switch g.tabs[i].URL {

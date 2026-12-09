@@ -1,12 +1,12 @@
 module app
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/XiaoMengXinX/CoolapkApi-Go v0.0.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/makiuchi-d/gozxing v0.1.1
-	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208
+	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208.0.20261209132530-10ad9b7684d5
 	github.com/sashabaranov/go-openai v1.44.0
 	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
 	github.com/worldiety/material-color-utilities v0.0.0-20250324124753-a84b74640c16

@@ -339,7 +339,7 @@ func (h *headed) view(cx *core.Scope, head, bar, pages core.Node) core.Node {
 		PointerEvents: core.PointerEventsBoxNone,
 		StyleFunc:     func() core.Style { return core.Style{Top: core.Pt(h.inset())} },
 		// The head and the bar lie over the lists. Route their scrolls to the visible list.
-		ScrollTarget: func() *core.Ref { return h.list(h.shown.GetUntracked()) },
+		ScrollTarget: func() *core.Ref { return h.list(h.shown.Get()) },
 		Children:     []core.Node{chrome},
 	})
 	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}),
