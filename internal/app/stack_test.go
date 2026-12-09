@@ -97,6 +97,47 @@ func TestPageStackBlocksPressesDuringSlides(t *testing.T) {
 	}
 }
 
+func TestPageStackKeepsSettledPredictiveBackStyle(t *testing.T) {
+	var stack *pageStack
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{size: core.NewMemo(cx, func() sizeClass { return compact })}
+		stack = a.newPageStack(cx)
+		return stack.view(cx, func(*core.Scope) core.Node { return core.Group{} },
+			func(_ *core.Scope, r route) core.Node { return core.View{TestID: r.kind, Style: fill} })
+	}, nsgotest.Size(400, 700), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
+	push := func(kind string) {
+		app.Post(func() { stack.Push(route{kind: kind}) })
+		app.FastForward(pageEntryDelay + pageMotion)
+	}
+	layerStyle := func() nsgotest.ViewStyle {
+		return app.Find("id:" + routeSettings).Parent.Parent.Style
+	}
+	push(routeSettings)
+	push(routeAppearanceSettings)
+	app.Post(stack.dropTop)
+	app.Settle()
+	settled := layerStyle()
+	if settled.Transform.TranslateX != 0 || settled.Transition.Duration != 0 {
+		t.Fatalf("revealed style: transform=%+v transition=%+v", settled.Transform, settled.Transition)
+	}
+	app.FastForward(time.Second)
+	if got := layerStyle(); got.Transform != settled.Transform || got.Transition != settled.Transition {
+		t.Fatalf("revealed style changed at rest: transform=%+v transition=%+v", got.Transform, got.Transition)
+	}
+	push(routeAppearanceSettings)
+	if got := layerStyle(); got.Transform.TranslateX == 0 || got.Transition.Duration != pageMotion {
+		t.Fatalf("covered style after push: transform=%+v transition=%+v", got.Transform, got.Transition)
+	}
+	app.Post(stack.dropTop)
+	app.Settle()
+	app.Post(func() { stack.Pop() })
+	app.Settle()
+	if got := layerStyle(); got.Transition.Duration != pageMotion {
+		t.Fatalf("ordinary back transition = %s, want %s", got.Transition.Duration, pageMotion)
+	}
+}
+
 func TestDesktopDetailPageUsesWideContent(t *testing.T) {
 	for _, os := range []core.OS{core.OSMacOS, core.OSWindows, core.OSLinux} {
 		t.Run(string(os), func(t *testing.T) {

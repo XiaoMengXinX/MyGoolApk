@@ -90,11 +90,9 @@ type pageStack struct {
 	// gesture uncovers under the first page.
 	shell, shellScrim core.Ref
 	detailPane        core.Ref
-	// settling is set as a back gesture has moved the layers where they go:
-	// they take their places without their transitions.
-	settling      *core.Signal[bool]
-	transitioning *core.Signal[bool]
-	resumeInput   func() bool
+	settling          *core.Signal[bool]
+	transitioning     *core.Signal[bool]
+	resumeInput       func() bool
 }
 
 func (a *App) newPageStack(cx *core.Scope) *pageStack {
@@ -174,6 +172,7 @@ func (s *pageStack) Push(r route) {
 	// The stack owns the layer and its timer: a push from a sheet that
 	// closes as it pushes would otherwise take them away with the sheet.
 	s.cx.Run(func() {
+		s.settling.Set(false)
 		s.nextID++
 		reduceMotion := s.cx.Env().ReduceMotion()
 		l := &pageLayer{id: s.nextID, route: r, shown: core.NewSignal(s.cx, reduceMotion), leaving: core.NewSignal(s.cx, false)}
@@ -270,15 +269,13 @@ func (s *pageStack) dropTop() {
 	if l == nil {
 		return
 	}
+	diaglog.Infof("nav: predictive back from %s", l.route.kind)
+	noteFrameActivity()
 	s.settling.Set(true)
 	s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
-	s.cx.Run(func() {
-		s.cx.AfterFunc(pageMotion, func() { s.settling.Set(false) })
-	})
 }
 
-// motion is how a layer moves to where it goes: pageTransition, or at once
-// while settling.
+// motion gives a predictively uncovered layer its settled style until the next ordinary page move.
 func (s *pageStack) motion() core.Transition {
 	if s.settling.Get() || s.cx.Env().ReduceMotion() {
 		return core.Transition{}
@@ -306,6 +303,7 @@ func (s *pageStack) leave(l *pageLayer) {
 	remove := func() {
 		s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
 	}
+	s.settling.Set(false)
 	if s.cx.Env().ReduceMotion() {
 		remove()
 		return
