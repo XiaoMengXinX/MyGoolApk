@@ -43,6 +43,7 @@ type localState struct {
 	HideHotSearches      bool                         `json:"hideHotSearches,omitempty"`
 	HideNews             bool                         `json:"hideNews,omitempty"`
 	HideRecentVisits     bool                         `json:"hideRecentVisits,omitempty"`
+	DetailAuthor         detailAuthor                 `json:"detailAuthor,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`

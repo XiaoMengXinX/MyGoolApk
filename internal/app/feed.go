@@ -251,10 +251,18 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 			)),
 		core.View{Style: core.Style{FlexGrow: 1}, PointerEvents: core.PointerEventsNone},
 		badge,
+		feedBadges(cx, get),
+		menu,
+	))
+}
+
+// feedBadges marks a post private and names its kind, but for plain posts
+// and ratings, which head their text with their own tags.
+func feedBadges(cx *core.Scope, get func() backend.Feed) core.Node {
+	return core.Group{
 		core.Show{When: func() bool { return get().Private }, Then: func(*core.Scope) core.Node {
 			return pill(func() string { return "私密" }, "bg-surface-container-highest text-on-surface-variant")
 		}},
-		// A rating heads its text with its own tags.
 		dynamicShape(cx, func() backend.PostKind { return get().Kind }, func(cx *core.Scope, kind backend.PostKind) core.Node {
 			switch kind {
 			case backend.PostText, backend.PostRating:
@@ -267,8 +275,7 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 				return tonalPill(kind.Label)
 			}
 		}),
-		menu,
-	))
+	}
 }
 
 // feedMeta is the line under a post's author: when or why it shows, the

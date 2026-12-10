@@ -132,12 +132,12 @@ func TestGlassDetailFollowButtonPreservesNodeAcrossToggle(t *testing.T) {
 			app.Submit("id:search-field")
 			settle(app)
 
-			before := app.Find("role:button 关注")
+			before := app.Find("id:list >> role:button 关注")
 			beforeID := before.ID
-			app.Press("role:button 关注")
+			app.Press("id:list >> role:button 关注")
 			settle(app)
 
-			after := app.Find("role:button 取消关注")
+			after := app.Find("id:list >> role:button 取消关注")
 			if after.ID != beforeID {
 				t.Fatalf("follow button node was destroyed and recreated across toggle: before=%d after=%d", beforeID, after.ID)
 			}

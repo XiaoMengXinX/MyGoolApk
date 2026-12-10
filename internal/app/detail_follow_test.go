@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"app/internal/backend"
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -35,24 +38,24 @@ func TestDetailAuthorFollow(t *testing.T) {
 	app := start(t, b)
 	openCard(app)
 	settle(app)
-	app.Press("role:button 关注")
+	app.Press("id:list >> role:button 关注")
 	settle(app)
-	if !shows(app, "role:button 取消关注") || !shows(app, "text:已关注") {
+	if !shows(app, "id:list >> role:button 取消关注") || !shows(app, "text:已关注") {
 		t.Fatalf("the author is not shown as followed:\n%s", app.Dump())
 	}
-	app.Press("role:button 取消关注")
+	app.Press("id:list >> role:button 取消关注")
 	if alerts := app.Alerts(); len(alerts) != 1 || alerts[0].Title != "取消关注？" {
 		t.Fatalf("unfollow confirmation = %+v", alerts)
 	}
 	app.Answer(0)
 	settle(app)
-	if !shows(app, "role:button 取消关注") {
+	if !shows(app, "id:list >> role:button 取消关注") {
 		t.Fatal("cancelling changed the follow state")
 	}
-	app.Press("role:button 取消关注")
+	app.Press("id:list >> role:button 取消关注")
 	app.Answer(1)
 	settle(app)
-	if !shows(app, "role:button 关注") {
+	if !shows(app, "id:list >> role:button 关注") {
 		t.Fatal("the author is still shown as followed")
 	}
 	b.mu.Lock()
@@ -68,9 +71,9 @@ func TestDetailAuthorFollowFailure(t *testing.T) {
 	app := start(t, b)
 	openCard(app)
 	settle(app)
-	app.Press("role:button 关注")
+	app.Press("id:list >> role:button 关注")
 	settle(app)
-	if !shows(app, "role:button 关注") || shows(app, "role:button 取消关注") {
+	if !shows(app, "id:list >> role:button 关注") || shows(app, "role:button 取消关注") {
 		t.Fatal("a failed follow changed the button state")
 	}
 	if !shows(app, "text:关注失败：request failed") {
@@ -84,7 +87,7 @@ func TestOwnPostAuthorHeader(t *testing.T) {
 	app := start(t, b)
 	openCard(app)
 	settle(app)
-	if shows(app, "role:button 关注") || shows(app, "role:button 取消关注") {
+	if shows(app, "id:list >> role:button 关注") || shows(app, "role:button 取消关注") {
 		t.Fatal("own post offers an author follow action")
 	}
 }
@@ -113,7 +116,7 @@ func TestSignedInAuthorFollowCanUseLocalData(t *testing.T) {
 	app.Press("role:tab 首页")
 	settle(app)
 	openCard(app)
-	app.Press("role:button 关注")
+	app.Press("id:list >> role:button 关注")
 	app.WaitFor("text:已关注 >> nth=0", time.Second)
 	if s := loadLocalState(dir); !s.FollowOnDevice || len(s.LocalFollows) != 1 || s.LocalFollows[0].ID != b.feed.Author.ID {
 		t.Errorf("device follow = %+v", s.LocalFollows)
@@ -122,5 +125,109 @@ func TestSignedInAuthorFollowCanUseLocalData(t *testing.T) {
 	defer b.mu.Unlock()
 	if len(b.calls) != 0 {
 		t.Errorf("sent account follow requests: %+v", b.calls)
+	}
+}
+
+type longDetailBackend struct {
+	*authorFollowBackend
+	body string
+}
+
+func (b *longDetailBackend) FeedDetail(ctx context.Context, query backend.FeedDetailQuery) (backend.Feed, error) {
+	f, err := b.authorFollowBackend.FeedDetail(ctx, query)
+	f.Content = b.body
+	return f, err
+}
+
+func TestDetailAuthorScrollsToBar(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  core.Environment
+	}{
+		{"android", core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}},
+		{"ios26", core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &longDetailBackend{
+				authorFollowBackend: &authorFollowBackend{fakeBackend: newFakeBackend()},
+				body:                strings.Repeat("这是一段用于测试顶栏过渡的正文内容。\n\n", 24),
+			}
+			b.uid = "1"
+			app := nsgotest.Start(t, Root(func(_, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
+				return b, nil
+			}), nsgotest.Environment(tc.env), nsgotest.Size(390, 844))
+			settle(app)
+			app.Press("role:button 账号")
+			app.Press("role:button 设置")
+			app.Press("role:button 外观")
+			app.Press("role:radio 滚动后到顶栏")
+			settle(app)
+			app.OpenLinks("coolmarket://feed/1")
+			settle(app)
+
+			title := app.Find("text:/^帖子$/")
+			// title -> titleSlot -> authorRising -> topBarRow
+			barRow := title.Parent.Parent.Parent
+			barScope := fmt.Sprintf("view:%d >> ", barRow.ID)
+			barY := barRow.Bounds().Origin.Y + barRow.Bounds().Size.Height/2
+			titleY := title.Bounds().Origin.Y + title.Bounds().Size.Height/2
+			if d := titleY - barY; d < -4 || d > 4 {
+				t.Errorf("title vertical center = %.1f, bar center = %.1f", titleY, barY)
+			}
+
+			findBarFollow := func(label string) *nsgotest.View {
+				views := app.Query(barScope + "role:button /^" + label + "$/")
+				if len(views) == 0 {
+					return nil
+				}
+				return views[0]
+			}
+			// Before scrolling, the bar's follow wrapper must reject touches and hide from a11y.
+			barFollow := findBarFollow("关注")
+			if barFollow == nil {
+				t.Fatalf("missing top-bar follow button node:\n%s", app.Dump())
+			}
+			trailingX := barFollow.Parent.Parent.Bounds().Origin.X
+			if !barFollow.Parent.Props.ElementsHidden || barFollow.Parent.Props.PointerEvents != core.PointerEventsNone {
+				t.Fatalf("top-bar follow wrapper should be hidden before scroll: hidden=%v pe=%v",
+					barFollow.Parent.Props.ElementsHidden, barFollow.Parent.Props.PointerEvents)
+			}
+
+			list := detailList(t, app.Find("id:post-body"))
+			listSel := fmt.Sprintf("view:%d", list.ID)
+			app.Scroll(listSel, 160)
+			settle(app)
+
+			// Scrolled past the inline author row: the bar's follow button takes touches
+			// without shifting the trailing row.
+			barFollow = findBarFollow("关注")
+			if barFollow == nil {
+				t.Fatalf("missing top-bar follow button after scroll:\n%s", app.Dump())
+			}
+			if got := barFollow.Parent.Parent.Bounds().Origin.X; got != trailingX {
+				t.Errorf("trailing row jumped horizontally: before=%.1f after=%.1f", trailingX, got)
+			}
+			if barFollow.Parent.Props.ElementsHidden || barFollow.Parent.Props.PointerEvents == core.PointerEventsNone {
+				t.Fatalf("top-bar follow wrapper should be active after scroll: hidden=%v pe=%v",
+					barFollow.Parent.Props.ElementsHidden, barFollow.Parent.Props.PointerEvents)
+			}
+			app.Press(fmt.Sprintf("view:%d", barFollow.ID))
+			settle(app)
+			if findBarFollow("取消关注") == nil {
+				t.Fatalf("pressing top bar follow button did not follow author:\n%s", app.Dump())
+			}
+
+			// Scrolling back to the top restores the title and hides the bar's controls.
+			app.Scroll(listSel, -160)
+			settle(app)
+			barFollow = findBarFollow("取消关注")
+			if barFollow == nil {
+				t.Fatalf("missing top-bar follow button after returning to top:\n%s", app.Dump())
+			}
+			if !barFollow.Parent.Props.ElementsHidden || barFollow.Parent.Props.PointerEvents != core.PointerEventsNone {
+				t.Errorf("top-bar follow wrapper remained active after scrolling back to top: hidden=%v pe=%v",
+					barFollow.Parent.Props.ElementsHidden, barFollow.Parent.Props.PointerEvents)
+			}
+		})
 	}
 }

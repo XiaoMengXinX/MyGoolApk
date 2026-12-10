@@ -148,6 +148,7 @@ type backupSettings struct {
 	HideHotSearches    bool           `json:"hideHotSearches,omitempty"`
 	HideNews           bool           `json:"hideNews,omitempty"`
 	HideRecentVisits   bool           `json:"hideRecentVisits,omitempty"`
+	DetailAuthor       detailAuthor   `json:"detailAuthor,omitempty"`
 	HideTrending       bool           `json:"hideTrending,omitempty"` // legacy combined setting
 	PredictiveBack     bool           `json:"predictiveBack"`
 	DesktopListWidth   core.Points    `json:"desktopListWidth"`
@@ -208,7 +209,7 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 		f.Settings = &backupSettings{
 			ThemeMode: s.ThemeMode, TextScale: s.TextScale, Monet: s.Monet, ThemeColor: s.ThemeColor,
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
-			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DisableLiquidGlass: s.DisableLiquidGlass,
+			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, DisableLiquidGlass: s.DisableLiquidGlass,
 			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth,
 			HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			FollowOnDevice: &s.FollowOnDevice, HistoryEnabled: s.HistoryEnabled, OpenClipboardLink: s.OpenClipboardLink, AutoCrashReports: s.AutoCrashReports,
@@ -288,7 +289,7 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.CustomThemeColor, s.BackgroundMode, s.BackgroundColor = d.CustomThemeColor, d.BackgroundMode, d.BackgroundColor
 		s.HideHotSearches = d.HideHotSearches || d.HideTrending
 		s.HideNews = d.HideNews || d.HideTrending
-		s.HideRecentVisits = d.HideRecentVisits
+		s.HideRecentVisits, s.DetailAuthor = d.HideRecentVisits, d.DetailAuthor
 		s.DisableLiquidGlass, s.PredictiveBack, s.DesktopListWidth = d.DisableLiquidGlass, d.PredictiveBack, d.DesktopListWidth
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
 		if d.FollowOnDevice != nil {

@@ -72,6 +72,12 @@ type detail struct {
 	menu     *core.Signal[*backend.Reply]
 	composer *composer
 	share    *shareSheet
+	// authorUnder is whether the author over the post's text has scrolled
+	// under the top bar, which ends authorEnd points down the list.
+	authorUnder *core.Signal[bool]
+	authorEnd   core.Points
+	barAnim     *core.AnimatedValue
+	followAnim  *core.AnimatedValue
 }
 
 func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *detail {
@@ -98,8 +104,28 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		asked:            core.NewSignal(cx, false),
 		documents:        core.NewSignal(cx, new(postDocuments)),
 		markdown:         core.NewSignal(cx, true),
+		authorUnder:      core.NewSignal(cx, false),
+		barAnim:          core.NewAnimatedValue(cx, 0),
+		followAnim:       core.NewAnimatedValue(cx, 0),
 		holdComments:     core.NewSignal(cx, false),
 	}
+	barReady := false
+	cx.Effect(func() {
+		target := 0.0
+		if d.authorUnder.Get() {
+			target = 1.0
+		}
+		if !barReady || cx.Env().ReduceMotion() {
+			barReady = true
+			d.barAnim.Set(target)
+			d.followAnim.Set(target)
+			return
+		}
+		// Start each spring on its own run so mid-flight reversals stay
+		// independent: text settles without bounce while the button blooms.
+		cx.StartAnimation(core.Spring(d.barAnim, target, core.SpringConfig{Stiffness: 380, Damping: 37, Mass: 1}), nil)
+		cx.StartAnimation(core.Spring(d.followAnim, target, core.SpringConfig{Stiffness: 400, Damping: 31, Mass: 1}), nil)
+	})
 	d.share = newShareSheet(cx, a, "https://www.coolapk1s.com/feed/"+id, func() backend.MessageDraft {
 		feed := sharedFeedFromPost(d.feed.GetUntracked())
 		return backend.MessageDraft{SharedFeed: &feed}
@@ -598,15 +624,31 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return "帖子"
 	}
-	// A post names its author in the bar, as the official client does.
-	byAuthor := core.NewMemo(cx, func() bool { return !isVote.Get() && d.feed.Get().Author.ID != "" })
+	// The bar can name the post's author, as the official client does.
+	byAuthor := core.NewMemo(cx, func() detailAuthor {
+		if isVote.Get() || d.feed.Get().Author.ID == "" {
+			return authorOverPost
+		}
+		return a.detailAuthor.Get()
+	})
 	heading := core.Dynamic(func(cx *core.Scope) core.Node {
-		if byAuthor.Get() {
+		switch byAuthor.Get() {
+		case authorInBar:
 			return d.authorHeading(cx)
+		case authorScrollsToBar:
+			return d.authorRising(cx, title)
 		}
 		return a.titleText(title)
 	})
-	follow := core.Show{When: byAuthor.Get, Then: d.followAuthorButton}
+	follow := core.Dynamic(func(cx *core.Scope) core.Node {
+		switch byAuthor.Get() {
+		case authorInBar:
+			return d.followAuthorButton(cx)
+		case authorScrollsToBar:
+			return d.followRising(cx)
+		}
+		return core.Group{}
+	})
 	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet()}
 	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", follow, trailing), func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
@@ -737,14 +779,131 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		},
 	}
 	summary := core.Show{When: func() bool { return d.summaryAction.Get() != summaryNone && !d.summaryError.Get() }, Then: d.summaryCard}
+	author := core.Show{When: func() bool { return a.detailAuthor.Get() != authorInBar }, Then: d.authorHeader}
 	return column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: 20, Left: 16}, Gap: 16}, "bg-background",
-		cover, title, question,
+		author, cover, title, question,
 		dynamicShape(cx, func() bool { return get().BigCover }, func(_ *core.Scope, big bool) core.Node {
 			if big {
 				return core.Group{media, summary, text}
 			}
 			return core.Group{summary, text, media}
 		}), target)
+}
+
+// detailAuthor is where a post's page names its author.
+type detailAuthor int
+
+const (
+	// authorScrollsToBar, the default, names the author over the text, and
+	// in the top bar once that row scrolls under it.
+	authorScrollsToBar detailAuthor = iota
+	authorOverPost
+	authorInBar
+)
+
+// barSlot wraps a top-bar layer driven by animated progress: hidden, it takes
+// no touches and is hidden from accessibility.
+func (d *detail) barSlot(style core.Style, in bool, anim *core.AnimatedStyle, n core.Node) core.Node {
+	style.Animated = anim
+	return core.View{
+		Style: style,
+		StyleFunc: func() core.Style {
+			if d.authorUnder.Get() != in {
+				return core.Style{PointerEvents: core.PointerEventsNone}
+			}
+			return core.Style{}
+		},
+		AccessibilityElementsHidden: func() bool { return d.authorUnder.Get() != in },
+		Children:                    []core.Node{n},
+	}
+}
+
+// authorRising is the top bar's title, which gives way to the post's author
+// once the author over the text scrolls under the bar.
+func (d *detail) authorRising(cx *core.Scope, title func() string) core.Node {
+	// Both layers are full-height centered rows so titleText and authorHeading
+	// flex horizontally and center vertically just as in pageHeadingBar.
+	slot := core.Style{
+		Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Top: core.Pt(0), Bottom: core.Pt(0),
+		Direction: core.Row, AlignItems: core.AlignCenter,
+	}
+	titleAnim := &core.AnimatedStyle{
+		Opacity:    core.Interpolate(d.barAnim, core.Interpolation{Input: []float64{0, 0.38}, Output: []float64{1, 0}, Extrapolate: core.ExtrapolateClamp}),
+		TranslateY: core.Interpolate(d.barAnim, core.Interpolation{Input: []float64{0, 0.58}, Output: []float64{0, -18}, Extrapolate: core.ExtrapolateClamp}),
+	}
+	authorAnim := &core.AnimatedStyle{
+		Opacity:    core.Interpolate(d.barAnim, core.Interpolation{Input: []float64{0.28, 0.82}, Output: []float64{0, 1}, Extrapolate: core.ExtrapolateClamp}),
+		TranslateY: core.Interpolate(d.barAnim, core.Interpolation{Input: []float64{0.12, 1}, Output: []float64{18, 0}, Extrapolate: core.ExtrapolateClamp}),
+	}
+	return core.View{
+		PointerEvents: core.PointerEventsBoxNone,
+		Style: core.Style{
+			FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
+			AlignSelf: core.AlignStretch, Overflow: core.Hidden,
+		},
+		Children: []core.Node{
+			d.barSlot(slot, false, titleAnim, d.a.titleText(title)),
+			d.barSlot(slot, true, authorAnim, d.authorHeading(cx)),
+		},
+	}
+}
+
+// followRising is the follow button blooming into the top bar with the author.
+// On iOS Liquid Glass, the button scales from near-zero at full opacity since
+// UIKit needs glass and its ancestors opaque to sample the backdrop.
+func (d *detail) followRising(cx *core.Scope) core.Node {
+	var anim *core.AnimatedStyle
+	if isIOSGlass(cx) {
+		anim = &core.AnimatedStyle{
+			Scale: core.Interpolate(d.followAnim, core.Interpolation{
+				Input: []float64{0.10, 1}, Output: []float64{0.001, 1},
+				ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend,
+			}),
+		}
+	} else {
+		anim = &core.AnimatedStyle{
+			Opacity: core.Interpolate(d.followAnim, core.Interpolation{
+				Input: []float64{0.10, 0.62}, Output: []float64{0, 1},
+				Extrapolate: core.ExtrapolateClamp,
+			}),
+			Scale: core.Interpolate(d.followAnim, core.Interpolation{
+				Input: []float64{0.10, 1}, Output: []float64{0.68, 1},
+				ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend,
+			}),
+		}
+	}
+	return d.barSlot(core.Style{}, true, anim, d.followAuthorButton(cx))
+}
+
+// postMeta is the line under the author on a post's page, which shows when
+// it was posted whatever list it was opened from.
+func (d *detail) postMeta() string {
+	f := d.feed.Get()
+	f.Source = ""
+	return feedMeta(f)
+}
+
+// authorHeader is the post's author over its text: the avatar and name with
+// the post's kind beside it, over when and where it was posted, and the
+// follow button at the end.
+func (d *detail) authorHeader(cx *core.Scope) core.Node {
+	a := d.a
+	author := func() backend.Author { return d.feed.Get().Author }
+	// A long name gives way to the badges beside it.
+	name := authorName(cx, author, textBody)
+	name.Style.FlexShrink, name.Style.MinWidth = core.Shrink(1), core.Pt(0)
+	return core.View{Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter}, OnLayout: func(b core.Bounds) {
+		d.authorEnd = b.Origin.Y + b.Size.Height
+	}, Children: []core.Node{
+		link("作者主页", func() { a.openUser(author()) },
+			core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+			a.avatar(cx, author, 40),
+			column(core.Style{Gap: 2, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, "",
+				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+					name, feedBadges(cx, d.feed.Get)),
+				core.Text{ContentFunc: d.postMeta, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})),
+		d.followAuthorButton(cx),
+	}}
 }
 
 // authorHeading is the post's author in the top bar: the avatar and name,
@@ -757,7 +916,7 @@ func (d *detail) authorHeading(cx *core.Scope) core.Node {
 		a.avatar(cx, author, 36),
 		column(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, "",
 			authorName(cx, author, textBody),
-			core.Text{ContentFunc: func() string { return feedMeta(d.feed.Get()) }, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}))
+			core.Text{ContentFunc: d.postMeta, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}))
 }
 
 // followAuthorButton follows the post's author, who is not the account.
@@ -1111,6 +1270,15 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 			return nil
 		}, nil)
 		position = offset.Get
+	}
+	report := list.OnScroll
+	list.OnScroll = func(e core.ScrollEvent) {
+		if !e.Stale && d.authorEnd > 0 {
+			d.authorUnder.Set(e.Offset.Y >= d.authorEnd)
+		}
+		if report != nil {
+			report(e)
+		}
 	}
 	list.Header = column(core.Style{}, "",
 		core.View{
