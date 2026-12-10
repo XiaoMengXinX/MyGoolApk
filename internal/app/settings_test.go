@@ -60,7 +60,7 @@ func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
 	settle(app)
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
-	app.Press("role:button 外观")
+	app.Press("role:button 偏好设置")
 
 	const option = "role:switch 预测式返回手势"
 	if !app.Find(option).Props.Checked {
@@ -71,7 +71,7 @@ func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
 		t.Fatal("predictive back should stay off when disabled")
 	}
 	app.Back()
-	app.WaitFor("role:button 外观", time.Second)
+	app.WaitFor("role:button 偏好设置", time.Second)
 }
 
 func TestPreferencesPersist(t *testing.T) {
@@ -239,7 +239,7 @@ func TestPrivacySettingsShowDisabledStatisticsInDevelopment(t *testing.T) {
 	if shows(app, "role:switch 安装与活跃统计") {
 		t.Fatal("statistics switch is visible on the main settings page")
 	}
-	app.Press("role:button 隐私与存储")
+	app.Press("role:button 隐私")
 	app.WaitFor("text:当前版本未启用统计。", time.Second)
 	for _, name := range []string{"遥测数据", "安装与活跃统计", "使用体验统计", "自动上传崩溃日志"} {
 		props := app.Find("role:switch " + name).Props
@@ -247,6 +247,9 @@ func TestPrivacySettingsShowDisabledStatisticsInDevelopment(t *testing.T) {
 			t.Fatalf("%s should be off and disabled in this build", name)
 		}
 	}
+	app.Back()
+	app.WaitFor("role:button 本地数据", time.Second)
+	app.Press("role:button 本地数据")
 	app.Find("role:button 清理图片缓存")
 	app.WaitFor("text:0 B", time.Second)
 	app.Press("role:button 图片缓存上限")

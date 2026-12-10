@@ -679,7 +679,7 @@ func (a *App) uploadSheet(cx *core.Scope, open func() bool, close func()) core.N
 		case !diaglog.CanUpload(posthogReleaseToken):
 			return exportOnly("当前开发构建未配置上报通道，请使用导出日志。")
 		case !telemetryOn(a):
-			return exportOnly("遥测数据已关闭，诊断日志只能导出。在「隐私与存储」中开启遥测数据后可以上传。")
+			return exportOnly("遥测数据已关闭，诊断日志只能导出。在「隐私」中开启遥测数据后可以上传。")
 		}
 		switch u.phase.Get() {
 		case uploadDone:

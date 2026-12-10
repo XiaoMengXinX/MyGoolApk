@@ -58,7 +58,7 @@ func TestAndroidBackClosesChatPanelThenConversation(t *testing.T) {
 	settle(app)
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
-	app.Press("role:button 外观")
+	app.Press("role:button 偏好设置")
 	app.Press("role:switch 预测式返回手势")
 	app.Back()
 	app.Back()

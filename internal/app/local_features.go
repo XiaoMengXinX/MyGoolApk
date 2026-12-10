@@ -89,6 +89,8 @@ func (a *App) localDataPage(cx *core.Scope) core.Node {
 						core.Text{ContentFunc: func() string { return strconv.Itoa(len(a.history.Get())) }, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)},
 						icon(&symbols.ChevronRight, 24, "text-on-surface-variant")), func() { a.push(routeHistory, "local") })
 				}}),
+			settingsLabel("存储"),
+			a.cacheSettings(cx),
 			bottomSpace(24, true),
 		)}})
 }

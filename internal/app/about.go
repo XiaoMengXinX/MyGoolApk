@@ -49,9 +49,6 @@ func (a *App) aboutPage(cx *core.Scope) core.Node {
 				a.openWeb(projectURL)
 			})),
 			a.updateItem(cx),
-			listGroup(listItem(&symbols.BugReport, "诊断与反馈", icon(&symbols.ChevronRight, 24, "text-on-surface-variant"), func() {
-				a.push(routeDiagnostics, "")
-			})),
 			bottomSpace(24, true),
 		)}})
 }

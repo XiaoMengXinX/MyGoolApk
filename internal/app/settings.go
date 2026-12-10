@@ -56,16 +56,22 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 			listGroup(
 				entry(&symbols.Palette, "外观", routeAppearanceSettings),
 				entry(&symbols.Tune, "偏好设置", routePreferences),
-				entry(&symbols.Folder, "隐私与存储", routePrivacySettings),
+				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
+			),
+			listGroup(
 				entry(&symbols.Block, "屏蔽规则", routeBlockRules),
 				entry(&symbols.BookmarkOutline, "本地数据", routeLocalData),
 				entry(&symbols.Upload, "备份与恢复", routeBackup),
-				entry(&symbols.AutoAwesome, "AI 总结", routeAISettings),
+			),
+			listGroup(
+				entry(&symbols.Lock, "隐私", routePrivacySettings),
 				entry(&symbols.Devices, "设备信息", routeDevice),
-				entry(&symbols.BugReport, "诊断与反馈", routeDiagnostics),
 				entry(&symbols.Settings, "高级", routeAdvancedSettings),
 			),
-			listGroup(entry(&symbols.Article, "关于", routeAbout)),
+			listGroup(
+				entry(&symbols.BugReport, "诊断与反馈", routeDiagnostics),
+				entry(&symbols.Article, "关于", routeAbout),
+			),
 			bottomSpace(24, true),
 		)}}
 	}
@@ -129,25 +135,18 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			a.themeColorSetting(),
 			a.backgroundColorSetting(),
 			glassSetting,
-			segmentedSetting(cx, "帖子作者", []string{"正文上方", "滚动切换", "顶栏"},
-				func() int { return slices.Index(authorPlaces, a.detailAuthor.Get()) }, func(i int) {
-					a.local.DetailAuthor = authorPlaces[i]
-					a.saveLocalState()
-					a.detailAuthor.Set(authorPlaces[i])
-					diaglog.Infof("appearance: detail_author=%d", authorPlaces[i])
-				}),
-			a.predictiveBackSetting(),
 			settingsLabel("字体大小"),
 			a.textSizeSetting(cx),
 			bottomSpace(24, true),
 		)}})
 }
 
-// authorPlaces is the order the appearance page offers a post's author in.
+// authorPlaces is the order the preferences page offers a post's author in.
 var authorPlaces = []detailAuthor{authorOverPost, authorScrollsToBar, authorInBar}
 
 func (a *App) preferencesPage(cx *core.Scope) core.Node {
 	audio := core.NewSignal(cx, a.local.LivePhotoAudio)
+	clipboardLink := core.NewSignal(cx, a.local.OpenClipboardLink)
 	return a.screen(titled("偏好设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			settingsLabel("内容显示"),
@@ -184,6 +183,23 @@ func (a *App) preferencesPage(cx *core.Scope) core.Node {
 					a.saveLocalState()
 				}),
 			),
+			settingsLabel("帖子详情"),
+			segmentedSetting(cx, "作者位置", []string{"正文上方", "滚动切换", "顶栏"},
+				func() int { return slices.Index(authorPlaces, a.detailAuthor.Get()) }, func(i int) {
+					a.local.DetailAuthor = authorPlaces[i]
+					a.saveLocalState()
+					a.detailAuthor.Set(authorPlaces[i])
+					diaglog.Infof("settings: detail_author=%d", authorPlaces[i])
+				}),
+			settingsLabel("交互"),
+			listGroup(
+				toggleRow(nil, "自动识别剪贴板链接", clipboardLink.Get, func(on bool) {
+					clipboardLink.Set(on)
+					a.local.OpenClipboardLink = on
+					a.saveLocalState()
+				}),
+				a.predictiveBackSetting(),
+			),
 			bottomSpace(24, true),
 		)}})
 }
@@ -194,30 +210,21 @@ func (a *App) predictiveBackSetting() core.Node {
 		return env.OS() == core.OSAndroid && env.OSVersion().AtLeast(34, 0)
 	}, Then: func(cx *core.Scope) core.Node {
 		enabled := core.NewSignal(cx, a.local.PredictiveBack)
-		return listGroup(toggleRow(nil, "预测式返回手势", enabled.Get, func(on bool) {
+		return toggleRow(nil, "预测式返回手势", enabled.Get, func(on bool) {
 			enabled.Set(on)
 			a.local.PredictiveBack = on
 			a.saveLocalState()
-		}))
+		})
 	}}
 }
 
 func (a *App) privacySettingsPage(cx *core.Scope) core.Node {
-	clipboardLink := core.NewSignal(cx, a.local.OpenClipboardLink)
-	return a.screen(titled("隐私与存储"), nil,
+	return a.screen(titled("隐私"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			core.Show{When: func() bool { return a.account.uid.Get() != "" }, Then: func(*core.Scope) core.Node {
 				return listGroup(listItem(&symbols.Person, "账号隐私", icon(&symbols.ChevronRight, 24, "text-on-surface-variant"),
 					func() { a.push(routeAccountPrivacy, "") }))
 			}},
-			listGroup(
-				toggleRow(&symbols.Link, "自动识别剪贴板链接", clipboardLink.Get, func(on bool) {
-					clipboardLink.Set(on)
-					a.local.OpenClipboardLink = on
-					a.saveLocalState()
-				}),
-			),
-			a.cacheSettings(cx),
 			a.telemetryOptions(cx),
 			bottomSpace(24, true),
 		)}})

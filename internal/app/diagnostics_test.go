@@ -277,7 +277,7 @@ func TestAutomaticCrashReportSwitch(t *testing.T) {
 	settle(app)
 	app.Press("role:button 设置")
 	settle(app)
-	app.Press("role:button 隐私与存储")
+	app.Press("role:button 隐私")
 	settle(app)
 	sw := app.Find("role:switch 自动上传崩溃日志").Props
 	if sw.Disabled || !sw.Checked {
