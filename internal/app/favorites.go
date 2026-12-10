@@ -143,7 +143,7 @@ func (a *App) favoriteSheet() core.Node {
 		})
 		cloudRowsNode := func(cx *core.Scope) core.Node {
 			list := pagerList(cx, collections, listSpec{
-				inSheet: true, noRefresh: true, quietPaging: true, estimatedSize: favoriteFolderHeight,
+				inSheet: true, bleed: sheetSidePadding, noRefresh: true, quietPaging: true, estimatedSize: favoriteFolderHeight,
 				empty: "暂无收藏单", emptyHint: "新建一个收藏单来收藏帖子。",
 			}, func(cx *core.Scope, get func() backend.Collection, _ core.ListRow) core.Node {
 				checked := func() bool {
@@ -252,9 +252,9 @@ func (a *App) favoriteSheet() core.Node {
 				label("收藏到", textTitle, 500, "text-on-surface"), spacer,
 				textButtonWithDisabled("新建收藏单", create, saving.Get)),
 			a.storeChoice(cx, localFavorites, store, saving.Get),
-			core.Scroll{TestID: "favorite-folders", StyleFunc: func() core.Style {
+			sheetScroll(core.Scroll{TestID: "favorite-folders", StyleFunc: func() core.Style {
 				return core.Style{MaxHeight: core.Pt(min(4.5*favoriteFolderHeight, cx.Env().Window().Height*0.42))}
-			}, Children: []core.Node{rows}},
+			}, Children: []core.Node{rows}}),
 			row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", spacer,
 				textButtonWithDisabled("取消", close, saving.Get), filledButton("完成", func() bool { return !saving.Get() }, done)),
 		)

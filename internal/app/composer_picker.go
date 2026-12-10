@@ -180,7 +180,7 @@ func (p *composerPicker) view() core.Node {
 						}
 						return entryKey(entry)
 					})
-					return pagerList(cx, items, listSpec{inSheet: true, empty: "没有匹配结果"}, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+					return pagerList(cx, items, listSpec{inSheet: true, bleed: sheetSidePadding, empty: "没有匹配结果"}, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
 						if kind == composerPickerTopic {
 							item := p.a.selectSearchMatch(cx, false, get, func() { selectEntry(get()) })
 							if isGlassUI(cx) {

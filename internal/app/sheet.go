@@ -300,3 +300,12 @@ func sheetFor[T comparable](key func() T, closed T, build func(cx *core.Scope, v
 		})
 	})
 }
+
+// sheetScroll is s in a sheet padded sheetSidePadding at its sides: it
+// reaches across the padding, so its scroll indicator runs along the
+// sheet's edge rather than over the controls at the ends of its rows.
+func sheetScroll(s core.Scroll) core.Scroll {
+	s.Style.Margin.Left, s.Style.Margin.Right = -sheetSidePadding, -sheetSidePadding
+	s.Children = []core.Node{core.View{Style: core.Style{Padding: core.Edges{Left: sheetSidePadding, Right: sheetSidePadding}}, Children: s.Children}}
+	return s
+}

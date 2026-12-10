@@ -86,7 +86,7 @@ func (s *shareSheet) recipients() core.Node {
 			s.close()
 			s.a.nav.Push(r)
 		}
-		recent := pagerList(cx, conversations, listSpec{inSheet: true, empty: "暂无私信会话"},
+		recent := pagerList(cx, conversations, listSpec{inSheet: true, bleed: sheetSidePadding, empty: "暂无私信会话"},
 			func(cx *core.Scope, get func() backend.Conversation, _ core.ListRow) core.Node {
 				entry := func() backend.PageEntry {
 					c := get()
@@ -114,7 +114,7 @@ func (s *shareSheet) recipients() core.Node {
 						batch.items = slices.DeleteFunc(batch.items, func(e backend.PageEntry) bool { return e.ID == self })
 						return batch, err
 					}, entryKey)
-					return pagerList(cx, results, listSpec{inSheet: true, empty: "没有匹配用户"},
+					return pagerList(cx, results, listSpec{inSheet: true, bleed: sheetSidePadding, empty: "没有匹配用户"},
 						func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
 							return s.a.personOrTopicPickerRow(cx, get, func() {
 								entry := get()

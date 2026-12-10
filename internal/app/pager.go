@@ -374,7 +374,10 @@ type listSpec struct {
 	// inverted puts the first row at the bottom, as a chat does.
 	inverted bool
 	// inSheet says the list is in a sheet, under no top bar of its own.
-	inSheet     bool
+	inSheet bool
+	// bleed is the sheet's side padding, which the list reaches across so
+	// its scroll indicator runs along the sheet's edge, not over its rows.
+	bleed       core.Points
 	manualStart bool
 	// width, when set, follows the list's width.
 	width *core.Signal[core.Points]
@@ -468,6 +471,13 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	if !spec.inverted && !spec.noRefresh {
 		refresh = func() { p.refresh(spec.onRefresh) }
 	}
+	style, inset := fill, func(n core.Node) core.Node { return n }
+	if b := spec.bleed; b > 0 {
+		style = fill.Merge(core.Style{Margin: core.Edges{Left: -b, Right: -b}})
+		inset = func(n core.Node) core.Node {
+			return core.View{Style: core.Style{Padding: core.Edges{Left: b, Right: b}}, Children: []core.Node{n}}
+		}
+	}
 	estimatedSize := spec.estimatedSize
 	if estimatedSize == 0 {
 		estimatedSize = 220
@@ -479,8 +489,8 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		EstimatedSize: estimatedSize,
 		Inverted:      spec.inverted,
 		HideIndicator: hideGlassBar,
-		Header:        core.Group(header),
-		Footer:        footerNode,
+		Header:        inset(core.Group(header)),
+		Footer:        inset(footerNode),
 		Key: func(i int) any {
 			switch kind(i) {
 			case rowItem:
@@ -498,7 +508,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Row: func(cx *core.Scope, r core.ListRow) core.Node {
 			k := core.NewMemo(cx, func() rowKind { return kind(r.Index()) })
 			get := func() R { it, _ := at(r.Index()); return it }
-			return core.Dynamic(func(cx *core.Scope) core.Node {
+			return inset(core.Dynamic(func(cx *core.Scope) core.Node {
 				switch k.Get() {
 				case rowItem:
 					return item(cx, get, r)
@@ -516,7 +526,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 					return statusBlock(spec.empty, spec.emptyHint, "刷新", p.reload)
 				}
 				return pagerFooter(cx, p, spec.inverted)
-			})
+			}))
 		},
 		OnScroll:          scrollReport(cx, spec),
 		OffsetValues:      spec.offset,
@@ -524,7 +534,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		LoadMoreThreshold: 1.5,
 		OnRefresh:         refresh,
 		Refreshing:        p.refreshing.Get,
-		Style:             fill,
+		Style:             style,
 	}
 	if spec.width != nil {
 		list.OnLayout = func(b core.Bounds) {

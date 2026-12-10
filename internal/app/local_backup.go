@@ -883,7 +883,7 @@ func (a *App) backupSheet() core.Node {
 			if !a.sessionBusy.GetUntracked() {
 				a.endBackupFlow()
 			}
-		}, core.Scroll{Style: core.Style{MaxHeight: core.Pt(560)}, Children: []core.Node{rows}})
+		}, sheetScroll(core.Scroll{Style: core.Style{MaxHeight: core.Pt(560)}, Children: []core.Node{rows}}))
 	})
 }
 

@@ -309,7 +309,7 @@ func (a *App) wordSheet() core.Node {
 		return a.bottomSheet(open, close,
 			label("选词屏蔽", textTitle, 500, "text-on-surface"),
 			core.Text{ContentFunc: result, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)},
-			core.Scroll{Style: core.Style{MaxHeight: core.Pt(280)}, Children: []core.Node{tokens}},
+			sheetScroll(core.Scroll{Style: core.Style{MaxHeight: core.Pt(280)}, Children: []core.Node{tokens}}),
 			breaker,
 			column(core.Style{Gap: 8}, "", label("生效范围", textSecondary, 500, "text-on-surface-variant"),
 				a.blockPlaceChoices(places, func() blockPlaces { return placeLocalHome | placeLocalGlobal | placeCloudHome }, false, saving.Get)),

@@ -77,7 +77,7 @@ func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarg
 						}
 					}))
 				}
-				return core.Scroll{Style: core.Style{MaxHeight: core.Pt(360)}, Children: []core.Node{listGroup(rows...)}}
+				return sheetScroll(core.Scroll{Style: core.Style{MaxHeight: core.Pt(360)}, Children: []core.Node{listGroup(rows...)}})
 			}))
 	})
 	return row, sheet
@@ -138,7 +138,7 @@ func publishSectionForm(cx *core.Scope, opt backend.PublishSectionOption, saved 
 		input("config_name", "配置名称")
 	}
 	failure := core.NewSignal(cx, "")
-	return core.Scroll{Style: core.Style{MaxHeight: core.Pt(max(192, cx.Env().Window().Height-cx.Env().KeyboardHeight()-164))},
+	return sheetScroll(core.Scroll{Style: core.Style{MaxHeight: core.Pt(max(192, cx.Env().Window().Height-cx.Env().KeyboardHeight()-164))},
 		Children: []core.Node{column(core.Style{Gap: 8}, "", append(fields,
 			core.Show{When: func() bool { return failure.Get() != "" }, Then: func(*core.Scope) core.Node {
 				return labelFunc(failure.Get, textCaption, 400, "text-error")
@@ -152,7 +152,7 @@ func publishSectionForm(cx *core.Scope, opt backend.PublishSectionOption, saved 
 				cx.DismissKeyboard()
 				choose(backend.PublishSection{ID: opt.ID, Title: opt.Title, Data: data, Category: category.GetUntracked()})
 			}),
-		)...)}}
+		)...)}})
 }
 
 var finalPriceInput = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,2})?$`)
