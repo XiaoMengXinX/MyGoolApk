@@ -1,4 +1,4 @@
-From 99962aa726d0314bb3e7e3175a2a6864441c66f9 Mon Sep 17 00:00:00 2001
+From 2dfdcf9456da960766a028b7f6ba2c2a13b01465 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Tue, 8 Dec 2026 04:07:50 +0800
 Subject: [PATCH] feat(updates): try ordered HTTPS mirrors
@@ -47,10 +47,10 @@ index 000000000..4569c88b8
 +
 +- Try configured HTTPS mirrors for direct updates on Android, macOS and Linux.
 diff --git a/cmd/nsgo/build.go b/cmd/nsgo/build.go
-index 3a960e32d..492318b74 100644
+index 18a141503..f3022c813 100644
 --- a/cmd/nsgo/build.go
 +++ b/cmd/nsgo/build.go
-@@ -2311,6 +2311,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
+@@ -2577,6 +2577,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
  	if err := p.validatePlistMinimum(t); err != nil {
  		return err
  	}
@@ -222,7 +222,7 @@ index 3d1cc73d5..35fdc6297 100644
  				c.Err = errors.New(u.Err)
  			}
 diff --git a/docs/architecture/updates.md b/docs/architecture/updates.md
-index 98a1f3ee9..ec2851d4d 100644
+index 005369a5c..b86f3b65c 100644
 --- a/docs/architecture/updates.md
 +++ b/docs/architecture/updates.md
 @@ -97,6 +97,7 @@ Linux cannot tell a distribution's package from a downloaded one, so its package
@@ -278,7 +278,7 @@ index 65115d0f8..0492e9080 100644
  		c.Interval = time.Duration(seconds) * time.Second
  	}
 diff --git a/internal/driver/services.go b/internal/driver/services.go
-index 06c951690..2f06afcf9 100644
+index cde5c92a7..90da59ece 100644
 --- a/internal/driver/services.go
 +++ b/internal/driver/services.go
 @@ -20,6 +20,7 @@ type Update struct {
@@ -290,12 +290,12 @@ index 06c951690..2f06afcf9 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index 43c22f1f6..6ca517003 100644
+index 10d8f4a22..48a995456 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -776,7 +776,9 @@ func Run(app engine.App, opts Options) {
- 		opts.LaunchedAtLogin = login
- 		s = startOwn(app, opts)
+@@ -825,7 +825,9 @@ func Run(app engine.App, opts Options) {
+ 			})
+ 		}
  	})
 -	startSparkle(opts.Updates)
 +	if closeSources := startSparkle(opts.Updates); closeSources != nil {
@@ -934,10 +934,10 @@ index 94e707d2a..fd902fe40 100644
  	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
  	serve(t, 200, signed)
 diff --git a/project/project.go b/project/project.go
-index e656420f6..cc55961d9 100644
+index 622deebb1..ac89d9477 100644
 --- a/project/project.go
 +++ b/project/project.go
-@@ -564,11 +564,12 @@ type ReleaseConfig struct {
+@@ -782,11 +782,12 @@ type ReleaseConfig struct {
  
  // UpdatesConfig is nsgo.yaml's updates section.
  type UpdatesConfig struct {
@@ -956,10 +956,10 @@ index e656420f6..cc55961d9 100644
  	Interval string `yaml:"interval"`
  }
 diff --git a/project/validate.go b/project/validate.go
-index 522ba8974..b42fc2ff5 100644
+index 67c7c09a3..c12e31a18 100644
 --- a/project/validate.go
 +++ b/project/validate.go
-@@ -754,7 +754,7 @@ func (c *Config) validateUpdates() error {
+@@ -1004,7 +1004,7 @@ func (c *Config) validateUpdates() error {
  		}
  	}
  	if u.Key == "" {
@@ -969,10 +969,10 @@ index 522ba8974..b42fc2ff5 100644
  		}
  		return nil
 diff --git a/skills/nsgo/references/shipping.md b/skills/nsgo/references/shipping.md
-index ce1be2482..ef153e5b8 100644
+index 812de4560..4139bda50 100644
 --- a/skills/nsgo/references/shipping.md
 +++ b/skills/nsgo/references/shipping.md
-@@ -52,6 +52,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre
+@@ -53,6 +53,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre
  
  ## Build
  
