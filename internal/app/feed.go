@@ -517,8 +517,18 @@ func (a *App) imageSet(cx *core.Scope, get func() []backend.Image, n int, detail
 	if n == 1 {
 		return a.singleImage(cx, func() backend.Image { return get()[0] }, detail, func() { a.openImages(get(), 0) })
 	}
-	return a.imageGrid(cx, get, n, 3)
+	grid := a.imageGrid(cx, get, n, 3)
+	if !detail {
+		return grid
+	}
+	// In a wide pane a post's grid stops growing past phone-sized squares,
+	// centered as a single picture is.
+	return core.View{PointerEvents: core.PointerEventsBoxNone,
+		Style: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(postPicturesWidth), AlignSelf: core.AlignCenter}, Children: []core.Node{grid}}
 }
+
+// postPicturesWidth is the widest a post's grid of pictures grows.
+const postPicturesWidth core.Points = 540
 
 // imageGrid shows square crops, which Coolapk serves at 480px.
 func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, n, cols int) core.Node {

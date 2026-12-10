@@ -114,7 +114,8 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string
 					case s.images == 1:
 						kids = append(kids, a.replyImage(cx, func() backend.Image { return get().Images[0] }, func() { a.openImages(get().Images, 0) }))
 					case s.images > 1:
-						kids = append(kids, a.imageGrid(cx, func() []backend.Image { return get().Images }, s.images, 3))
+						kids = append(kids, core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{MaxWidth: core.Pt(commentPicturesWidth)},
+							Children: []core.Node{a.imageGrid(cx, func() []backend.Image { return get().Images }, s.images, 3)}})
 					}
 					return core.Group(kids)
 				}),
@@ -310,8 +311,12 @@ func dynamicShape[S comparable](cx *core.Scope, shape func() S, body func(cx *co
 	return core.Dynamic(func(cx *core.Scope) core.Node { return body(cx, m.Get()) })
 }
 
+// commentPicturesWidth is the widest a comment's pictures grow, about a
+// phone's comment column, so that a wide window keeps them small.
+const commentPicturesWidth core.Points = 360
+
 func (a *App) replyImage(cx *core.Scope, get func() backend.Image, open func()) core.Node {
-	return row(core.Style{}, "", thumbnailButton("查看图片", open, core.Style{Width: core.Pct(60), CornerRadius: 8}, "bg-surface-container-highest",
+	return row(core.Style{}, "", thumbnailButton("查看图片", open, core.Style{Width: core.Pct(60), MaxWidth: core.Pt(commentPicturesWidth * 0.6), CornerRadius: 8}, "bg-surface-container-highest",
 		a.pic(cx, func() string { return inlineImageURL(get(), thumbSmall) }, core.Cover, "", core.Style{Width: core.Pct(100), AspectRatio: 4.0 / 3})))
 }
 
