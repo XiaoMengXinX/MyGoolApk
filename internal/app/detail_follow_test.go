@@ -165,7 +165,14 @@ func TestDetailAuthorScrollsToBar(t *testing.T) {
 			app.OpenLinks("coolmarket://feed/1")
 			settle(app)
 
-			title := app.Find("text:/^帖子$/")
+			// The bar names the post's kind; a tab below may say it too.
+			titles := app.Query("text:/^动态$/")
+			title := titles[0]
+			for _, v := range titles[1:] {
+				if v.WindowFrame().Origin.Y < title.WindowFrame().Origin.Y {
+					title = v
+				}
+			}
 			// title -> titleSlot -> authorRising -> topBarRow
 			barRow := title.Parent.Parent.Parent
 			barScope := fmt.Sprintf("view:%d >> ", barRow.ID)

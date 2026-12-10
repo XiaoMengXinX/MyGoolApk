@@ -618,11 +618,12 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return action
 	})
+	// The bar names the kind of post, as 动态, 图文 or 酷图.
 	title := func() string {
 		if isVote.Get() {
 			return "投票"
 		}
-		return "帖子"
+		return d.feed.Get().ShareLabel()
 	}
 	// The bar can name the post's author, as the official client does.
 	byAuthor := core.NewMemo(cx, func() detailAuthor {
