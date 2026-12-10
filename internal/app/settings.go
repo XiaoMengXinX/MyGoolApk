@@ -152,6 +152,12 @@ func (a *App) preferencesPage(cx *core.Scope) core.Node {
 					a.hideNews.Set(hide)
 					diaglog.Infof("settings: hide_news=%t", hide)
 				}),
+				toggleOptionRow("隐藏常去", "隐藏头条顶部的本机机型和常去话题、数码。", a.hideRecentVisits.Get, nil, func(hide bool) {
+					a.local.HideRecentVisits = hide
+					a.saveLocalState()
+					a.hideRecentVisits.Set(hide)
+					diaglog.Infof("settings: hide_recent_visits=%t", hide)
+				}),
 			),
 			settingsLabel("图片与实况"),
 			listGroup(

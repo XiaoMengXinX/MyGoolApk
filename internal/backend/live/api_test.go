@@ -103,6 +103,19 @@ func TestDailyNewsCarouselIsClassifiedAsOneCard(t *testing.T) {
 	}
 }
 
+func TestHeadlineRecentVisitsCardIsMarked(t *testing.T) {
+	objects, err := decodeAPIObjects(json.RawMessage(`[
+		{"entityType":"card","entityTemplate":"iconMiniScrollCard","url":"#/member/userDeviceWithHitRecentList","extraDataArr":{"cardPageName":"V8_APP_HEADLINE"},"entities":[{"entityType":"topic","title":"OneUI9","url":"/t/OneUI9"}]}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := entriesFromObjects(objects)
+	if len(entries) != 1 || entries[0].Card == nil || !entries[0].Card.RecentVisits {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
+
 func TestFabCardOpensTopicWriters(t *testing.T) {
 	objects, err := decodeAPIObjects(json.RawMessage(`[
 		{"entityType":"card","entityTemplate":"fabCard","entities":[

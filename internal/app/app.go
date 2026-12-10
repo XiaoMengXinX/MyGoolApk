@@ -90,6 +90,7 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.searchKeyword = core.NewSignal(cx, "")
 	a.hideHotSearches = core.NewSignal(cx, a.local.HideHotSearches)
 	a.hideNews = core.NewSignal(cx, a.local.HideNews)
+	a.hideRecentVisits = core.NewSignal(cx, a.local.HideRecentVisits)
 	a.history = core.NewSignalFunc(cx, a.local.History, nil)
 	a.insecureTLS = insecureTLS
 	a.aiSummaryEnabled = core.NewSignal(cx, a.local.AISummaryEnabled)
@@ -178,6 +179,7 @@ type App struct {
 	searchKeyword     *core.Signal[string]
 	hideHotSearches   *core.Signal[bool]
 	hideNews          *core.Signal[bool]
+	hideRecentVisits  *core.Signal[bool]
 	history           *core.Signal[[]historyEntry]
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]

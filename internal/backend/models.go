@@ -244,10 +244,13 @@ const (
 type Card struct {
 	HotSearches bool
 	News        bool
-	Kind        CardKind
-	Title       string
-	Subtitle    string
-	Price       string
+	// RecentVisits is the headline's row of the account's device and the
+	// topics and products it visits most.
+	RecentVisits bool
+	Kind         CardKind
+	Title        string
+	Subtitle     string
+	Price        string
 	// URL, when set, is where the card's title leads, as ResolveLink reads
 	// it, and More what the title says of it.
 	URL        string

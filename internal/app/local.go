@@ -42,6 +42,7 @@ type localState struct {
 	History              []historyEntry               `json:"history,omitempty"`
 	HideHotSearches      bool                         `json:"hideHotSearches,omitempty"`
 	HideNews             bool                         `json:"hideNews,omitempty"`
+	HideRecentVisits     bool                         `json:"hideRecentVisits,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`

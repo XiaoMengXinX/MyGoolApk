@@ -141,10 +141,10 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 	l.p.refreshWithCursor = refreshWithCursor
 	l.p.filter = func(rows []backend.PageEntry) []backend.PageEntry {
 		rows = filterEntries(rows, a.blockFilter(l.homeBlocks))
-		hideHotSearches, hideNews := a.hideHotSearches.GetUntracked(), a.hideNews.GetUntracked()
-		if hideHotSearches || hideNews {
+		hideHotSearches, hideNews, hideVisits := a.hideHotSearches.GetUntracked(), a.hideNews.GetUntracked(), a.hideRecentVisits.GetUntracked()
+		if hideHotSearches || hideNews || hideVisits {
 			rows = slices.DeleteFunc(slices.Clone(rows), func(e backend.PageEntry) bool {
-				return e.Card != nil && (hideHotSearches && e.Card.HotSearches || hideNews && e.Card.News)
+				return e.Card != nil && (hideHotSearches && e.Card.HotSearches || hideNews && e.Card.News || hideVisits && e.Card.RecentVisits)
 			})
 		}
 		return rows
@@ -153,6 +153,7 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 	cx.Effect(func() {
 		a.hideHotSearches.Get()
 		a.hideNews.Get()
+		a.hideRecentVisits.Get()
 		cx.Untrack(l.p.refilter)
 	})
 	a.trackPageList(cx, l)
