@@ -454,8 +454,10 @@ func (d *diagnostics) send(cx *core.Scope, u *upload) {
 	go func() {
 		defer cancel()
 		id, err := report(ctx)
-		// Post skips a closed sheet, whose request its context stopped.
 		cx.Post(func() {
+			if u.ctx.Err() != nil {
+				return // the sheet closed and stopped the upload
+			}
 			if err != nil {
 				diaglog.Warnf("diaglog: upload: %v", err)
 				u.failure.Set(uploadFailure(err))
@@ -636,18 +638,22 @@ func (a *App) diagnosticsPage(cx *core.Scope) core.Node {
 				Style: textStyle(textSecondary, 400).Merge(core.Style{Padding: core.Symmetric(4, 16)})},
 			bottomSpace(24, true),
 		)}},
-		core.Show{When: sheetOpen.Get, Then: func(cx *core.Scope) core.Node {
-			return a.uploadSheet(cx, func() { sheetOpen.Set(false) })
-		}})
+		sheetFor(sheetOpen.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
+			return a.uploadSheet(cx, open, func() { sheetOpen.Set(false) })
+		}))
 }
 
-func (a *App) uploadSheet(cx *core.Scope, close func()) core.Node {
+func (a *App) uploadSheet(cx *core.Scope, open func() bool, close func()) core.Node {
 	d := a.diagnostics
-	u := &upload{ctx: cx.Context(),
+	// The sheet outlives its closing to animate out; the upload stops when
+	// it closes.
+	ctx, cancel := context.WithCancel(cx.Context())
+	u := &upload{ctx: ctx,
 		phase: core.NewSignal(cx, uploadReady), note: core.NewSignal(cx, ""),
 		receipt: core.NewSignal(cx, ""), failure: core.NewSignal(cx, ""),
 	}
 	dismiss := func() {
+		cancel()
 		cx.DismissKeyboard()
 		close()
 	}
@@ -717,6 +723,6 @@ func (a *App) uploadSheet(cx *core.Scope, close func()) core.Node {
 				func() bool { return !sending }, func() { d.send(cx, u) })),
 		}
 	})
-	return a.bottomSheet(func() bool { return true }, dismiss,
+	return a.bottomSheet(open, dismiss,
 		label("上传诊断日志", textTitle, 500, "text-on-surface"), content)
 }

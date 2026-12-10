@@ -77,23 +77,22 @@ func (a *App) advancedSettingsPage(cx *core.Scope) core.Node {
 			})),
 			bottomSpace(24, true),
 		)}},
-		core.Show{When: func() bool { return editing.Get() != editingNone }, Then: func(cx *core.Scope) core.Node {
-			field := editing.GetUntracked()
+		sheetFor(editing.Get, editingNone, func(cx *core.Scope, field networkField, open func() bool) core.Node {
 			if field == editingProxy {
 				return a.networkFieldSheet(cx, "代理", "http://127.0.0.1:8080 或 socks5://127.0.0.1:1080",
 					"支持 http、https 和 socks5 代理，只填主机和端口时按 http 代理处理。", proxy,
 					func(text string) error {
 						_, err := netconf.ParseProxy(text)
 						return err
-					}, func(text string) { a.local.Proxy = text }, func() { editing.Set(editingNone) })
+					}, func(text string) { a.local.Proxy = text }, open, func() { editing.Set(editingNone) })
 			}
 			return a.networkFieldSheet(cx, "DNS", "223.5.5.5, 119.29.29.29",
 				"留空使用系统 DNS；系统没有提供 DNS 时使用 223.5.5.5。多个地址用逗号分隔。", dns,
 				func(text string) error {
 					_, err := netconf.ParseDNS(text)
 					return err
-				}, func(text string) { a.local.DNS = text }, func() { editing.Set(editingNone) })
-		}},
+				}, func(text string) { a.local.DNS = text }, open, func() { editing.Set(editingNone) })
+		}),
 		core.Show{When: warning.Get, Then: func(cx *core.Scope) core.Node {
 			return a.insecureTLSWarning(cx, func() { warning.Set(false) })
 		}})
@@ -102,7 +101,7 @@ func (a *App) advancedSettingsPage(cx *core.Scope) core.Node {
 // networkFieldSheet edits one network setting, saving it once check
 // accepts it.
 func (a *App) networkFieldSheet(cx *core.Scope, title, placeholder, hint string, value *core.Signal[string],
-	check func(string) error, store func(string), close func()) core.Node {
+	check func(string) error, store func(string), open func() bool, close func()) core.Node {
 	text := core.NewSignal(cx, value.GetUntracked())
 	errText := core.NewSignal(cx, "")
 	edit := func(v string) {
@@ -126,7 +125,7 @@ func (a *App) networkFieldSheet(cx *core.Scope, title, placeholder, hint string,
 		applyNetwork(a.local, a.insecureTLS.GetUntracked())
 		dismiss()
 	}
-	return a.bottomSheet(func() bool { return true }, dismiss,
+	return a.bottomSheet(open, dismiss,
 		label(title, textTitle, 500, "text-on-surface"),
 		sheetTextField(cx, core.Input{
 			Label: title, Placeholder: placeholder, Value: text.Get, OnChange: edit,

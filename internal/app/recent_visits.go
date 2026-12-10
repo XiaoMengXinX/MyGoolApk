@@ -55,17 +55,16 @@ func (m recordMenu) sheet(a *App) core.Node {
 		m.items.Set(nil)
 		diaglog.Infof("records: closed context menu")
 	}
-	return a.sheet(func() bool { return len(m.items.Get()) > 0 }, close, "bg-surface-container-low", sheetSidePadding, sheetDragSurface, nil,
-		core.Dynamic(func(*core.Scope) core.Node {
-			var items core.Group
-			for _, action := range m.items.Get() {
-				items = append(items, tap(action.Label, func() {
-					close()
-					action.OnSelect()
-				}, action.Style, "", action.Children...))
-			}
-			return items
-		}))
+	return sheetFor(func() bool { return len(m.items.Get()) > 0 }, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
+		var items core.Group
+		for _, action := range m.items.GetUntracked() {
+			items = append(items, tap(action.Label, func() {
+				close()
+				action.OnSelect()
+			}, action.Style, "", action.Children...))
+		}
+		return a.sheet(open, close, "bg-surface-container-low", sheetSidePadding, sheetDragSurface, nil, items)
+	})
 }
 
 func (a *App) recentVisitsPage(cx *core.Scope, title string) core.Node {

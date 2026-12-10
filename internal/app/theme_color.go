@@ -224,9 +224,9 @@ func (a *App) themeColorSetting() core.Node {
 			return fmt.Sprintf("#%06X", uint32(color)>>8)
 		}
 		entry := colorSettingRow("强调色", value, a.themeColor.Get, func() { open.Set(true) })
-		return core.Group{entry, core.Show{When: open.Get, Then: func(cx *core.Scope) core.Node {
-			return a.themeColorSheet(cx, func() { open.Set(false) })
-		}}}
+		return core.Group{entry, sheetFor(open.Get, false, func(cx *core.Scope, _ bool, shown func() bool) core.Node {
+			return a.themeColorSheet(cx, shown, func() { open.Set(false) })
+		})}
 	}}
 }
 
@@ -285,7 +285,7 @@ func (a *App) backgroundColorSetting() core.Node {
 					core.View{Role: core.RoleRadioGroup, Label: "背景色", Children: []core.Node{listGroup(rows...)}}),
 			}
 		}
-		return core.Group{entry, core.Show{When: custom.Get, Then: func(cx *core.Scope) core.Node {
+		return core.Group{entry, sheetFor(custom.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
 			dismiss := func() {
 				cx.DismissKeyboard()
 				custom.Set(false)
@@ -295,17 +295,17 @@ func (a *App) backgroundColorSetting() core.Node {
 			if start == 0 {
 				start = core.RGB(mintThemeRGB)
 			}
-			return a.bottomSheet(func() bool { return true }, dismiss, appearanceColorPicker(cx, "自定义背景色", start,
+			return a.bottomSheet(open, dismiss, appearanceColorPicker(cx, "自定义背景色", start,
 				textButton("取消", dismiss), func(color core.Color) {
 					a.local.BackgroundColor = color
 					save(backgroundCustom)
 					dismiss()
 				}))
-		}}}
+		})}
 	}}
 }
 
-func (a *App) themeColorSheet(cx *core.Scope, close func()) core.Node {
+func (a *App) themeColorSheet(cx *core.Scope, open func() bool, close func()) core.Node {
 	custom := core.NewSignal(cx, false)
 	dismiss := func() {
 		cx.DismissKeyboard()
@@ -324,7 +324,7 @@ func (a *App) themeColorSheet(cx *core.Scope, close func()) core.Node {
 		dismiss()
 	}
 	diaglog.Infof("appearance: opened theme color picker")
-	return a.bottomSheet(func() bool { return true }, dismiss, core.Dynamic(func(cx *core.Scope) core.Node {
+	return a.bottomSheet(open, dismiss, core.Dynamic(func(cx *core.Scope) core.Node {
 		if custom.Get() {
 			start := a.local.CustomThemeColor
 			if start == 0 {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -51,17 +52,16 @@ func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], li
 		}
 		return core.Group(rows)
 	})
-	dialogs := core.Dynamic(func(cx *core.Scope) core.Node {
-		kind := sheet.Get()
-		if kind == "" {
-			return nil
-		}
+	dialogs := sheetFor(sheet.Get, "", func(cx *core.Scope, kind string, shown func() bool) core.Node {
+		// The sheet outlives its closing to animate out; what it was
+		// fetching stops when it closes.
+		ctx, cancel := context.WithCancel(cx.Context())
 		close := func() {
+			cancel()
 			cx.DismissKeyboard()
 			sheet.Set("")
 			finish()
 		}
-		shown := func() bool { return sheet.Get() == kind }
 		title := label(kind, textTitle, 500, "text-on-surface")
 		switch kind {
 		case "动态":
@@ -97,7 +97,6 @@ func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], li
 		address := core.NewSignal(cx, initial)
 		busy := core.NewSignal(cx, false)
 		failure := core.NewSignal(cx, "")
-		ctx := cx.Context()
 		field := core.Input{Label: "链接地址", Placeholder: "https://", Value: address.Get, Disabled: busy.Get, OnChange: func(value string) {
 			address.Set(value)
 			failure.Set("")
@@ -123,6 +122,9 @@ func (a *App) composeAttachments(cx *core.Scope, expanded *core.Signal[bool], li
 					page, err = a.backend.LoadFeedShareURL(ctx, href)
 				}
 				cx.Post(func() {
+					if ctx.Err() != nil {
+						return // the sheet closed
+					}
 					busy.Set(false)
 					if err != nil {
 						if !isVideo {

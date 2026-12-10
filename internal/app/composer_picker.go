@@ -76,11 +76,7 @@ func (p *composerPicker) insert(text string) {
 }
 
 func (p *composerPicker) view() core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		kind := p.kind.Get()
-		if kind == composerPickerClosed {
-			return nil
-		}
+	return sheetFor(p.kind.Get, composerPickerClosed, func(cx *core.Scope, kind composerPickerKind, open func() bool) core.Node {
 		title, searchLabel, searchKind := "选择话题", "搜索话题", backend.SearchTopics
 		mention := kind == composerPickerUser
 		if mention {
@@ -145,7 +141,7 @@ func (p *composerPicker) view() core.Node {
 				choice("最近", backend.SearchAll), choice("话题", backend.SearchTopics), choice("数码", backend.SearchProducts), spacer,
 				textButton("清除板块", func() { p.close(); p.selectBoard(backend.LinkTarget{}) }))
 		}
-		return p.a.bottomSheetWithHeader(func() bool { return p.kind.Get() == kind }, p.close,
+		return p.a.bottomSheetWithHeader(open, p.close,
 			label(title, textBody, 500, "text-on-surface"),
 			pickerSearchField(cx, searchLabel, query),
 			boardTypes,

@@ -518,10 +518,7 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 		control(format{"引用", "toggleBlockquote", "blockquote", nil}),
 		control(format{"行内代码", "toggleCode", "code", nil}), control(format{"代码块", "toggleCodeBlock", "codeBlock", nil}),
 		control(format{"分隔线", "setHorizontalRule", "", nil}), control(format{"表格", "insertTable", "", richeditor.Attrs{"rows": 2, "cols": 2, "withHeaderRow": true}}))
-	return core.Group{toolbar, core.Dynamic(func(cx *core.Scope) core.Node {
-		if !linkOpen.Get() {
-			return nil
-		}
+	return core.Group{toolbar, sheetFor(linkOpen.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
 		state := editor.State()
 		var currentURL string
 		from, to := state.Selection.From(), state.Selection.To()
@@ -543,7 +540,7 @@ func (a *articleComposer) formatBar(cx *core.Scope, app *App) core.Node {
 			u, err := url.Parse(href())
 			return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
 		}
-		return app.bottomSheet(linkOpen.Get, close,
+		return app.bottomSheet(open, close,
 			sheetTextField(cx, core.Input{Label: "链接地址", Placeholder: "https://", Value: address.Get, OnChange: address.Set,
 				Class: "bg-surface-container-high text-on-surface",
 				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})}),

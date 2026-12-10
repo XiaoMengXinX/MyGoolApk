@@ -408,14 +408,10 @@ func (a *articleComposer) nodeView(cx *core.Scope, props richeditor.NodeProps) c
 }
 
 func (a *articleComposer) captionSheet(app *App) core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		props := a.editCaption.Get()
-		if props == nil {
-			return nil
-		}
+	return sheetFor(a.editCaption.Get, nil, func(cx *core.Scope, props *richeditor.NodeProps, open func() bool) core.Node {
 		caption := core.NewSignal(cx, props.Node().AttrStr("alt"))
 		close := func() { a.editCaption.Set(nil) }
-		return app.bottomSheet(func() bool { return a.editCaption.Get() == props }, close,
+		return app.bottomSheet(open, close,
 			sheetTextField(cx, core.Input{Label: "图片说明", Placeholder: "图片说明", Value: caption.Get, OnChange: caption.Set,
 				Class: "bg-surface-container-high text-on-surface",
 				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})}),

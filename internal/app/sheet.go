@@ -270,3 +270,33 @@ func draggableSheetSurface(cx *core.Scope, open func() bool, onClose func(), cla
 		Children: append([]core.Node{header}, children...),
 	}
 }
+
+// sheetFor builds the sheet for the value key holds, as a core.Dynamic that
+// shows nothing at closed would, but keeps the last sheet mounted after key
+// closes so the sheet can animate out. Its scope outlives the closing, so
+// work it starts stops on close rather than on the scope's end. open says
+// whether key still holds v; each opening builds the sheet anew.
+func sheetFor[T comparable](key func() T, closed T, build func(cx *core.Scope, v T, open func() bool) core.Node) core.Node {
+	type opening struct {
+		v T
+		n int
+	}
+	return core.Func(func(cx *core.Scope) core.Node {
+		last, live := opening{v: closed}, closed
+		shown := core.NewMemo(cx, func() opening {
+			v := key()
+			if v != closed && v != live {
+				last = opening{v, last.n + 1}
+			}
+			live = v
+			return last
+		})
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			s := shown.Get()
+			if s.v == closed {
+				return nil
+			}
+			return build(cx, s.v, func() bool { return key() == s.v })
+		})
+	})
+}

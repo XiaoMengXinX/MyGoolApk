@@ -26,10 +26,7 @@ func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarg
 		choose.Disabled = disabled
 		return choose
 	}}
-	sheet := core.Dynamic(func(cx *core.Scope) core.Node {
-		if !open.Get() {
-			return nil
-		}
+	sheet := sheetFor(open.Get, false, func(cx *core.Scope, _ bool, shown func() bool) core.Node {
 		target := board()
 		option := core.NewSignal[*backend.PublishSectionOption](cx, nil)
 		tabs := core.NewSignalFunc[[]backend.PublishSectionOption](cx, nil, nil)
@@ -54,7 +51,7 @@ func (a *App) publishSectionPicker(cx *core.Scope, board func() backend.LinkTarg
 			}()
 		}
 		load()
-		return a.bottomSheetWithHeader(open.Get, close, label("子板块", textTitle, 500, "text-on-surface"),
+		return a.bottomSheetWithHeader(shown, close, label("子板块", textTitle, 500, "text-on-surface"),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				if loading.Get() {
 					return topLoading()

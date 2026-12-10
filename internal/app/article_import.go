@@ -154,15 +154,12 @@ func (a *articleComposer) editorOptions(cx *core.Scope, publishing func() bool, 
 			}
 			return []popupItem{item}
 		})
-	sheet := core.Dynamic(func(cx *core.Scope) core.Node {
-		if !linkOpen.Get() {
-			return nil
-		}
+	sheet := sheetFor(linkOpen.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
 		address := core.NewSignal(cx, "")
 		href := func() string { return strings.TrimSpace(address.Get()) }
 		valid := func() bool { return postImageURL(href()) != "" && !strings.HasPrefix(href(), "//") }
 		close := func() { linkOpen.Set(false) }
-		return a.app.bottomSheet(linkOpen.Get, close,
+		return a.app.bottomSheet(open, close,
 			sheetTextField(cx, core.Input{Label: "Markdown文件链接", Placeholder: "https://", Value: address.Get, OnChange: address.Set,
 				Class: "bg-surface-container-high text-on-surface",
 				Style: textStyle(textBody, 400).Merge(core.Style{Height: core.Pt(48), Padding: core.Symmetric(0, 12), CornerRadius: 12})}),

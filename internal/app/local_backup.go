@@ -818,8 +818,16 @@ func (a *App) applyRestored(b backend.Backend, parts partSet, notice string) {
 func (a *App) backupSheet() core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		open := func() bool { return a.backupFlow.Get() != nil }
+		// The closing sheet keeps the last flow until its exit finishes.
+		var last *backupFlow
+		shown := core.NewMemo(cx, func() *backupFlow {
+			if f := a.backupFlow.Get(); f != nil {
+				last = f
+			}
+			return last
+		})
 		rows := core.Dynamic(func(cx *core.Scope) core.Node {
-			flow := a.backupFlow.Get()
+			flow := shown.Get()
 			if flow == nil {
 				return nil
 			}

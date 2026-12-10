@@ -75,8 +75,7 @@ func (s *shareSheet) actions() core.Node {
 }
 
 func (s *shareSheet) recipients() core.Node {
-	open := func() bool { return s.stage.Get() == shareRecipients }
-	return core.Show{When: open, Then: func(cx *core.Scope) core.Node {
+	return sheetFor(func() bool { return s.stage.Get() == shareRecipients }, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
 		query := core.NewSignal(cx, "")
 		conversations := s.a.newConversationPager(cx)
 		self := "user:" + s.a.backend.SessionUID()
@@ -127,5 +126,5 @@ func (s *shareSheet) recipients() core.Node {
 				}),
 			}},
 		)
-	}}
+	})
 }
