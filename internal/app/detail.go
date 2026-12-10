@@ -524,7 +524,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 				return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
 			}}
 			if isVote.Get() {
-				return column(fill, "", glassTopSpacer(cx), banner, d.votePage(cx))
+				return column(fill, "", banner, d.votePage(cx))
 			}
 			if isGlassUI(cx) {
 				return core.View{Style: fill, Children: []core.Node{

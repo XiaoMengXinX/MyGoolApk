@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+
 	"app/internal/backend"
 )
 
@@ -252,5 +255,33 @@ func TestVoterCanPublishAnOpinion(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:/^1人投票  1个观点$/") {
 		t.Fatal("the feed card did not show the updated vote and opinion counts")
+	}
+}
+
+// Under Liquid Glass the opinion list makes room for the floating bar once;
+// the vote's title then sits right under the bar, not a second bar lower.
+func TestGlassVotePageStartsUnderTheBar(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  core.Environment
+		w, h core.Points
+	}{
+		{"ios26", core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}, 390, 844},
+		{"macos26", core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, OSVersion: core.OSVersion{Major: 26}}, 960, 760},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := voteFixture(false, 1)
+			app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+				return b, nil
+			}), nsgotest.Environment(tc.env), nsgotest.Size(tc.w, tc.h))
+			settle(app)
+			app.OpenLinks("coolmarket://feed/1")
+			settle(app)
+			back := app.Find("role:button 返回").WindowFrame()
+			title := app.Find("text:测试投票").WindowFrame()
+			if gap := title.Origin.Y - (back.Origin.Y + back.Size.Height); gap > 64 {
+				t.Fatalf("the vote's title starts %v below the bar:\n%s", gap, app.Dump())
+			}
+		})
 	}
 }
