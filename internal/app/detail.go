@@ -1147,17 +1147,54 @@ func (a *App) renderArticleBlocks(cx *core.Scope, blocks []backend.Block, docs m
 	return column(core.Style{Gap: 16}, "", kids...)
 }
 
+// articleCropRatio is the frame a long picture in an article fills from its
+// top, about where the official client cuts it; the viewer shows the rest.
+const articleCropRatio = 9.0 / 16
+
+// articleImageHeight is the tallest a picture in an article shows, so that
+// in a wide window a picture still fits the screen; on a phone the width
+// limits it first.
+func articleImageHeight(cx *core.Scope) core.Points {
+	return cx.Env().Window().Height * 0.8
+}
+
 func (a *App) articleImage(cx *core.Scope, item viewerImage, open func()) core.Node {
-	frame := core.Style{Width: core.Pct(100), AspectRatio: mediaRatio(item.Image, 4.0/3, 0, 1e6)}
 	if isLongPhoto(item.Image) {
-		frame = singleImageFrame(item.Image)
+		return a.longArticleImage(cx, item, open)
 	}
+	ratio := mediaRatio(item.Image, 4.0/3, 0, 1e6)
 	background := "bg-surface-container-highest"
 	if imageURLExt(item.Image.URL) == ".png" {
 		background = ""
 	}
-	button := thumbnailButton("查看图片", open, frame.Merge(core.Style{CornerRadius: 12}), background,
+	button := thumbnailButton("查看图片", open, core.Style{Width: core.Pct(100), AspectRatio: ratio, CornerRadius: 12}, background,
 		a.articleThumbnail(cx, item, core.Cover), a.inlinePhotoBadges(func() backend.Image { return item.Image }))
+	// A picture too tall for the screen narrows, keeping its shape.
+	button.StyleFunc = func() core.Style { return core.Style{MaxWidth: core.Pt(articleImageHeight(cx) * core.Points(ratio))} }
+	return row(core.Style{JustifyContent: core.JustifyCenter}, "", button)
+}
+
+// longArticleImage shows the top of a long picture across the article,
+// fading into the page over a prompt to see all of it.
+func (a *App) longArticleImage(cx *core.Scope, item viewerImage, open func()) core.Node {
+	fade := core.View{PointerEvents: core.PointerEventsNone,
+		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Height: core.Pt(96),
+			JustifyContent: core.JustifyEnd, AlignItems: core.AlignCenter, Padding: core.Edges{Bottom: 12}},
+		StyleFunc: func() core.Style {
+			palette := cx.Palette()
+			background, _ := palette.Color("background")
+			return core.Style{Gradients: []core.Gradient{{Kind: core.GradientLinear, Angle: 0, Stops: []core.ColorStop{
+				{Color: background, At: core.Pct(0)},
+				{Color: background.Faded(0), At: core.Pct(100)},
+			}}}}
+		},
+		Children: []core.Node{label("点击查看长图", textSecondary, 500, "text-primary")},
+	}
+	button := thumbnailButton("查看图片", open, core.Style{Width: core.Pct(100), AspectRatio: articleCropRatio, CornerRadius: 12},
+		"bg-surface-container-highest",
+		a.articleThumbnail(cx, item, core.Cover), badgeRow(a.liveAndHDRBadges(func() backend.Image { return item.Image })), fade)
+	// In a wide window the frame narrows to fit the screen, keeping its shape.
+	button.StyleFunc = func() core.Style { return core.Style{MaxWidth: core.Pt(articleImageHeight(cx) * articleCropRatio)} }
 	return row(core.Style{JustifyContent: core.JustifyCenter}, "", button)
 }
 

@@ -222,9 +222,10 @@ func TestComposeArticleUsesCoverAndInlineImage(t *testing.T) {
 	checkPicture := func() {
 		t.Helper()
 		picture := app.FindMounted(dialog + "role:button 查看图片")
-		app.FindMounted(dialog + "role:button 查看图片 >> text:长图")
+		// A long picture spans the body, cut at articleCropRatio over a prompt to see it all.
+		app.FindMounted(dialog + "role:button 查看图片 >> text:点击查看长图")
 		got, width := picture.Frame.Size, picture.Parent.Frame.Size.Width
-		if diff := got.Width - width/3; diff < -1 || diff > 1 || got.Height > got.Width/longImageRatio+1 {
+		if diff := got.Width - width; diff < -1 || diff > 1 || got.Height > got.Width/articleCropRatio+1 {
 			t.Fatalf("long picture %v in %v-wide article body", got, width)
 		}
 	}

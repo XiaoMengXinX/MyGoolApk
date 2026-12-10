@@ -35,12 +35,20 @@ func (a *App) photoBadges(get func() backend.Image, live core.Node) []core.Node 
 }
 
 func (a *App) inlinePhotoBadges(get func() backend.Image) core.View {
-	badges := a.photoBadges(get, photoBadge("实况", icon(&symbols.MotionPhotosOn, 14, "text-white"), nil))
+	return badgeRow(append(a.liveAndHDRBadges(get), core.Show{When: func() bool { return isLongPhoto(get()) }, Then: func(*core.Scope) core.Node {
+		return photoBadge("长图", nil, nil)
+	}}))
+}
+
+func (a *App) liveAndHDRBadges(get func() backend.Image) []core.Node {
+	return a.photoBadges(get, photoBadge("实况", icon(&symbols.MotionPhotosOn, 14, "text-white"), nil))
+}
+
+// badgeRow lays badges along the top of a picture.
+func badgeRow(badges []core.Node) core.View {
 	return core.View{PointerEvents: core.PointerEventsNone,
 		Style: core.Style{Position: core.Absolute, Top: core.Pt(6), Left: core.Pt(6), Right: core.Pt(6),
 			Direction: core.Row, Gap: 4, Wrap: core.Wrap, AlignItems: core.AlignStart},
-		Children: append(badges, core.Show{When: func() bool { return isLongPhoto(get()) }, Then: func(*core.Scope) core.Node {
-			return photoBadge("长图", nil, nil)
-		}}),
+		Children: badges,
 	}
 }
