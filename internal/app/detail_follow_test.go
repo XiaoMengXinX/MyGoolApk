@@ -160,7 +160,7 @@ func TestDetailAuthorScrollsToBar(t *testing.T) {
 			app.Press("role:button 账号")
 			app.Press("role:button 设置")
 			app.Press("role:button 外观")
-			app.Press("role:radio 滚动后到顶栏")
+			app.Press("role:radio 滚动切换")
 			settle(app)
 			app.OpenLinks("coolmarket://feed/1")
 			settle(app)

@@ -97,8 +97,9 @@ func segmentedSetting(cx *core.Scope, title string, names []string, selected fun
 		}
 		controls = row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "", chips...)
 	}
+	// Under large text the choices wrap under the title.
 	return listGroup(core.View{Role: core.RoleRadioGroup, Label: title,
-		Style: core.Style{Direction: core.Row, MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), Gap: 4,
+		Style: core.Style{Direction: core.Row, Wrap: core.Wrap, MinHeight: core.Pt(56), Padding: core.Symmetric(8, 16), ColumnGap: 4, RowGap: 8,
 			AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
 		Children: []core.Node{label(title, textBody, 400, "text-on-surface"), controls},
 	})
@@ -128,7 +129,7 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			a.themeColorSetting(),
 			a.backgroundColorSetting(),
 			glassSetting,
-			segmentedSetting(cx, "帖子作者", []string{"正文上方", "滚动后到顶栏", "顶栏"},
+			segmentedSetting(cx, "帖子作者", []string{"正文上方", "滚动切换", "顶栏"},
 				func() int { return slices.Index(authorPlaces, a.detailAuthor.Get()) }, func(i int) {
 					a.local.DetailAuthor = authorPlaces[i]
 					a.saveLocalState()
