@@ -98,3 +98,24 @@ func TestGetRetriesOnceOnANewConnectionAfterTheConnectionBreaks(t *testing.T) {
 		t.Fatalf("POST = %v after %d requests, want one failed request", err, requests.Load())
 	}
 }
+
+// Coolapk's picture CDN refuses a Go handshake that offers h2, so requests
+// speak HTTP/1.1 even to a server that offers both.
+func TestRequestsSpeakHTTP1(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Proto)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	Install()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	resp, err := transport(Settings{InsecureTLS: true}).pooled.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, _ := io.ReadAll(resp.Body); string(body) != "HTTP/1.1" {
+		t.Errorf("server saw %s", body)
+	}
+}

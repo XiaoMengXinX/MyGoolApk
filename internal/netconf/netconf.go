@@ -112,9 +112,11 @@ func transport(s Settings) *transports {
 	}
 	dial := dialer(s.DNS)
 	t.DialContext = dial
-	if s.InsecureTLS {
-		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	}
+	// The official client speaks HTTP/1.1 to every coolapk.com host, and
+	// the picture CDN answers 567 to a Go handshake that offers h2.
+	t.ForceAttemptHTTP2 = false
+	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}, InsecureSkipVerify: s.InsecureTLS}
 	fresh := t.Clone()
 	fresh.DisableKeepAlives = true
 	fresh.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
