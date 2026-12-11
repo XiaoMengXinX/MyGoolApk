@@ -37,7 +37,7 @@ func TestSavedAccountsRetainCredentialsAndKeepRequestsIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.SessionUID() != "10" || second.SessionUID() != "20" || second.SessionCookie() != "uid=20;username=Second;token=rotated" {
+	if first.SessionUID() != "10" || second.SessionUID() != "20" || second.SessionCookie() != "uid=20;username=Second;token=rotated;DID=installation" {
 		t.Fatal("import should keep the original backend and activate the validated second account")
 	}
 	if err := first.saveIdentity(); err == nil {
@@ -52,7 +52,7 @@ func TestSavedAccountsRetainCredentialsAndKeepRequestsIsolated(t *testing.T) {
 		t.Fatalf("reloaded accounts = %+v", accounts)
 	}
 	switched, err := reloaded.SwitchAccount("10")
-	if err != nil || switched.SessionCookie() != "uid=10;username=First;token=first" {
+	if err != nil || switched.SessionCookie() != "uid=10;username=First;token=first;DID=installation" {
 		t.Fatalf("switch to the first account: %v", err)
 	}
 	guest, err := switched.RemoveAccount("10")

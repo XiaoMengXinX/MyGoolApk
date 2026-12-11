@@ -72,7 +72,8 @@ type Backend interface {
 	// SessionUID returns the signed-in uid, or "" for a guest. It reads
 	// local state only.
 	SessionUID() string
-	// SessionCookie returns the Coolapk login cookies for the app's WebView.
+	// SessionCookie returns the cookies of the signed-in session for the app's
+	// WebView: the login and the device's DID.
 	SessionCookie() string
 	// BrowseHistory returns one page of the signed-in account's browsing history.
 	BrowseHistory(ctx context.Context, page int) (BrowseHistoryPage, error)

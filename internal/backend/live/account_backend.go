@@ -15,7 +15,15 @@ import (
 
 func (b *coolapkBackend) SessionUID() string { return b.client.Session().UID }
 
-func (b *coolapkBackend) SessionCookie() string { return b.client.Session().Cookie() }
+func (b *coolapkBackend) SessionCookie() string {
+	s := b.client.Session()
+	cookie := s.Cookie()
+	if cookie != "" && s.CDID != "" {
+		// The official clients give their pages the device's DID as well.
+		cookie += ";DID=" + s.CDID
+	}
+	return cookie
+}
 
 func (b *coolapkBackend) UserAgent() string { return b.client.Device.UserAgent() }
 

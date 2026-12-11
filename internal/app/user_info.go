@@ -43,9 +43,7 @@ func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 				return core.Group{
 					blockItem,
 					popupAction(&symbols.Flag, "举报", func() {
-						if a.requireLogin() {
-							a.openWebPage("举报用户", "https://m.coolapk.com/mp/do?c=user&m=report&id="+url.QueryEscape(u.uid))
-						}
+						a.openReport("举报用户", url.Values{"c": {"user"}, "m": {"report"}, "id": {u.uid}})
 					}),
 				}
 			}),
@@ -94,9 +92,7 @@ func (u *userPageState) menu(cx *core.Scope, share func()) core.Node {
 						return item(title, &symbols.Block, block)
 					}),
 					item("举报", &symbols.Flag, func() {
-						if a.requireLogin() {
-							a.openWebPage("举报用户", "https://m.coolapk.com/mp/do?c=user&m=report&id="+url.QueryEscape(u.uid))
-						}
+						a.openReport("举报用户", url.Values{"c": {"user"}, "m": {"report"}, "id": {u.uid}})
 					}),
 				}
 			}},

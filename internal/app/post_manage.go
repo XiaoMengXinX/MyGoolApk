@@ -21,9 +21,15 @@ type postEdit struct {
 }
 
 func (a *App) reportPostContent(kind, id string) {
+	a.openReport("", url.Values{"c": {"feed"}, "m": {"report"}, "type": {kind}, "id": {id}})
+}
+
+// openReport opens Coolapk's report form with the session the app holds,
+// including the device's DID cookie, as the official clients give it.
+func (a *App) openReport(title string, form url.Values) {
 	if a.requireLogin() {
-		form := url.Values{"c": {"feed"}, "m": {"report"}, "type": {kind}, "id": {id}}
-		a.openWeb("https://m.coolapk.com/mp/do?" + form.Encode())
+		const host = "m.coolapk.com"
+		a.withWebSession(a.cx, host, func() { a.openWebPage(title, "https://"+host+"/mp/do?"+form.Encode()) })
 	}
 }
 
