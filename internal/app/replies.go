@@ -73,7 +73,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string
 			row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 				// The name opens the author, as the avatar does.
 				link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
-					authorName(cx, author, textSecondary)),
+					authorName(cx, author, commentSize)),
 				dynamicShape(cx, func() bool { return get().IsAuthor }, func(cx *core.Scope, owner bool) core.Node {
 					if !owner {
 						return core.Group{}
@@ -102,7 +102,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string
 						rich = []backend.RichSpan{{Kind: backend.SpanText, Text: text}}
 					}
 					return append(replyLead(r), rich...), text
-				}, richOptions{size: textSecondary, lineHeight: commentLineHeight, class: "text-on-surface", hold: func() { d.menu.Set(new(get())) }})
+				}, richOptions{size: commentSize, lineHeight: commentLineHeight, class: "text-on-surface", hold: func() { d.menu.Set(new(get())) }})
 			}),
 			dynamicShape(cx, func() replyShape {
 				r := get()

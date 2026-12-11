@@ -7,9 +7,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// The type scale keeps four sizes; weight and color carry the rest of the
-// hierarchy. They are the Material 3 title-large, body-large, body-medium
-// and body-small roles.
+// The type scale keeps four sizes, and comments take commentSize between the
+// two body sizes; weight and color carry the rest of the hierarchy. They are
+// the Material 3 title-large, body-large, body-medium and body-small roles.
 const (
 	textTitle     core.Points = 22
 	textBody      core.Points = 16
@@ -24,6 +24,8 @@ func lineHeight(size core.Points) core.Points {
 		return 28
 	case textBody:
 		return 24
+	case commentSize:
+		return 22
 	case textSecondary:
 		return 20
 	default:
@@ -35,11 +37,13 @@ func lineHeight(size core.Points) core.Points {
 // airy as the official client's.
 const feedLineHeight core.Points = 27
 
-// Comments read in short runs at the secondary size, spaced as the official
-// client's: its comment lines are about 27dp apart and its nested reply rows
-// about 29dp, with the row gap.
+// Comments are a size between the post's text and the secondary size, as the
+// official client's: 15 against its post text's 16 and nested replies' 14,
+// with lines about 27dp apart and nested reply rows about 29dp, with the row
+// gap.
 const (
-	commentLineHeight core.Points = 26
+	commentSize       core.Points = 15
+	commentLineHeight core.Points = 27
 	threadLineHeight  core.Points = 22
 )
 
