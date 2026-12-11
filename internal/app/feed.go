@@ -120,21 +120,29 @@ func (a *App) hotReplyPreview(cx *core.Scope, get func() backend.Feed) core.Node
 		}
 		open := func() { a.openFeedReply(get(), reply().ID) }
 		// The likes lead the first line as a tag attached in the text, which
-		// wraps under them from the box's edge. The tag's text sits on the
-		// line's baseline, so both texts share it; its line box leaves more
-		// room below the glyphs than above, so the tag rises by that much to
-		// center its background on the name (measured on Pixel 7 Pro).
+		// wraps under them from the box's edge. Middle aligns the tag's center
+		// half the x-height above the baseline; the tag rises from there to the
+		// middle of the Chinese text, by inkShift on Apple's systems and
+		// emojiLift elsewhere, as measured on an iPhone, a Mac and a Pixel 7 Pro.
+		// Its own characters sit in the middle of a line as tall as the font,
+		// which centers them in their background on these platforms.
 		count := func() string { return formatCount(reply().Likes) + "赞" }
+		label := pill(count, "bg-primary-container text-on-primary-container")
+		label.Style.LineHeight = zoomed(textCaption)
+		label.Style.Padding = core.Symmetric(4, 8)
+		rise := emojiLift(textSecondary)
+		if os := cx.Env().OS(); os == core.OSIOS || os == core.OSMacOS {
+			rise = inkShift(cx, textSecondary)
+		}
 		tag := &core.View{PointerEvents: core.PointerEventsNone,
-			Style: core.Style{Padding: core.Edges{Right: 6},
-				Transform: core.Transform{TranslateY: -zoomed(1.5), Scale: 1}},
-			Children: []core.Node{pill(count, "bg-primary-container text-on-primary-container")},
+			Style:    core.Style{Padding: core.Edges{Right: 6, Bottom: 2 * rise}},
+			Children: []core.Node{label},
 		}
 		likes := func() []core.Span {
 			if reply().Likes <= 0 {
 				return nil
 			}
-			return []core.Span{{Content: count() + " ", Attachment: tag, Style: core.Style{VerticalAlign: core.VerticalAlignBaseline}}}
+			return []core.Span{{Content: count() + " ", Attachment: tag, Style: core.Style{VerticalAlign: core.VerticalAlignMiddle}}}
 		}
 		// The box opens the comments; the name and links in the text open their own pages.
 		return core.View{Class: "bg-surface-container", Style: core.Style{CornerRadius: 12, Overflow: core.Hidden}, Children: []core.Node{
@@ -319,7 +327,7 @@ func tonalPill(text func() string) core.Node {
 
 // pill is a small label on a container of class's colors, its text centered
 // by its line height as on every platform's font.
-func pill(text func() string, class string) core.Node {
+func pill(text func() string, class string) core.Text {
 	return core.Text{ContentFunc: text, MaxLines: 1, Class: class,
 		Style: func() core.Style {
 			s := textStyle(textCaption, 500)
