@@ -309,10 +309,16 @@ func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (bac
 	objects = slices.DeleteFunc(objects, func(o map[string]any) bool { return firstAPIString(o, "entityType") != entity })
 	replies := make([]backend.Reply, 0, len(objects))
 	for _, object := range objects {
-		if q.Of == backend.RepliesOfVote {
+		switch q.Of {
+		case backend.RepliesOfVote:
 			opinion := feedFromObject(object)
 			replies = append(replies, backend.Reply{ID: opinion.ID, Opinion: &opinion})
-		} else {
+		case backend.RepliesOfQuestion:
+			answer := feedFromObject(object)
+			// Each answer carries the question's title, which the list shows once above.
+			answer.Title = ""
+			replies = append(replies, backend.Reply{ID: answer.ID, Author: answer.Author, Answer: &answer})
+		default:
 			replies = append(replies, replyFromObject(object))
 		}
 	}
@@ -454,6 +460,12 @@ func feedFromObject(object map[string]any) backend.Feed {
 		feed.Images = imagesFromObject(object)
 	}
 	feed.Answers, feed.Followers = apiInt(object, "question_answer_num"), apiInt(object, "question_follow_num")
+	switch feed.Kind {
+	case backend.PostQuestion:
+		feed.FollowingQuestion = apiInt(apiObject(object, "userAction"), "follow") != 0
+	case backend.PostAnswer:
+		feed.Question = questionOfAnswer(object)
+	}
 	if feed.Kind == backend.PostRating {
 		// A rating's title is made of its author's name ("某某的点评"),
 		// which the official client leaves out.
@@ -691,7 +703,6 @@ func replyFromObject(object map[string]any) backend.Reply {
 		IsAuthor:      apiInt(object, "isFeedAuthor") == 1,
 		ChildrenTotal: apiInt(object, "replynum"),
 	}
-	reply.Post = firstAPIString(object, "entityType") == "feed"
 	for _, child := range apiObjects(object, "replyRows") {
 		reply.Children = append(reply.Children, replyFromObject(child))
 	}
@@ -955,4 +966,22 @@ func ratingFromObject(object map[string]any) *backend.FeedRating {
 		}
 	}
 	return r
+}
+
+// questionOfAnswer reads the question an answer post names in its
+// extraData, a JSON string; fid is the question's ID as well.
+func questionOfAnswer(object map[string]any) *backend.QuestionRef {
+	extra, _ := decodeAPIObject([]byte(firstAPIString(object, "extraData")))
+	id := strings.TrimPrefix(firstAPIString(extra, "questionUrl"), "/feed/")
+	if id == "" {
+		id = firstAPIString(object, "fid")
+	}
+	if id == "" || id == "0" {
+		return nil
+	}
+	title := firstAPIString(extra, "questionTitle")
+	if title == "" {
+		title = firstAPIString(object, "message_title")
+	}
+	return &backend.QuestionRef{ID: id, Title: title, Answers: apiInt(extra, "questionAnswerNum")}
 }

@@ -126,24 +126,12 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string
 					return core.View{Style: core.Style{Margin: core.Edges{Right: 6}}, Children: []core.Node{pill(func() string { return "楼主回复了" }, "bg-surface-container text-on-surface-variant")}}
 				}},
 				core.Text{ContentFunc: func() string { return formatTimeNow(get().CreatedAt) }, Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textCaption, 400))},
-				dynamicShape(cx, func() bool { return get().Post }, func(cx *core.Scope, post bool) core.Node {
-					if post {
-						// An answer is liked and replied to on its own page.
-						return compactAction(&symbols.Comment, "text-on-surface-variant", func() string {
-							if n := get().ChildrenTotal; n > 0 {
-								return formatCount(n)
-							}
-							return ""
-						}, "查看全文", func() { a.push(routeFeed, get().ID) })
-					}
-					return row(core.Style{AlignItems: core.AlignCenter}, "",
-						d.replyLike(cx, get),
-						compactAction(&symbols.Comment, "text-on-surface-variant", nil, "回复", func() { d.openComposer(get().ID, displayName(get().Author.Name)) }),
-						d.replyMore(cx, get))
-				}),
+				d.replyLike(cx, get),
+				compactAction(&symbols.Comment, "text-on-surface-variant", nil, "回复", func() { d.openComposer(get().ID, displayName(get().Author.Name)) }),
+				d.replyMore(cx, get),
 			),
 			core.Show{
-				When: func() bool { r := get(); return !r.Post && len(r.Children) > 0 },
+				When: func() bool { return len(get().Children) > 0 },
 				Then: func(cx *core.Scope) core.Node { return d.threadBox(cx, get) },
 			},
 		),
@@ -197,7 +185,7 @@ func (d *detail) replyActions(r backend.Reply) []replyAction {
 		}})
 	}
 	feed := d.feed.GetUntracked()
-	if d.loadedDetail.GetUntracked() && feed.Author.ID != "" && feed.Author.ID == a.backend.SessionUID() && !r.Post && r.Opinion == nil {
+	if d.loadedDetail.GetUntracked() && feed.Author.ID != "" && feed.Author.ID == a.backend.SessionUID() && r.Opinion == nil {
 		if top, ok := d.replies.find(r.ID); ok {
 			top.Pinned = slices.ContainsFunc(feed.Pinned, func(p backend.Reply) bool { return p.ID == top.ID })
 			title := "置顶评论"

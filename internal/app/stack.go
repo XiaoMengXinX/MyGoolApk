@@ -60,6 +60,7 @@ type route struct {
 	profile     *backend.UserProfile
 	share       *backend.MessageDraft
 	board       backend.LinkTarget
+	question    *backend.QuestionRef // the question an answer is written to
 	draft       *composeDraft
 	edit        *postEdit
 	draftImport *draftImport

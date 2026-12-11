@@ -17,6 +17,7 @@ const (
 	routeCompose           = "compose"
 	routeComposeArticle    = "compose-article"
 	routeComposeReview     = "compose-review"
+	routeComposeAnswer     = "compose-answer"
 	routeArticlePreview    = "article-preview"
 	routeArticleFullscreen = "article-fullscreen"
 )
@@ -26,6 +27,13 @@ type articleFullscreen struct {
 }
 
 func (a *App) openCompose() { a.openTopicWriter("") }
+
+// openAnswerWriter writes an answer to question.
+func (a *App) openAnswerWriter(question backend.QuestionRef) {
+	if a.requireLogin() {
+		a.nav.Push(route{kind: routeComposeAnswer, question: &question})
+	}
+}
 
 func (a *App) openTopicWriter(topic string) {
 	if a.requireLogin() {
@@ -45,6 +53,10 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		editVersion = r.draft.EditVersion
 	}
 	editing := editID != ""
+	question := r.question
+	if r.draft != nil && r.draft.Question != nil {
+		question = r.draft.Question
+	}
 	initial := ""
 	if r.id != "" {
 		initial = "#" + r.id + "# "
@@ -163,7 +175,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 	}, func() (composeDraft, bool) {
 		body := strings.TrimSpace(text.GetUntracked())
-		saved := composeDraft{EditID: editID, EditVersion: editVersion, Document: editor.JSON(), Board: board.GetUntracked(), Section: section.GetUntracked(),
+		saved := composeDraft{EditID: editID, EditVersion: editVersion, Document: editor.JSON(), Question: question, Board: board.GetUntracked(), Section: section.GetUntracked(),
 			Private: private.GetUntracked(), BigCover: bigCover.GetUntracked(), Summary: draftSummary("", body), Link: shareLink.GetUntracked(), Video: video.GetUntracked(), OriginalType: declaration.GetUntracked()}
 		for _, file := range pictures.items.GetUntracked() {
 			saved.Pictures = append(saved.Pictures, captureDraftFile(file))
@@ -266,7 +278,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		draft := backend.FeedDraft{
 			EditID: editID, EditVersion: editVersion, Message: strings.TrimSpace(text.GetUntracked()), Private: private.GetUntracked(),
 			BigCover: bigCover.GetUntracked(), Board: board.GetUntracked(), Section: section.GetUntracked(), Images: pictures.draft(),
-			Link: shareLink.GetUntracked(), Video: video.GetUntracked(), OriginalType: declaration.GetUntracked(),
+			Link: shareLink.GetUntracked(), Video: video.GetUntracked(), OriginalType: declaration.GetUntracked(), Answer: question,
 		}
 		if article != nil {
 			var err error
@@ -568,7 +580,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		})
 	} else if review != nil {
 		center = label("发表点评", textTitle, 500, "text-on-surface")
-
+	} else if question != nil {
+		center = label("写回答", textTitle, 500, "text-on-surface")
 	}
 	action, busy := "发布", "发布中…"
 	if editing {
@@ -632,6 +645,9 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	} else if editing {
 		destination = nil
 		access = nil
+	} else if question != nil {
+		destination = core.View{Class: "bg-surface-container", Style: core.Style{Padding: core.Symmetric(12, 16), CornerRadius: 12, Margin: core.Symmetric(0, 12)},
+			Children: []core.Node{core.Text{Content: question.Title, MaxLines: 2, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)}}}
 	} else {
 		sectionRow, sheet := a.publishSectionPicker(cx, board.Get, section, publishing.Get, beginPicker, focus.restore)
 		boardRow.Style = boardRow.Style.Merge(core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)})
@@ -644,6 +660,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			field := emojiEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
 			if review != nil {
 				field.Placeholder = "补充使用体验…"
+			} else if question != nil {
+				field.Placeholder = "说说你的回答"
 			}
 			growPostEditor(cx, &field, 144)
 			return wrapBody(cx, field, false, func() *core.Ref { return &formScroll }, viewport)
@@ -715,7 +733,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 			return article.header(blur, publishing.Get, errText.Set)
 		}
 		return column(core.Style{Padding: core.Symmetric(0, 13), Gap: 4}, "",
-			dynamicShape(cx, func() bool { return r.kind == routeCompose && !bigCover.Get() }, func(_ *core.Scope, grid bool) core.Node {
+			dynamicShape(cx, func() bool { return (r.kind == routeCompose || question != nil) && !bigCover.Get() }, func(_ *core.Scope, grid bool) core.Node {
 				return pictures.view(func() { pictures.add(blur) }, grid)
 			}),
 			core.Show{When: func() bool { return len(pictures.items.Get()) > 1 }, Then: func(*core.Scope) core.Node {

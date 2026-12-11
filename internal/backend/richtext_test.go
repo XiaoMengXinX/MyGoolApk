@@ -176,3 +176,11 @@ func TestEmojiAssetsExist(t *testing.T) {
 		}
 	}
 }
+
+// A message without tags is still HTML-escaped, as an answer in a
+// question's list is.
+func TestRichTextUnescapesPlainMessages(t *testing.T) {
+	if text, _ := RichTextFromAPI("首页&gt;设置 &amp; 更多"); text != "首页>设置 & 更多" {
+		t.Errorf("text = %q", text)
+	}
+}

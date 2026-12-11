@@ -484,15 +484,19 @@ type Feed struct {
 	Cover *Image
 	// Answers and Followers count a question's answers and followers.
 	Answers, Followers int
-	Images             []Image
-	Video              *Video
-	Link               *Link
-	Vote               *Vote
-	VoteChoiceIDs      []string
-	Forward            *Forward
-	Rating             *FeedRating
-	PurchasePrice      *PurchasePrice
-	Stats              Stats
+	// FollowingQuestion says the account follows this question.
+	FollowingQuestion bool
+	// Question is the question an answer answers.
+	Question      *QuestionRef
+	Images        []Image
+	Video         *Video
+	Link          *Link
+	Vote          *Vote
+	VoteChoiceIDs []string
+	Forward       *Forward
+	Rating        *FeedRating
+	PurchasePrice *PurchasePrice
+	Stats         Stats
 	// HistoryLabel names posts whose history type differs from their card kind.
 	HistoryLabel string
 	// Pinned are the comments the author keeps at the top, which the post's
@@ -521,13 +525,20 @@ func (f Feed) ShareLabel() string {
 	if f.HistoryLabel != "" {
 		return f.HistoryLabel
 	}
-	if f.IsArticle {
+	if f.IsArticle && f.Kind != PostAnswer {
 		return "图文"
 	}
 	if label := f.Kind.Label(); label != "" {
 		return label
 	}
 	return "动态"
+}
+
+// QuestionRef names the question of an answer and counts its answers.
+type QuestionRef struct {
+	ID      string
+	Title   string
+	Answers int
 }
 
 type PurchasePrice struct {
@@ -555,8 +566,8 @@ type Reply struct {
 	ChildrenHasMore bool
 	// Pinned says the post's author keeps the comment at the top.
 	Pinned bool
-	// Post is set for an answer to a question, which is a post of its own.
-	Post bool
+	// Answer is the post returned for a question's answer list.
+	Answer *Feed
 	// Opinion is the post returned for a vote's opinion list.
 	Opinion *Feed
 }
@@ -989,6 +1000,9 @@ type FeedDraft struct {
 	Images       []UploadImage
 	Article      *ArticleDraft
 	Review       *ProductReviewDraft
+	// Answer is the question the draft answers; the message and images
+	// are then the answer's body.
+	Answer *QuestionRef
 }
 
 type PublishSection struct {

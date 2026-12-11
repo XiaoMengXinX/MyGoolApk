@@ -518,7 +518,8 @@ func RichTextFromAPI(raw string) (string, []RichSpan) {
 		return "", nil
 	}
 	if !strings.Contains(raw, "<") {
-		plain := strings.TrimSpace(raw)
+		// Without tags the message is still HTML-escaped, as an answer's "&gt;".
+		plain := strings.TrimSpace(html.UnescapeString(raw))
 		return plain, SplitEmojiSpans(plain)
 	}
 	spans := normalizeRichSpans(parseRichText(raw))

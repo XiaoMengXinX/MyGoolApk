@@ -29,6 +29,7 @@ type composeDraft struct {
 	EditID                             string
 	EditVersion                        int
 	Board                              backend.LinkTarget
+	Question                           *backend.QuestionRef `json:",omitempty"`
 	Section                            backend.PublishSection
 	Link                               backend.Link
 	Private, BigCover                  bool
@@ -117,6 +118,10 @@ func decodeComposeDraft(data []byte) (*composeDraft, error) {
 	case routeComposeReview:
 		if draft.Review == nil || len(draft.Review.Items) != len(draft.Review.Draft.Items) {
 			return nil, errors.New("草稿缺少评分项目")
+		}
+	case routeComposeAnswer:
+		if draft.Question == nil {
+			return nil, errors.New("草稿缺少问题")
 		}
 	default:
 		return nil, errors.New("草稿类型无效")
@@ -267,6 +272,8 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 				kind = "图文"
 			} else if draft.Review != nil {
 				kind = "点评"
+			} else if draft.Question != nil {
+				kind = "回答"
 			}
 			if draft.EditID != "" {
 				kind = "编辑" + kind
@@ -280,7 +287,7 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 				right += 48
 			}
 			open := tap(title, func() {
-				a.nav.Push(route{kind: draft.Kind, id: draft.Topic, board: draft.Board, draft: &draft})
+				a.nav.Push(route{kind: draft.Kind, id: draft.Topic, board: draft.Board, question: draft.Question, draft: &draft})
 			}, core.Style{Width: core.Pct(100), Direction: core.Row, AlignItems: core.AlignCenter,
 				MinHeight: core.Pt(72), Padding: core.Edges{Left: 16, Right: right, Top: 8, Bottom: 8}, Gap: 16, CornerRadius: 12}, "bg-surface-container-low",
 				icon(&symbols.Article, 24, "text-on-surface-variant"),

@@ -467,6 +467,16 @@ func (b *coolapkBackend) SetUserFollow(ctx context.Context, uid string, follow b
 	return err
 }
 
+func (b *coolapkBackend) SetQuestionFollow(ctx context.Context, feedID string, follow bool) error {
+	var err error
+	if follow {
+		_, err = b.client.FollowQuestionWithCtx(ctx, feedID)
+	} else {
+		_, err = b.client.UnfollowQuestionWithCtx(ctx, feedID)
+	}
+	return err
+}
+
 func (b *coolapkBackend) SetUserBlocked(ctx context.Context, uid string, blocked bool) error {
 	if blocked {
 		_, err := b.client.AddToBlackListWithCtx(ctx, uid)
@@ -655,7 +665,21 @@ func (b *coolapkBackend) CreateFeed(ctx context.Context, draft backend.FeedDraft
 			Stars: review.Stars, Items: review.Items, Good: review.Good, Bad: review.Bad, Owner: review.Owner,
 		}
 	}
-	if draft.Article != nil {
+	if question := draft.Answer; question != nil {
+		// An answer is an article titled with its question, its text first.
+		var body []backend.ArticleDraftBlock
+		if draft.Message != "" {
+			body = append(body, backend.ArticleDraftBlock{Text: draft.Message})
+		}
+		for _, image := range draft.Images {
+			body = append(body, backend.ArticleDraftBlock{Image: &image})
+		}
+		article, err := b.uploadArticle(ctx, &backend.ArticleDraft{Title: question.Title, Body: body})
+		if err != nil {
+			return backend.Feed{}, err
+		}
+		request.Article, request.Type, request.QuestionID = article, "answer", question.ID
+	} else if draft.Article != nil {
 		article, err := b.uploadArticle(ctx, draft.Article)
 		if err != nil {
 			return backend.Feed{}, err

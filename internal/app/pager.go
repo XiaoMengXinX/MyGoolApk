@@ -343,6 +343,8 @@ type listSpec struct {
 	estimatedSize core.Points
 	empty         string
 	emptyHint     string
+	// emptyFor, when set, names the empty list in place of empty and emptyHint.
+	emptyFor func() (title, hint string)
 	// skeleton is the loading row; nil shows a spinner.
 	skeleton func() core.Node
 	// header is shown above the rows.
@@ -523,7 +525,11 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 					if !spec.singlePage && (p.hasMore.Get() || p.moreErr.Get() != "") {
 						return pagerFooter(cx, p, spec.inverted)
 					}
-					return statusBlock(spec.empty, spec.emptyHint, "刷新", p.reload)
+					title, hint := spec.empty, spec.emptyHint
+					if spec.emptyFor != nil {
+						title, hint = spec.emptyFor()
+					}
+					return statusBlock(title, hint, "刷新", p.reload)
 				}
 				return pagerFooter(cx, p, spec.inverted)
 			}))

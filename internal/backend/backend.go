@@ -158,6 +158,8 @@ type Backend interface {
 	SetReplyLike(ctx context.Context, id string, liked bool) (int, error)
 	// SetUserFollow follows or unfollows a user.
 	SetUserFollow(ctx context.Context, uid string, follow bool) error
+	// SetQuestionFollow follows or leaves a question post.
+	SetQuestionFollow(ctx context.Context, feedID string, follow bool) error
 	SetUserBlocked(ctx context.Context, uid string, blocked bool) error
 	// BlockRules reads the signed-in account's block rules: its home feed
 	// rules and, as Global user rules, its blacklist.

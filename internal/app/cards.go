@@ -183,6 +183,17 @@ func belowHead(entries, head []backend.PageEntry) []backend.PageEntry {
 
 // feedChanged updates the state and counts on loaded cards for a post.
 func (a *App) feedChanged(f backend.Feed) {
+	for _, p := range a.replyLists {
+		p.update(f.ID, func(r backend.Reply) backend.Reply {
+			if r.Answer != nil {
+				g := *r.Answer
+				g.Liked, g.Stats.Likes = f.Liked, f.Stats.Likes
+				g.AuthorFollowed = f.AuthorFollowed
+				r.Answer = &g
+			}
+			return r
+		})
+	}
 	for _, l := range a.lists {
 		l.p.update(entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID}), func(e backend.PageEntry) backend.PageEntry {
 			if e.Feed != nil {

@@ -144,6 +144,10 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		return query
 	}, d.fetchReplies, keyOfReply)
 	d.replies.name = "comments"
+	a.replyLists = append(a.replyLists, d.replies)
+	cx.Cleanup(func() {
+		a.replyLists = slices.DeleteFunc(a.replyLists, func(p *pager[backend.Reply]) bool { return p == d.replies })
+	})
 	d.nested = newQueryPager(cx, func() threadReplyQuery {
 		return threadReplyQuery{parent: d.thread.GetUntracked(), targetID: d.threadTarget}
 	}, d.fetchNested, keyOfReply)
@@ -724,15 +728,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 			return core.Text{ContentFunc: func() string { return get().Title }, Class: "text-on-surface", Style: st}
 		},
 	}
-	question := core.Show{
-		When: func() bool { f := get(); return f.Kind == backend.PostQuestion && (f.Answers > 0 || f.Followers > 0) },
-		Then: func(*core.Scope) core.Node {
-			return core.Text{ContentFunc: func() string {
-				f := get()
-				return joinNonEmpty([]string{countLabel(f.Answers, "个回答"), countLabel(f.Followers, "人关注")}, "  ")
-			}, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}
-		},
-	}
+	answerBar, questionFollow := d.questionLinks(cx, get)
 	type textShape struct {
 		rating       bool
 		blocks, rich int
@@ -782,13 +778,13 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 	summary := core.Show{When: func() bool { return d.summaryAction.Get() != summaryNone && !d.summaryError.Get() }, Then: d.summaryCard}
 	author := core.Show{When: func() bool { return a.detailAuthor.Get() != authorInBar }, Then: d.authorHeader}
 	return column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: 20, Left: 16}, Gap: 16}, "bg-background",
-		author, cover, title, question,
+		author, cover, title, answerBar,
 		dynamicShape(cx, func() bool { return get().BigCover }, func(_ *core.Scope, big bool) core.Node {
 			if big {
 				return core.Group{media, summary, text}
 			}
 			return core.Group{summary, text, media}
-		}), target)
+		}), questionFollow, target)
 }
 
 // detailAuthor is where a post's page names its author.
@@ -1220,6 +1216,30 @@ const (
 	glassActionBarHeight core.Points = 46
 )
 
+// replyItem is a row of the post's comments: a comment, or an answer of a
+// question as its card.
+func (d *detail) replyItem(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node {
+	return dynamicShape(cx, func() bool { return get().Answer != nil }, func(cx *core.Scope, answer bool) core.Node {
+		if answer {
+			return d.a.feedCard(cx, func() backend.Feed {
+				if f := get().Answer; f != nil {
+					return *f
+				}
+				return backend.Feed{}
+			}, true, nil)
+		}
+		return d.replyRow(cx, get, "bg-background")
+	})
+}
+
+// repliesEmpty names an empty list of the post's comments or answers.
+func (d *detail) repliesEmpty() (string, string) {
+	if repliesOf(d.feed.GetUntracked()) == backend.RepliesOfQuestion {
+		return "暂无回答", ""
+	}
+	return "暂无评论", "来说点什么吧。"
+}
+
 func (d *detail) commentList(cx *core.Scope) core.Node {
 	d.commentsInset = func() core.Points { return floatingTopInset(cx) }
 	var video videoViewport
@@ -1230,7 +1250,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 		bottomPad = 82
 	}
 	view := pagerList(cx, d.replies, listSpec{pushed: true,
-		empty: "暂无评论", emptyHint: "来说点什么吧。", bottom: bottomPad, skeleton: skeletonCard,
+		emptyFor: d.repliesEmpty, bottom: bottomPad, skeleton: skeletonCard,
 		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true,
 		// A post opened at its comments has room to scroll to them before they load.
 		footer: core.View{StyleFunc: func() core.Style {
@@ -1239,9 +1259,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 			}
 			return core.Style{}
 		}},
-	}, func(cx *core.Scope, get func() backend.Reply, _ core.ListRow) core.Node {
-		return d.replyRow(cx, get, "bg-background")
-	})
+	}, d.replyItem)
 	list := &view.list
 	list.HideIndicator = true
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
@@ -1379,6 +1397,9 @@ func (d *detail) commentsHeader(cx *core.Scope) core.Node {
 		return dynamicShape(cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
 			// The values are backend.ReplySort's; only a post's replies can be its author's.
 			sorts := []option{{"默认", "0"}, {"最新", "1"}, {"热门", "2"}}
+			if of == backend.RepliesOfQuestion {
+				sorts = []option{{"热度排序", "0"}, {"点赞排序", "2"}, {"时间排序", "1"}}
+			}
 			if of == backend.RepliesOfPost {
 				sorts = append(sorts, option{"楼主", "3"})
 			}
@@ -1429,7 +1450,20 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 		}
 		return nodes
 	}
-	writeComment := func() { d.openComposer("", "") }
+	// A question is answered on a page of its own, not commented on.
+	writeTitle := func() string {
+		if d.feed.Get().Kind == backend.PostQuestion {
+			return "添加回答"
+		}
+		return "写评论"
+	}
+	writeComment := func() {
+		if f := d.feed.GetUntracked(); f.Kind == backend.PostQuestion {
+			d.a.openAnswerWriter(backend.QuestionRef{ID: f.ID, Title: f.Title, Answers: f.Answers})
+			return
+		}
+		d.openComposer("", "")
+	}
 	if isGlassUI(cx) {
 		radius := glassActionBarHeight / 2
 		inputStyle := fill.Merge(core.Style{
@@ -1444,15 +1478,16 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 		}
 		var reply, actionGroup core.Node
 		if isIOSGlass(cx) {
-			reply = nativeGlassControl("写评论", inputStyle.Merge(core.Style{Overflow: core.Visible}), func(cx *core.Scope) nativeMenuButtonSpec {
-				return nativeMenuButtonSpec{Title: "写评论", Icon: "pencil.line", Leading: true,
+			reply = nativeGlassControlFunc(writeTitle, inputStyle.Merge(core.Style{Overflow: core.Visible}), func(cx *core.Scope) nativeMenuButtonSpec {
+				return nativeMenuButtonSpec{Title: writeTitle(), Icon: "pencil.line", Leading: true,
 					FontSize: float64(textSecondary * effectiveTextScale(cx)), Ink: nativeGlassInk(cx, "text-on-surface-variant")}
 			}, nil, writeComment)
 			actionGroup = nativePostActions(cx, actionsStyle.Merge(core.Style{Overflow: core.Visible}), actions)
 		} else {
-			button := tap("写评论", writeComment, inputStyle, "",
+			button := tap("", writeComment, inputStyle, "",
 				icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
-				label("写评论", textSecondary, 400, "text-on-surface-variant"))
+				labelFunc(writeTitle, textSecondary, 400, "text-on-surface-variant"))
+			button.LabelFunc = writeTitle
 			button.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, radius, true) }
 			reply = button
 			actionGroup = core.View{
@@ -1476,10 +1511,11 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	}
 	// The bar's 64dp stand above the system's bar, whose room is the padding
 	// of the view around it.
-	reply := tap("写评论", writeComment, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
+	reply := tap("", writeComment, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
 		Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
 		icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
-		label("写评论", textSecondary, 400, "text-on-surface-variant"))
+		labelFunc(writeTitle, textSecondary, 400, "text-on-surface-variant"))
+	reply.LabelFunc = writeTitle
 	return core.View{TestID: "post-bar", Class: "bg-surface-container",
 		Style: core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}},
 		Children: []core.Node{row(core.Style{Height: core.Pt(64), Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter}, "",

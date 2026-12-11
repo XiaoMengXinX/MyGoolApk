@@ -153,6 +153,7 @@ type App struct {
 	tab            *core.Signal[int]
 	size           *core.Memo[sizeClass]
 	lists          []*pageList             // the server lists shown, which a post's page keeps current
+	replyLists     []*pager[backend.Reply] // the comments and answers of posts shown, whose answers a post's page keeps current
 	seeds          map[string]backend.Feed // posts a card shows, until the page loads the full post
 	local          localState
 	toasts         *core.Signal[[]*appNotice]
@@ -311,7 +312,7 @@ func (a *App) page(cx *core.Scope, r route) core.Node {
 		return a.ratingDataPage(cx, r.topic)
 	case routeList:
 		return a.listPage(cx, r.id)
-	case routeCompose, routeComposeArticle, routeComposeReview:
+	case routeCompose, routeComposeArticle, routeComposeReview, routeComposeAnswer:
 		return a.composePage(cx, r)
 	case routeComposeDrafts:
 		return a.draftListPage(cx)
