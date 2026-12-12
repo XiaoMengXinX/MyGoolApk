@@ -1,8 +1,10 @@
 # NSGo patches
 
-The updates mirror patch applies to the NSGo release named in `go.mod` ([`v0.6.0`](https://github.com/nsgo-dev/nsgo/releases/tag/v0.6.0)).
+The patches apply to the NSGo release named in `go.mod` ([`v0.6.0`](https://github.com/nsgo-dev/nsgo/releases/tag/v0.6.0)).
 
 `0001` adds `updates.mirrors` so Android and macOS try appcasts and update packages from ordered sources, then fall back to GitHub. Android verifies each downloaded package before handing it to the system installer. On macOS a loopback relay serves the appcast and streams the package to Sparkle, which verifies it and performs the update.
+
+`0002` makes iOS read `asset:` resources from `[NSBundle mainBundle] resourcePath` instead of the executable's directory, so the app finds its emoji pictures when LiveContainer loads it into its own process ([nsgo-dev/nsgo#4337](https://github.com/nsgo-dev/nsgo/pull/4337)).
 
 ```sh
 git clone --filter=blob:none --branch v0.6.0 https://github.com/nsgo-dev/nsgo.git nsgo
