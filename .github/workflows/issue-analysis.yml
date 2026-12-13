@@ -1,6 +1,12 @@
 name: Issue analysis
 
 on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue number for initial bug analysis
+        type: number
+        required: true
   issues:
     types: [opened, edited, labeled]
   issue_comment:
@@ -10,53 +16,102 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  group: issue-analysis-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
-  analyze:
+  # The analysis action consumes rerun labels, so dispatch initial analysis separately.
+  bug-label:
     if: >-
       github.repository == 'XiaoMengXinX/MyGoolApk' &&
-      github.event.issue.state == 'open' &&
-      !github.event.issue.pull_request &&
+      github.event_name == 'issues' && github.event.action == 'labeled' &&
+      github.event.label.name == 'bug' && github.event.issue.state == 'open' &&
       github.event.sender.type == 'User' &&
-      contains(github.event.issue.labels.*.name, 'bug') &&
-      !contains(github.event.issue.labels.*.name, 'ai-ignore') &&
-      (
-        (github.event_name == 'issues' &&
-          (github.event.action != 'labeled' || github.event.label.name == 'ai-rerun')) ||
-        (github.event_name == 'issue_comment' &&
-          github.event.comment.user.login == github.event.issue.user.login &&
-          contains(github.event.issue.labels.*.name, 'needs-info'))
-      )
+      !contains(github.event.issue.labels.*.name, 'ai-ignore')
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Request initial analysis
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          gh workflow run issue-analysis.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f issue_number="$ISSUE_NUMBER"
+
+  analyze:
+    concurrency:
+      group: issue-analysis-${{ github.event.issue.number || inputs.issue_number }}
+      cancel-in-progress: false
+    if: >-
+      github.repository == 'XiaoMengXinX/MyGoolApk' &&
+      (github.event_name == 'workflow_dispatch' || (
+        github.event.issue.state == 'open' &&
+        !github.event.issue.pull_request &&
+        github.event.sender.type == 'User' &&
+        !contains(github.event.issue.labels.*.name, 'ai-ignore') &&
+        (contains(github.event.issue.labels.*.name, 'bug') ||
+          (github.event_name == 'issues' && startsWith(github.event.issue.title, '[Bug]') &&
+            !contains(github.event.issue.labels.*.name, 'enhancement'))) &&
+        (
+          (github.event_name == 'issues' &&
+            (github.event.action != 'labeled' || github.event.label.name == 'ai-rerun')) ||
+          (github.event_name == 'issue_comment' &&
+            github.event.comment.user.login == github.event.issue.user.login &&
+            contains(github.event.issue.labels.*.name, 'needs-info'))
+        )
+      ))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
       ISSUE_AI_CONFIGURED: ${{ secrets.ISSUE_AI_API_KEY != '' }}
       ISSUE_AI_ENDPOINT: https://ai.neko.center/v1
       ISSUE_AI_MODEL: group/deepseek-v4.1-flash
-      ISSUE_AI_SESSION: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number }}
+      ISSUE_AI_SESSION: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number || inputs.issue_number }}
     steps:
+      - name: Check current labels and previous analysis
+        id: triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_ACTION: ${{ github.event.action }}
+        shell: bash
+        run: |
+          [[ "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER"
+          issue="$RUNNER_TEMP/issue.json"
+          gh api "$endpoint" > "$issue"
+          jq -e '.state == "open" and (.pull_request == null) and
+            all(.labels[]; (.name | ascii_downcase) != "ai-ignore")' "$issue" || exit 0
+          if ! jq -e 'any(.labels[]; (.name | ascii_downcase) == "bug")' "$issue"; then
+            [[ "$GITHUB_EVENT_NAME" == issues ]] || exit 0
+            jq -e '(.title | ascii_downcase | startswith("[bug]")) and
+              all(.labels[]; (.name | ascii_downcase) != "enhancement")' "$issue" || exit 0
+            gh api "$endpoint/labels" -f 'labels[]=bug' --silent
+            gh api "$endpoint" > "$issue"
+          fi
+          [[ "$ISSUE_AI_CONFIGURED" == true ]] || exit 0
+          if [[ "$EVENT_ACTION" == opened || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            previous=$(gh api --paginate "$endpoint/comments" --jq '.[] |
+              select(.user.login == "github-actions[bot]" and (.body | contains("<!-- issue-ai-analyze -->"))) | .id')
+            [[ -z "$previous" ]] || exit 0
+          fi
+          echo 'analyze=true' >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.ISSUE_AI_CONFIGURED == 'true'
+        if: steps.triage.outputs.analyze == 'true'
         with:
           persist-credentials: false
 
       - name: Prepare diagnostic context
-        if: env.ISSUE_AI_CONFIGURED == 'true'
+        if: steps.triage.outputs.analyze == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
           POSTHOG_PROJECT_ID: '373065'
           POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
         shell: bash
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" > "$RUNNER_TEMP/issue.json"
           python3 scripts/issue_diagnostics.py < "$RUNNER_TEMP/issue.json"
 
       - name: Review diagnostic report
-        if: env.ISSUE_AI_CONFIGURED == 'true'
+        if: steps.triage.outputs.analyze == 'true'
         env:
           ISSUE_AI_API_KEY: ${{ secrets.ISSUE_AI_API_KEY }}
         shell: bash
@@ -70,7 +125,7 @@ jobs:
           '
 
       - name: Analyze and reply
-        if: env.ISSUE_AI_CONFIGURED == 'true'
+        if: steps.triage.outputs.analyze == 'true'
         uses: XiaoMengXinX/issue-ai-analyze@6dbf01501b6ebf89b4065043e9a227915d1fdcc3
         with:
           github-token: ${{ github.token }}
