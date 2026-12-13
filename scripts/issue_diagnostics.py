@@ -52,9 +52,11 @@ def diagnostic_request(body):
             receipt = value.strip()
         if opt_out := DIAGNOSTIC_OPTIONS.get(title):
             if re.search(rf"^- \[[xX]\] {re.escape(opt_out)}[ \t]*\r?$", value, flags=re.MULTILINE):
-                return None, False
+                return None, "opted_out"
             full_report |= title == "AI诊断日志（可选）"
-    return (receipt.upper(), full_report) if RECEIPT.fullmatch(receipt) else (None, False)
+    if not RECEIPT.fullmatch(receipt):
+        return None, "no_valid_receipt"
+    return receipt.upper(), "full_report" if full_report else "summary"
 
 
 def summarize_process(lines):
@@ -143,13 +145,13 @@ def summarize(rows):
 def main():
     issue = json.load(sys.stdin)
     labels = {label["name"].lower() for label in issue["labels"]}
-    receipt, full_report = None, False
+    receipt, mode = None, "not_requested"
     temp = Path(os.environ["RUNNER_TEMP"])
     if issue["state"] == "open" and "bug" in labels and "ai-ignore" not in labels:
-        receipt, full_report = diagnostic_request(issue["body"] or "")
+        receipt, mode = diagnostic_request(issue["body"] or "")
     key = os.environ.get("POSTHOG_PERSONAL_API_KEY")
     if not receipt or not key:
-        result = {"status": "not_requested" if not receipt else "unavailable"}
+        result = {"status": mode if not receipt else "unavailable"}
     else:
         try:
             rows = fetch_diagnostic.fetch(key, receipt)
@@ -158,7 +160,7 @@ def main():
             result = {"status": "unavailable"}
         else:
             result = {"status": "found", **summarize(rows)} if rows else {"status": "not_found"}
-            if rows and full_report:
+            if rows and mode == "full_report":
                 (temp / "issue-diagnostics.log").write_text(fetch_diagnostic.render(rows), encoding="utf-8")
     (temp / "issue-diagnostics.json").write_text(
         json.dumps(result, ensure_ascii=False), encoding="utf-8"
