@@ -13,32 +13,26 @@ import (
 	"app/internal/backend"
 )
 
-// feedShape is what decides the structure of a card's body; while it stays
-// the same a list row only rebinds the card's text and pictures.
+// A recycled card keeps its text when only its media layout changes.
 type feedShape struct {
-	kind                         backend.PostKind
-	images                       int
-	cover, video, link, vote, fw bool
-	title, text                  bool
-	bigCover                     bool
+	kind        backend.PostKind
+	title, text bool
 }
 
-func shapeOfFeed(f backend.Feed) feedShape {
-	return feedShape{
-		kind: f.Kind, images: len(f.Images), cover: f.Cover != nil, video: f.Video != nil,
-		bigCover: f.BigCover,
-		link:     f.Link != nil, vote: f.Vote != nil, fw: f.Forward != nil,
-		title: f.Title != "", text: strings.TrimSpace(f.Content) != "" || len(f.Rich) > 0,
-	}
-}
-
-// A list thumbnail is either a single image or a grid. Grid slots
-// follow the row independently, so adding a picture keeps the existing
-// thumbnails and the text above them.
 func cardShape(f backend.Feed) feedShape {
-	s := shapeOfFeed(f)
-	s.bigCover = false
-	s.images = min(s.images, 2)
+	return feedShape{kind: f.Kind, title: f.Title != "", text: strings.TrimSpace(f.Content) != "" || len(f.Rich) > 0}
+}
+
+type mediaShape struct {
+	images                                 int
+	cover, video, link, vote, fw, bigCover bool
+}
+
+func detailMedia(f backend.Feed) mediaShape {
+	s := mediaShape{video: f.Video != nil, link: f.Link != nil, fw: f.Forward != nil, bigCover: f.BigCover}
+	if f.Kind != backend.PostArticle {
+		s.images = len(f.Images) // articleBlocks renders inline article images.
+	}
 	return s
 }
 
@@ -361,16 +355,35 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape, lay
 		return core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface",
 			Style: textStyle(textBody, 600), PointerEvents: core.PointerEventsNone}
 	}
+	media := func(allowCover bool) core.Node {
+		return dynamicShape(cx, func() mediaShape {
+			f := get()
+			if allowCover && f.Cover != nil {
+				return mediaShape{cover: true}
+			}
+			if s.kind == backend.PostArticle {
+				return mediaShape{images: min(len(f.Images), 1)}
+			}
+			// Grid slots rebind independently. Only the switch between
+			// no image, a single image and a grid changes the layout.
+			return mediaShape{images: min(len(f.Images), 2), video: f.Video != nil,
+				link: f.Link != nil, vote: f.Vote != nil, fw: f.Forward != nil}
+		}, func(cx *core.Scope, m mediaShape) core.Node {
+			if m.cover {
+				return a.coverImage(cx, get, s.kind)
+			}
+			if s.kind == backend.PostArticle {
+				if m.images == 0 {
+					return core.Group{}
+				}
+				return a.imageGrid(cx, func() []backend.Image { return get().Images }, 3, 3)
+			}
+			return a.feedMedia(cx, get, m, false)
+		})
+	}
 	switch s.kind {
 	case backend.PostArticle:
-		const columns = 3
-		var media core.Node
-		if s.cover {
-			media = a.coverImage(cx, get, s)
-		} else if s.images > 0 {
-			media = a.imageGrid(cx, func() []backend.Image { return get().Images }, columns, columns)
-		}
-		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), media))
+		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), media(true)))
 	case backend.PostQuestion:
 		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), core.Text{
 			ContentFunc: func() string {
@@ -385,7 +398,7 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape, lay
 			}
 			return column(core.Style{Padding: core.Symmetric(10, 12), CornerRadius: 8, PointerEvents: core.PointerEventsNone}, "bg-surface-container-high",
 				core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textSecondary, 600)})
-		}), a.feedContent(cx, get, s, 5), a.feedMedia(cx, get, s, false)))
+		}), a.feedContent(cx, get, s, 5), media(false)))
 	case backend.PostRating:
 		target := dynamicShape(cx, func() *backend.Target { return get().Target }, func(cx *core.Scope, t *backend.Target) core.Node {
 			if t == nil {
@@ -401,9 +414,9 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape, lay
 		if layout == feedGrid {
 			style.FlexGrow = 1
 		}
-		return through(column(style, "", a.ratingSummary(cx, get), a.feedMedia(cx, get, s, false), target))
+		return through(column(style, "", a.ratingSummary(cx, get), media(false), target))
 	case backend.PostVideo, backend.PostVote:
-		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), a.feedMedia(cx, get, s, false)))
+		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), media(false)))
 	}
 	price := dynamicShape(cx, func() bool { return get().Price != "" }, func(cx *core.Scope, has bool) core.Node {
 		if !has {
@@ -412,13 +425,7 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape, lay
 		return core.Text{ContentFunc: func() string { return get().Price }, Class: "text-error",
 			Style: textStyle(textBody, 600), PointerEvents: core.PointerEventsNone}
 	})
-	var media core.Node
-	if s.cover {
-		media = a.coverImage(cx, get, s)
-	} else {
-		media = a.feedMedia(cx, get, s, false)
-	}
-	return through(column(core.Style{Gap: 12}, "", title(), price, a.feedContent(cx, get, s, 6), media))
+	return through(column(core.Style{Gap: 12}, "", title(), price, a.feedContent(cx, get, s, 6), media(true)))
 }
 
 func countLabel(n int, unit string) string {
@@ -497,9 +504,9 @@ func feedPreviewNeedsMore(f backend.Feed, lines int) bool {
 
 const articleCoverRatio = 20.0 / 9
 
-func (a *App) coverImage(cx *core.Scope, get func() backend.Feed, s feedShape) core.Node {
+func (a *App) coverImage(cx *core.Scope, get func() backend.Feed, kind backend.PostKind) core.Node {
 	ratio, fit := float32(16.0/9), core.Cover
-	if s.kind == backend.PostArticle {
+	if kind == backend.PostArticle {
 		ratio, fit = articleCoverRatio, core.Contain
 	}
 	image := a.pic(cx, func() string {
@@ -516,7 +523,7 @@ func (a *App) coverImage(cx *core.Scope, get func() backend.Feed, s feedShape) c
 }
 
 // feedMedia shows a post's video, images, link, vote preview and repost.
-func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, detail bool) core.Node {
+func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s mediaShape, detail bool) core.Node {
 	var kids []core.Node
 	// A card opens its post from the media that has no page of its own.
 	var open func()

@@ -777,14 +777,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 		return core.View{TestID: "post-body", Selectable: true, Children: []core.Node{body},
 			StyleFunc: func() core.Style { return core.Style{SelectionColor: cx.Palette().Accent.Faded(0.24)} }}
 	})
-	media := dynamicShape(cx, func() feedShape {
-		f := get()
-		s := shapeOfFeed(f)
-		if s.kind == backend.PostArticle {
-			s.images = 0 // Article body images are rendered by articleBlocks.
-		}
-		return feedShape{kind: s.kind, images: s.images, video: s.video, link: s.link, fw: s.fw, bigCover: s.bigCover}
-	}, func(cx *core.Scope, s feedShape) core.Node {
+	media := dynamicShape(cx, func() mediaShape { return detailMedia(get()) }, func(cx *core.Scope, s mediaShape) core.Node {
 		if !s.video && s.images == 0 && !s.link && !s.fw {
 			return core.Group{}
 		}
