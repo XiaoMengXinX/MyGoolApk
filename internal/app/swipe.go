@@ -277,7 +277,11 @@ func (h *headed) scrolled(i int) func(core.ScrollEvent) {
 			h.onScroll(i, h.offsets[i])
 		}
 		if i == h.shown.GetUntracked() {
-			h.shift = min(h.offsets[i], h.head.GetUntracked())
+			shift := min(h.offsets[i], h.head.GetUntracked())
+			if shift == h.shift {
+				return
+			}
+			h.shift = shift
 			h.updateTabBackdrop()
 			h.follow(i - 1)
 			h.follow(i + 1)
@@ -353,16 +357,17 @@ func (h *headed) view(cx *core.Scope, head, bar, pages core.Node) core.Node {
 // scroll view. offset follows where the row is, in points from the first
 // page, for what moves with it, such as the tabs' indicator.
 type pageSlide struct {
-	cx     *core.Scope
-	byPan  bool
-	width  *core.Signal[core.Points]
-	count  int
-	value  *core.AnimatedValue // the row's translation by pan, its scroll offset otherwise
-	offset core.AnimatedNode
-	shift  *core.Memo[core.AnimatedNode] // the row's translation, resisting past the ends
-	run    *core.AnimationRun
-	from   float64 // the value as a drag began
-	spring core.SpringConfig
+	instant func() bool // wide tab pages switch without moving the content during a swipe
+	cx      *core.Scope
+	byPan   bool
+	width   *core.Signal[core.Points]
+	count   int
+	value   *core.AnimatedValue // the row's translation by pan, its scroll offset otherwise
+	offset  core.AnimatedNode
+	shift   *core.Memo[core.AnimatedNode] // the row's translation, resisting past the ends
+	run     *core.AnimationRun
+	from    float64 // the value as a drag began
+	spring  core.SpringConfig
 	// onPanStart hears the position a drag grabbed, before its translation.
 	onPanStart func(float64)
 	onRest     func()
@@ -430,6 +435,69 @@ func newPageSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *p
 	return s
 }
 
+func newTabSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *pageSlide {
+	s := newPageSlide(cx, width, count)
+	s.instant = multiColumn.Use(cx)
+	return s
+}
+
+// In instant mode the old page never moves through the viewport.
+// Keep its layout and scroll position while hiding its native subtree.
+func (s *pageSlide) pageStyle(selected *core.Signal[int], i int) func() core.Style {
+	return func() core.Style {
+		style := core.Style{Width: core.Pt(s.width.Get()), Height: core.Pct(100), Overflow: core.Hidden}
+		if s.instant != nil && s.instant() && selected.Get() != i {
+			style.Visibility = core.VisibilityHidden
+		}
+		return style
+	}
+}
+
+// Wide tabs leave the content fixed until the selected page changes. On
+// desktop, route horizontal input to an empty native pager behind the row.
+// Inner lists and carousels still get first choice of their own axis.
+func (s *pageSlide) tabs(selected *core.Signal[int], scroll core.Scroll, row core.View) core.Node {
+	if s.instant != nil {
+		moving := row.StyleFunc
+		row.StyleFunc = func() core.Style {
+			if s.instant() {
+				return core.Style{Left: core.Pt(-core.Points(selected.Get()) * s.width.Get()), FlexShrink: core.NoShrink}
+			}
+			if moving != nil {
+				return moving()
+			}
+			return core.Style{}
+		}
+	}
+	if s.byPan || s.instant == nil {
+		scroll.Children = []core.Node{row}
+		return scroll
+	}
+	// The holder inherits the floating header's inset at the pager's mount point.
+	return core.Func(func(cx *core.Scope) core.Node {
+		held := core.NewHolder(cx, func(*core.Scope) core.Node { return row })
+		scroll.Children = []core.Node{core.Show{
+			When: s.instant,
+			Then: func(*core.Scope) core.Node {
+				return core.View{StyleFunc: func() core.Style {
+					return core.Style{Width: core.Pt(core.Points(s.count) * s.width.Get()), FlexShrink: core.NoShrink}
+				}}
+			},
+			Else: func(*core.Scope) core.Node { return held.Place() },
+		}}
+		return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
+			scroll,
+			core.Show{When: s.instant, Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style:        fillAbs.Merge(core.Style{Direction: core.Row}),
+					ScrollTarget: func() *core.Ref { return scroll.Ref },
+					Children:     []core.Node{held.Place()},
+				}
+			}},
+		}}
+	})
+}
+
 // row is the view that holds the pages; settle is told the page a drag
 // settles on.
 func (s *pageSlide) row(pages []core.Node, settle func(i int)) core.View {
@@ -466,6 +534,14 @@ func (s *pageSlide) pan(settle func(i int)) func(core.PanEvent) {
 			cancelled := e.Phase == core.GestureCancelled
 			vx := float64(e.Velocity.X)
 			i := pageSlideTarget(s.from, float64(e.Values.X), vx, w, s.count, cancelled)
+			if s.instant != nil && s.instant() {
+				s.slide(i, nil)
+				settle(i)
+				if s.onRest != nil {
+					s.onRest()
+				}
+				return
+			}
 			spring := s.spring
 			if !cancelled {
 				spring.Velocity = max(-swipeMaxVelocity, min(vx, swipeMaxVelocity))
@@ -524,9 +600,7 @@ func (s *pageSlide) scroll() core.AnimatedXY {
 	return core.AnimatedXY{X: s.value}
 }
 
-// tabPages lays count pages side by side under the tabs that selected marks
-// and slides between them (pageSlide): a change of selected glides to its
-// page. A page is built when it is first shown or beside the shown one.
+// tabPages builds a page when it is first shown or beside the selected one.
 func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page func(cx *core.Scope, i int) core.Node) core.Node {
 	var ref core.Ref
 	width := slide.width
@@ -534,6 +608,9 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 	// on its way, passing pages it does not choose.
 	shown, glide := -1, false
 	show := func(i int, animated bool) {
+		if slide.instant != nil && core.Untracked(cx, slide.instant) {
+			animated = false
+		}
 		shown, glide = i, animated
 		slide.show(&ref, i, animated)
 	}
@@ -547,9 +624,8 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 	for i := range pages {
 		built := false
 		pages[i] = core.View{
-			StyleFunc: func() core.Style {
-				return core.Style{Width: core.Pt(width.Get()), Height: core.Pct(100), Overflow: core.Hidden}
-			},
+			AccessibilityElementsHidden: func() bool { return selected.Get() != i },
+			StyleFunc:                   slide.pageStyle(selected, i),
 			Children: []core.Node{core.Show{
 				When: func() bool {
 					d := selected.Get() - i
@@ -564,7 +640,7 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 		shown = i
 		selected.Set(i)
 	})
-	return edgeBackStrip(cx, fill, core.Scroll{
+	scroll := core.Scroll{
 		Horizontal: true, HideIndicator: true, Ref: &ref,
 		Behavior:     core.ScrollBehavior{Paging: true, NoScroll: slide.byPan},
 		OffsetValues: slide.scroll(),
@@ -588,8 +664,8 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 				selected.Set(i)
 			}
 		},
-		Children: []core.Node{row},
-	})
+	}
+	return edgeBackStrip(cx, fill, slide.tabs(selected, scroll, row))
 }
 
 // backEdgeWidth is the strip along a pushed page's left edge where a drag

@@ -91,7 +91,7 @@ func (a *App) accountCardSection(scroll *core.Ref) core.Node {
 			row := core.View{
 				Style: core.Style{Margin: core.Edges{Top: gap}},
 				Children: []core.Node{
-					a.cardViewWithStyle(cx, func() backend.PageEntry { return backend.PageEntry{Card: &card} }, nil, true),
+					a.cardViewWithStyle(cx, func() backend.PageEntry { return backend.PageEntry{Card: &card} }, nil, cardGrouped),
 				},
 			}
 			if cx.Env().OS() == core.OSIOS && (card.Kind == backend.CardTopicStrip || card.Kind == backend.CardAvatars) {

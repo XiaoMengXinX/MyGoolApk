@@ -694,7 +694,6 @@ type tabLensConfig struct {
 type glassTabLensOpts struct {
 	titles     []string
 	selected   func() int
-	pos        func() float32 // optional fractional position for non-native fallback
 	pageWidth  func() core.Points
 	offset     core.AnimatedNode
 	tabRefs    []*core.Ref
@@ -807,12 +806,6 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 			Style:    textStyle(textSecondary, 500).Merge(textStyleExtra),
 			Class:    "text-on-surface-variant",
 			ClassFunc: func() string {
-				if opts.pos != nil {
-					if abs32(opts.pos()-float32(i)) < 0.5 {
-						return "text-primary"
-					}
-					return "text-on-surface-variant"
-				}
 				if opts.selected() == i {
 					return "text-primary"
 				}

@@ -21,7 +21,7 @@ func tap(label string, fn func(), s core.Style, class string, children ...core.N
 
 // link is a press area that shows no feedback but the pointing hand where a
 // pointer hovers, neither a state layer nor a ripple: an author's avatar and
-// name, or a card's counts, which read as part of what holds them.
+// name, for example.
 func link(label string, fn func(), s core.Style, children ...core.Node) core.View {
 	if s.Overflow == 0 {
 		s.Overflow = core.Hidden
@@ -42,6 +42,9 @@ var hoverable bool
 // on-surface state layer at 8% over the view while hovered.
 func pressable(v core.View) core.View {
 	v.Android.Ripple = &core.Ripple{}
+	if v.Style.Hover != nil {
+		return pointing(v)
+	}
 	return hoverGroup(pointing(v), "press", fillAbs)
 }
 
@@ -54,6 +57,13 @@ func pointing(v core.View) core.View {
 	return v
 }
 
+func hoverOpacity() float32 {
+	if glassUI {
+		return 0.035
+	}
+	return 0.08
+}
+
 // hoverGroup makes v the group named group, and lays over it at place a
 // state layer shown while the pointer is over v or anything in it: a press
 // area under others that take presses shows its feedback through them.
@@ -62,13 +72,9 @@ func hoverGroup(v core.View, group string, place core.Style) core.View {
 		return v
 	}
 	v.Style.Group = group
-	hoverAlpha := float32(0.08)
-	if glassUI {
-		hoverAlpha = 0.035
-	}
 	layer := core.View{Class: "bg-on-surface", PointerEvents: core.PointerEventsNone,
 		Style: place.Merge(core.Style{CornerRadius: v.Style.CornerRadius, CornerRadii: v.Style.CornerRadii, BorderCurve: v.Style.BorderCurve,
-			Opacity: core.Alpha(0), GroupStyle: &core.GroupStyle{Name: group, Hover: &core.Style{Opacity: core.Alpha(hoverAlpha)}}})}
+			Opacity: core.Alpha(0), GroupStyle: &core.GroupStyle{Name: group, Hover: &core.Style{Opacity: core.Alpha(hoverOpacity())}}})}
 	v.Children = append(v.Children[:len(v.Children):len(v.Children)], layer)
 	return v
 }

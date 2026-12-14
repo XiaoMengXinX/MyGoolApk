@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ type pageList struct {
 	head       []backend.PageEntry
 	inlineTab  int
 	homeBlocks bool
+	fullPosts  bool // profile and topic timelines show full posts in a single column
 }
 
 // newPageList lists url and fetches a selector's child only when it has its own list.
@@ -194,8 +196,9 @@ func (a *App) feedChanged(f backend.Feed) {
 			return r
 		})
 	}
+	key := entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID})
 	for _, l := range a.lists {
-		l.p.update(entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID}), func(e backend.PageEntry) backend.PageEntry {
+		l.p.update(key, func(e backend.PageEntry) backend.PageEntry {
 			if e.Feed != nil {
 				g := *e.Feed
 				g.Liked, g.Stats.Likes = f.Liked, f.Stats.Likes
@@ -287,10 +290,69 @@ func (a *App) openCardItem(it backend.CardItem) {
 // cardView shows a card of a server page, rebuilt as its row moves to
 // another card.
 func (a *App) cardView(cx *core.Scope, get func() backend.PageEntry, l *pageList) core.Node {
-	return a.cardViewWithStyle(cx, get, l, false)
+	return a.cardViewWithStyle(cx, get, l, cardFullWidth)
 }
 
-func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l *pageList, grouped bool) core.Node {
+func channelRow(getLine func() entryLine, style core.Style, cells []core.Node) core.View {
+	style.Direction, style.Gap = core.Row, staggerGap
+	return core.View{Class: "bg-surface-container-low", Style: style, Children: cells, StyleFunc: func() core.Style {
+		return core.Style{Padding: core.Edges{Top: getLine().topGap, Left: cardInset, Right: cardInset, Bottom: staggerGap}}
+	}}
+}
+
+// channelSections shares one row between related cards. Only their kinds
+// and count are fixed for the row key. Each card follows the current entry.
+func (a *App) channelSections(cx *core.Scope, sections []backend.PageEntry, getLine func() entryLine, l *pageList) core.Node {
+	first := sections[0].Card.Kind
+	card := func(i int) core.Node {
+		placement := cardInColumn
+		if len(sections) == 1 {
+			placement = cardPanel
+		} else if first == backend.CardProductList && sections[i].Card.Kind == backend.CardIcons {
+			placement = cardBesideProducts
+		}
+		return a.cardViewWithStyle(cx, func() backend.PageEntry { return getLine().sections[i] }, l, placement)
+	}
+	if first == backend.CardTitle {
+		return readingRow(row(core.Style{AlignItems: core.AlignCenter, Gap: 16, Padding: core.Symmetric(0, 8)}, "bg-background",
+			column(core.Style{Width: core.Pt(240)}, "", card(0)), column(fill, "", card(1))))
+	}
+	if len(sections) == 3 && sections[1].Card.Kind == backend.CardNote {
+		return row(core.Style{AlignItems: core.AlignCenter}, "bg-background",
+			column(core.Style{Width: core.Pct(55)}, "", card(2)),
+			column(fill.Merge(core.Style{AlignItems: core.AlignEnd}), "", card(1)))
+	}
+	if hasChannelBanner(sections) {
+		right := []core.Node{card(1)}
+		if len(sections) == 3 {
+			right = append(right, card(2))
+		}
+		return row(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(0, 4), Gap: staggerGap}, "bg-background",
+			column(fill, "", card(0)), column(fill, "", right...))
+	}
+	panels := make([]core.Node, len(sections))
+	for i := range sections {
+		style := fill.Merge(core.Style{CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden})
+		if sections[i].Card.Kind == backend.CardLogos {
+			style.JustifyContent = core.JustifyCenter
+		}
+		panels[i] = column(style, "bg-background", card(i))
+	}
+	return channelRow(getLine, core.Style{}, panels)
+}
+
+type cardPlacement uint8
+
+const (
+	cardFullWidth cardPlacement = iota
+	cardGrouped
+	cardPanel
+	cardInColumn
+	cardBesideProducts
+)
+
+func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l *pageList, placement cardPlacement) core.Node {
+	grouped := placement == cardGrouped
 	card := core.NewMemo(cx, func() *backend.Card { return get().Card })
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		c := card.Get()
@@ -308,7 +370,7 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 		case backend.CardImageGrid:
 			body = a.imageGridCard(cx, c)
 		case backend.CardIcons:
-			body = a.iconsCard(cx, c)
+			body = a.iconsCard(cx, c, placement)
 		case backend.CardChips:
 			body = a.chipsCard(cx, c)
 		case backend.CardList:
@@ -319,13 +381,13 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 		case backend.CardTimeline:
 			body = a.timelineCard(cx, c)
 		case backend.CardProductList:
-			body = a.ratedListCard(cx, c)
+			body = a.ratedListCard(cx, c, placement)
 		case backend.CardProductHighlights:
 			body = a.productHighlights(cx, c)
 		case backend.CardLowestPrice:
 			return lowestPriceCard(c)
 		case backend.CardEntries:
-			body = a.cardEntries(cx, c)
+			body = a.cardEntries(cx, c, placement)
 		case backend.CardMiniLinks:
 			body = a.miniLinksCard(cx, c)
 		case backend.CardFollowedProducts:
@@ -334,7 +396,11 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 			return core.Group{}
 		case backend.CardAvatars, backend.CardTopicStrip:
 			if c.Kind == backend.CardTopicStrip && !grouped {
-				body = a.topicStrip(cx, c)
+				if placement == cardInColumn || placement == cardPanel {
+					body = a.rankingCard(cx, c)
+				} else {
+					body = a.topicStrip(cx, c)
+				}
 				break
 			}
 			body = a.avatarsCard(cx, c, open, grouped)
@@ -352,10 +418,8 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 			}
 		case backend.CardLogos:
 			body = a.logosCard(cx, c)
-		case backend.CardScroll:
-			body = a.scrollCard(cx, c)
-		case backend.CardEditorial:
-			body = a.editorialCard(cx, c)
+		case backend.CardScroll, backend.CardEditorial:
+			body = a.recommendationStrip(cx, c, placement)
 		case backend.CardTitle:
 			if c.URL == "" {
 				return cardTitle(c.Title, core.Edges{Top: 16, Right: 16, Bottom: 4, Left: 16})
@@ -381,9 +445,13 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 				core.Text{Content: c.Title, MaxLines: 1, Class: "text-primary", Style: textStyle(textSecondary, 500)})
 			button.HitSlop = core.Edges{Top: 6, Bottom: 6}
 			return column(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 16)}, "bg-surface-container-low", button)
-		case backend.CardSelector:
-			return selectorCard(c, l)
-		case backend.CardTabs:
+		case backend.CardSelector, backend.CardTabs:
+			if l == nil || l.chosen == nil {
+				return core.Group{}
+			}
+			if c.Kind == backend.CardSelector {
+				return selectorCard(c, l)
+			}
 			return tabsCard(c, l)
 		case backend.CardButtons:
 			body = a.buttonsCard(cx, c)
@@ -394,9 +462,12 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 			if c.Subtitle != "" {
 				subtitle = label(c.Subtitle, textSecondary, 400, "text-on-surface-variant")
 			}
+			options := richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface"}
+			if (placement == cardFullWidth || placement == cardInColumn) && c.Title == "" && c.Subtitle == "" && multiColumn.Use(cx)() {
+				options = richOptions{size: textSecondary, class: "text-on-surface-variant"}
+			}
 			body = core.View{Style: core.Style{Padding: core.Symmetric(12, 16), Gap: 16}, Children: []core.Node{subtitle,
-				a.richText(cx, func() ([]backend.RichSpan, string) { return c.Note, "" },
-					richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface"})}}
+				a.richText(cx, func() ([]backend.RichSpan, string) { return c.Note, "" }, options)}}
 		}
 		headingClass := "bg-background"
 		if grouped {
@@ -427,11 +498,11 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 		if grouped {
 			return listGroup(column(core.Style{Padding: core.Edges{Bottom: 8}}, "", parts...))
 		}
-		if c.Inset {
+		if c.Inset && placement == cardFullWidth {
 			return column(core.Style{Padding: core.All(8)}, "bg-surface-container-low",
 				column(core.Style{CornerRadius: 16, Overflow: core.Hidden}, "bg-background", parts...))
 		}
-		if !c.Continues {
+		if !c.Continues && placement == cardFullWidth {
 			parts = append(parts, core.View{Style: core.Style{Height: core.Pt(8)}, Class: "bg-surface-container-low"})
 		}
 		return column(core.Style{}, "bg-background", parts...)
@@ -443,9 +514,7 @@ func cardTitle(title string, pad core.Edges) core.Node {
 		label(title, textBody, 600, "text-on-surface")}}
 }
 
-// bannerCard pages through a loop at the card's aspect ratio.
-func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
-	const margin = 8
+func bannerRatio(c *backend.Card) float32 {
 	ratio := c.Ratio
 	if ratio <= 0 {
 		ratio = c.Items[0].Ratio
@@ -453,6 +522,13 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 	if ratio <= 0 {
 		ratio = 3
 	}
+	return ratio
+}
+
+// bannerCard pages through a loop at the card's aspect ratio.
+func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
+	const margin = 8
+	ratio := bannerRatio(c)
 	strip := ratio >= bannerStrip
 	pos := core.NewSignal(cx, 0)
 	width := core.NewSignal(cx, core.Points(0))
@@ -481,11 +557,14 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 		})
 	}
 	frame := fill.Merge(core.Style{CornerRadius: 12})
+	limit := core.Points(0)
 	if strip {
-		// A strip keeps the size it has on a phone, centered in the row.
-		frame.Width = core.Pct(100)
-		frame.MaxWidth = core.Pt(bannerStripWidth)
-		frame.AlignSelf = core.AlignCenter
+		limit = bannerStripWidth
+	} else if multiColumn.Use(cx)() {
+		limit = bannerMaxWidth
+	}
+	if limit > 0 {
+		frame.Width, frame.MaxWidth, frame.AlignSelf = core.Pct(100), core.Pt(limit), core.AlignCenter
 	}
 	pages := make([]core.Node, len(items))
 	for i, it := range items {
@@ -506,8 +585,8 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 		// The pictures keep the shape between the margins.
 		StyleFunc: func() core.Style {
 			w := max(width.Get()-2*margin, 0)
-			if strip {
-				w = min(w, bannerStripWidth)
+			if limit > 0 {
+				w = min(w, limit)
 			}
 			return core.Style{Height: core.Pt(w / core.Points(ratio))}
 		},
@@ -630,95 +709,135 @@ func (a *App) topicStrip(cx *core.Scope, c *backend.Card) core.Node {
 		}}}}
 }
 
-// pairsCard is names with small icons, two to a row.
-func (a *App) pairsCard(cx *core.Scope, c *backend.Card) core.Node {
-	var rows []core.Node
-	for start := 0; start < len(c.Items); start += 2 {
-		cells := make([]core.Node, 2)
-		for j := range cells {
-			if start+j >= len(c.Items) {
-				cells[j] = core.View{Style: fill}
-				continue
+// Card grids follow their own container, including when the list is in a narrow pane.
+func cardGrid(cx *core.Scope, cells []core.Node, padding core.Edges, base int, minWidth core.Points) core.View {
+	width := core.NewSignal(cx, core.Points(0))
+	return core.View{Children: cells, Style: core.Style{Display: core.DisplayGrid, Padding: padding},
+		OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) },
+		StyleFunc: func() core.Style {
+			cols := base
+			if multiColumn.Use(cx)() && len(cells) > base {
+				fit := max(base, int((width.Get()-padding.Left-padding.Right)/(minWidth*effectiveTextScale(cx))))
+				// Spread a short last row over the preceding rows.
+				rows := (len(cells) + fit - 1) / fit
+				cols = max(base, (len(cells)+rows-1)/rows)
 			}
-			it := c.Items[start+j]
-			cells[j] = tap(it.Title, func() { a.openCardItem(it) },
-				fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(40), Padding: core.Symmetric(0, 8), Gap: 10, AlignItems: core.AlignCenter, CornerRadius: 8}), "",
-				a.clippedPic(cx, it.Pic, 24, 24, 6),
-				core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))})
-		}
-		rows = append(rows, row(core.Style{}, "", cells...))
+			return core.Style{GridTemplateColumns: core.GridTracks(fmt.Sprintf("repeat(%d, 1fr)", cols))}
+		}}
+}
+
+func (a *App) pairsCard(cx *core.Scope, c *backend.Card) core.Node {
+	cells := make([]core.Node, len(c.Items))
+	for i, it := range c.Items {
+		cells[i] = tap(it.Title, func() { a.openCardItem(it) },
+			core.Style{Direction: core.Row, MinWidth: core.Pt(0), Height: core.Pt(40), Padding: core.Symmetric(0, 8), Gap: 10, AlignItems: core.AlignCenter, CornerRadius: 8}, "",
+			a.clippedPic(cx, it.Pic, 24, 24, 6),
+			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 400))})
 	}
-	return column(core.Style{Padding: core.Edges{Top: 4, Right: 8, Bottom: 8, Left: 8}}, "", rows...)
+	return cardGrid(cx, cells, core.Edges{Top: 4, Right: 8, Bottom: 8, Left: 8}, 2, 220)
 }
 
 const topicGridThumbnailSize core.Points = 48
 
-// rankingCard shows topics or products in rank order, four to a row.
+// Keep the server's rank order as the grid wraps.
 func (a *App) rankingCard(cx *core.Scope, c *backend.Card) core.Node {
-	const cols, size = 4, 56
-	var rows []core.Node
-	for start := 0; start < len(c.Items); start += cols {
-		cells := make([]core.Node, cols)
-		for j := range cells {
-			n := start + j
-			if n >= len(c.Items) {
-				cells[j] = core.View{Style: fill}
-				continue
+	const size = 56
+	wide := multiColumn.Use(cx)()
+	cells := make([]core.Node, len(c.Items))
+	for n, it := range c.Items {
+		var picture core.Node
+		if !wide && backend.ResolveLink(it.URL).Kind == backend.LinkTopic {
+			badge := rankBadge(n + 1)
+			badge.Style.AlignSelf = core.AlignStart
+			badge.Style.Margin = core.Edges{Left: 4}
+			picture = column(core.Style{AlignSelf: core.AlignStretch, AlignItems: core.AlignCenter, Gap: 2}, "",
+				badge, a.clippedPic(cx, it.Pic, topicGridThumbnailSize, topicGridThumbnailSize, topicThumbnailRadius))
+		} else {
+			rank := n + 1
+			if c.Kind == backend.CardTopicStrip {
+				rank = 0
 			}
-			it := c.Items[n]
-			var picture core.Node
-			if backend.ResolveLink(it.URL).Kind == backend.LinkTopic {
-				badge := rankBadge(n + 1)
-				badge.Style.AlignSelf = core.AlignStart
-				badge.Style.Margin = core.Edges{Left: 4}
-				picture = column(core.Style{AlignSelf: core.AlignStretch, AlignItems: core.AlignCenter, Gap: 2}, "",
-					badge, a.clippedPic(cx, it.Pic, topicGridThumbnailSize, topicGridThumbnailSize, topicThumbnailRadius))
-			} else {
-				picture = a.rankedPicture(cx, func() backend.CardItem { return it }, size, func() int { return n + 1 })
-			}
-			cells[j] = tap(it.Title, func() { a.openCardItem(it) },
-				fill.Merge(core.Style{AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 4), CornerRadius: 12}), "",
-				picture,
-				column(core.Style{Width: core.Pct(100), AlignItems: core.AlignCenter, Gap: 3}, "",
-					core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})},
-					heatCount(func() string { return it.Hot })))
+			picture = a.rankedPicture(cx, func() backend.CardItem { return it }, size, func() int { return rank })
 		}
-		rows = append(rows, row(core.Style{AlignItems: core.AlignStart}, "", cells...))
+		cells[n] = tap(it.Title, func() { a.openCardItem(it) },
+			core.Style{MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 4), CornerRadius: 12}, "",
+			picture,
+			column(core.Style{Width: core.Pct(100), AlignItems: core.AlignCenter, Gap: 3}, "",
+				core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})},
+				heatCount(func() string { return it.Hot })))
 	}
-	return column(core.Style{Padding: core.Edges{Top: 4, Right: 8, Bottom: 8, Left: 8}}, "", rows...)
+	columns := 4
+	if c.Kind == backend.CardTopicStrip && len(c.Items) == 10 {
+		// Two rows alongside the eight ranked games.
+		columns = 5
+	}
+	return cardGrid(cx, cells, core.Edges{Top: 4, Right: 8, Bottom: 8, Left: 8}, columns, 136)
 }
 
-// tilesCard overlays names on pictures in a horizontal strip.
+// Category tiles wrap in balanced rows. Banners with a supplied ratio keep their shape.
 func (a *App) tilesCard(cx *core.Scope, c *backend.Card) core.Node {
-	width, height := core.Points(76), core.Points(76)
-	if c.Ratio > 0 {
-		width = 104
-		height = width / core.Points(c.Ratio)
+	const size, maxHeight = 76, 112
+	grid := c.Ratio == 0 && multiColumn.Use(cx)()
+	style := core.Style{CornerRadius: 12, Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink}
+	shade := "bg-black/40"
+	overlay := fillAbs.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Padding: core.All(4)})
+	if grid {
+		style = core.Style{CornerRadius: 12, MinWidth: core.Pct(100), AspectRatio: 1.5, MinHeight: core.Pt(size), MaxHeight: core.Pt(maxHeight)}
+		shade = ""
+		overlay.JustifyContent = core.JustifyEnd
+		overlay.Padding = core.Symmetric(8, 6)
+		overlay.Gradients = []core.Gradient{{Kind: core.GradientLinear, Stops: []core.ColorStop{
+			{Color: core.RGBA(0, 0.8), At: core.Pct(0)},
+			{Color: core.RGBA(0, 0.4), At: core.Pct(45)},
+			{Color: core.RGBA(0, 0), At: core.Pct(100)},
+		}}}
+	} else if c.Ratio > 0 {
+		style.Width, style.Height = core.Pt(104), core.Pt(104/core.Points(c.Ratio))
 	}
 	tiles := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		tiles[i] = tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{Width: core.Pt(width), Height: core.Pt(height), FlexShrink: core.NoShrink, CornerRadius: 12}, "bg-surface-container-high",
+			style, "bg-surface-container-high",
 			a.picOf(cx, it.Pic, core.Cover, "", fillAbs),
-			core.View{Class: "bg-black/40", Style: fillAbs.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Padding: core.All(4)}),
+			core.View{Class: shade, Style: overlay,
 				PointerEvents: core.PointerEventsNone,
 				Children: []core.Node{core.Text{Content: it.Title, MaxLines: 2, Class: "text-white",
 					Style: textStyle(textSecondary, 600).Merge(core.Style{TextAlign: core.TextAlignCenter})}}})
+	}
+	if grid {
+		// Keep even a short row within a 2:1 crop of the square artwork.
+		width := core.Points(len(tiles))*(2*maxHeight+staggerGap) + staggerGap
+		v := cardGrid(cx, tiles, core.All(staggerGap), min(4, len(tiles)), size+staggerGap)
+		v.Class = "bg-background"
+		v.Style.Gap = staggerGap
+		v.Style.Width, v.Style.MaxWidth, v.Style.AlignSelf = core.Pct(100), core.Pt(width), core.AlignCenter
+		return v
 	}
 	return column(core.Style{}, "bg-background", sideScroll{Children: []core.Node{
 		row(core.Style{Gap: 8, Padding: core.Symmetric(8, 8)}, "", tiles...)}})
 }
 
-// logosCard is the logos of brands, two to a column, in columns that scroll
-// sideways. The logos come with white backgrounds of their own (JPEGs and
+// Brand logos come with white backgrounds of their own (JPEGs and
 // PNGs without alpha), so each sits on a white tile of its shape.
 func (a *App) logosCard(cx *core.Scope, c *backend.Card) core.Node {
 	const w, h = 64, 32
+	wide := multiColumn.Use(cx)()
+	style := core.Style{Gap: 4, Padding: core.Symmetric(4, 0), AlignItems: core.AlignCenter, CornerRadius: 8}
+	if !wide {
+		style.Width = core.Pt(w + 8)
+	}
 	cell := func(it backend.CardItem) core.Node {
-		return tap(it.Title, func() { a.openCardItem(it) }, core.Style{Width: core.Pt(w + 8), Gap: 4, Padding: core.Symmetric(4, 0), AlignItems: core.AlignCenter, CornerRadius: 8}, "",
+		return tap(it.Title, func() { a.openCardItem(it) }, style, "",
 			core.View{Class: "bg-white", Style: core.Style{Width: core.Pt(w), Height: core.Pt(h), CornerRadius: 8, Overflow: core.Hidden},
 				Children: []core.Node{a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
 			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
+	}
+	if wide {
+		cells := make([]core.Node, len(c.Items))
+		for i, it := range c.Items {
+			cells[i] = cell(it)
+		}
+		return cardGrid(cx, cells, core.Symmetric(8, 12), 4, 132)
 	}
 	var cols []core.Node
 	for i := 0; i < len(c.Items); i += 2 {
@@ -732,9 +851,9 @@ func (a *App) logosCard(cx *core.Scope, c *backend.Card) core.Node {
 		row(core.Style{Gap: 4, Padding: core.Symmetric(4, 12)}, "", cols...)}}
 }
 
-// iconsCard is a grid of icons: five to a row for links, four for topics,
-// products and people, whose names are longer and which have a line more.
-func (a *App) iconsCard(cx *core.Scope, c *backend.Card) core.Node {
+// Shortcuts share one row when they fit. Topics, products and people keep
+// the server's columns for their longer names and subtitles.
+func (a *App) iconsCard(cx *core.Scope, c *backend.Card, placement cardPlacement) core.Node {
 	cols := c.Columns
 	if cols == 0 {
 		cols = 4
@@ -742,39 +861,37 @@ func (a *App) iconsCard(cx *core.Scope, c *backend.Card) core.Node {
 			cols = 5
 		}
 	}
+	if placement == cardFullWidth && c.Title == "" && len(c.Items) <= cols && multiColumn.Use(cx)() &&
+		!slices.ContainsFunc(c.Items, func(it backend.CardItem) bool { return it.Subtitle != "" || it.Hot != "" || it.Round }) {
+		return a.miniLinksCard(cx, c)
+	}
 	size := topicGridThumbnailSize
 	if cols == 5 {
 		size = 40
 	}
-	var rows []core.Node
-	for start := 0; start < len(c.Items); start += cols {
-		cells := make([]core.Node, cols)
-		for j := range cells {
-			if start+j >= len(c.Items) {
-				cells[j] = core.View{Style: fill}
-				continue
-			}
-			it := c.Items[start+j]
-			radius := size / 4
-			if it.Round {
-				radius = size / 2
-			}
-			parts := []core.Node{
-				a.clippedPic(cx, it.Pic, size, size, radius),
-				core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 500).Merge(core.Style{TextAlign: core.TextAlignCenter})},
-			}
-			if it.Hot != "" && it.Hot != "0" {
-				parts = append(parts, heatCount(func() string { return it.Hot }))
-			} else if it.Subtitle != "" {
-				parts = append(parts, core.Text{Content: it.Subtitle, MaxLines: 1, Class: "text-on-surface-variant",
-					Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
-			}
-			cells[j] = tap(it.Title, func() { a.openCardItem(it) },
-				fill.Merge(core.Style{AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 2), CornerRadius: 12}), "", parts...)
+	cells := make([]core.Node, len(c.Items))
+	for i, it := range c.Items {
+		radius := size / 4
+		if it.Round {
+			radius = size / 2
 		}
-		rows = append(rows, row(core.Style{}, "", cells...))
+		parts := []core.Node{
+			a.clippedPic(cx, it.Pic, size, size, radius),
+			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 500).Merge(core.Style{TextAlign: core.TextAlignCenter})},
+		}
+		if it.Hot != "" && it.Hot != "0" {
+			parts = append(parts, heatCount(func() string { return it.Hot }))
+		} else if it.Subtitle != "" {
+			parts = append(parts, core.Text{Content: it.Subtitle, MaxLines: 1, Class: "text-on-surface-variant",
+				Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
+		}
+		cells[i] = tap(it.Title, func() { a.openCardItem(it) },
+			core.Style{AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 2), CornerRadius: 12, MinWidth: core.Pt(0)}, "", parts...)
 	}
-	return column(core.Style{Padding: core.Symmetric(4, 8)}, "", rows...)
+	if placement == cardBesideProducts {
+		return core.View{Children: cells, Style: core.Style{Display: core.DisplayGrid, GridTemplateColumns: "1fr 1fr", Padding: core.All(8)}}
+	}
+	return cardGrid(cx, cells, core.Symmetric(4, 8), cols, 136)
 }
 
 // chipsCard is a row of assist chips that scrolls.
@@ -851,35 +968,60 @@ func (a *App) configsCard(c *backend.Card) core.Node {
 	return column(core.Style{Padding: core.Symmetric(12, 16), Gap: 8}, "", rows...)
 }
 
-func (a *App) editorialCard(cx *core.Scope, c *backend.Card) core.Node {
-	const width = 216
-	items := make([]core.Node, 0, len(c.Items))
-	for _, it := range c.Items {
-		items = append(items, tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{Width: core.Pt(width), CornerRadius: 12, FlexShrink: core.NoShrink}, "bg-surface-container-high",
-			a.clippedPic(cx, it.Pic, width, width*0.45, 0),
-			core.Text{Content: it.Title, MaxLines: 2, Class: "text-on-surface",
-				Style: textStyle(textSecondary, 600).Merge(core.Style{Padding: core.Symmetric(8, 12), MinHeight: core.Pt(52)})}))
+// The horizontal list follows sideScroll so the same track handles
+// pointer dragging and wheel routing. In a column, mount only nearby items.
+func (a *App) recommendationStrip(cx *core.Scope, c *backend.Card, placement cardPlacement) core.Node {
+	editorial := c.Kind == backend.CardEditorial
+	width, gap, pad := core.Points(148), core.Points(12), core.Points(16)
+	if editorial {
+		width, gap, pad = 216, 10, 8
 	}
-	return sideScroll{Children: []core.Node{
-		row(core.Style{Gap: 10, Padding: core.Symmetric(12, 8)}, "", items...),
-	}}
-}
-
-// scrollCard is pictures with titles that scroll sideways.
-func (a *App) scrollCard(cx *core.Scope, c *backend.Card) core.Node {
-	const w = 148
-	items := make([]core.Node, len(c.Items))
-	for i, it := range c.Items {
-		items[i] = tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{Width: core.Pt(w), Gap: 6, CornerRadius: 12}, "",
-			a.clippedPic(cx, it.Pic, w, w*3/4, 12),
-			core.Text{Content: it.Title, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textCaption, 500)},
-			core.Text{Content: it.Subtitle, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)},
-		)
+	card := func(cx *core.Scope, item func() backend.CardItem) core.Node {
+		title := func() string { return item().Title }
+		pic := func() string { return item().Pic }
+		open := func() { a.openCardItem(item()) }
+		var v core.View
+		if editorial {
+			v = tap("", open, core.Style{Width: core.Pt(width), CornerRadius: 12, FlexShrink: core.NoShrink}, "bg-surface-container-high",
+				a.clippedPicFrom(cx, pic, width, width*0.45, 0),
+				core.Text{ContentFunc: title, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textSecondary, 600).Merge(core.Style{Padding: core.Symmetric(8, 12), MinHeight: core.Pt(52)})})
+		} else {
+			v = tap("", open, core.Style{Width: core.Pt(width), Gap: 6, CornerRadius: 12}, "",
+				a.clippedPicFrom(cx, pic, width, width*3/4, 12),
+				core.Text{ContentFunc: title, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textCaption, 500)},
+				core.Text{ContentFunc: func() string { return item().Subtitle }, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})
+		}
+		v.LabelFunc = title
+		return v
 	}
-	return sideScroll{Children: []core.Node{
-		row(core.Style{Gap: 12, Padding: core.Symmetric(12, 16)}, "", items...)}}
+	padding := core.Symmetric(12, pad)
+	if placement != cardInColumn {
+		items := make([]core.Node, len(c.Items))
+		for i, it := range c.Items {
+			items[i] = card(cx, func() backend.CardItem { return it })
+		}
+		return sideScroll{Children: []core.Node{row(core.Style{Gap: gap, Padding: padding}, "", items...)}}
+	}
+	scale := effectiveTextScale(cx)
+	height := width*3/4 + 12 + 3*lineHeight(textCaption)*scale
+	if editorial {
+		height = width*0.45 + max(52, 16+2*lineHeight(textSecondary)*scale)
+	}
+	list := core.List{
+		Horizontal: true, Viewport: core.ListViewportParent,
+		EstimatedSize: width, Gap: gap, Style: core.Style{Height: core.Pt(height + 24), Padding: padding, FlexShrink: core.NoShrink},
+		Count: func() int { return len(c.Items) },
+		Row: func(cx *core.Scope, r core.ListRow) core.Node {
+			return card(cx, func() backend.CardItem { return c.Items[r.Index()] })
+		},
+	}
+	ready := core.NewSignal(cx, false)
+	cx.Post(func() { ready.Set(true) })
+	return sideScroll{
+		NativeWheel: true,
+		Style:       core.Style{Height: core.Pt(height + 24)},
+		Children:    []core.Node{core.Show{When: ready.Get, Then: func(*core.Scope) core.Node { return list }}},
+	}
 }
 
 // selectorCard is filter chips over the list they choose.

@@ -25,10 +25,13 @@ const (
 )
 
 // bannerStrip is the least width to height of a banner that is a strip of
-// text made for a phone's width, which bannerStripWidth caps.
+// text made for a phone's width, which bannerStripWidth caps. Any other
+// banner is capped at bannerMaxWidth, so a wide window does not stretch it
+// to a poster.
 const (
 	bannerStrip      = 6
 	bannerStripWidth = 400
+	bannerMaxWidth   = 640
 )
 
 func (a *App) bannerPicture(cx *core.Scope, url string) core.Node {

@@ -7,6 +7,7 @@ import "github.com/nsgo-dev/nsgo/core"
 // also support dragging sideways with the mouse.
 type sideScroll struct {
 	KeepKeyboard bool
+	NativeWheel  bool // Leave vertical wheel events to the surrounding feed.
 	OffsetValues core.AnimatedXY
 	Style        core.Style
 	Children     []core.Node
@@ -59,6 +60,10 @@ func (s sideScroll) Render(cx *core.Scope) core.Node {
 			}
 		},
 		Children: s.Children,
+	}
+	if s.NativeWheel {
+		scroll.Children = []core.Node{track}
+		return scroll
 	}
 	onWheel := func(e core.WheelEvent) {
 		delta := e.Delta.X

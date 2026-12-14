@@ -100,33 +100,24 @@ func partitionShortcuts(all []accountShortcut, ids, defaults []string) (shown, h
 	return shown, hidden
 }
 
-func (a *App) myShortcuts() core.Node {
+func (a *App) myShortcuts(cx *core.Scope) core.Node {
 	a.localOff.Get()
 	shown, _ := partitionShortcuts(a.myShortcutItems(), a.account.shortcuts.Get(), a.defaultShortcuts())
 	header := accountSectionAction("快捷入口", "更多功能", &symbols.ChevronRight, func() { a.push(routeAccountShortcuts, "") })
-	rows := []core.Node{header}
-	const columns = 4
-	cell := fill.Merge(core.Style{
-		AlignItems: core.AlignCenter, Gap: 4, Padding: core.Symmetric(10, 2), CornerRadius: 16,
-	})
-	for start := 0; start < len(shown); start += columns {
-		cells := make([]core.Node, 0, columns)
-		for _, item := range shown[start:min(start+columns, len(shown))] {
-			text := textStyle(textCaption, 500)
-			text.Width, text.TextAlign = core.Pct(100), core.TextAlignCenter
-			cells = append(cells, tap(item.title, item.open, cell, "", icon(item.icon, 24, "text-on-surface-variant"),
-				core.Text{Content: item.title, MaxLines: 1, Class: "text-on-surface", Style: text}))
-		}
-		for len(cells) < columns {
-			cells = append(cells, core.View{Style: cell})
-		}
-		padding := core.Symmetric(0, 4)
-		if start+columns >= len(shown) {
-			padding.Bottom = 6
-		}
-		rows = append(rows, row(core.Style{Padding: padding}, "", cells...))
+	if len(shown) == 0 {
+		return listGroup(header)
 	}
-	return listGroup(rows...)
+	cells := make([]core.Node, 0, len(shown))
+	cell := core.Style{
+		AlignItems: core.AlignCenter, Gap: 4, Padding: core.Symmetric(10, 2), CornerRadius: 16,
+	}
+	for _, item := range shown {
+		text := textStyle(textCaption, 500)
+		text.Width, text.TextAlign = core.Pct(100), core.TextAlignCenter
+		cells = append(cells, tap(item.title, item.open, cell, "", icon(item.icon, 24, "text-on-surface-variant"),
+			core.Text{Content: item.title, MaxLines: 1, Class: "text-on-surface", Style: text}))
+	}
+	return listGroup(header, cardGrid(cx, cells, core.Edges{Left: 4, Right: 4, Bottom: 6}, 4, 100))
 }
 
 func accountSectionAction(title, action string, glyph *symbol, open func()) core.View {

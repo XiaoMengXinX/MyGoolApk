@@ -779,7 +779,7 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 	})
 	media := dynamicShape(cx, func() feedShape {
 		f := get()
-		s := shapeOfFeed(f, 0)
+		s := shapeOfFeed(f)
 		if s.kind == backend.PostArticle {
 			s.images = 0 // Article body images are rendered by articleBlocks.
 		}
@@ -1268,7 +1268,7 @@ func (d *detail) replyItem(cx *core.Scope, get func() backend.Reply, _ core.List
 					return *f
 				}
 				return backend.Feed{}
-			}, true, nil)
+			}, feedDivided, nil)
 		}
 		return d.replyRow(cx, get, "bg-background")
 	})

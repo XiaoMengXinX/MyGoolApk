@@ -1,8 +1,12 @@
 package app
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -10,22 +14,25 @@ import (
 	"app/internal/backend"
 )
 
-// entryLine is a row of a server list: one entry across the list, or a band
-// of a staggered grid, whose columns are filled shortest first.
+// A server list row holds a single entry, related sections, or a band of tiles.
 type entryLine struct {
 	key string
 	// index is the entry's place among the list's entries.
-	index int
-	entry *backend.PageEntry
-	// kind is the posts' kind of a band, columns its posts top to bottom.
-	kind    backend.PostKind
-	columns [][]bandTile
+	index    int
+	entry    *backend.PageEntry
+	sections []backend.PageEntry
+	topGap   core.Points
+	kind     backend.PostKind
+	columns  [][]bandTile
+	// Wide feeds virtualize each column. Reserve the full run's height
+	// until the lists mount, then use the mean for unmeasured cards.
+	virtual          bool
+	height, estimate core.Points
 }
 
-// bandTile is a post of a band and the width over the height of its
-// picture, which its column adjusts a little to even the band.
+// A tile keeps its entry and the aspect ratio used to lay out its image.
 type bandTile struct {
-	entry backend.PageEntry
+	entry *backend.PageEntry
 	ratio float32
 }
 
@@ -35,7 +42,7 @@ const (
 	staggerPad     core.Points = 8
 	staggerGap     core.Points = 8
 	pictureGap     core.Points = 4
-	tradeMinWidth  core.Points = 180
+	tileMinWidth   core.Points = 180
 	pictureMinWide core.Points = 120
 	// A band ends once its columns are within a third of a column's width
 	// of each other, or at bandMax posts, so a page always shows most of its
@@ -66,7 +73,7 @@ func staggerKind(entries []backend.PageEntry) (backend.PostKind, bool) {
 
 // staggerColumns is how many columns of kind fit width, and how wide each is.
 func staggerColumns(kind backend.PostKind, width core.Points) (int, core.Points) {
-	gap, least, minCols := staggerGap, tradeMinWidth, 2
+	gap, least, minCols := staggerGap, tileMinWidth, 2
 	if kind == backend.PostPicture {
 		gap, least, minCols = pictureGap, pictureMinWide, 3
 	}
@@ -75,19 +82,31 @@ func staggerColumns(kind backend.PostKind, width core.Points) (int, core.Points)
 	return cols, (inner - gap*core.Points(cols-1)) / core.Points(cols)
 }
 
-// entryLines lays entries out for a list width wide: a staggered grid's
-// posts in bands, everything else one to a row. Until the list is complete
-// the posts after the last even band wait for the next page, so a band once
-// shown keeps its posts and its pictures stay put as pages come.
-func entryLines(entries []backend.PageEntry, width core.Points, complete bool) []entryLine {
-	kind, staggered := staggerKind(entries)
-	lines := make([]entryLine, 0, len(entries))
-	if !staggered || width <= 0 {
-		for i := range entries {
-			lines = append(lines, entryLine{key: entryKey(entries[i]), index: i, entry: &entries[i]})
-		}
-		return lines
+func singleEntryLines(entries []backend.PageEntry) []entryLine {
+	lines := make([]entryLine, len(entries))
+	for i := range entries {
+		lines[i] = entryLine{key: entryKey(entries[i]), index: i, entry: &entries[i]}
 	}
+	return lines
+}
+
+// entryLines lays entries out for a list width wide: a staggered grid's
+// posts in bands, posts in cardCols columns of cards when that is more than
+// one, everything else one to a row. Wide grids keep filling the shortest
+// column across page boundaries.
+func entryLines(entries []backend.PageEntry, width core.Points, complete bool, cardCols int) []entryLine {
+	kind, staggered := staggerKind(entries)
+	if staggered && cardCols > 1 {
+		cols := int((width - 2*cardInset + staggerGap) / (tileMinWidth + staggerGap))
+		return columnLines(entries, width, cols, kind)
+	}
+	if !staggered && cardCols > 1 && width > 0 {
+		return columnLines(entries, width, cardCols, backend.PostText)
+	}
+	if !staggered || width <= 0 {
+		return singleEntryLines(entries)
+	}
+	lines := make([]entryLine, 0, len(entries))
 	cols, colWide := staggerColumns(kind, width)
 	var band [][]bandTile
 	var heights, pictures []core.Points // each column's height, and its pictures'
@@ -119,15 +138,16 @@ func entryLines(entries []backend.PageEntry, width core.Points, complete bool) [
 		}
 		first := band[0][0].entry
 		lines = append(lines, entryLine{
-			key:  "band:" + entryKey(first) + ":" + strconv.Itoa(count) + ":" + strconv.Itoa(cols),
+			key:  "band:" + entryKey(*first) + ":" + strconv.Itoa(count) + ":" + strconv.Itoa(cols),
 			kind: kind, columns: band,
 		})
 		band, heights, pictures, count = nil, nil, nil, 0
 	}
-	for i, e := range entries {
+	for i := range entries {
+		e := &entries[i]
 		if e.Kind != backend.EntryFeed || e.Feed == nil {
 			flush(true)
-			lines = append(lines, entryLine{key: entryKey(e), index: i, entry: &entries[i]})
+			lines = append(lines, entryLine{key: entryKey(*e), index: i, entry: e})
 			continue
 		}
 		if band == nil {
@@ -192,8 +212,16 @@ func staggerHeight(f backend.Feed, wide core.Points) core.Points {
 	if f.Kind == backend.PostPicture {
 		return wide/core.Points(ratio) + pictureGap
 	}
-	lines := core.Points(min(2, max(1, int(math.Ceil(float64(textWidth(f.Title, zoomed(textBody))/(wide-2*tradeInset)))))))
-	return wide/core.Points(ratio) + staggerGap + 2*tradeInset + 3*tradeGap +
+	return wide/core.Points(ratio) + staggerGap + tradeBodyHeight(&f, wide)
+}
+
+func tradeBodyHeight(f *backend.Feed, wide core.Points) core.Points {
+	title := cmp.Or(f.Title, f.Content)
+	lines := core.Points(1)
+	if strings.ContainsRune(title, '\n') || textWidth(title, zoomed(textBody)) > wide-2*tradeInset {
+		lines = 2
+	}
+	return 2*tradeInset + 3*tradeGap +
 		lines*zoomed(lineHeight(textBody)) + zoomed(lineHeight(textTitle)) + 0.5 + tradeSeller
 }
 
@@ -217,6 +245,15 @@ const (
 	tradeSeller core.Points = 32
 )
 
+// Appending a page copies the entries, preserving each unchanged feed.
+func sameBand(a, b entryLine) bool {
+	return a.kind == b.kind && slices.EqualFunc(a.columns, b.columns, func(x, y []bandTile) bool {
+		return slices.EqualFunc(x, y, func(i, j bandTile) bool {
+			return i.entry.Feed == j.entry.Feed && i.ratio == j.ratio
+		})
+	})
+}
+
 // staggerBand shows a band of a staggered grid.
 func (a *App) staggerBand(cx *core.Scope, line entryLine) core.Node {
 	gap := staggerGap
@@ -227,12 +264,7 @@ func (a *App) staggerBand(cx *core.Scope, line entryLine) core.Node {
 	for c, posts := range line.columns {
 		tiles := make([]core.Node, len(posts))
 		for i, t := range posts {
-			f := *t.entry.Feed
-			if line.kind == backend.PostPicture {
-				tiles[i] = a.pictureTile(cx, f, t.ratio)
-			} else {
-				tiles[i] = a.tradeTile(cx, f, t.ratio)
-			}
+			tiles[i] = a.staggerTile(cx, line.kind, func() bandTile { return t })
 		}
 		cols[c] = column(core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: gap}, "", tiles...)
 	}
@@ -240,47 +272,56 @@ func (a *App) staggerBand(cx *core.Scope, line entryLine) core.Node {
 		"bg-surface-container-low", cols...)
 }
 
-// pictureTile is a picture post as only its picture.
-func (a *App) pictureTile(cx *core.Scope, f backend.Feed, ratio float32) core.Node {
-	im, _ := staggerImage(f)
-	url := thumbURL(im, thumbSmall)
-	return tap(f.Title, func() { a.openFeed(f) },
-		core.Style{AspectRatio: ratio, CornerRadius: 8, Overflow: core.Hidden}, "bg-surface-container-high",
-		a.pic(cx, func() string { return url }, core.Cover, "", fillAbs))
+func (a *App) staggerTile(cx *core.Scope, kind backend.PostKind, get func() bandTile) core.Node {
+	url := func() string {
+		im, _ := staggerImage(*get().entry.Feed)
+		return thumbURL(im, thumbSmall)
+	}
+	picture := a.pic(cx, url, core.Cover, "", fillAbs)
+	aspect := func() core.Style { return core.Style{AspectRatio: get().ratio} }
+	open := func() { a.openFeed(*get().entry.Feed) }
+	if kind == backend.PostTrade {
+		feed := func() *backend.Feed { return get().entry.Feed }
+		title := func() string {
+			f := feed()
+			return cmp.Or(f.Title, f.Content)
+		}
+		button := tap("", open, core.Style{CornerRadius: 12}, "bg-background",
+			core.View{Class: "bg-surface-container-high", StyleFunc: aspect, Children: []core.Node{picture}},
+			a.tradeBody(cx, feed, title))
+		button.LabelFunc = title
+		return button
+	}
+	button := thumbnailButton("", open, core.Style{CornerRadius: 8, Overflow: core.Hidden}, "bg-surface-container-high", picture)
+	button.LabelFunc = func() string { return get().entry.Feed.Title }
+	button.StyleFunc = aspect
+	return button
 }
 
-// tradeTile is a second-hand post as a card: its picture, what it sells and
-// for how much, and who sells it from where.
-func (a *App) tradeTile(cx *core.Scope, f backend.Feed, ratio float32) core.Node {
-	im, _ := staggerImage(f)
-	url := thumbURL(im, thumbSmall)
-	title := f.Title
-	if title == "" {
-		title = f.Content
+func (a *App) tradeBody(cx *core.Scope, get func() *backend.Feed, title func() string) core.Node {
+	seller := func() string {
+		f := get()
+		return joinNonEmpty([]string{formatTimeNow(f.PublishedAt), f.TradePlace}, " ")
 	}
-	priceRow := []core.Node{core.Text{Content: f.Price, MaxLines: 1, Class: "text-error",
-		Style: textStyle(textTitle, 600).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})}}
-	if f.TradeSource != "" {
-		priceRow = append(priceRow, core.View{Style: core.Style{FlexGrow: 1}},
-			label(f.TradeSource, textCaption, 400, "text-on-surface-variant"))
+	author := func() backend.Author { return get().Author }
+	caption := func(text func() string) core.Text {
+		return core.Text{ContentFunc: text, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)}
 	}
-	seller := joinNonEmpty([]string{formatTimeNow(f.PublishedAt), f.TradePlace}, " ")
-	author := func() backend.Author { return f.Author }
-	body := column(core.Style{Padding: core.All(tradeInset), Gap: tradeGap}, "",
-		core.Text{Content: title, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textBody, 500)},
-		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "", priceRow...),
+	return column(core.Style{Padding: core.All(tradeInset), Gap: tradeGap}, "",
+		core.Text{ContentFunc: title, MaxLines: 2, Class: "text-on-surface", Style: textStyle(textBody, 500)},
+		row(core.Style{AlignItems: core.AlignCenter, Gap: 8}, "",
+			core.Text{ContentFunc: func() string { return get().Price }, MaxLines: 1, Class: "text-error",
+				Style: textStyle(textTitle, 600).Merge(fill)},
+			caption(func() string { return get().TradeSource })),
 		core.View{Class: "bg-outline-variant", Style: core.Style{Height: core.Pt(0.5)}},
 		row(core.Style{Gap: 8, AlignItems: core.AlignCenter, Height: core.Pt(tradeSeller)}, "",
 			a.avatar(cx, author, 28),
 			column(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, "",
-				core.Text{Content: displayName(f.Author.Name), MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)},
-				core.Text{Content: seller, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)})))
-	return tap(title, func() { a.openFeed(f) }, core.Style{CornerRadius: 12, Overflow: core.Hidden}, "bg-background",
-		core.View{Class: "bg-surface-container-high", Style: core.Style{AspectRatio: ratio},
-			Children: []core.Node{a.pic(cx, func() string { return url }, core.Cover, "", fillAbs)}},
-		body)
+				caption(func() string { return displayName(author().Name) }), caption(seller))))
 }
 
+// Posts lay out in columns of cards in a wide layout, each at least
+// cardMinWidth wide, at most cardMaxCols of them.
 const (
 	cardInset    core.Points = 12
 	cardMinWidth core.Points = 360
@@ -295,4 +336,378 @@ const (
 func cardColumns(width core.Points) int {
 	inner := width - 2*cardInset
 	return min(cardMaxCols, max(1, int((inner+staggerGap)/(cardMinWidth+staggerGap))))
+}
+
+// A channel can put its shortcuts on either side of the banner in the response.
+func bannerAndLinks(a, b *backend.Card) bool {
+	if b.Kind == backend.CardBanner {
+		a, b = b, a
+	}
+	if a.Kind != backend.CardBanner || bannerRatio(a) >= bannerStrip {
+		return false
+	}
+	switch b.Kind {
+	case backend.CardIcons:
+		return b.Title == "" && len(b.Items) <= 10
+	case backend.CardPairs:
+		return len(b.Items) <= 8
+	}
+	return false
+}
+
+// sectionCount groups adjacent channel modules in server order. A product
+// heading that continues into another card stays with its own content.
+func sectionCount(entries []backend.PageEntry, cols int) int {
+	if len(entries) < 2 {
+		return 1
+	}
+	a, b := entries[0].Card, entries[1].Card
+	if b == nil {
+		return 1
+	}
+	if cols >= 3 && bannerAndLinks(a, b) {
+		return 2
+	}
+	switch a.Kind {
+	case backend.CardBanner:
+		// The tutorial channel supplies its introduction both as a decorative
+		// image and as text. Keep the text alongside the category selector.
+		if a.Continues && a.Title == "" && a.URL == "" && len(a.Items) == 1 && a.Items[0].URL == "" &&
+			b.Kind == backend.CardNote && b.Title == "" && b.Subtitle == "" && len(b.Note) > 0 && len(entries) >= 3 {
+			if c := entries[2].Card; c != nil && c.Kind == backend.CardSelector {
+				return 3
+			}
+		}
+		if b.Kind == backend.CardMiniLinks {
+			if len(entries) > 2 {
+				if c := entries[2].Card; c != nil && c.Kind == backend.CardIcons && len(c.Items) == 4 {
+					return 3
+				}
+			}
+			return 2
+		}
+	case backend.CardTitle:
+		if b.Kind == backend.CardBanner && len(b.Items) == 1 && a.URL != "" {
+			return 2
+		}
+	case backend.CardTimeline:
+		if b.Kind == backend.CardTimeline {
+			return 2
+		}
+	case backend.CardRanking:
+		switch b.Kind {
+		case backend.CardTimeline, backend.CardLogos, backend.CardRanking, backend.CardIcons, backend.CardTopicStrip:
+			return 2
+		}
+	case backend.CardProductList:
+		if a.Continues {
+			break
+		}
+		if len(a.Items) == 3 && b.Kind == backend.CardIcons && len(b.Items) == 4 {
+			return 2
+		}
+		n := 1
+		for n < min(cols, 3, len(entries)) {
+			c := entries[n].Card
+			if c == nil || c.Kind != backend.CardProductList || c.Continues {
+				break
+			}
+			n++
+		}
+		return n
+	}
+	return 1
+}
+
+// A single module keeps the same frame as a row of related modules.
+// Cards marked as continuing share their background with the next row.
+func channelPanel(c *backend.Card) bool {
+	if c.Continues {
+		return false
+	}
+	switch c.Kind {
+	case backend.CardRanking, backend.CardTimeline, backend.CardProductList, backend.CardProductHighlights,
+		backend.CardTopicStrip, backend.CardTiles, backend.CardEntries, backend.CardLogos:
+		return true
+	case backend.CardIcons:
+		return c.Title != ""
+	}
+	return false
+}
+
+func hasChannelBanner(sections []backend.PageEntry) bool {
+	return len(sections) > 1 && (sections[0].Card.Kind == backend.CardBanner || sections[1].Card.Kind == backend.CardBanner)
+}
+
+// Panels, feeds and standard full-width cards supply their own bottom gap.
+func channelTopGap(lines []entryLine) core.Points {
+	if len(lines) == 0 {
+		return staggerGap
+	}
+	prev := lines[len(lines)-1]
+	if hasChannelBanner(prev.sections) {
+		return staggerGap
+	}
+	if prev.entry != nil {
+		c := prev.entry.Card
+		if c == nil || c.Continues || c.Kind == backend.CardSelector || c.Kind == backend.CardTabs || c.Kind == backend.CardTitle {
+			return staggerGap
+		}
+	}
+	return 0
+}
+
+// Each continuous run shares one set of columns, including the horizontal
+// recommendations between posts. Section headers and controls span the list.
+func columnLines(entries []backend.PageEntry, width core.Points, cols int, kind backend.PostKind) []entryLine {
+	var lines []entryLine
+	colWide := (width - 2*cardInset - staggerGap*core.Points(cols-1)) / core.Points(cols)
+	var heights []core.Points
+	var run *entryLine
+	var total core.Points
+	var count int
+	for i := 0; i < len(entries); i++ {
+		e := &entries[i]
+		if kind == backend.PostText && e.Card != nil {
+			if n := sectionCount(entries[i:], cols); n > 1 || channelPanel(e.Card) {
+				run = nil
+				sections := entries[i : i+n]
+				key := "sections"
+				for _, section := range sections {
+					key += ":" + strconv.Itoa(int(section.Card.Kind)) + ":" + entryKey(section)
+				}
+				lines = append(lines, entryLine{key: key, index: i, sections: sections, topGap: channelTopGap(lines)})
+				i += n - 1
+				continue
+			}
+		}
+		var h core.Points
+		tile := bandTile{entry: e}
+		switch {
+		case kind == backend.PostText && e.Kind == backend.EntryNews && e.Feed != nil:
+			h = newsHeight(e, colWide)
+		case kind == backend.PostText && e.Kind == backend.EntryCard && e.Card != nil &&
+			e.Card.Kind == backend.CardBanner && len(e.Card.Items) == 1 && i+1 < len(entries) && entries[i+1].Kind == backend.EntryNews:
+			// A news masthead belongs with the stories it introduces.
+			h = 16 + (colWide-16)/core.Points(bannerRatio(e.Card))
+		case e.Kind == backend.EntryFeed && e.Feed != nil:
+			if kind != backend.PostText {
+				_, tile.ratio = staggerImage(*e.Feed)
+				h = colWide / core.Points(tile.ratio)
+				if kind == backend.PostTrade {
+					h += tradeBodyHeight(e.Feed, colWide)
+				}
+			} else {
+				h = cardHeight(e.Feed, colWide)
+				if e.LikeActivity != nil {
+					h += 44 + 0.5
+				}
+			}
+		case kind == backend.PostText && run != nil && e.Kind == backend.EntryCard && e.Card != nil &&
+			(e.Card.Kind == backend.CardEditorial || e.Card.Kind == backend.CardScroll):
+			h = 44 + 173 // heading and horizontal strip
+		default:
+			run = nil
+			lines = append(lines, entryLine{key: entryKey(*e), index: i, entry: e})
+			continue
+		}
+		if run == nil {
+			lines = append(lines, entryLine{key: "columns:" + strconv.Itoa(int(kind)) + ":" + entryKey(*e) + ":" + strconv.Itoa(cols),
+				kind: kind, virtual: true, topGap: channelTopGap(lines), columns: make([][]bandTile, cols)})
+			run = &lines[len(lines)-1]
+			heights = make([]core.Points, cols)
+			total, count = 0, 0
+		}
+		shortest := 0
+		for c := range heights {
+			if heights[c] < heights[shortest] {
+				shortest = c
+			}
+		}
+		run.columns[shortest] = append(run.columns[shortest], tile)
+		heights[shortest] += h + staggerGap
+		run.height = max(run.height, heights[shortest])
+		total += h
+		count++
+		run.estimate = total / core.Points(count)
+	}
+	return lines
+}
+
+// cardHeight is about how tall a post's card is at width wide, by the parts
+// feedCard shows. The column lists measure their own rows at layout.
+func cardHeight(f *backend.Feed, wide core.Points) core.Points {
+	inner := wide - 32
+	h := core.Points(16 + 40 + 12 + 56) // padding, author, gap, footer
+	lines := func(text string, width, size, line core.Points, most int) core.Points {
+		if text == "" {
+			return 0
+		}
+		n := 0
+		for part := range strings.SplitSeq(text, "\n") {
+			n += max(1, int(math.Ceil(float64(textWidth(part, zoomed(size))/width))))
+			if n >= most {
+				return core.Points(most) * zoomed(line)
+			}
+		}
+		return core.Points(n) * zoomed(line)
+	}
+	if f.Title != "" {
+		h += lines(f.Title, inner, textBody, lineHeight(textBody), 2) + 12
+	}
+	limit := 6
+	switch f.Kind {
+	case backend.PostArticle, backend.PostQuestion, backend.PostVote, backend.PostVideo:
+		limit = 3
+	case backend.PostAnswer:
+		limit = 5
+	}
+	if f.Content != "" {
+		h += lines(f.Content, inner, textBody, feedLineHeight, limit) + 12
+	}
+	switch n := len(f.Images); {
+	case f.Kind == backend.PostQuestion:
+		h += zoomed(lineHeight(textCaption)) + 12
+	case f.Kind == backend.PostArticle && f.Cover != nil:
+		h += inner/articleCoverRatio + 12
+	case f.Kind == backend.PostArticle && n > 0:
+		h += inner/3 + 12
+	case f.Video != nil || f.Cover != nil:
+		h += inner*9/16 + 12
+	case n == 1:
+		frame := singleImageFrame(f.Images[0])
+		h += frame.Width.Resolve(inner)/core.Points(frame.AspectRatio) + 12
+	case n > 1:
+		h += core.Points((n+2)/3)*inner/3 + 12
+	}
+	if f.PurchasePrice != nil {
+		h += zoomed(lineHeight(textSecondary)) + 12
+	}
+	if f.Kind == backend.PostRating {
+		h += 32 + 12
+	}
+	if f.Kind != backend.PostArticle && f.Kind != backend.PostQuestion && f.Cover == nil {
+		if f.Link != nil {
+			h += 48 + 12
+		}
+		if vote := f.Vote; vote != nil {
+			h += zoomed(lineHeight(textCaption)) + 12
+			if vote.Versus {
+				h += 64
+			} else {
+				h += core.Points(len(vote.Options)) * (44 + 8)
+			}
+		}
+		if fw := f.Forward; fw != nil {
+			h += 12 + 24 + zoomed(lineHeight(textSecondary)) + 8 + lines(fw.Content, inner-24, textSecondary, lineHeight(textSecondary), 4)
+			if n := len(fw.Images); n > 0 {
+				h += 8 + core.Points((n+2)/3)*(inner-24)/3
+			}
+		}
+	}
+	if r := f.HotReply; r != nil {
+		h += lines(r.Author.Name+"："+r.Content, inner, textSecondary, threadLineHeight, 3) + 20 + 12
+	}
+	return h
+}
+
+// Build the initial cells of a neighboring desktop tab a card per frame.
+// Once the tab is selected, or its viewport is ready, build cells directly.
+type cardPreload struct {
+	shown   *core.Signal[int]
+	pending int
+	done    bool
+}
+
+func (p *cardPreload) start(cx *core.Scope, offscreen func() bool) {
+	p.shown = core.NewSignal(cx, 0)
+	var advance func(time.Time)
+	advance = func(time.Time) {
+		next := p.shown.GetUntracked() + 1
+		if next >= p.pending || !offscreen() {
+			p.done = true
+			p.shown.Set(p.pending)
+			return
+		}
+		p.shown.Set(next)
+		cx.RequestAnimationFrame(advance)
+	}
+	cx.RequestAnimationFrame(advance)
+}
+
+func (p *cardPreload) card(cx *core.Scope, estimate core.Points, build func(*core.Scope) core.Node) core.Node {
+	if p.shown == nil || p.done {
+		return build(cx)
+	}
+	p.pending++
+	slot := p.pending
+	return core.Show{
+		When: func() bool { return p.shown.Get() >= slot },
+		Then: build,
+		Else: func(*core.Scope) core.Node { return core.View{Style: core.Style{Height: core.Pt(estimate)}} },
+	}
+}
+
+// The columns share the page's scroll view. Recycling a single card keeps
+// scrolling independent of how many posts the server sent between sections.
+func (a *App) cardBand(cx *core.Scope, line entryLine, getLine func() entryLine, l *pageList, loadMore func(), offscreen func() bool) core.Node {
+	cols := make([]core.Node, len(line.columns))
+	kind := line.kind
+	posts := kind == backend.PostText
+	var preload cardPreload
+	// List can query RowType after the outer row has been parked during
+	// resize. A memo owned by that row keeps its columns until it is reused.
+	columns := core.NewMemoFunc(cx, func() [][]bandTile { return getLine().columns }, nil)
+	for c := range cols {
+		tiles := func() []bandTile { return columns.Get()[c] }
+		cols[c] = core.List{
+			Viewport: core.ListViewportParent, EstimatedSize: line.estimate, Gap: staggerGap,
+			OnLoadMore: loadMore, LoadMoreThreshold: cardLoadThreshold,
+			Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), MaxWidth: core.Pt(pageMaxWidth)},
+			StyleFunc: func() core.Style {
+				if posts && len(tiles()) == 0 {
+					return core.Style{Display: core.DisplayNone}
+				}
+				return core.Style{}
+			},
+			Count:   func() int { return len(tiles()) },
+			Key:     func(i int) any { return entryKey(*tiles()[i].entry) },
+			RowType: func(i int) any { return tiles()[i].entry.Kind },
+			Row: func(cx *core.Scope, r core.ListRow) core.Node {
+				if !posts {
+					tile := core.NewMemo(cx, func() bandTile { return tiles()[r.Index()] })
+					return a.staggerTile(cx, kind, tile.Get)
+				}
+				return preload.card(cx, line.estimate, func(cx *core.Scope) core.Node {
+					entry := core.NewMemo(cx, func() backend.PageEntry { return *tiles()[r.Index()].entry })
+					var content core.Node
+					switch r.Type() {
+					case backend.EntryCard:
+						content = a.cardViewWithStyle(cx, entry.Get, l, cardInColumn)
+					case backend.EntryNews:
+						content = a.newsRow(cx, entry.Get, false)
+					default:
+						content = a.feedEntryCard(cx, entry.Get, feedPlain)
+					}
+					return core.View{Style: core.Style{CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
+						Children: []core.Node{content}}
+				})
+			},
+		}
+	}
+	// NSGo collects the active lists while binding the outer row. Register
+	// the child lists after that pass so they participate in layout.
+	height := line.height + line.topGap
+	ready := core.NewSignal(cx, false)
+	cx.Post(func() {
+		if posts && offscreen != nil && offscreen() {
+			preload.start(cx, offscreen)
+		}
+		ready.Set(true)
+	})
+	return core.Show{When: ready.Get, Then: func(*core.Scope) core.Node {
+		return channelRow(getLine, core.Style{AlignItems: core.AlignStart, JustifyContent: core.JustifyCenter}, cols)
+	}, Else: func(*core.Scope) core.Node {
+		return core.View{Style: core.Style{Height: core.Pt(height)}}
+	}}
 }

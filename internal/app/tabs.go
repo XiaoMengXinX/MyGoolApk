@@ -109,15 +109,9 @@ type tabGroup struct {
 	head core.Node
 	// liquidSort animates the handoff from a topic's sort chips to its tab bar.
 	liquidSort bool
-	// selected is the tab the strip marks; pos the pages' offset in pages,
-	// which moves the strip's indicator as a finger drags them.
-	selected *core.Signal[int]
-	pos      *core.Signal[float32]
-	// rest is the page the pages lie still on, or a drag starts from: the
-	// pages near it are built. A swipe settling on a page builds the next
-	// one once its spring ends, so mounting a list does not hold up the
-	// spring's frames.
-	rest    *core.Signal[float32]
+	selected   *core.Signal[int]
+	// Preload the next neighbors only after the current swipe settles.
+	rest    *core.Signal[int]
 	width   *core.Signal[core.Points]
 	slide   *pageSlide
 	pages   core.Ref
@@ -192,8 +186,7 @@ func (a *App) newTabGroup(cx *core.Scope, tabs []pageTab, selected int) *tabGrou
 		lists:    make([]*pageList, len(tabs)),
 		selected: core.NewSignal(cx, selected),
 		first:    selected,
-		pos:      core.NewSignal(cx, float32(selected)),
-		rest:     core.NewSignal(cx, float32(selected)),
+		rest:     core.NewSignal(cx, selected),
 		width:    core.NewSignal(cx, core.Points(0)),
 		tabRefs:  make([]*core.Ref, len(tabs)),
 	}
@@ -302,19 +295,22 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			}
 		}
 	}
+	slide := newTabSlide(cx, g.width, len(g.tabs))
+	g.slide = slide
 	hasWidth := core.NewMemo(cx, func() bool { return g.width.Get() > 0 })
 	pages := make([]core.Node, len(g.tabs))
 	for i := range g.tabs {
 		i := i
 		built := false
 		pages[i] = core.View{
-			StyleFunc: func() core.Style {
-				return core.Style{Width: core.Pt(g.width.Get()), Height: core.Pct(100), Overflow: core.Hidden}
-			},
+			AccessibilityElementsHidden: func() bool { return g.selected.Get() != i },
+			StyleFunc:                   slide.pageStyle(g.selected, i),
 			Children: []core.Node{core.Show{
 				When: func() bool {
-					near := hasWidth.Get() && abs32(g.rest.Get()-float32(i)) < 1.6
-					built = built || near
+					if !built && hasWidth.Get() {
+						d := g.rest.Get() - i
+						built = d >= -1 && d <= 1 || g.selected.Get() == i
+					}
 					return built
 				},
 				Then: func(cx *core.Scope) core.Node {
@@ -338,12 +334,24 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					listScope := cx
 					tabBody := func(cx *core.Scope) core.Node {
 						l, spec := g.list(listScope, i), listSpec{pushed: g.pushed}
-						if g.newList != nil {
+						if cx.Env().Desktop() {
+							spec.offscreen = func() bool { return g.selected.GetUntracked() != i }
+						}
+						// Search and instant tabs start on selection. Sliding topics
+						// also prepare neighbors once the visible list has loaded.
+						if g.newList != nil || g.pushed && over != nil {
 							spec.manualStart = true
 							cx.Effect(func() {
-								if g.selected.Get() == i {
-									l.p.ensure()
+								selected := g.selected.Get()
+								if selected != i {
+									if g.newList != nil || slide.instant() || i < selected-1 || i > selected+1 {
+										return
+									}
+									if current := g.lists[selected]; current != nil && !current.p.loaded.Get() {
+										return
+									}
 								}
+								l.p.ensure()
 							})
 						}
 						if over != nil {
@@ -381,25 +389,28 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 	// elsewhere, and the pages go back to the selected tab. A tap's animated
 	// jump (glide) moves the indicator without choosing on the way.
 	last, glide := core.Points(-1), -1
-	slide := newPageSlide(cx, g.width, len(g.tabs))
-	g.slide = slide
 	if slide.byPan {
-		slide.onRest = func() { g.rest.Set(g.pos.GetUntracked()) }
+		slide.onRest = func() { g.rest.Set(g.selected.GetUntracked()) }
 		slide.onPanStart = func(float64) { slide.onRest() }
-	} else {
-		cx.Effect(func() { g.rest.Set(g.pos.Get()) })
 	}
 	jump := func(i int, animated bool) {
 		w := g.width.GetUntracked()
+		if core.Untracked(cx, slide.instant) {
+			animated = false
+		}
 		if slide.byPan {
-			g.pos.Set(float32(i))
-			g.rest.Set(float32(i))
+			g.rest.Set(i)
 			slide.show(&g.pages, i, animated)
 			return
+		}
+		// A distant tab has no neighboring viewport to slide in from.
+		if delta := i - g.rest.GetUntracked(); delta < -1 || delta > 1 {
+			animated = false
 		}
 		if animated {
 			glide = i
 		} else {
+			g.rest.Set(i)
 			glide, last = -1, core.Points(i)*w
 		}
 		g.pages.ScrollTo(core.Point{X: core.Points(i) * w}, animated)
@@ -407,7 +418,6 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 	g.jump = jump
 	placed := false
 	row := slide.row(pages, func(i int) {
-		g.pos.Set(float32(i))
 		if i != g.selected.GetUntracked() {
 			g.selected.Set(i)
 			g.tabRefs[i].Reveal(core.RevealOptions{})
@@ -441,6 +451,11 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			}
 		},
 		OnScrollDragStart: func(core.ScrollEvent) { glide = -1 }, // a drag takes over a glide
+		OnScrollEnd: func(e core.ScrollEvent) {
+			if !slide.byPan && !e.Stale && e.Size.Width > 0 {
+				g.rest.Set(g.selected.GetUntracked())
+			}
+		},
 		OnScroll: func(e core.ScrollEvent) {
 			if e.Size.Width == 0 {
 				placed = false
@@ -452,7 +467,6 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			off, w := e.Offset.X, e.Size.Width
 			pos := off / w
 			if glide >= 0 {
-				g.pos.Set(float32(pos))
 				if d := pos - core.Points(glide); d > -0.01 && d < 0.01 {
 					glide, last = -1, off
 				}
@@ -463,20 +477,18 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 				return
 			}
 			last = off
-			g.pos.Set(float32(pos))
 			if i := int(pos + 0.5); i != g.selected.GetUntracked() {
 				g.selected.Set(i)
 				g.tabRefs[i].Reveal(core.RevealOptions{})
 			}
 		},
-		Children: []core.Node{row},
 	}
 	trailing := g.trailing
 	if sorts != nil {
 		trailing = g.foldedChips(cx, over, sorts)
 	}
 	strip := g.strip(cx, trailing)
-	pager := edgeBackStrip(cx, fill, scroller)
+	pager := edgeBackStrip(cx, fill, slide.tabs(g.selected, scroller, row))
 	if over != nil {
 		return over.view(cx, g.head, strip, pager)
 	}
@@ -518,7 +530,6 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 		capsule := glassTabLensCapsule(cx, glassTabLensOpts{
 			titles:     titles,
 			selected:   g.selected.Get,
-			pos:        g.pos.Get,
 			pageWidth:  g.width.Get,
 			offset:     g.slide.offset,
 			tabRefs:    g.tabRefs,
@@ -569,7 +580,7 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 			Children: []core.Node{
 				core.Text{Content: tab.Title, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-on-surface-variant",
 					ClassFunc: func() string {
-						if abs32(g.pos.Get()-float32(i)) < 0.5 {
+						if g.selected.Get() == i {
 							return "text-primary"
 						}
 						return "text-on-surface-variant"
@@ -619,15 +630,13 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 	)
 }
 
-func abs32(x float32) float32 {
-	if x < 0 {
-		return -x
-	}
-	return x
+// postList keeps posts from profile and topic endpoints in sync with their detail pages.
+func (a *App) postList(cx *core.Scope, p *pager[backend.PageEntry], spec listSpec) core.Node {
+	l := &pageList{p: p, fullPosts: true}
+	a.trackPageList(cx, l)
+	return a.entryList(cx, l, spec)
 }
 
-// entryList lists the rows of a server page.
-// spec tells where the list is and what is around it.
 func (a *App) entryList(cx *core.Scope, l *pageList, spec listSpec) core.Node {
 	return a.entryRows(cx, l, spec, func(items []backend.PageEntry) []backend.PageEntry { return items })
 }
@@ -636,18 +645,51 @@ func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]
 	if l.deviceEnvironment != nil && spec.header == nil {
 		spec.header = a.currentDeviceRating(cx, l, func() bool { return true })
 	}
-	spec.empty, spec.emptyHint, spec.bottom, spec.skeleton = "暂无内容", "这里还没有可显示的内容。", 24, skeletonCard
+	if spec.empty == "" {
+		spec.empty, spec.emptyHint = "暂无内容", "这里还没有可显示的内容。"
+	}
+	spec.bottom, spec.skeleton = 24, skeletonCard
 	firstRank := core.NewMemo(cx, func() int {
 		return slices.IndexFunc(rows(l.p.items.Get()), func(e backend.PageEntry) bool { return e.Ranked })
 	})
-	// Second-hand and picture lists show their posts in a staggered grid as
-	// wide as the list.
-	width := core.NewSignal(cx, cx.Env().Window().Width)
+	// Cached rows can mount before the first measurement.
+	width := core.NewSignal(cx, core.Untracked(cx, func() core.Points {
+		w := cx.Env().Window().Width
+		if multiColumn.Use(cx)() {
+			return min(w-railWidth, wideFeedMaxWidth)
+		}
+		return w
+	}))
 	spec.width = width
-	lines := func(items []backend.PageEntry) []entryLine {
-		return entryLines(rows(items), width.Get(), l.p.loaded.Get() && !l.p.hasMore.Get())
+	// Before measurement the outer list counts an entire run as one short
+	// row. When the page ends in columns, let those lists request more.
+	var lastColumns string
+	loadAfter := func(key string) func() {
+		if spec.singlePage {
+			return nil
+		}
+		return func() {
+			if lastColumns == key {
+				l.p.loadMore()
+			}
+		}
 	}
-	return pagerRows(cx, l.p, lines, func(line entryLine) string { return line.key }, spec,
+	lines := func(items []backend.PageEntry) []entryLine {
+		cols := 1
+		if multiColumn.Use(cx)() {
+			cols = cardColumns(width.Get())
+		}
+		lastColumns = ""
+		if cols == 1 && l.fullPosts {
+			return singleEntryLines(rows(items))
+		}
+		out := entryLines(rows(items), width.Get(), l.p.loaded.Get() && !l.p.hasMore.Get(), cols)
+		if n := len(out); n > 0 && out[n-1].virtual {
+			lastColumns = out[n-1].key
+		}
+		return out
+	}
+	view := pagerRows(cx, l.p, lines, func(line entryLine) string { return line.key }, spec,
 		func(cx *core.Scope, getLine func() entryLine, _ core.ListRow) core.Node {
 			return dynamicShape(cx, func() string {
 				if line := getLine(); line.entry == nil {
@@ -656,16 +698,24 @@ func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]
 				return ""
 			}, func(cx *core.Scope, band string) core.Node {
 				if band != "" {
-					// The band's key names its posts, so it is built again only
-					// when the key changes, not as other pages arrive.
-					return a.staggerBand(cx, core.Untracked(cx, getLine))
+					line := core.Untracked(cx, getLine)
+					if line.sections != nil {
+						return a.channelSections(cx, line.sections, getLine, l)
+					}
+					if line.virtual {
+						return a.cardBand(cx, line, getLine, l, loadAfter(band), spec.offscreen)
+					}
+					current := core.NewMemoFunc(cx, getLine, sameBand)
+					return core.Dynamic(func(cx *core.Scope) core.Node { return a.staggerBand(cx, current.Get()) })
 				}
-				get := func() backend.PageEntry {
+				// Appending a page replaces the row slice. Unchanged rows
+				// keep their rich text, image sources and bindings.
+				get := core.NewMemo(cx, func() backend.PageEntry {
 					if e := getLine().entry; e != nil {
 						return *e
 					}
 					return backend.PageEntry{}
-				}
+				}).Get
 				index := func() int { return getLine().index }
 				return a.entryView(cx, get, l, func(cx *core.Scope) core.Node {
 					item := func() backend.CardItem { return catalogItem(get()) }
@@ -681,6 +731,8 @@ func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]
 				})
 			})
 		})
+	view.list.OnLoadMore = loadAfter("")
+	return view
 }
 
 // entryView shows a row of a server page, rebuilt as it moves to a row of
@@ -697,7 +749,7 @@ func (a *App) entryView(cx *core.Scope, get func() backend.PageEntry, l *pageLis
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		style := kind.Get()
 		if rated != nil && (style.rated || style.timeline) {
-			return rated(cx)
+			return readingRow(rated(cx))
 		}
 		switch style.kind {
 		case backend.EntryCard:
@@ -705,11 +757,11 @@ func (a *App) entryView(cx *core.Scope, get func() backend.PageEntry, l *pageLis
 		case backend.EntryNews:
 			return a.newsCard(cx, get)
 		case backend.EntryOfflineEvent:
-			return a.offlineEventCard(cx, get)
+			return readingRow(a.offlineEventCard(cx, get))
 		case backend.EntryFeed:
-			return a.feedEntryCard(cx, get, true)
+			return a.feedEntryCard(cx, get, feedDivided)
 		}
-		return a.entryRow(cx, get)
+		return readingRow(a.entryRow(cx, get))
 	})
 }
 

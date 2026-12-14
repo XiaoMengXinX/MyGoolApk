@@ -142,6 +142,10 @@ const meCardGap core.Points = 16
 
 // mePage is the account tab: the profile, then the lists and settings.
 func (a *App) mePage(cx *core.Scope) core.Node {
+	return centeredPage(a.accountContent(cx))
+}
+
+func (a *App) accountContent(cx *core.Scope) core.Node {
 	s := &a.account
 	var scroll core.Ref
 	signedIn := func() bool { return s.uid.Get() != "" }
@@ -165,7 +169,7 @@ func (a *App) mePage(cx *core.Scope) core.Node {
 	})
 	shortcuts := core.Dynamic(func(cx *core.Scope) core.Node {
 		a.account.uid.Get()
-		return a.myShortcuts()
+		return a.myShortcuts(cx)
 	})
 	messages := core.View{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{
 		iconAction(&symbols.Mail, "消息", func() { a.push(routeMessages, "") }),
@@ -221,11 +225,7 @@ const routeAccountArticles = "account-articles"
 func (a *App) myArticlesPage(cx *core.Scope, uid string) core.Node {
 	const title = "我的图文"
 	p := a.userEntriesPager(cx, uid, title, backend.UserFeedArticles)
-	return a.screen(titled(title), nil, pagerList(cx, p,
-		listSpec{pushed: true, empty: "暂无图文", skeleton: skeletonCard, bottom: 24},
-		func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
-			return a.entryView(cx, get, nil, nil)
-		}))
+	return a.screen(titled(title), nil, a.postList(cx, p, listSpec{pushed: true, empty: "暂无图文"}))
 }
 
 const accountRatings = "account:ratings"

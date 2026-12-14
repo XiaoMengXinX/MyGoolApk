@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,4 +67,21 @@ func TestPagerRefreshDiscardsLatePageCursor(t *testing.T) {
 	settle(app)
 	app.Press("role:button 更多")
 	app.WaitFor("text:next-page", time.Second)
+}
+
+func TestPagerContinuesWhenPagesExtendOneRow(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		p := newPager(cx, func(_ context.Context, page int) ([]int, bool, error) {
+			return []int{page}, page < 3, nil
+		}, func(n int) string { return strconv.Itoa(n) })
+		return pagerRows(cx, p, func(items []int) [][]int {
+			if len(items) == 0 {
+				return nil
+			}
+			return [][]int{items}
+		}, func([]int) string { return "band" }, listSpec{}, func(_ *core.Scope, get func() []int, _ core.ListRow) core.Node {
+			return core.Text{ContentFunc: func() string { return fmt.Sprint(get()) }}
+		})
+	})
+	app.WaitFor("text:[1 2 3]", time.Second)
 }

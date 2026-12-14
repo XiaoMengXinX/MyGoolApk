@@ -130,7 +130,7 @@ func catalogItem(e backend.PageEntry) backend.CardItem {
 	return backend.CardItem{Title: e.Title, Pic: e.LogoURL, URL: link, Hot: e.Hot, Discussions: e.Discussions, Rating: e.Rating}
 }
 
-func (a *App) ratedListCard(cx *core.Scope, c *backend.Card) core.Node {
+func (a *App) ratedListCard(cx *core.Scope, c *backend.Card, placement cardPlacement) core.Node {
 	items := make([]core.Node, 0, len(c.Items))
 	for i, item := range c.Items {
 		rank := 0
@@ -139,7 +139,10 @@ func (a *App) ratedListCard(cx *core.Scope, c *backend.Card) core.Node {
 		}
 		items = append(items, a.ratedItemRow(cx, func() backend.CardItem { return item }, func() int { return rank }))
 	}
-	return column(core.Style{Padding: core.Symmetric(4, 0)}, "", items...)
+	if placement == cardInColumn {
+		return column(core.Style{Padding: core.Symmetric(4, 0)}, "", items...)
+	}
+	return cardGrid(cx, items, core.Symmetric(4, 0), 1, cardMinWidth)
 }
 
 func releaseDateParts(release string) (string, string) {
@@ -202,7 +205,7 @@ func (a *App) timelineCard(cx *core.Scope, c *backend.Card) core.Node {
 		items[i] = a.timelineRow(cx, func() backend.CardItem { return item },
 			func() bool { return i == 0 }, func() bool { return i == len(c.Items)-1 })
 	}
-	return column(core.Style{Padding: core.Symmetric(4, 0)}, "", items...)
+	return readingRow(column(core.Style{Padding: core.Symmetric(4, 0)}, "", items...))
 }
 
 func (a *App) productHighlights(cx *core.Scope, c *backend.Card) core.Node {
@@ -273,28 +276,49 @@ func productHighlightColor(path string) core.Color {
 }
 
 func (a *App) miniLinksCard(cx *core.Scope, c *backend.Card) core.Node {
-	height := core.Points(40)
-	if c.Inset {
+	height, size := core.Points(40), core.Points(18)
+	var padding core.Edges
+	title := core.Text{Class: "text-on-surface", Style: textStyle(textCaption, 500)}
+	switch {
+	case c.Kind == backend.CardIcons:
+		height, size = 56, 30
+		padding = core.Symmetric(0, 8)
+		title.MaxLines = 1
+		title.Style = textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
+	case c.Inset:
 		height = 56
 	}
 	items := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
+		title.Content = it.Title
 		items[i] = tap(it.Title, func() { a.openCardItem(it) }, fill.Merge(core.Style{
-			Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Height: core.Pt(height), CornerRadius: 8,
-		}), "", a.digitalPicture(cx, func() string { return it.Pic }, 18, 18),
-			label(it.Title, textCaption, 500, "text-on-surface"))
+			Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Height: core.Pt(height), Padding: padding, CornerRadius: 8,
+		}), "", a.digitalPicture(cx, func() string { return it.Pic }, size, size), title)
 	}
 	return row(core.Style{Padding: core.Symmetric(0, 8)}, "", items...)
 }
 
-func (a *App) cardEntries(cx *core.Scope, c *backend.Card) core.Node {
-	items := make([]core.Node, 0, len(c.Results))
-	for _, e := range c.Results {
-		if e.Kind == backend.EntryNews {
-			items = append(items, a.newsRow(cx, func() backend.PageEntry { return e }, true))
-		} else {
-			items = append(items, a.entryView(cx, func() backend.PageEntry { return e }, nil, nil))
+func (a *App) cardEntries(cx *core.Scope, c *backend.Card, placement cardPlacement) core.Node {
+	items := make([]core.Node, len(c.Results))
+	for i, e := range c.Results {
+		get := func() backend.PageEntry { return e }
+		switch {
+		case e.Kind == backend.EntryFeed && placement == cardPanel:
+			items[i] = a.feedEntryCard(cx, get, feedGrid)
+		case e.Kind == backend.EntryNews:
+			items[i] = a.newsRow(cx, get, true)
+		default:
+			items[i] = a.entryView(cx, get, nil, nil)
 		}
 	}
-	return column(core.Style{Padding: core.Symmetric(4, 0)}, "", items...)
+	padding := core.Symmetric(4, 0)
+	if placement != cardPanel {
+		return cardGrid(cx, items, padding, 1, cardMinWidth)
+	}
+	// Stretch each row to its tallest review and share the last row's width.
+	cell := core.Style{FlexBasis: core.Pt(cardMinWidth * effectiveTextScale(cx)), FlexGrow: 1, MinWidth: core.Pt(0)}
+	for i, item := range items {
+		items[i] = column(cell, "", item)
+	}
+	return row(core.Style{Wrap: core.Wrap, Padding: padding, AlignItems: core.AlignStretch}, "", items...)
 }

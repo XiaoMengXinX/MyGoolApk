@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,31 +19,48 @@ type feedShape struct {
 	kind                         backend.PostKind
 	images                       int
 	cover, video, link, vote, fw bool
-	title, text, more            bool
+	title, text                  bool
 	bigCover                     bool
 }
 
-func shapeOfFeed(f backend.Feed, lines int) feedShape {
+func shapeOfFeed(f backend.Feed) feedShape {
 	return feedShape{
 		kind: f.Kind, images: len(f.Images), cover: f.Cover != nil, video: f.Video != nil,
 		bigCover: f.BigCover,
 		link:     f.Link != nil, vote: f.Vote != nil, fw: f.Forward != nil,
-		title: f.Title != "", text: strings.TrimSpace(f.Content) != "" || len(f.Rich) > 0, more: feedPreviewNeedsMore(f, lines),
+		title: f.Title != "", text: strings.TrimSpace(f.Content) != "" || len(f.Rich) > 0,
 	}
 }
 
-// dynamicOnShape builds body again when the shape of the post changes.
-func dynamicOnShape(cx *core.Scope, shape func() feedShape, body func(cx *core.Scope, s feedShape) core.Node) core.Node {
-	m := core.NewMemo(cx, shape)
-	return core.Dynamic(func(cx *core.Scope) core.Node { return body(cx, m.Get()) })
+// A list thumbnail is either a single image or a grid. Grid slots
+// follow the row independently, so adding a picture keeps the existing
+// thumbnails and the text above them.
+func cardShape(f backend.Feed) feedShape {
+	s := shapeOfFeed(f)
+	s.bigCover = false
+	s.images = min(s.images, 2)
+	return s
 }
+
+type feedLayout uint8
+
+const (
+	feedPlain feedLayout = iota
+	feedDivided
+	feedGrid
+)
 
 // feedCard is a post in a list: author, text and media, then the topic and
 // counts. A divider separates it from the next row when requested.
-func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, badge core.Node) core.Node {
+func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, layout feedLayout, badge core.Node) core.Node {
 	open := func() { a.openFeed(get()) }
-	card := core.View{Class: "bg-background", Children: []core.Node{
-		through(column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, "",
+	var cardStyle core.Style
+	contentStyle := core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 8, Left: 16}, Gap: 12}
+	if layout == feedGrid {
+		cardStyle.FlexGrow, contentStyle.FlexGrow = 1, 1
+	}
+	card := core.View{Class: "bg-background", Style: cardStyle, Children: []core.Node{
+		through(column(contentStyle, "",
 			a.feedHeader(cx, get, 40, badge, a.feedCardMenu(get)),
 			dynamicShape(cx, func() *backend.PurchasePrice { return get().PurchasePrice }, func(_ *core.Scope, price *backend.PurchasePrice) core.Node {
 				if price == nil {
@@ -50,27 +68,27 @@ func (a *App) feedCard(cx *core.Scope, get func() backend.Feed, divider bool, ba
 				}
 				return purchasePriceLine(price)
 			}),
-			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) },
-				func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s) }),
+			dynamicShape(cx, func() feedShape { return cardShape(get()) },
+				func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s, layout) }),
 			a.hotReplyPreview(cx, get),
 		)),
 		a.feedFooter(cx, get),
 	}}
 	post := pressFeedCard(cx, card, "查看帖子", open)
-	if !divider {
+	if layout != feedDivided {
 		return post
 	}
 	return column(core.Style{}, "", post,
 		core.View{Style: core.Style{Height: core.Pt(8)}, Class: "bg-surface-container-low"})
 }
 
-func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divider bool) core.Node {
+func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, layout feedLayout) core.Node {
 	post := a.feedCard(cx, func() backend.Feed {
 		if f := get().Feed; f != nil {
 			return *f
 		}
 		return backend.Feed{}
-	}, divider, core.Show{When: func() bool { return get().Pinned }, Then: func(*core.Scope) core.Node {
+	}, layout, core.Show{When: func() bool { return get().Pinned }, Then: func(*core.Scope) core.Node {
 		return pill(func() string { return "置顶" }, "bg-primary-container text-on-primary-container")
 	}})
 	activity := core.Show{
@@ -92,7 +110,7 @@ func (a *App) feedEntryCard(cx *core.Scope, get func() backend.PageEntry, divide
 				core.View{Class: "bg-outline-variant", Style: core.Style{Height: core.Pt(0.5), Margin: core.Symmetric(0, 16)}})
 		},
 	}
-	return column(core.Style{}, "", activity, post)
+	return core.Group{activity, post}
 }
 
 // hotReplyPreview shows the comment a list sends with a post under its text,
@@ -170,7 +188,7 @@ func pressFeedCard(cx *core.Scope, card core.View, label string, open func()) co
 }
 
 func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed) core.Node {
-	return dynamicShape(cx, func() [2]bool {
+	topics := dynamicShape(cx, func() [2]bool {
 		f := get()
 		return [2]bool{f.Target != nil && f.Rating == nil, f.Relation != nil}
 	}, func(cx *core.Scope, has [2]bool) core.Node {
@@ -189,23 +207,21 @@ func (a *App) feedFooter(cx *core.Scope, get func() backend.Feed) core.Node {
 				func() string { return relation().Pic }, func() { a.openCardItem(relation()) },
 				"bg-secondary-container", "text-on-secondary-container"))
 		}
-		var topics core.Node = core.Group{}
-		if len(chips) > 0 {
-			topics = through(row(core.Style{Gap: 6, MaxWidth: core.Pct(100), MinWidth: core.Pt(0)}, "", chips...))
+		if len(chips) == 0 {
+			return core.Group{}
 		}
-		// The counts are buttons: like, the post's comments and its share sheet.
-		stats := core.Show{
-			When: func() bool { return get().Vote == nil },
-			Then: func(*core.Scope) core.Node {
-				return core.View{TestID: "feed-counts", Style: core.Style{AutoMargin: core.SideLeft, Margin: core.Edges{Right: -8}, FlexShrink: core.NoShrink},
-					Children: []core.Node{a.feedStats(get)}}
-			},
-		}
-		return through(row(core.Style{
-			Padding: core.Edges{Right: 16, Bottom: 8, Left: 16},
-			Wrap:    core.Wrap, RowGap: 4, ColumnGap: 12, AlignItems: core.AlignCenter,
-		}, "", topics, stats))
+		return through(row(core.Style{Gap: 6, MaxWidth: core.Pct(100), MinWidth: core.Pt(0)}, "", chips...))
 	})
+	stats := dynamicShape(cx, func() bool { return get().Vote == nil }, func(cx *core.Scope, show bool) core.Node {
+		if !show {
+			return core.Group{}
+		}
+		return a.feedStats(cx, get)
+	})
+	return through(row(core.Style{
+		Padding: core.Edges{Right: 16, Bottom: 8, Left: 16},
+		Wrap:    core.Wrap, RowGap: 4, ColumnGap: 12, AlignItems: core.AlignCenter,
+	}, "", topics, stats))
 }
 
 // targetChip is an assist chip with the logo of the topic or product a post
@@ -251,13 +267,12 @@ func (a *App) feedHeader(cx *core.Scope, get func() backend.Feed, size core.Poin
 	return through(row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 		// The avatar and the name open the author as one; the room beside them
 		// is the card's.
-		link("作者主页", func() { a.openUser(author()) }, core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+		link("作者主页", func() { a.openUser(author()) }, core.Style{Direction: core.Row, AutoMargin: core.SideRight, Gap: 12, AlignItems: core.AlignCenter, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 			a.avatar(cx, author, size),
 			column(core.Style{Gap: 2, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, "",
 				authorName(cx, author, textBody),
 				core.Text{ContentFunc: meta, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400)},
 			)),
-		core.View{Style: core.Style{FlexGrow: 1}, PointerEvents: core.PointerEventsNone},
 		badge,
 		feedBadges(cx, get),
 		menu,
@@ -303,8 +318,7 @@ func feedMeta(f backend.Feed) string {
 
 // avatar is a user's picture in a circle, or a gray disc without one.
 func (a *App) avatar(cx *core.Scope, get func() backend.Author, size core.Points) core.Node {
-	return core.View{Class: "bg-surface-container-highest", Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, Overflow: core.Hidden, FlexShrink: core.NoShrink},
-		Children: []core.Node{a.pic(cx, func() string { return get().AvatarURL }, core.Cover, "", fillAbs)}}
+	return a.pic(cx, func() string { return get().AvatarURL }, core.Cover, "bg-surface-container-highest", core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, Overflow: core.Hidden, FlexShrink: core.NoShrink})
 }
 
 func authorName(cx *core.Scope, get func() backend.Author, size core.Points) core.View {
@@ -339,7 +353,7 @@ func pill(text func() string, class string) core.Text {
 }
 
 // feedBody arranges the text and media of a card by post kind.
-func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) core.Node {
+func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape, layout feedLayout) core.Node {
 	title := func() core.Node {
 		if !s.title {
 			return core.Group{}
@@ -354,7 +368,7 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 		if s.cover {
 			media = a.coverImage(cx, get, s)
 		} else if s.images > 0 {
-			media = a.imageGrid(cx, func() []backend.Image { return get().Images }, min(s.images, columns), columns)
+			media = a.imageGrid(cx, func() []backend.Image { return get().Images }, columns, columns)
 		}
 		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), media))
 	case backend.PostQuestion:
@@ -377,9 +391,17 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 			if t == nil {
 				return core.Group{}
 			}
-			return a.ratingTarget(cx, t, false)
+			box := a.ratingTarget(cx, t, false)
+			if layout == feedGrid {
+				box.Style.AutoMargin = core.SideTop
+			}
+			return box
 		})
-		return through(column(core.Style{Gap: 12}, "", a.ratingSummary(cx, get), a.feedMedia(cx, get, s, false), target))
+		style := core.Style{Gap: 12}
+		if layout == feedGrid {
+			style.FlexGrow = 1
+		}
+		return through(column(style, "", a.ratingSummary(cx, get), a.feedMedia(cx, get, s, false), target))
 	case backend.PostVideo, backend.PostVote:
 		return through(column(core.Style{Gap: 12}, "", title(), a.feedContent(cx, get, s, 3), a.feedMedia(cx, get, s, false)))
 	}
@@ -390,9 +412,11 @@ func (a *App) feedBody(cx *core.Scope, get func() backend.Feed, s feedShape) cor
 		return core.Text{ContentFunc: func() string { return get().Price }, Class: "text-error",
 			Style: textStyle(textBody, 600), PointerEvents: core.PointerEventsNone}
 	})
-	media := a.feedMedia(cx, get, s, false)
+	var media core.Node
 	if s.cover {
 		media = a.coverImage(cx, get, s)
+	} else {
+		media = a.feedMedia(cx, get, s, false)
 	}
 	return through(column(core.Style{Gap: 12}, "", title(), price, a.feedContent(cx, get, s, 6), media))
 }
@@ -412,11 +436,14 @@ func (a *App) feedContent(cx *core.Scope, get func() backend.Feed, s feedShape, 
 	}
 	text := a.richText(cx, func() ([]backend.RichSpan, string) { return feedPreviewSpans(get()), "" },
 		richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface", maxLines: lines, press: func() { a.openFeed(get()) }})
-	if !s.more {
-		return text
+	more := core.Show{
+		When: func() bool { return feedPreviewNeedsMore(get(), lines) },
+		Then: func(*core.Scope) core.Node {
+			return link("查看更多", func() { a.openFeed(get()) }, core.Style{AlignSelf: core.AlignStart},
+				label("查看更多", textSecondary, 500, "text-primary"))
+		},
 	}
-	return through(column(core.Style{Gap: 4}, "", text, link("查看更多", func() { a.openFeed(get()) }, core.Style{AlignSelf: core.AlignStart},
-		label("查看更多", textSecondary, 500, "text-primary"))))
+	return through(column(core.Style{Gap: 4}, "", text, more))
 }
 
 var feedPreviewURL = regexp.MustCompile(`(?i)https?://` + postWebAddress)
@@ -425,6 +452,12 @@ func feedPreviewSpans(f backend.Feed) []backend.RichSpan {
 	spans := f.Rich
 	if len(spans) == 0 {
 		spans = []backend.RichSpan{{Text: f.Content}}
+	}
+	// Most posts have already been split into spans by the backend.
+	if !slices.ContainsFunc(spans, func(sp backend.RichSpan) bool {
+		return sp.Kind == backend.SpanLink || sp.Kind == backend.SpanText && strings.Contains(sp.Text, "://")
+	}) {
+		return spans
 	}
 	var preview []backend.RichSpan
 	for _, sp := range spans {
@@ -450,14 +483,15 @@ func feedPreviewSpans(f backend.Feed) []backend.RichSpan {
 }
 
 func feedPreviewNeedsMore(f backend.Feed, lines int) bool {
-	if lines <= 0 {
-		return false
+	s := f.Content
+	if len(f.Rich) != 0 || strings.Contains(s, "://") {
+		var text strings.Builder
+		for _, sp := range feedPreviewSpans(f) {
+			text.WriteString(sp.Text)
+		}
+		s = text.String()
 	}
-	var text strings.Builder
-	for _, sp := range feedPreviewSpans(f) {
-		text.WriteString(sp.Text)
-	}
-	s := strings.TrimSpace(text.String())
+	s = strings.TrimSpace(s)
 	return feedTextNeedsMore(s, lines) || strings.Count(s, "\n") >= lines
 }
 
@@ -516,6 +550,9 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, de
 	if s.fw {
 		kids = append(kids, a.forwardCard(cx, func() *backend.Forward { return get().Forward }))
 	}
+	if len(kids) == 1 {
+		return kids[0]
+	}
 	return through(column(core.Style{Gap: 12}, "", kids...))
 }
 
@@ -525,7 +562,7 @@ func (a *App) imageSet(cx *core.Scope, get func() []backend.Image, n int, detail
 	if n == 1 {
 		return a.singleImage(cx, func() backend.Image { return get()[0] }, detail, func() { a.openImages(get(), 0) })
 	}
-	grid := a.imageGrid(cx, get, n, 3)
+	grid := a.imageGrid(cx, get, 0, 3)
 	if !detail {
 		return grid
 	}
@@ -539,31 +576,31 @@ func (a *App) imageSet(cx *core.Scope, get func() []backend.Image, n int, detail
 const postPicturesWidth core.Points = 540
 
 // imageGrid shows square crops, which Coolapk serves at 480px.
-func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, n, cols int) core.Node {
-	const gap = 4
-	cells := make([]core.Node, 0, n)
-	for i := 0; i < n; i++ {
-		i := i
-		image := func() backend.Image {
-			if im := get(); i < len(im) {
-				return im[i]
-			}
-			return backend.Image{}
-		}
-		cells = append(cells, core.View{
-			PointerEvents: core.PointerEventsBoxNone,
-			Style:         core.Style{Width: core.Pct(100 / float32(cols)), AspectRatio: 1},
-			Children: []core.Node{thumbnailButton(fmt.Sprintf("查看第 %d 张图片", i+1), func() { a.openImages(get(), i) },
-				insetAbs(gap/2).Merge(core.Style{CornerRadius: 8}), "",
-				a.pic(cx, func() string {
-					return inlineImageURL(image(), thumbSquare)
-				}, core.Cover, "bg-surface-container-highest", fillAbs),
-				a.inlinePhotoBadges(image),
-			)},
-		})
+func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, limit, cols int) core.Node {
+	type slot struct {
+		index int
+		image backend.Image
 	}
-	return core.View{PointerEvents: core.PointerEventsBoxNone,
-		Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Margin: core.All(-gap / 2)}, Children: cells}
+	cells := core.Each(func() []slot {
+		images := get()
+		if limit > 0 && len(images) > limit {
+			images = images[:limit]
+		}
+		slots := make([]slot, len(images))
+		for i, im := range images {
+			slots[i] = slot{i, im}
+		}
+		return slots
+	}, func(s slot) int { return s.index }, func(cx *core.Scope, current func() slot, _ func() int) core.Node {
+		i := current().index
+		image := func() backend.Image { return current().image }
+		return thumbnailButton(fmt.Sprintf("查看第 %d 张图片", i+1), func() { a.openImages(get(), i) },
+			core.Style{AspectRatio: 1, CornerRadius: 8}, "",
+			a.pic(cx, func() string { return inlineImageURL(image(), thumbSquare) }, core.Cover, "bg-surface-container-highest", fillAbs),
+			a.thumbnailBadges(image))
+	})
+	return core.View{PointerEvents: core.PointerEventsBoxNone, Children: []core.Node{cells}, Style: core.Style{
+		Display: core.DisplayGrid, GridTemplateColumns: core.GridTracks(fmt.Sprintf("repeat(%d, 1fr)", cols)), Gap: 4}}
 }
 
 func thumbnailButton(label string, open func(), style core.Style, class string, children ...core.Node) core.View {
@@ -582,10 +619,10 @@ const longImageRatio = 9.0 / 22
 // wider than the card), a square or a portrait up to 3:2 two thirds wide, and
 // a taller portrait one third wide, up to 22:9 tall.
 func (a *App) singleImage(cx *core.Scope, get func() backend.Image, detail bool, open func()) core.Node {
-	return through(row(core.Style{JustifyContent: core.JustifyCenter}, "", core.View{
+	return core.View{Style: core.Style{AlignSelf: core.AlignCenter}, PointerEvents: core.PointerEventsBoxNone,
 		StyleFunc: func() core.Style { return singleImageFrame(get()) },
 		Children:  []core.Node{a.pictureButton(cx, get, pictureSize(detail), open)},
-	}))
+	}
 }
 
 func singleImageFrame(im backend.Image) core.Style {
@@ -613,7 +650,7 @@ func (a *App) pictureButton(cx *core.Scope, get func() backend.Image, size strin
 			}
 			return inlineImageURL(get(), size)
 		}, core.Cover, "", fillAbs),
-		a.inlinePhotoBadges(get),
+		a.thumbnailBadges(get),
 	)
 }
 
@@ -745,36 +782,34 @@ func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward) core.Node
 }
 
 // feedStats shows a card's counts as its like, comment and share buttons.
-func (a *App) feedStats(get func() backend.Feed) core.Node {
-	return row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "",
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			m := core.NewMemo(cx, func() bool { return get().Liked })
-			return core.Dynamic(func(cx *core.Scope) core.Node {
-				glyph, class, name := &symbols.FavoriteOutline, "text-on-surface-variant", "点赞"
-				if m.Get() {
-					glyph, class, name = &symbols.Favorite, "text-primary", "取消点赞"
-				}
-				return statButton(glyph, class, name, func() int { return get().Stats.Likes }, func() { a.toggleCardLike(get()) })
-			})
-		}),
-		statButton(&symbols.Comment, "text-on-surface-variant", "查看评论", func() int { return get().Stats.Comments }, func() { a.openFeedComments(get()) }),
-		statButton(&symbols.Share, "text-on-surface-variant", "分享帖子", func() int { return get().Stats.Forwards }, func() { a.shareFeed(get()) }),
-	)
-}
-
-// statButton is a count a card's reader can press, with room around it for a finger.
-func statButton(glyph *symbol, class, name string, n func() int, press func()) core.Node {
-	// It reaches 4pt above and below the row it lines up in.
-	return tap(name, press, core.Style{Height: core.Pt(40), Margin: core.Symmetric(-4, 0), Padding: core.Symmetric(0, 8), CornerRadius: 20,
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}, "",
-		statCount(glyph, class, n))
-}
-
-func statCount(glyph *symbol, class string, n func() int) core.Node {
-	return row(core.Style{Gap: 6, AlignItems: core.AlignCenter}, class,
-		icon(glyph, 18, class),
-		core.Text{ContentFunc: func() string { return formatCount(n()) }, Style: textStyle(textCaption, 400)},
-	)
+func (a *App) feedStats(cx *core.Scope, get func() backend.Feed) core.Node {
+	style := core.Style{Height: core.Pt(40), Margin: core.Symmetric(-4, 0), Padding: core.Symmetric(0, 8), CornerRadius: 20,
+		Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
+	if hoverable {
+		palette := cx.Palette()
+		ink, _ := palette.Color("on-surface")
+		style.Hover = &core.Style{Background: ink.Faded(hoverOpacity())}
+	}
+	button := func(glyph *symbol, class, name string, n func() int, press func()) core.Node {
+		return tap(name, press, style, class,
+			icon(glyph, 18, class),
+			core.Text{ContentFunc: func() string { return formatCount(n()) }, Style: textStyle(textCaption, 400)})
+	}
+	like := dynamicShape(cx, func() bool { return get().Liked }, func(_ *core.Scope, liked bool) core.Node {
+		glyph, class, name := &symbols.FavoriteOutline, "text-on-surface-variant", "点赞"
+		if liked {
+			glyph, class, name = &symbols.Favorite, "text-primary", "取消点赞"
+		}
+		return button(glyph, class, name, func() int { return get().Stats.Likes }, func() { a.toggleCardLike(get()) })
+	})
+	return core.View{TestID: "feed-counts",
+		Style: core.Style{Direction: core.Row, AutoMargin: core.SideLeft, Margin: core.Edges{Right: -8},
+			AlignItems: core.AlignCenter, FlexShrink: core.NoShrink},
+		Children: []core.Node{
+			like,
+			button(&symbols.Comment, "text-on-surface-variant", "查看评论", func() int { return get().Stats.Comments }, func() { a.openFeedComments(get()) }),
+			button(&symbols.Share, "text-on-surface-variant", "分享帖子", func() int { return get().Stats.Forwards }, func() { a.shareFeed(get()) }),
+		}}
 }
 
 // pictureSize is the variant of a picture shown in a list or on a post page.

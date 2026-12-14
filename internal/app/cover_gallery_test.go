@@ -18,7 +18,7 @@ func TestFeedCardsKeepTextBeforePictures(t *testing.T) {
 		get := func() backend.Feed { return *value.Get() }
 		a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
 		return core.View{TestID: "body", Children: []core.Node{
-			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) }, func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s) })}}
+			dynamicShape(cx, func() feedShape { return cardShape(get()) }, func(cx *core.Scope, s feedShape) core.Node { return a.feedBody(cx, get, s, feedPlain) })}}
 	}, nsgotest.Size(400, 800))
 	for _, big := range []bool{true, false, true} {
 		next := feed
@@ -57,7 +57,7 @@ func TestBigCoverDetailsFitTheirPictures(t *testing.T) {
 		get := func() backend.Feed { return *value.Get() }
 		a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
 		return core.View{TestID: "gallery", Style: core.Style{Padding: core.Symmetric(0, 16)}, Children: []core.Node{
-			dynamicOnShape(cx, func() feedShape { return shapeOfFeed(get(), 6) },
+			dynamicShape(cx, func() feedShape { return shapeOfFeed(get()) },
 				func(cx *core.Scope, s feedShape) core.Node { return a.feedMedia(cx, get, s, true) })}}
 	}, nsgotest.Size(360, 800))
 	for _, tc := range []struct {

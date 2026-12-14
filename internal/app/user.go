@@ -123,7 +123,7 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 	tab := core.NewSignal(cx, selected)
 	// The profile is over the tabs' lists and scrolls away with the shown one.
 	over := newHeaded(cx, tab, len(lists), func(i int) *core.Ref { return &lists[i].list })
-	slide := newPageSlide(cx, core.NewSignal(cx, core.Points(0)), len(lists))
+	slide := newTabSlide(cx, core.NewSignal(cx, core.Points(0)), len(lists))
 	pages := tabPages(cx, tab, slide, func(cx *core.Scope, i int) core.Node {
 		p := lists[i]
 		isHome := p == u.home
@@ -134,24 +134,21 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 					p.reload()
 				}
 			}}
+		spec = over.under(cx, i, spec, func() { p.items.Get(); p.loaded.Get() })
 		if !isHome {
-			spec.bottom = 24
-		} else {
-			spec.footerClass = func() string {
-				items := p.items.Get()
-				if len(items) > 0 {
-					if last := items[len(items)-1].Card; last != nil && last.Kind == backend.CardFooterLink {
-						return "bg-surface-container-low"
-					}
-				}
-				return ""
-			}
+			return u.a.postList(cx, p, spec)
 		}
-		return pagerList(cx, p, over.under(cx, i, spec, func() { p.items.Get(); p.loaded.Get() }),
-			func(cx *core.Scope, get func() backend.PageEntry, r core.ListRow) core.Node {
-				if !isHome {
-					return u.a.entryView(cx, get, nil, nil)
+		spec.footerClass = func() string {
+			items := p.items.Get()
+			if len(items) > 0 {
+				if last := items[len(items)-1].Card; last != nil && last.Kind == backend.CardFooterLink {
+					return "bg-surface-container-low"
 				}
+			}
+			return ""
+		}
+		return pagerList(cx, p, spec,
+			func(cx *core.Scope, get func() backend.PageEntry, r core.ListRow) core.Node {
 				return dynamicShape(cx, func() bool {
 					items := p.items.Get()
 					next := r.Index() + 1
@@ -159,7 +156,7 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 						items[next].Card != nil && items[next].Card.Kind == backend.CardFooterLink
 				}, func(cx *core.Scope, beforeFooter bool) core.Node {
 					if beforeFooter {
-						return u.a.feedEntryCard(cx, get, false)
+						return u.a.feedEntryCard(cx, get, feedPlain)
 					}
 					return u.a.entryView(cx, get, nil, nil)
 				})
@@ -183,7 +180,7 @@ func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.U
 			return pageBatch[backend.PageEntry]{items: r.Entries, hasMore: r.HasMore, cursor: r.Cursor,
 				apply: func() { contentURL = r.ContentURL }}, nil
 		}
-	}, func(e backend.PageEntry) string { return e.ID })
+	}, entryKey)
 	a.filterProfileList(cx, uid, p)
 	p.name = "user list / " + title
 	return p
@@ -262,9 +259,6 @@ func coverText(get func() string, size core.Points, weight core.FontWeight, colo
 	return core.Text{ContentFunc: get, MaxLines: lines, Style: textStyle(size, weight).Merge(core.Style{Color: color, FlexShrink: core.Shrink(1)})}
 }
 
-// header is the profile over the account's cover, laid out as the official
-// client's: the avatar and the follow button, the name with the level, the
-// verification, the bio, the counts, and where and when the account was seen.
 func (u *userPageState) header(cx *core.Scope) core.Node {
 	a := u.a
 	p := func() backend.UserProfile { return u.profile.Get() }
@@ -323,93 +317,95 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 		}
 		actionGap = 8
 	}
-	return column(core.Style{Background: core.RGB(0x2E312F), Overflow: core.Hidden}, "",
-		cover,
-		core.View{Style: fillAbs.Merge(core.Style{Background: core.RGBA(0x000000, 0.45)})},
-		column(core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 12, Left: 16}, Gap: 12}, "",
-			row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-				column(core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
-					JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72)),
-				spacer,
-				core.Show{
-					When: func() bool { return u.uid == a.account.uid.Get() },
-					Then: func(*core.Scope) core.Node {
-						return row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter}, "", edit, qr)
-					},
-				},
-				u.followButton(cx),
-				core.Show{
-					When: func() bool { return u.uid != a.account.uid.Get() },
-					Then: func(cx *core.Scope) core.Node {
-						if isIOSGlass(cx) {
-							return nativeCoverIcon("私信", "envelope", func() { a.openProfileChat(author()) })
-						}
-						if isMacGlass(cx) {
-							s := glassClear(profileActionHeight/2, true).Merge(core.Style{
-								Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
-								AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-								FlexShrink: core.NoShrink, Overflow: core.Visible,
-							})
-							return tap("私信", func() { a.openProfileChat(author()) }, s, "", icon(&symbols.Mail, 20, "text-white"))
-						}
-						return tap("私信", func() {
-							a.openProfileChat(author())
-						}, core.Style{Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
-							CornerRadius: profileActionHeight / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-							FlexShrink: core.NoShrink}, "bg-secondary-container", icon(&symbols.Mail, 24, "text-on-secondary-container"))
-					},
-				},
-			),
-			column(core.Style{Gap: 6}, "",
-				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-					coverText(func() string { return displayName(author().Name) }, textTitle, 500, onCover, 1),
-					core.Dynamic(func(cx *core.Scope) core.Node {
-						if p().Level <= 0 {
-							return core.Group{}
-						}
-						if isGlassUI(cx) {
-							return core.View{
-								Style: core.Style{Background: core.RGBA(0xFFFFFF, 0.22), CornerRadius: 10, BorderCurve: core.BorderCurveContinuous, Padding: core.Symmetric(2, 7)},
-								Children: []core.Node{core.Text{
-									ContentFunc: func() string { return "Lv." + formatCount(p().Level) },
-									MaxLines:    1,
-									Style:       textStyle(textCaption, 600).Merge(core.Style{Color: onCover}),
-								}},
-							}
-						}
-						return tonalPill(func() string { return "Lv." + formatCount(p().Level) })
-					})),
-				line(&symbols.Verified, func() string { return p().VerifyTitle }, 1),
-				line(nil, func() string { return p().Bio }, 4),
-			),
+	avatar := column(core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
+		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72))
+	actions := core.Group{core.Show{
+		When: func() bool { return u.uid == a.account.uid.Get() },
+		Then: func(*core.Scope) core.Node {
+			return row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter}, "", edit, qr)
+		},
+	},
+		u.followButton(cx),
+		core.Show{
+			When: func() bool { return u.uid != a.account.uid.Get() },
+			Then: func(cx *core.Scope) core.Node {
+				if isIOSGlass(cx) {
+					return nativeCoverIcon("私信", "envelope", func() { a.openProfileChat(author()) })
+				}
+				if isMacGlass(cx) {
+					s := glassClear(profileActionHeight/2, true).Merge(core.Style{
+						Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
+						AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+						FlexShrink: core.NoShrink, Overflow: core.Visible,
+					})
+					return tap("私信", func() { a.openProfileChat(author()) }, s, "", icon(&symbols.Mail, 20, "text-white"))
+				}
+				return tap("私信", func() {
+					a.openProfileChat(author())
+				}, core.Style{Width: core.Pt(profileActionHeight), Height: core.Pt(profileActionHeight),
+					CornerRadius: profileActionHeight / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+					FlexShrink: core.NoShrink}, "bg-secondary-container", icon(&symbols.Mail, 24, "text-on-secondary-container"))
+			},
+		},
+	}
+	info := column(core.Style{Gap: 6}, "",
+		row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+			coverText(func() string { return displayName(author().Name) }, textTitle, 500, onCover, 1),
 			core.Dynamic(func(cx *core.Scope) core.Node {
-				if !u.loaded.Get() {
+				if p().Level <= 0 {
 					return core.Group{}
 				}
-				return column(core.Style{Gap: 6}, "",
-					row(core.Style{Gap: 20}, "",
-						stat(func() int { return p().LikeCount }, "获赞", nil),
-						stat(func() int { return p().FollowCount }, "关注", func() {
-							a.nav.Push(route{kind: routeFollows, id: u.uid, title: p().Author.Name + "关注的人"})
-						}),
-						stat(func() int { return p().FansCount }, "粉丝", func() {
-							a.nav.Push(route{kind: routeFans, id: u.uid, title: p().Author.Name + "的粉丝"})
-						})),
-					profileTags(p()))
-			}),
-			core.Show{When: func() bool { return u.uid == a.account.uid.Get() }, Then: func(*core.Scope) core.Node {
-				return tap("我的装备", func() {
-					a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(u.uid))
-				}, core.Style{
-					Direction: core.Row, MinHeight: core.Pt(48), AlignItems: core.AlignCenter, Gap: 12,
-					Padding: core.Symmetric(4, 12), CornerRadius: 16, Overflow: core.Hidden,
-					Background: core.RGBA(0xFFFFFF, 0.14),
-				}, "", icon(&symbols.Devices, 20, "text-white"),
-					coverText(func() string { return "我的装备" }, textSecondary, 500, onCover, 1),
-					spacer, icon(&symbols.ChevronRight, 20, "text-white"))
-			}},
-		),
+				if isGlassUI(cx) {
+					return core.View{
+						Style: core.Style{Background: core.RGBA(0xFFFFFF, 0.22), CornerRadius: 10, BorderCurve: core.BorderCurveContinuous, Padding: core.Symmetric(2, 7)},
+						Children: []core.Node{core.Text{
+							ContentFunc: func() string { return "Lv." + formatCount(p().Level) },
+							MaxLines:    1,
+							Style:       textStyle(textCaption, 600).Merge(core.Style{Color: onCover}),
+						}},
+					}
+				}
+				return tonalPill(func() string { return "Lv." + formatCount(p().Level) })
+			})),
+		line(&symbols.Verified, func() string { return p().VerifyTitle }, 1),
+		line(nil, func() string { return p().Bio }, 4),
 	)
+	counts := core.Dynamic(func(cx *core.Scope) core.Node {
+		if !u.loaded.Get() {
+			return core.Group{}
+		}
+		return column(core.Style{Gap: 6}, "",
+			row(core.Style{Gap: 20}, "",
+				stat(func() int { return p().LikeCount }, "获赞", nil),
+				stat(func() int { return p().FollowCount }, "关注", func() {
+					a.nav.Push(route{kind: routeFollows, id: u.uid, title: p().Author.Name + "关注的人"})
+				}),
+				stat(func() int { return p().FansCount }, "粉丝", func() {
+					a.nav.Push(route{kind: routeFans, id: u.uid, title: p().Author.Name + "的粉丝"})
+				})),
+			profileTags(p()))
+	})
+	equipment := core.Show{When: func() bool { return u.uid == a.account.uid.Get() }, Then: func(*core.Scope) core.Node {
+		return tap("我的装备", func() {
+			a.openWebPage("我的装备", "https://m.coolapk.com/myDevice/"+url.PathEscape(u.uid))
+		}, core.Style{
+			Direction: core.Row, MinHeight: core.Pt(48), AlignItems: core.AlignCenter, Gap: 12,
+			Padding: core.Symmetric(4, 12), CornerRadius: 16, Overflow: core.Hidden,
+			Background: core.RGBA(0xFFFFFF, 0.14),
+		}, "", icon(&symbols.Devices, 20, "text-white"),
+			coverText(func() string { return "我的装备" }, textSecondary, 500, onCover, 1),
+			spacer, icon(&symbols.ChevronRight, 20, "text-white"))
+	}}
+	return column(core.Style{Background: core.RGB(0x2E312F), Overflow: core.Hidden}, "",
+		cover, core.View{Style: fillAbs.Merge(core.Style{Background: core.RGBA(0x000000, 0.45)})},
+		dynamicShape(cx, multiColumn.Use(cx), func(cx *core.Scope, wide bool) core.Node {
+			pad := core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 12, Left: 16}, Gap: 12}
+			if wide {
+				return column(pad, "", row(core.Style{Gap: 20, AlignItems: core.AlignCenter}, "", avatar,
+					column(fill.Merge(core.Style{Gap: 6, MinWidth: core.Pt(0)}), "", info, counts), actions), equipment)
+			}
+			return column(pad, "", row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "", avatar, spacer, actions), info, counts, equipment)
+		}))
 }
 
 func profileTags(p backend.UserProfile) core.Node {

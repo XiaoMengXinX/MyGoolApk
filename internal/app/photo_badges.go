@@ -34,6 +34,14 @@ func (a *App) photoBadges(get func() backend.Image, live core.Node) []core.Node 
 	}
 }
 
+// Skip the overlay and its controls on ordinary thumbnails.
+func (a *App) thumbnailBadges(get func() backend.Image) core.Node {
+	return core.Show{When: func() bool {
+		im := get()
+		return isLongPhoto(im) || isLivePhoto(im.URL) || isHDRPhoto(im.URL) && a.hdrDisplay.Get()
+	}, Then: func(*core.Scope) core.Node { return a.inlinePhotoBadges(get) }}
+}
+
 func (a *App) inlinePhotoBadges(get func() backend.Image) core.View {
 	return badgeRow(append(a.liveAndHDRBadges(get), core.Show{When: func() bool { return isLongPhoto(get()) }, Then: func(*core.Scope) core.Node {
 		return photoBadge("长图", nil, nil)

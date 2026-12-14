@@ -60,7 +60,7 @@ func ratingWord(n int, word string) core.Node {
 	return label(faces[n-1]+" "+word, textCaption, 500, "text-on-surface-variant")
 }
 
-func (a *App) ratingTarget(cx *core.Scope, t *backend.Target, owner bool) core.Node {
+func (a *App) ratingTarget(cx *core.Scope, t *backend.Target, owner bool) core.View {
 	title := []core.Node{core.Text{Content: t.Title, MaxLines: 2, Class: "text-on-surface",
 		Style: textStyle(textSecondary, 600).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})}}
 	if owner {

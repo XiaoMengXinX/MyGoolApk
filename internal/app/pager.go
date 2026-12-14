@@ -298,9 +298,10 @@ func (p *pager[T]) refilter() {
 
 // update replaces the loaded item with key by fn of it.
 func (p *pager[T]) update(key string, fn func(T) T) {
-	items := slices.Clone(p.sourceItems())
+	items := p.sourceItems()
 	for i, it := range items {
 		if p.id(it) == key {
+			items = slices.Clone(items)
 			items[i] = fn(it)
 			p.setItems(items)
 			return
@@ -338,8 +339,12 @@ const (
 	rowFooter
 )
 
+const pagerLoadThreshold = 1.5 // viewports before the end
+
 // listSpec describes the rows around a pager's items.
 type listSpec struct {
+	// offscreen reports a neighboring desktop tab being prepared for a swipe.
+	offscreen     func() bool
 	estimatedSize core.Points
 	empty         string
 	emptyHint     string
@@ -494,7 +499,8 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Header:        inset(core.Group(header)),
 		Footer:        inset(footerNode),
 		Key: func(i int) any {
-			switch kind(i) {
+			k := kind(i)
+			switch k {
 			case rowItem:
 				if it, ok := at(i); ok {
 					if k := key(it); k != "" {
@@ -504,8 +510,15 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 				return i
 			case rowLoading:
 				return "loading:" + strconv.Itoa(i)
+			case rowFooter, rowEmpty:
+				// A page can extend a grid's last row without adding a row.
+				// A new footer key lets List check its load threshold again.
+				return struct {
+					kind  rowKind
+					items int
+				}{k, len(p.items.Get())}
 			}
-			return kind(i)
+			return k
 		},
 		Row: func(cx *core.Scope, r core.ListRow) core.Node {
 			k := core.NewMemo(cx, func() rowKind { return kind(r.Index()) })
@@ -537,7 +550,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		OnScroll:          scrollReport(cx, spec),
 		OffsetValues:      spec.offset,
 		OnLoadMore:        loadMore,
-		LoadMoreThreshold: 1.5,
+		LoadMoreThreshold: pagerLoadThreshold,
 		OnRefresh:         refresh,
 		Refreshing:        p.refreshing.Get,
 		Style:             style,

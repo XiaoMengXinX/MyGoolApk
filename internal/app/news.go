@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -9,27 +10,44 @@ import (
 )
 
 func (a *App) imageGridCard(cx *core.Scope, c *backend.Card) core.Node {
-	rows := make([]core.Node, 0, (len(c.Items)+1)/2)
+	cells := make([]core.Node, 0, len(c.Items))
 	// The title's two lines sit in the middle of the bar under the picture.
 	shift := inkShift(cx, textBody)
 	bar := core.Style{MinHeight: core.Pt(2*lineHeight(textBody) + 12), JustifyContent: core.JustifyCenter,
 		Padding: core.Edges{Top: 6 + shift, Right: 8, Bottom: 6 - shift, Left: 8}}
-	for start := 0; start < len(c.Items); start += 2 {
-		cells := make([]core.Node, 0, 2)
-		for _, it := range c.Items[start:min(start+2, len(c.Items))] {
-			cells = append(cells, core.View{
-				Style: core.Style{Width: core.Pct(50), Padding: core.All(4)},
-				Children: []core.Node{tap(it.Title, func() { a.openCardItem(it) },
-					core.Style{CornerRadius: 12}, "bg-inverse-surface",
-					core.View{Style: core.Style{AspectRatio: 2.2}, Children: []core.Node{
-						a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
-					column(bar, "", core.Text{Content: it.Title, MaxLines: 2, Class: "text-inverse-on-surface",
-						Style: textStyle(textBody, 500)}))},
-			})
-		}
-		rows = append(rows, row(core.Style{}, "", cells...))
+	for _, it := range c.Items {
+		cells = append(cells, core.View{
+			Style: core.Style{MinWidth: core.Pt(0), Padding: core.All(4)},
+			Children: []core.Node{tap(it.Title, func() { a.openCardItem(it) },
+				core.Style{CornerRadius: 12}, "bg-inverse-surface",
+				core.View{Style: core.Style{AspectRatio: 2.2}, Children: []core.Node{
+					a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
+				column(bar, "", core.Text{Content: it.Title, MaxLines: 2, Class: "text-inverse-on-surface",
+					Style: textStyle(textBody, 500)}))},
+		})
 	}
-	return column(core.Style{Padding: core.All(4)}, "", rows...)
+	return cardGrid(cx, cells, core.All(4), 2, 248)
+}
+
+// Estimate the same three layouts used by newsRow until the virtual
+// column measures the headline and thumbnails.
+func newsHeight(e *backend.PageEntry, width core.Points) core.Points {
+	const padding, gap = 24, 12
+	count := min(len(e.Feed.Images), 3)
+	inner := width - padding
+	titleWidth := inner
+	if count == 1 {
+		titleWidth -= 112 + gap
+	}
+	lines := min(3, max(1, int(math.Ceil(float64(textWidth(e.Title, zoomed(textBody))/titleWidth)))))
+	body := core.Points(lines)*zoomed(lineHeight(textBody)) + gap + zoomed(lineHeight(textCaption))
+	switch count {
+	case 1:
+		body = max(body, 84)
+	case 2, 3:
+		body += gap + (inner/core.Points(count)-4)*3/4
+	}
+	return padding + body
 }
 
 // newsCard keeps the server's editorial headline separate from the post's body.

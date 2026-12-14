@@ -184,14 +184,15 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 			d := core.Untracked(cx, detail.Get)
 			if len(d.Tabs) == 0 {
 				head := a.topicHead(cx, withFollow, follow, nil)
-				feeds := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.Feed], error) {
+				feeds := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.PageEntry], error) {
 					r, err := a.backend.Feed(ctx, backend.FeedQuery{Kind: backend.FeedTopic, Topic: name, ProductID: productID, Page: page, Cursor: cursor})
-					return pageBatch[backend.Feed]{items: r.Feeds, hasMore: r.HasMore, cursor: r.Cursor}, err
-				}, func(f backend.Feed) string { return f.ID })
-				return pagerList(cx, feeds, listSpec{pushed: true, header: head, empty: "暂无内容", emptyHint: "这里还没有帖子。", bottom: 24, skeleton: skeletonCard},
-					func(cx *core.Scope, get func() backend.Feed, r core.ListRow) core.Node {
-						return a.feedCard(cx, get, true, nil)
-					})
+					items := make([]backend.PageEntry, len(r.Feeds))
+					for i := range r.Feeds {
+						items[i] = backend.PageEntry{Kind: backend.EntryFeed, ID: r.Feeds[i].ID, Feed: &r.Feeds[i]}
+					}
+					return pageBatch[backend.PageEntry]{items: items, hasMore: r.HasMore, cursor: r.Cursor}, err
+				}, entryKey)
+				return a.postList(cx, feeds, listSpec{pushed: true, header: head, empty: "暂无内容", emptyHint: "这里还没有帖子。"})
 			}
 			return a.topicTabs(cx, d, withFollow, follow)
 		})
@@ -280,13 +281,13 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 	followed := core.NewMemo(cx, func() bool { return get().Followed })
 	// The rating and the tags are the page's own, which a follow leaves alone.
 	d := core.Untracked(cx, get)
-	var more []core.Node
+	var rating, tags core.Node
 	if d.Rating != nil {
 		var data func()
 		if d.Rating.Stats != nil && d.ID != "" {
 			data = func() { a.nav.Push(route{kind: routeRatingData, topic: &d}) }
 		}
-		more = append(more, ratingCard(d.Rating, data, reviews))
+		rating = ratingCard(d.Rating, data, reviews)
 	}
 	if len(d.Tags) > 0 {
 		chips := make([]core.Node, len(d.Tags))
@@ -295,10 +296,10 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 				Style:    core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12), CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 				Children: []core.Node{core.Text{Content: t, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 500)}}}
 		}
-		more = append(more, sideScroll{Style: core.Style{Margin: core.Symmetric(0, -16)},
-			Children: []core.Node{row(core.Style{Gap: 8, Padding: core.Symmetric(0, 16)}, "", chips...)}})
+		tags = sideScroll{Style: core.Style{Margin: core.Symmetric(0, -16)},
+			Children: []core.Node{row(core.Style{Gap: 8, Padding: core.Symmetric(0, 16)}, "", chips...)}}
 	}
-	return column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: topicHeadBottom, Left: 16}, Gap: 12}, "bg-background",
+	info := column(core.Style{Gap: 12, MinWidth: core.Pt(0)}, "",
 		row(core.Style{Gap: 12, AlignItems: core.AlignCenter}, "",
 			a.clippedPicFrom(cx, func() string { return get().LogoURL }, 56, 56, 16),
 			column(fill.Merge(core.Style{Gap: 4}), "",
@@ -317,8 +318,18 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 			}
 			return core.Text{ContentFunc: func() string { return get().Intro }, Class: "text-on-surface-variant",
 				Style: textStyle(textSecondary, 400).Merge(core.Style{LineHeight: zoomed(24)})}
-		}),
-		core.Group(more))
+		}))
+	pad := core.Edges{Top: 8, Right: 16, Bottom: topicHeadBottom, Left: 16}
+	if rating == nil {
+		return column(core.Style{Padding: pad, Gap: 12}, "bg-background", info, tags)
+	}
+	return column(core.Style{Padding: pad, Gap: 12}, "bg-background",
+		core.View{Style: core.Style{Gap: 12}, StyleFunc: func() core.Style {
+			if multiColumn.Use(cx)() {
+				return core.Style{Display: core.DisplayGrid, GridTemplateColumns: core.GridTracks("1fr 1fr"), AlignItems: core.AlignCenter, Gap: 24}
+			}
+			return core.Style{}
+		}, Children: []core.Node{info, rating}}, tags)
 }
 
 func topicReviewTab(tabs []backend.TopicTab) int {
@@ -395,15 +406,15 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 	}
 	switch url {
 	case backend.MyRecentVisitsURL:
-		return a.recentVisitsPage(cx, title)
+		return centeredPage(a.recentVisitsPage(cx, title))
 	case backend.ProductCategoriesURL:
-		return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node {
+		return centeredPage(a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node {
 			return a.productCatalog(cx, a.newPageList(cx, url, title, nil, 0, ""), listSpec{pushed: true})
-		})
+		}))
 	case backend.TradeBrandsURL:
-		return a.tradeBrandsPage(cx, title)
+		return centeredPage(a.tradeBrandsPage(cx, title))
 	case backend.TradeCityURL:
-		return a.tradeCityPage(cx, title)
+		return centeredPage(a.tradeCityPage(cx, title))
 	}
 	l := a.newPageList(cx, url, title, nil, 0, "")
 	l.split = true
@@ -463,14 +474,6 @@ func (a *App) openList(title, url string) {
 	a.push(routeList, base64.RawURLEncoding.EncodeToString([]byte(title+"\x00"+url)))
 }
 
-const topicColumns = 3
-
-// topicRow is one row of the topic grid.
-type topicRow struct {
-	ID    string
-	Items []backend.TopicItem
-}
-
 // topicHome is the topic tab: a rail of categories and the grid of the
 // selected one, as the official clients lay it out.
 type topicHome struct {
@@ -479,14 +482,14 @@ type topicHome struct {
 	loading  bool
 	err      *core.Signal[string]
 	selected *core.Signal[int]
-	pagers   map[int]*pager[topicRow]
+	pagers   map[int]*pager[backend.TopicItem]
 	started  bool
 }
 
 func (a *App) newTopicHome(cx *core.Scope) *topicHome {
 	return &topicHome{
 		a: a, cats: core.NewSignalFunc(cx, []backend.TopicCategory(nil), nil),
-		err: core.NewSignal(cx, ""), selected: core.NewSignal(cx, 0), pagers: map[int]*pager[topicRow]{},
+		err: core.NewSignal(cx, ""), selected: core.NewSignal(cx, 0), pagers: map[int]*pager[backend.TopicItem]{},
 	}
 }
 
@@ -514,32 +517,21 @@ func (t *topicHome) load() {
 }
 
 // pager returns the grid of category i, made when first shown.
-func (t *topicHome) pager(i int) *pager[topicRow] {
+func (t *topicHome) pager(i int) *pager[backend.TopicItem] {
 	if p := t.pagers[i]; p != nil {
 		return p
 	}
 	cat := t.cats.GetUntracked()[i]
-	p := newBatchPager(t.a.cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[topicRow], error) {
-		return func(ctx context.Context) (pageBatch[topicRow], error) {
-			r, err := t.a.backend.TopicList(ctx, cat, page, cursor)
-			var rows []topicRow
-			for j := 0; j < len(r.Items); j += topicColumns {
-				items := r.Items[j:min(j+topicColumns, len(r.Items))]
-				rows = append(rows, topicRow{ID: items[0].ID, Items: items})
-			}
-			return pageBatch[topicRow]{
-				items: rows, hasMore: r.HasMore,
-				cursor: r.Cursor,
-			}, err
-		}
-	}, func(r topicRow) string { return r.ID })
+	p := newCursorPager(t.a.cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.TopicItem], error) {
+		r, err := t.a.backend.TopicList(ctx, cat, page, cursor)
+		return pageBatch[backend.TopicItem]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}, err
+	}, func(it backend.TopicItem) string { return it.ID })
 	p.name = "topic list / " + cat.Title
 	t.pagers[i] = p
 	return p
 }
 
 func (t *topicHome) view(cx *core.Scope) core.Node {
-	a := t.a
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if len(t.cats.Get()) == 0 {
 			if !t.started {
@@ -555,7 +547,28 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 			i := i
 			rail = append(rail, categoryTab(cat.Title, func() bool { return t.selected.Get() == i }, func() { t.selected.Set(i) }))
 		}
-		if isGlassUI(cx) {
+		glass := isGlassUI(cx)
+		grid := core.Dynamic(func(cx *core.Scope) core.Node {
+			spec := listSpec{pushed: !glass, empty: "暂无话题", width: core.NewSignal(cx, core.Points(0))}
+			if glass {
+				spec.bottom = 16
+			}
+			cols := gridColumns(cx, spec.width)
+			rows := func(items []backend.TopicItem) [][]backend.TopicItem {
+				n := cols.Get()
+				var out [][]backend.TopicItem
+				for i := 0; i < len(items); i += n {
+					out = append(out, items[i:min(i+n, len(items))])
+				}
+				return out
+			}
+			list := pagerRows(cx, t.pager(t.selected.Get()), rows, func(row []backend.TopicItem) string { return row[0].ID }, spec,
+				func(cx *core.Scope, get func() []backend.TopicItem, _ core.ListRow) core.Node {
+					return dynamicShape(cx, cols.Get, func(cx *core.Scope, n int) core.Node { return t.a.topicGridRow(cx, get, n) })
+				})
+			return column(fill, "", list)
+		})
+		if glass {
 			sidebar := core.View{
 				Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
 				StyleFunc: func() core.Style {
@@ -572,21 +585,12 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 					glassSidebarRail(cx, t.selected.Get, rail),
 				},
 			}
-			return row(fill, "",
-				sidebar,
-				core.Dynamic(func(cx *core.Scope) core.Node {
-					return column(fill, "", pagerList(cx, t.pager(t.selected.Get()), listSpec{pushed: false, empty: "暂无话题", bottom: 16},
-						func(cx *core.Scope, get func() topicRow, r core.ListRow) core.Node { return a.topicGridRow(cx, get) }))
-				}),
-			)
+			return row(fill, "", sidebar, grid)
 		}
 		return row(fill, "",
 			core.Scroll{HideIndicator: true, Style: core.Style{Width: core.Pt(88), FlexShrink: core.NoShrink}, Class: "bg-surface-container-low",
 				Children: []core.Node{column(core.Style{Padding: core.Symmetric(8, 8), Gap: 4}, "", rail...)}},
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				return column(fill, "", pagerList(cx, t.pager(t.selected.Get()), listSpec{pushed: true, empty: "暂无话题"},
-					func(cx *core.Scope, get func() topicRow, r core.ListRow) core.Node { return a.topicGridRow(cx, get) }))
-			}),
+			grid,
 		)
 	})
 }
@@ -677,14 +681,13 @@ func categoryTab(title string, selected func() bool, pick func()) core.Node {
 	})
 }
 
-func (a *App) topicGridRow(cx *core.Scope, get func() topicRow) core.Node {
+func (a *App) topicGridRow(cx *core.Scope, get func() []backend.TopicItem, cols int) core.Node {
 	var cells []core.Node
-	for i := 0; i < topicColumns; i++ {
-		i := i
+	for i := range cols {
 		item := func() (backend.TopicItem, bool) {
 			r := get()
-			if i < len(r.Items) {
-				return r.Items[i], true
+			if i < len(r) {
+				return r[i], true
 			}
 			return backend.TopicItem{}, false
 		}
