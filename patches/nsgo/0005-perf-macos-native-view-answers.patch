@@ -1,0 +1,296 @@
+From a69d2bd660c949d7c1f18f16ff48da2d32eb488e Mon Sep 17 00:00:00 2001
+From: Jiaji Zhou <jiaji.zh@gmail.com>
+Date: Sat, 12 Dec 2026 14:17:54 -0800
+Subject: [PATCH] perf(apple): answer constant view methods natively instead of
+ through Go
+
+AppKit asks isFlipped of every view each time it converts a point or
+lays a view out. NSGo's views answered it, and acceptsFirstMouse:,
+mouseDownCanMoveWindow and a container's clipsToBounds, with Go
+callbacks, each paying purego's reflection: resizing a window of a few
+hundred views spent about half its main thread answering them.
+
+A MethodDef whose Fn is apple.AnswerYes or AnswerNo now gets a native
+implementation that returns it (answer_arm64.s, answer_amd64.s), added
+once the class is registered with its superclass's type encoding.
+---
+ internal/platform/apple/answer.go      | 69 ++++++++++++++++++++++++++
+ internal/platform/apple/answer_amd64.s | 19 +++++++
+ internal/platform/apple/answer_arm64.s | 19 +++++++
+ internal/platform/apple/super.go       | 13 ++++-
+ internal/platform/apple/super_test.go  | 40 +++++++++++++++
+ internal/platform/macos/macos.go       | 18 +++----
+ 6 files changed, 167 insertions(+), 11 deletions(-)
+ create mode 100644 internal/platform/apple/answer.go
+ create mode 100644 internal/platform/apple/answer_amd64.s
+ create mode 100644 internal/platform/apple/answer_arm64.s
+
+diff --git a/internal/platform/apple/answer.go b/internal/platform/apple/answer.go
+new file mode 100644
+index 000000000..63e4f40b8
+--- /dev/null
++++ b/internal/platform/apple/answer.go
+@@ -0,0 +1,69 @@
++//go:build darwin
++
++package apple
++
++import (
++	"github.com/ebitengine/purego"
++	"github.com/ebitengine/purego/objc"
++)
++
++// Answer, as a MethodDef's Fn, gives the method a native implementation
++// that returns YES or NO without calling into Go (answer_arm64.s,
++// answer_amd64.s), whatever arguments it takes. AppKit asks some
++// methods, isFlipped above all, of every view each time it converts a
++// point or lays a view out, thousands of times a second while a window
++// with many views resizes, and a Go callback pays purego's reflection on
++// each call. RegisterClass adds such a method once the class exists, with
++// the type encoding of the superclass's method of the same selector.
++type Answer bool
++
++// AnswerYes and AnswerNo answer YES and NO.
++const (
++	AnswerYes Answer = true
++	AnswerNo  Answer = false
++)
++
++// answerYesIMP and answerNoIMP are the native functions' addresses
++// (answer_*.s).
++var answerYesIMP, answerNoIMP uintptr
++
++var (
++	classInstanceMethod  func(objc.Class, objc.SEL) uintptr
++	methodTypeEncoding   func(uintptr) string
++	answerFunctionsReady bool
++)
++
++// addAnswers gives class the methods of answers natively, each with its
++// superclass's type encoding; a superclass without the selector panics,
++// as the class is registered at launch.
++func addAnswers(name string, class, super objc.Class, answers []objc.MethodDef) {
++	if len(answers) == 0 {
++		return
++	}
++	if !answerFunctionsReady {
++		lib := load("/usr/lib/libobjc.A.dylib")
++		purego.RegisterLibFunc(&classInstanceMethod, lib, "class_getInstanceMethod")
++		purego.RegisterLibFunc(&methodTypeEncoding, lib, "method_getTypeEncoding")
++		answerFunctionsReady = true
++	}
++	for _, m := range answers {
++		imp := answerNoIMP
++		if m.Fn.(Answer) {
++			imp = answerYesIMP
++		}
++		method := classInstanceMethod(super, m.Cmd)
++		if method == 0 {
++			panic("apple: class " + name + " answers " + selectorName(m.Cmd) + ", which its superclass does not have")
++		}
++		if !class.AddMethod(m.Cmd, objc.IMP(imp), methodTypeEncoding(method)) {
++			panic("apple: class " + name + " cannot answer " + selectorName(m.Cmd))
++		}
++	}
++}
++
++// selectorName returns cmd's name, for a panic.
++func selectorName(cmd objc.SEL) string {
++	var name func(objc.SEL) string
++	purego.RegisterLibFunc(&name, load("/usr/lib/libobjc.A.dylib"), "sel_getName")
++	return name(cmd)
++}
+diff --git a/internal/platform/apple/answer_amd64.s b/internal/platform/apple/answer_amd64.s
+new file mode 100644
+index 000000000..f2b7bcf2a
+--- /dev/null
++++ b/internal/platform/apple/answer_amd64.s
+@@ -0,0 +1,19 @@
++//go:build darwin
++
++#include "textflag.h"
++
++// answeryes and answerno are Objective-C method implementations, called
++// in the C convention: they return YES or NO in AX and touch nothing
++// else, neither the stack nor Go's runtime, so any thread may call them.
++TEXT answeryes<>(SB),NOSPLIT,$0
++	MOVL	$1, AX
++	RET
++
++TEXT answerno<>(SB),NOSPLIT,$0
++	XORL	AX, AX
++	RET
++
++GLOBL	·answerYesIMP(SB), RODATA, $8
++DATA	·answerYesIMP+0(SB)/8, $answeryes<>(SB)
++GLOBL	·answerNoIMP(SB), RODATA, $8
++DATA	·answerNoIMP+0(SB)/8, $answerno<>(SB)
+diff --git a/internal/platform/apple/answer_arm64.s b/internal/platform/apple/answer_arm64.s
+new file mode 100644
+index 000000000..e4e1598a1
+--- /dev/null
++++ b/internal/platform/apple/answer_arm64.s
+@@ -0,0 +1,19 @@
++//go:build darwin
++
++#include "textflag.h"
++
++// answeryes and answerno are Objective-C method implementations, called
++// in the C convention: they return YES or NO in R0 and touch nothing
++// else, neither the stack nor Go's runtime, so any thread may call them.
++TEXT answeryes<>(SB),NOSPLIT|NOFRAME,$0
++	MOVD	$1, R0
++	RET
++
++TEXT answerno<>(SB),NOSPLIT|NOFRAME,$0
++	MOVD	$0, R0
++	RET
++
++GLOBL	·answerYesIMP(SB), RODATA, $8
++DATA	·answerYesIMP+0(SB)/8, $answeryes<>(SB)
++GLOBL	·answerNoIMP(SB), RODATA, $8
++DATA	·answerNoIMP+0(SB)/8, $answerno<>(SB)
+diff --git a/internal/platform/apple/super.go b/internal/platform/apple/super.go
+index 1fe4bb64a..40733120f 100644
+--- a/internal/platform/apple/super.go
++++ b/internal/platform/apple/super.go
+@@ -48,7 +48,7 @@ func loadSuper() {
+ }
+ 
+ // RegisterClass registers an Objective-C class whose methods may call
+-// SendSuper. A selector defined twice panics naming it: the runtime refuses the second method with only its index, and the class is registered at launch, so every app would fail to start.
++// SendSuper. A method whose Fn is an Answer is native (answer.go). A selector defined twice panics naming it: the runtime refuses the second method with only its index, and the class is registered at launch, so every app would fail to start.
+ func RegisterClass(name string, super objc.Class, protocols []*objc.Protocol, methods []objc.MethodDef) objc.Class {
+ 	if cmd, ok := duplicateSelector(methods); ok {
+ 		var selName func(objc.SEL) string
+@@ -58,10 +58,19 @@ func RegisterClass(name string, super objc.Class, protocols []*objc.Protocol, me
+ 	if protocols == nil {
+ 		protocols = []*objc.Protocol{}
+ 	}
+-	c, err := objc.RegisterClass(name, super, protocols, []objc.FieldDef{}, methods)
++	var answers, calls []objc.MethodDef
++	for _, m := range methods {
++		if _, ok := m.Fn.(Answer); ok {
++			answers = append(answers, m)
++		} else {
++			calls = append(calls, m)
++		}
++	}
++	c, err := objc.RegisterClass(name, super, protocols, []objc.FieldDef{}, calls)
+ 	if err != nil {
+ 		panic(err)
+ 	}
++	addAnswers(name, c, super, answers)
+ 	ownClasses[c] = true
+ 	return c
+ }
+diff --git a/internal/platform/apple/super_test.go b/internal/platform/apple/super_test.go
+index d52e83f5d..4eeed6b29 100644
+--- a/internal/platform/apple/super_test.go
++++ b/internal/platform/apple/super_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"strings"
+ 	"testing"
+ 
++	"github.com/ebitengine/purego"
+ 	"github.com/ebitengine/purego/objc"
+ )
+ 
+@@ -26,3 +27,42 @@ func TestRegisterClassRejectsDuplicateSelector(t *testing.T) {
+ 	})
+ 	t.Error("a class defining a selector twice registered")
+ }
++
++// TestRegisterClassAnswersNatively checks that a method whose Fn is an Answer returns it from a native function, with no Go callback behind it, whatever arguments it takes, as NSGo's views answer isFlipped.
++func TestRegisterClassAnswersNatively(t *testing.T) {
++	var methodImplementation func(objc.Class, objc.SEL) uintptr
++	purego.RegisterLibFunc(&methodImplementation, load("/usr/lib/libobjc.A.dylib"), "class_getMethodImplementation")
++	isProxy, conforms := objc.RegisterName("isProxy"), objc.RegisterName("conformsToProtocol:")
++	class := RegisterClass("NsgoTestAnswers", Class("NSObject"), nil, []objc.MethodDef{
++		{Cmd: isProxy, Fn: AnswerYes},
++		{Cmd: conforms, Fn: AnswerNo},
++	})
++	obj := objc.ID(class).Send(objc.RegisterName("new"))
++	defer obj.Send(objc.RegisterName("release"))
++	if !objc.Send[bool](obj, isProxy) {
++		t.Error("isProxy answers NO, want YES")
++	}
++	if objc.Send[bool](obj, conforms, objc.ID(0)) {
++		t.Error("conformsToProtocol: answers YES, want NO")
++	}
++	if got := methodImplementation(class, isProxy); got != answerYesIMP {
++		t.Errorf("isProxy's implementation is %#x, want the native YES at %#x", got, answerYesIMP)
++	}
++	if got := methodImplementation(class, conforms); got != answerNoIMP {
++		t.Errorf("conformsToProtocol:'s implementation is %#x, want the native NO at %#x", got, answerNoIMP)
++	}
++}
++
++// TestRegisterClassRejectsAnswerTheSuperclassLacks checks that an answer for a selector the superclass doesn't have, whose type encoding nothing gives, panics naming it.
++func TestRegisterClassRejectsAnswerTheSuperclassLacks(t *testing.T) {
++	defer func() {
++		msg, _ := recover().(string)
++		if !strings.Contains(msg, "NsgoTestAnswerMissing") || !strings.Contains(msg, "nsgoTestNoSuchMethod") {
++			t.Errorf("an answer the superclass lacks panics with %q, want the class and selector named", msg)
++		}
++	}()
++	RegisterClass("NsgoTestAnswerMissing", Class("NSObject"), nil, []objc.MethodDef{
++		{Cmd: objc.RegisterName("nsgoTestNoSuchMethod"), Fn: AnswerYes},
++	})
++	t.Error("a class answering a selector its superclass lacks registered")
++}
+diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
+index 80e7a8b83..8ad9af11c 100644
+--- a/internal/platform/macos/macos.go
++++ b/internal/platform/macos/macos.go
+@@ -545,7 +545,7 @@ func loadAppKit() {
+ 	nsView := apple.Class("NSView")
+ 	common := []objc.MethodDef{
+ 		{Cmd: sel("makeBackingLayer"), Fn: makeBackingLayer},
+-		{Cmd: sel("isFlipped"), Fn: func(self objc.ID, _ objc.SEL) bool { return true }},
++		{Cmd: sel("isFlipped"), Fn: apple.AnswerYes},
+ 		{Cmd: sel("clipsToBounds"), Fn: func(self objc.ID, _ objc.SEL) bool { return clipsBounds(views[self], self) }},
+ 		{Cmd: sel("hitTest:"), Fn: hitTest},
+ 		{Cmd: sel("mouseDown:"), Fn: mouseDown},
+@@ -562,9 +562,9 @@ func loadAppKit() {
+ 		{Cmd: sel("cursorUpdate:"), Fn: cursorUpdate},
+ 		// A click on an inactive window is the app's, as NSH's views take
+ 		// it: AppKit activates the window, then delivers the press.
+-		{Cmd: sel("acceptsFirstMouse:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
++		{Cmd: sel("acceptsFirstMouse:"), Fn: apple.AnswerYes},
+ 		// The surface moves the window from its drag handles, not AppKit.
+-		{Cmd: sel("mouseDownCanMoveWindow"), Fn: func(objc.ID, objc.SEL) bool { return false }},
++		{Cmd: sel("mouseDownCanMoveWindow"), Fn: apple.AnswerNo},
+ 	}
+ 	common = append(common, accessMethods()...)
+ 	common = append(common, axScrollMethods()...)
+@@ -706,11 +706,11 @@ func loadAppKit() {
+ 	// the indicator and the refresh spinner, letting the mouse through.
+ 	classScroll = register("NsgoScrollView", nsView, nil, append(append(common, focusMethods()...),
+ 		objc.MethodDef{Cmd: sel("scrollWheel:"), Fn: scrollWheel}))
+-	flipped := objc.MethodDef{Cmd: sel("isFlipped"), Fn: func(objc.ID, objc.SEL) bool { return true }}
++	flipped := objc.MethodDef{Cmd: sel("isFlipped"), Fn: apple.AnswerYes}
+ 	classContainer = register("NsgoContainer", nsView, nil, []objc.MethodDef{flipped,
+-		{Cmd: sel("clipsToBounds"), Fn: func(objc.ID, objc.SEL) bool { return true }},
+-		{Cmd: sel("acceptsFirstMouse:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
+-		{Cmd: sel("mouseDownCanMoveWindow"), Fn: func(objc.ID, objc.SEL) bool { return false }},
++		{Cmd: sel("clipsToBounds"), Fn: apple.AnswerYes},
++		{Cmd: sel("acceptsFirstMouse:"), Fn: apple.AnswerYes},
++		{Cmd: sel("mouseDownCanMoveWindow"), Fn: apple.AnswerNo},
+ 		{Cmd: sel("hitTest:"), Fn: containerHitTest},
+ 	})
+ 	classOverlay = register("NsgoScrollOverlay", nsView, nil, []objc.MethodDef{flipped,
+@@ -722,8 +722,8 @@ func loadAppKit() {
+ 	// gesture recognizer answers the press while mouse events still bubble up
+ 	// the responder chain to the owning view.
+ 	classGlassContent = register("NsgoGlassContent", nsView, nil, []objc.MethodDef{flipped,
+-		{Cmd: sel("acceptsFirstMouse:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
+-		{Cmd: sel("mouseDownCanMoveWindow"), Fn: func(objc.ID, objc.SEL) bool { return false }},
++		{Cmd: sel("acceptsFirstMouse:"), Fn: apple.AnswerYes},
++		{Cmd: sel("mouseDownCanMoveWindow"), Fn: apple.AnswerNo},
+ 		{Cmd: sel("hitTest:"), Fn: func(objc.ID, objc.SEL, apple.CGPoint) objc.ID { return 0 }},
+ 	})
+ 	classInput = register("NsgoInput", nsView, nil, append(common,
+-- 
+2.54.0 (Apple Git-157)
+

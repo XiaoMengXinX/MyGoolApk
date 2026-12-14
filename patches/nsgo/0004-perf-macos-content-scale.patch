@@ -1,0 +1,87 @@
+From a26b270c90e8b2fc63faf6670c38688b25d8ae04 Mon Sep 17 00:00:00 2001
+From: ONEO <x@oneo.me>
+Date: Mon, 14 Dec 2026 17:17:40 +0800
+Subject: [PATCH] perf(macos): skip native ancestor walks when no views are
+ scaled
+
+Backport the macOS content scale fast path from nsgo-dev/nsgo@ebf9d6be9a2a1d1e6210280032db16ca294953de to v0.6.0.
+---
+ internal/platform/macos/macos.go       |  7 ++++++-
+ internal/platform/macos/rasterscale.go | 22 +++++++++++++++++-----
+ 2 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
+index 48a995456..a36cb9710 100644
+--- a/internal/platform/macos/macos.go
++++ b/internal/platform/macos/macos.go
+@@ -371,7 +371,8 @@ type surface struct {
+ 	// clipped tracks oversized text views currently showing a clipped slice.
+ 	clipped map[*view]struct{}
+ 	// stale are the views whose content needs a draw when it comes into sight.
+-	stale []*view
++	stale       []*view
++	scaledCount int
+ 	// inputs are the text inputs, which AppKit draws only where its
+ 	// geometry shows them (scroll.go's drawInputsInSight).
+ 	inputs map[*view]struct{}
+@@ -3402,6 +3403,10 @@ func (s *surface) delete(v *view, kept bool) {
+ 	layer := objc.ID(apple.Msg(v.native, selLayer))
+ 	apple.ForgetTransform(layer)
+ 	apple.ForgetDecor(layer)
++	if v.rasterStep > 1 {
++		s.scaledCount--
++		v.rasterStep = 0
++	}
+ 	v.forgetContent()
+ 	if ch := canvases.Load(); ch != nil {
+ 		ch.releaseView(v)
+diff --git a/internal/platform/macos/rasterscale.go b/internal/platform/macos/rasterscale.go
+index 1482e0f76..bc1671b9d 100644
+--- a/internal/platform/macos/rasterscale.go
++++ b/internal/platform/macos/rasterscale.go
+@@ -20,17 +20,22 @@ import (
+ // canvas's ResolutionScale.
+ func (v *view) contentScale() float64 {
+ 	scale := float64(v.surface.env.PixelRatio)
+-	for n := v; n != nil; n = n.parentView() {
+-		if n.rasterStep > 1 {
+-			scale *= n.rasterStep
++	if v.surface.scaledCount > 0 {
++		for n := v; n != nil; n = n.parentView() {
++			if n.rasterStep > 1 {
++				scale *= n.rasterStep
++			}
+ 		}
+ 	}
+-	return scale * v.drawing.ResolutionScale()
++	if v.drawing != nil {
++		return scale * v.drawing.ResolutionScale()
++	}
++	return scale
+ }
+ 
+ // parentView is the view whose native view holds v's, or nil.
+ func (v *view) parentView() *view {
+-	for n := v.native.Send(selSuperview); n != 0 && n != v.surface.native; n = n.Send(selSuperview) {
++	for n := objc.ID(apple.Msg(v.native, selSuperview)); n != 0 && n != v.surface.native; n = objc.ID(apple.Msg(n, selSuperview)) {
+ 		if p := views[n]; p != nil && p.native == n {
+ 			return p
+ 		}
+@@ -45,7 +50,14 @@ func (v *view) followScale(vs *driver.ViewStyle) {
+ 	if step == v.rasterStep || (step <= 1 && v.rasterStep <= 1) {
+ 		return
+ 	}
++	wasScaled := v.rasterStep > 1
++	nowScaled := step > 1
+ 	v.rasterStep = step
++	if !wasScaled && nowScaled {
++		v.surface.scaledCount++
++	} else if wasScaled && !nowScaled {
++		v.surface.scaledCount--
++	}
+ 	// The views inside v, from its native view down: going up from each
+ 	// of the window's views took a few percent of a core on the gallery's
+ 	// Animations page, whose rings pass a step every loop.
+-- 
+2.54.0 (Apple Git-157)
+

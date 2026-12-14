@@ -138,6 +138,7 @@ jobs:
         with:
           app-dir: ${{ env.APP_DIR }}
           coolapk-api-deploy-key: ${{ secrets.COOLAPK_API_DEPLOY_KEY }}
+          rebuild-android-runtime: "true"
           setup-android-ndk: "true"
 
       - name: Build Android APKs
