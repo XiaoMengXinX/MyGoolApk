@@ -31,10 +31,13 @@ type detail struct {
 	documents      *core.Signal[*postDocuments]
 	markdown       *core.Signal[bool]
 
-	sort           *core.Signal[int] // a backend.ReplySort
-	replies        *pager[backend.Reply]
-	commentsInset  func() core.Points
-	jumpToComments func()
+	sort            *core.Signal[int] // a backend.ReplySort
+	replies         *pager[backend.Reply]
+	commentsInset   func() core.Points
+	postY           core.Points
+	commentPosition core.ListPosition
+	readingComments bool
+	jumpToComments  func()
 
 	// summary holds the AI summary as far as it has streamed in; summaryError
 	// hides the card when an automatic summary is unavailable. summaryAction
@@ -397,7 +400,7 @@ func (d *detail) revealComment() {
 		d.replyTarget = ""
 		d.replies.list.Measure(func(_, _ core.Bounds, ok bool) {
 			if ok {
-				d.replies.list.ScrollToIndexAt(i, 0, d.commentsInset()+commentsHeaderHeight, false)
+				d.replies.list.ScrollToIndexAt(i, 0, d.commentsTop(), false)
 			}
 			if nested {
 				d.openThreadAt(reply, id)
@@ -540,7 +543,11 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 	delete(a.seeds, id)
 	d.holdComments.Set(comments)
 	isVote := core.NewMemo(cx, func() bool { return d.feed.Get().Vote != nil })
+	split := core.NewMemo(cx, func() bool {
+		return multiColumn.Use(cx)() && detailPageWidth(cx) >= detailSplitWidth
+	})
 	content := func(cx *core.Scope) core.Node {
+		d.commentsInset = func() core.Points { return floatingTopInset(cx) }
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			switch {
 			case d.deleted.Get():
@@ -556,34 +563,65 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 			if isVote.Get() {
 				return column(fill, "", banner, d.votePage(cx))
 			}
-			if isGlassUI(cx) {
-				return core.View{Style: fill, Children: []core.Node{
-					column(fill, "", banner, d.commentList(cx)),
-					d.actionBar(cx),
-				}}
+			if split.Get() {
+				return column(fill, "", banner, d.splitView(cx))
 			}
-			return column(fill, "", banner, d.commentList(cx), d.actionBar(cx))
+			return column(fill, "", banner, d.withActionBar(cx, d.commentList(cx)))
 		})
 	}
-	markdown := core.Show{
-		When: func() bool { return d.documents.Get().hasMarkdown },
-		Then: func(*core.Scope) core.Node {
-			button := compactChip("Markdown", d.markdown.Get, func() { d.markdown.Set(!d.markdown.GetUntracked()) })
+	// The bar can name the post's author, as the official client does.
+	byAuthor := core.NewMemo(cx, func() detailAuthor {
+		if isVote.Get() || d.feed.Get().Author.ID == "" {
+			return authorOverPost
+		}
+		return a.detailAuthor.Get()
+	})
+	hasMarkdown := core.NewMemo(cx, func() bool { return !isVote.Get() && d.documents.Get().hasMarkdown })
+	inMenu := func() bool {
+		mode := byAuthor.Get()
+		return mode == authorInBar || mode == authorScrollsToBar && d.authorUnder.Get()
+	}
+	more := menuIcon(&symbols.More, "text-on-surface")
+	const actionGap = 8
+	action := core.Dynamic(func(cx *core.Scope) core.Node {
+		if d.deleted.Get() {
+			return nil
+		}
+		if isVote.Get() {
+			return iconAction(&symbols.Share, "分享投票", d.share.open)
+		}
+		mode := byAuthor.Get()
+		if mode == authorInBar {
+			return d.followAuthorButton(cx)
+		}
+		if hasMarkdown.Get() {
+			button := compactChip("Markdown", d.markdown.Get, d.toggleMarkdown)
 			button.Style.CornerRadius = 16
 			button.Style.FlexShrink = core.NoShrink
 			button.HitSlop = core.Symmetric(8, 0)
+			if mode == authorScrollsToBar {
+				return d.mergeMarkdown(cx, button, actionGap+more.face.Style.Width.Resolve(0)/2)
+			}
 			return button
-		},
-	}
+		}
+		if mode == authorScrollsToBar {
+			return d.followRising(cx)
+		}
+		return core.Group{}
+	})
 	trailing := core.Dynamic(func(cx *core.Scope) core.Node {
 		if d.deleted.Get() {
 			return nil
 		}
-		var action core.Node = markdown
-		if isVote.Get() {
-			action = iconAction(&symbols.Share, "分享投票", d.share.open)
-		}
 		var items []core.Node
+		if hasMarkdown.Get() {
+			items = append(items, core.Dynamic(func(*core.Scope) core.Node {
+				if inMenu() {
+					return markdownMenuItem("Markdown", d.markdown.Get, d.toggleMarkdown)
+				}
+				return core.Group{}
+			}))
+		}
 		feed := d.feed.Get()
 		if feed.Video != nil {
 			items = append(items, a.videoActions(cx, feed.ID, *feed.Video)...)
@@ -616,11 +654,10 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		if feed.ID != "" {
 			items = append(items, a.postActions(d.feed.GetUntracked, d.openFavorite)...)
 		}
-		if len(items) != 0 {
-			more := actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作", menuIcon(&symbols.More, "text-on-surface"), items...)
-			return row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "", action, more)
+		if len(items) == 0 {
+			return nil
 		}
-		return action
+		return actionPopup(core.PlaceBottom, core.AlignEnd, "帖子操作", more, items...)
 	})
 	// The bar names the kind of post, as 动态, 图文 or 酷图.
 	title := func() string {
@@ -629,13 +666,6 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return d.feed.Get().ShareLabel()
 	}
-	// The bar can name the post's author, as the official client does.
-	byAuthor := core.NewMemo(cx, func() detailAuthor {
-		if isVote.Get() || d.feed.Get().Author.ID == "" {
-			return authorOverPost
-		}
-		return a.detailAuthor.Get()
-	})
 	heading := core.Dynamic(func(cx *core.Scope) core.Node {
 		switch byAuthor.Get() {
 		case authorInBar:
@@ -645,17 +675,8 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return a.titleText(title)
 	})
-	follow := core.Dynamic(func(cx *core.Scope) core.Node {
-		switch byAuthor.Get() {
-		case authorInBar:
-			return d.followAuthorButton(cx)
-		case authorScrollsToBar:
-			return d.followRising(cx)
-		}
-		return core.Group{}
-	})
 	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet()}
-	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", follow, trailing), func(cx *core.Scope) core.Node {
+	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", action, trailing), func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
 	})
 }
@@ -843,6 +864,27 @@ func (d *detail) authorRising(cx *core.Scope, title func() string) core.Node {
 			d.barSlot(slot, true, authorAnim, d.authorHeading(cx)),
 		},
 	}
+}
+
+func (d *detail) toggleMarkdown() {
+	d.markdown.Set(!d.markdown.GetUntracked())
+}
+
+// Scale around the chip's trailing edge so it lands at the menu center
+// regardless of font size. Both controls share the same space in the bar.
+func (d *detail) mergeMarkdown(cx *core.Scope, button core.View, distance core.Points) core.Node {
+	progress := core.Interpolate(d.barAnim, core.Interpolation{
+		Input: []float64{0, 0.68}, Output: []float64{0, 1}, Extrapolate: core.ExtrapolateClamp,
+	})
+	anim := &core.AnimatedStyle{
+		TranslateX: core.Mul(progress, core.Constant(float64(distance))),
+		Scale:      core.Sub(core.Constant(1), core.Mul(progress, core.Constant(0.999))),
+	}
+	return core.View{Style: core.Style{AlignItems: core.AlignEnd}, Children: []core.Node{
+		d.barSlot(core.Style{TransformOrigin: core.ObjectPosition{X: core.PositionEnd}}, false, anim, button),
+		core.View{Style: core.Style{Position: core.Absolute, Right: core.Pt(0)}, PointerEvents: core.PointerEventsBoxNone,
+			Children: []core.Node{d.followRising(cx)}},
+	}}
 }
 
 // followRising is the follow button blooming into the top bar with the author.
@@ -1240,28 +1282,45 @@ func (d *detail) repliesEmpty() (string, string) {
 	return "暂无评论", "来说点什么吧。"
 }
 
+func (d *detail) postScrolled(e core.ScrollEvent) {
+	if !e.Stale && d.authorEnd > 0 {
+		d.authorUnder.Set(e.Offset.Y >= d.authorEnd)
+	}
+}
+
+func (d *detail) commentsTop() core.Points {
+	return d.commentsInset() + commentsHeaderHeight
+}
+
+func (d *detail) commentsSpec(cx *core.Scope) listSpec {
+	bottom := core.Points(24)
+	if isGlassUI(cx) {
+		bottom = 82
+	}
+	return listSpec{pushed: true, emptyFor: d.repliesEmpty, bottom: bottom, skeleton: skeletonCard,
+		onRefresh: d.refresh, manualStart: true}
+}
+
 func (d *detail) commentList(cx *core.Scope) core.Node {
-	d.commentsInset = func() core.Points { return floatingTopInset(cx) }
 	var video videoViewport
 	listVideoViewport.Provide(cx, &video)
-	bottomPad := core.Points(24)
-	glass := isGlassUI(cx)
-	if glass {
-		bottomPad = 82
-	}
-	view := pagerList(cx, d.replies, listSpec{pushed: true,
-		emptyFor: d.repliesEmpty, bottom: bottomPad, skeleton: skeletonCard,
-		header: d.postBody(cx), onRefresh: d.refresh, manualStart: true,
-		// A post opened at its comments has room to scroll to them before they load.
-		footer: core.View{StyleFunc: func() core.Style {
-			if d.holdComments.Get() && !d.replies.loaded.Get() {
-				return core.Style{Height: core.Pt(cx.Env().Window().Height)}
-			}
-			return core.Style{}
-		}},
-	}, d.replyItem)
+	spec := d.commentsSpec(cx)
+	spec.header = d.postBody(cx)
+	// A post opened at its comments has room to scroll to them before they load.
+	spec.footer = core.View{StyleFunc: func() core.Style {
+		if d.holdComments.Get() && !d.replies.loaded.Get() {
+			return core.Style{Height: core.Pt(cx.Env().Window().Height)}
+		}
+		return core.Style{}
+	}}
+	view := pagerList(cx, d.replies, spec, d.replyItem)
 	list := &view.list
 	list.HideIndicator = true
+	if d.readingComments {
+		d.restoreComments(cx)
+	} else {
+		list.ContentOffset.Y = d.postY
+	}
 	list.OnScrollEnd = func(e core.ScrollEvent) { video.scrolled(&d.replies.list, e) }
 
 	headerOffset := core.NewSignal(cx, core.Points(0))
@@ -1329,8 +1388,14 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	}
 	report := list.OnScroll
 	list.OnScroll = func(e core.ScrollEvent) {
-		if !e.Stale && d.authorEnd > 0 {
-			d.authorUnder.Set(e.Offset.Y >= d.authorEnd)
+		d.postScrolled(e)
+		if !e.Stale && d.a.wideLayout.GetUntracked() {
+			if h := headerOffset.GetUntracked(); h > 0 && e.Offset.Y >= h-d.commentsInset() {
+				d.rememberComments()
+			} else {
+				d.postY = max(0, e.Offset.Y)
+				d.readingComments = false
+			}
 		}
 		if report != nil {
 			report(e)
@@ -1351,7 +1416,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 		core.View{TestID: "comments-start", Style: core.Style{Height: core.Pt(commentsHeaderHeight)}, Children: []core.Node{inline}},
 	)
 	var scrollbar core.Node
-	if !glass {
+	if !isGlassUI(cx) {
 		scrollbar = ui.Scrollbar{Scroll: func() *core.Ref { return &d.replies.list }}
 	}
 	// The overlay stays at the pin position and gives the sort popup a stable anchor.
@@ -1434,6 +1499,13 @@ func (d *detail) commentsHeader(cx *core.Scope) core.Node {
 	return row(core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background",
 		title, count, spacer, sortPicker(false),
 	)
+}
+
+func (d *detail) withActionBar(cx *core.Scope, list core.Node) core.Node {
+	if isGlassUI(cx) {
+		return core.View{Style: fill, Children: []core.Node{list, d.actionBar(cx)}}
+	}
+	return column(fill, "", list, d.actionBar(cx))
 }
 
 // actionBar is the bottom bar of a post: a comment field that opens the

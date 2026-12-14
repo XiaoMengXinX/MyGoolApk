@@ -982,3 +982,126 @@ func TestPinnedCommentSortMenuAnchorsBelowCommentsBar(t *testing.T) {
 		t.Fatalf("sort menu anchored above pinned comments header: trigger=%+v menu=%+v", triggerFrame, menuFrame)
 	}
 }
+
+func TestWideDetailKeepsPostAndCommentsIndependent(t *testing.T) {
+	b := newFakeBackend()
+	b.feed.Markup = strings.Repeat("**正文**\n\n", 50)
+	for i := range 20 {
+		b.feed.Pinned = append(b.feed.Pinned, backend.Reply{ID: fmt.Sprint(i), Content: fmt.Sprintf("置顶评论%02d", i), Pinned: true})
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(1200, 760), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, ReduceMotion: true}))
+	settle(app)
+	app.Press("role:button 查看帖子")
+	settle(app)
+	const chip = "role:button Markdown"
+	const sort = "label:评论排序，默认"
+	post := app.Find("id:post-column").WindowFrame()
+	if bar := app.Find("id:post-bar").WindowFrame(); bar.Origin.X < post.Origin.X+post.Size.Width {
+		t.Fatalf("discussion bar overlaps the post: %+v vs %+v", bar, post)
+	}
+	y := app.Find(sort).WindowFrame().Origin.Y
+	list := detailList(t, app.Find("text:置顶评论00"))
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), 200)
+	settle(app)
+	if !shows(app, chip) || app.Find(sort).WindowFrame().Origin.Y != y {
+		t.Fatal("scrolling comments moved the sort or the post toolbar")
+	}
+	app.Scroll("id:post-column", 150)
+	settle(app)
+	if !app.Find(chip).Parent.Props.ElementsHidden {
+		t.Fatal("scrolling the post did not fold Markdown away")
+	}
+	app.Resize(750, 760)
+	settle(app)
+	if shows(app, "id:post-column") || !app.Find(chip).Parent.Props.ElementsHidden {
+		t.Fatal("single-column post lost the reading position")
+	}
+	start := app.Find("id:comments-start")
+	startY := start.WindowFrame().Origin.Y
+	list = detailList(t, start)
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), -150)
+	settle(app)
+	if moved := app.Find("id:comments-start").WindowFrame().Origin.Y - startY; absPoints(moved-150) > 1 {
+		t.Fatalf("post restored %g points from the top", moved)
+	}
+	if app.Find(chip).Parent.Props.ElementsHidden {
+		t.Fatal("returning to the top did not reveal Markdown")
+	}
+	app.Resize(1200, 760)
+	settle(app)
+	app.Scroll("id:post-column", 120)
+	settle(app)
+	list = detailList(t, app.Find("text:置顶评论00"))
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), 440)
+	settle(app)
+	const anchor = "text:置顶评论08"
+	before := app.Find(anchor).WindowFrame().Origin.Y
+	for _, w := range []core.Points{750, 1200, 975, 1200} {
+		app.Resize(w, 760)
+		settle(app)
+		if after := app.Find(anchor).WindowFrame().Origin.Y; absPoints(after-before) > 2 {
+			t.Fatalf("at width %g the comment moved from %g to %g", w, before, after)
+		}
+	}
+	list = detailList(t, app.Find(anchor))
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), 100)
+	settle(app)
+	app.Resize(1300, 760)
+	settle(app)
+	if after := app.Find(anchor).WindowFrame().Origin.Y; absPoints(after-(before-100)) > 2 {
+		t.Fatalf("resizing within the split view reset the comment to %g", after)
+	}
+}
+
+func TestWideDetailRemembersPostWidth(t *testing.T) {
+	b := newFakeBackend()
+	var dir string
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		dir = cx.DataDir()
+		if err := writeLocalState(dir, localState{WideLayout: true, DesktopListWidth: 430}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(1200, 760), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, ReduceMotion: true}))
+	settle(app)
+	app.Press("role:button 查看帖子")
+	settle(app)
+	const splitter = "id:post-splitter"
+	width := func() core.Points { return app.Find("id:post-column").WindowFrame().Size.Width }
+	check := func(want core.Points) {
+		t.Helper()
+		if got := width(); absPoints(got-want) > 1 {
+			t.Fatalf("post width = %g, want %g", got, want)
+		}
+	}
+	initial := width()
+	app.Pan(splitter, core.Point{X: 40}, core.Point{X: 90})
+	check(initial + 90)
+	saved := loadLocalState(dir)
+	if absPoints(saved.PostWidth-initial-90) > 1 || saved.DesktopListWidth != 430 {
+		t.Fatalf("saved post width = %g, list width = %g", saved.PostWidth, saved.DesktopListWidth)
+	}
+	app.Resize(980, 760)
+	check(980 - railWidth - 360)
+	if got := app.Find("id:post-bar").WindowFrame().Size.Width; got < 359 {
+		t.Fatalf("comment bar width = %g", got)
+	}
+	app.Resize(800, 760)
+	if shows(app, splitter) {
+		t.Fatal("single column still has a splitter")
+	}
+	app.Resize(1200, 760)
+	check(saved.PostWidth)
+	app.Back()
+	settle(app)
+	app.Press("role:button 查看帖子")
+	settle(app)
+	check(saved.PostWidth)
+	app.Pan(splitter, core.Point{X: -500})
+	check(360)
+}

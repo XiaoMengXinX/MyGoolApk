@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -124,35 +123,14 @@ func (a *articleComposer) editorOptions(cx *core.Scope, publishing func() bool, 
 	file := popupAction(&symbols.Folder, "导入Markdown文件", pick)
 	link := popupAction(&symbols.Link, "从Markdown链接导入", func() { blur(); linkOpen.Set(true) })
 	file.Disabled, link.Disabled = busy.Get, busy.Get
-	const toolsLabel = "Markdown编辑工具"
-	markdown := base.MenuItem{
-		Label: toolsLabel, Checked: a.markdownTools.Get, Disabled: publishing, OnSelect: toggleMarkdown,
-		Style: core.Style{Direction: core.Row, Height: core.Pt(48), Padding: core.Symmetric(0, 12), Gap: 8, AlignItems: core.AlignCenter},
-		Children: []core.Node{
-			row(core.Style{Width: core.Pt(20), Height: core.Pt(20), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
-				core.View{
-					Style: core.Style{Width: core.Pt(17), Height: core.Pt(17), CornerRadius: 3, BorderWidth: 2,
-						AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
-					ClassFunc: func() string {
-						if a.markdownTools.Get() {
-							return "bg-primary border-primary"
-						}
-						return "border-outline"
-					},
-					Children: []core.Node{core.Show{When: a.markdownTools.Get, Then: func(*core.Scope) core.Node {
-						return icon(&symbols.Check, 13, "text-on-primary")
-					}}},
-				}),
-			label(toolsLabel, textSecondary, 500, "text-on-surface"),
-		},
-	}
+	markdown := markdownMenuItem("Markdown编辑工具", a.markdownTools.Get, toggleMarkdown)
+	markdown.Disabled = publishing
 	menu := iconActionPopup("编辑选项", &symbols.More, busy.Get,
 		func() []popupItem {
-			item := popupItem{MenuItem: markdown, glyph: &symbols.Article}
 			if a.markdownTools.Get() {
-				return []popupItem{item, file, link}
+				return []popupItem{markdown, file, link}
 			}
-			return []popupItem{item}
+			return []popupItem{markdown}
 		})
 	sheet := sheetFor(linkOpen.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
 		address := core.NewSignal(cx, "")

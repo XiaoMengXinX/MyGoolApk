@@ -1,11 +1,14 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/textview"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 
 	"app/internal/backend"
 )
@@ -227,5 +230,69 @@ func TestPostDetailMarkdownButton(t *testing.T) {
 				t.Fatal("Markdown source visible after turning Markdown back on")
 			}
 		})
+	}
+}
+
+func TestPostDetailMarkdownMovesIntoMenu(t *testing.T) {
+	b := newFakeBackend()
+	b.feed.Markup = strings.Repeat("**正文**\n\n", 50)
+	app := start(t, b)
+	openCard(app)
+	const chip = "role:button Markdown"
+	const item = "role:menuitemcheckbox Markdown"
+	const more = "label:帖子操作"
+	list := fmt.Sprintf("view:%d", detailList(t, app.Find("id:post-body")).ID)
+	slot := fmt.Sprintf("view:%d", app.Find(chip).Parent.ID)
+	app.Press(chip)
+	app.Scroll(list, 150)
+	settle(app)
+	if hidden := app.Find(slot); !hidden.Props.ElementsHidden || hidden.Props.PointerEvents != core.PointerEventsNone {
+		t.Fatal("Markdown chip still shown beside the author")
+	}
+	app.Press(more)
+	if app.Find(item).Props.Checked {
+		t.Fatal("menu lost the reader's source view selection")
+	}
+	app.Press(item)
+	app.FastForward(time.Second)
+	app.Scroll(list, -150)
+	settle(app)
+	if !app.Find(chip).Props.Selected {
+		t.Fatal("chip did not reflect the menu selection")
+	}
+	app.Press(more)
+	if shows(app, item) {
+		t.Fatal("Markdown appears in both the bar and its menu")
+	}
+}
+
+func TestIOSMarkdownMergesWithPostMenu(t *testing.T) {
+	b := newFakeBackend()
+	b.feed.Markup = strings.Repeat("**正文**\n\n", 50)
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil }),
+		nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}),
+		nsgotest.Size(375, 812))
+	settle(app)
+	app.OpenLinks("coolmarket://feed/1")
+	settle(app)
+	app.FastForward(time.Second)
+	const chip = "role:button Markdown"
+	slot := fmt.Sprintf("view:%d", app.Find(chip).Parent.ID)
+	list := fmt.Sprintf("view:%d", detailList(t, app.Find("id:post-body")).ID)
+	app.Scroll(list, 150)
+	app.Advance(50 * time.Millisecond)
+	mid := app.Animated(slot).Transform
+	if mid.TranslateX <= 0 || mid.Scale <= 0 || mid.Scale >= 1 {
+		t.Errorf("chip motion toward menu = %+v", mid)
+	}
+	app.FastForward(time.Second)
+	hidden := app.Find(slot)
+	if !hidden.Props.ElementsHidden || hidden.Props.PointerEvents != core.PointerEventsNone {
+		t.Fatal("merged chip still accessible")
+	}
+	app.Scroll(list, -150)
+	app.FastForward(time.Second)
+	if app.Find(slot).Props.ElementsHidden || app.Animated(slot).Transform.TranslateX != 0 {
+		t.Fatal("chip did not return to the bar")
 	}
 }

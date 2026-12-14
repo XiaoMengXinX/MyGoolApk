@@ -156,6 +156,30 @@ func popupAction(glyph *symbol, name string, action func()) popupItem {
 	}}
 }
 
+func markdownMenuItem(name string, checked func() bool, action func()) popupItem {
+	return popupItem{glyph: &symbols.Article, MenuItem: base.MenuItem{
+		Label: name, Checked: checked, OnSelect: action,
+		Style: core.Style{Direction: core.Row, Height: core.Pt(48), Padding: core.Symmetric(0, 12), Gap: 8, AlignItems: core.AlignCenter},
+		Children: []core.Node{
+			row(core.Style{Width: core.Pt(20), Height: core.Pt(20), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "",
+				core.View{
+					Style: core.Style{Width: core.Pt(17), Height: core.Pt(17), CornerRadius: 3, BorderWidth: 2,
+						AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+					ClassFunc: func() string {
+						if checked() {
+							return "bg-primary border-primary"
+						}
+						return "border-outline"
+					},
+					Children: []core.Node{core.Show{When: checked, Then: func(*core.Scope) core.Node {
+						return icon(&symbols.Check, 13, "text-on-primary")
+					}}},
+				}),
+			label(name, textSecondary, 500, "text-on-surface"),
+		},
+	}}
+}
+
 func desktopMenuRow(cx *core.Scope, style core.Style) core.Style {
 	palette := cx.Palette()
 	foreground, _ := palette.Color("on-surface")
