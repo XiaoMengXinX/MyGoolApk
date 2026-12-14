@@ -126,6 +126,7 @@ type RichSpan struct {
 
 // Forward is the post a feed reposts.
 type Forward struct {
+	ID      string
 	Author  Author
 	Content string
 	Rich    []RichSpan

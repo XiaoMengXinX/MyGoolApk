@@ -514,7 +514,7 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s feedShape, de
 		kids = append(kids, voteCard(cx, func() *backend.Vote { return get().Vote }, open, nil))
 	}
 	if s.fw {
-		kids = append(kids, a.forwardCard(cx, func() *backend.Forward { return get().Forward }, open))
+		kids = append(kids, a.forwardCard(cx, func() *backend.Forward { return get().Forward }))
 	}
 	return through(column(core.Style{Gap: 12}, "", kids...))
 }
@@ -709,33 +709,38 @@ func (a *App) linkCard(cx *core.Scope, get func() *backend.Link, detail bool, ca
 	return tap("链接", onPress, style, "bg-surface-container-high", lead, words, icon(&symbols.ChevronRight, 20, "text-on-surface-variant"))
 }
 
-func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward, open func()) core.Node {
-	return dynamicShape(cx, func() int {
-		f := get()
-		if f == nil {
-			return -1
+func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward) core.Node {
+	type shape struct {
+		images int
+		linked bool
+	}
+	fw := func() backend.Forward {
+		if f := get(); f != nil {
+			return *f
 		}
-		return len(f.Images)
-	}, func(cx *core.Scope, _ int) core.Node {
-		f := core.Untracked(cx, get)
-		if f == nil {
-			return core.Group{}
-		}
-		fw := func() backend.Forward {
-			if f := get(); f != nil {
-				return *f
-			}
-			return backend.Forward{}
+		return backend.Forward{}
+	}
+	return dynamicShape(cx, func() shape {
+		f := fw()
+		return shape{len(f.Images), f.ID != ""}
+	}, func(cx *core.Scope, s shape) core.Node {
+		var open func()
+		if s.linked {
+			open = func() { a.push(routeFeed, fw().ID) }
 		}
 		kids := []core.Node{
 			link("作者主页", func() { a.openUser(fw().Author) }, core.Style{AlignSelf: core.AlignStart},
 				core.Text{ContentFunc: func() string { return "@" + displayName(fw().Author.Name) }, MaxLines: 1, Class: "text-primary", Style: textStyle(textSecondary, 500)}),
 			a.richText(cx, func() ([]backend.RichSpan, string) { f := fw(); return f.Rich, f.Content }, richOptions{size: textSecondary, class: "text-on-surface", maxLines: 4, press: open}),
 		}
-		if n := len(f.Images); n > 0 {
-			kids = append(kids, a.imageGrid(cx, func() []backend.Image { return fw().Images }, n, 3))
+		if s.images > 0 {
+			kids = append(kids, a.imageGrid(cx, func() []backend.Image { return fw().Images }, s.images, 3))
 		}
-		return through(column(core.Style{Padding: core.All(12), Gap: 8, CornerRadius: 12}, "bg-surface-container-high", kids...))
+		card := core.View{Class: "bg-surface-container-high", Style: core.Style{Padding: core.All(12), Gap: 8, CornerRadius: 12}, Children: kids}
+		if open == nil {
+			return through(card)
+		}
+		return pressFeedCard(cx, card, "查看原帖", open)
 	})
 }
 

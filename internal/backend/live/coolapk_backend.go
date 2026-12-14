@@ -519,6 +519,7 @@ func feedFromObject(object map[string]any) backend.Feed {
 	if forward := apiObject(object, "forwardSourceFeed"); forward != nil {
 		forwardContent, forwardRich := backend.RichTextFromAPI(firstAPIString(forward, "message"))
 		feed.Forward = &backend.Forward{
+			ID:     apiID(forward),
 			Author: authorFromObject(forward), Content: forwardContent, Rich: forwardRich,
 			Images: imagesFromObject(forward),
 		}

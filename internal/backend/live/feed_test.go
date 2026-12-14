@@ -29,3 +29,10 @@ func TestFeedRichFields(t *testing.T) {
 		t.Fatalf("rich = %+v", feed.Rich)
 	}
 }
+
+func TestForwardSourceID(t *testing.T) {
+	f := feedFromObject(map[string]any{"id": "7", "forwardSourceFeed": map[string]any{"id": "42", "message": "原文"}})
+	if f.Forward == nil || f.Forward.ID != "42" || f.Forward.Content != "原文" {
+		t.Fatalf("forward = %+v", f.Forward)
+	}
+}
