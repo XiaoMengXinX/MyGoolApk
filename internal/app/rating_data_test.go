@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+
 	"app/internal/backend"
 )
 
@@ -60,6 +63,30 @@ func TestTopicRatingCardShowsDistributionAndSwitchesTab(t *testing.T) {
 	settle(app)
 	if !shows(app, "role:tab 点评") || !shows(app, "text:话题点评正文") {
 		t.Fatalf("the topic should switch to its reviews tab:\n%s", app.Dump())
+	}
+}
+
+func TestTopicRatingMovesBesideTheOverviewOnlyInWideLayout(t *testing.T) {
+	for _, wide := range []bool{false, true} {
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			if err := writeLocalState(cx.DataDir(), localState{WideLayout: wide}); err != nil {
+				t.Fatal(err)
+			}
+			return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+				return topicRatingBackend{fakeBackend: newFakeBackend()}, nil
+			})(cx)
+		}, nsgotest.Size(1480, 900), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, ReduceMotion: true}))
+		settle(app)
+		app.Press("role:button 一加15 >> nth=1")
+		for _, w := range []core.Points{1480, 720, 1200} {
+			app.Resize(w, 900)
+			settle(app)
+			title := app.Find("text:HyperOS4").WindowFrame()
+			score := app.Find("text:酷安评分").WindowFrame()
+			if beside := score.Origin.X > title.Origin.X+title.Size.Width; beside != (wide && w > 720) {
+				t.Errorf("wide=%t width=%g: topic title %v, rating %v", wide, w, title, score)
+			}
+		}
 	}
 }
 

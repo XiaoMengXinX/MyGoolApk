@@ -159,17 +159,25 @@ func ratingDistribution(r *backend.Rating) core.Node {
 
 func ratingStarBars(counts [5]int) core.Node {
 	most := max(counts[0], counts[1], counts[2], counts[3], counts[4])
-	lines := make([]core.Node, 0, len(counts))
-	for i := len(counts) - 1; i >= 0; i-- {
-		lines = append(lines, row(core.Style{Gap: 6, AlignItems: core.AlignCenter}, "",
-			core.Text{Content: strconv.Itoa(i+1) + "星", Class: "text-on-surface-variant",
-				Style: textStyle(textCaption, 400).Merge(core.Style{Width: core.Pt(24)})},
-			core.View{Class: "bg-surface-container-highest", Style: fill.Merge(core.Style{Height: core.Pt(6), CornerRadius: 3, Overflow: core.Hidden}),
-				Children: []core.Node{core.View{Class: "bg-star", Style: core.Style{Width: core.Pct(100 * float32(counts[i]) / float32(max(most, 1))), Height: core.Pt(6), CornerRadius: 3}}}},
-			core.Text{Content: strconv.Itoa(counts[i]), Class: "text-on-surface-variant",
-				Style: textStyle(textCaption, 400).Merge(core.Style{Width: core.Pt(44), TextAlign: core.TextAlignRight})}))
-	}
-	return column(fill.Merge(core.Style{Gap: 4}), "", lines...)
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		labelWidth, countWidth := core.Points(24), core.Points(44)
+		if multiColumn.Use(cx)() {
+			scale := effectiveTextScale(cx)
+			labelWidth *= scale
+			countWidth = max(countWidth, core.Points(len(strconv.Itoa(most)))*9) * scale
+		}
+		lines := make([]core.Node, 0, len(counts))
+		for i := len(counts) - 1; i >= 0; i-- {
+			lines = append(lines, row(core.Style{Gap: 6, AlignItems: core.AlignCenter}, "",
+				core.Text{Content: strconv.Itoa(i+1) + "星", Class: "text-on-surface-variant",
+					Style: textStyle(textCaption, 400).Merge(core.Style{Width: core.Pt(labelWidth)})},
+				core.View{Class: "bg-surface-container-highest", Style: fill.Merge(core.Style{Height: core.Pt(6), CornerRadius: 3, Overflow: core.Hidden}),
+					Children: []core.Node{core.View{Class: "bg-star", Style: core.Style{Width: core.Pct(100 * float32(counts[i]) / float32(max(most, 1))), Height: core.Pt(6), CornerRadius: 3}}}},
+				core.Text{Content: strconv.Itoa(counts[i]), Class: "text-on-surface-variant",
+					Style: textStyle(textCaption, 400).Merge(core.Style{Width: core.Pt(countWidth), TextAlign: core.TextAlignRight})}))
+		}
+		return column(fill.Merge(core.Style{Gap: 4}), "", lines...)
+	})
 }
 
 func ratingBreakdown(cx *core.Scope, r *backend.Rating) core.Node {

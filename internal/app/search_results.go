@@ -60,9 +60,9 @@ func (a *App) searchResultList(cx *core.Scope, tab searchResultTab, spec listSpe
 	kind := tab.query.GetUntracked().Kind
 	if kind == backend.SearchProducts || kind == backend.SearchTopics {
 		spec.empty, spec.emptyHint, spec.bottom, spec.skeleton = "暂无内容", "换个关键词试试。", 24, skeletonCard
-		return pagerList(cx, tab.list.p, spec, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
+		return centeredPage(pagerList(cx, tab.list.p, spec, func(cx *core.Scope, get func() backend.PageEntry, _ core.ListRow) core.Node {
 			return a.searchMatchRow(cx, kind == backend.SearchProducts, get)
-		})
+		}))
 	}
 	return a.entryList(cx, tab.list, spec)
 }
@@ -238,9 +238,11 @@ func (a *App) tradeSearchFilters(cx *core.Scope, tab searchResultTab) core.Node 
 
 func (a *App) searchPreview(cx *core.Scope, c *backend.Card, open func(backend.CardItem)) core.Node {
 	parts := []core.Node{cardTitle(c.Title, core.Edges{Top: 12, Right: 16, Bottom: 4, Left: 16})}
+	matches := make([]core.Node, 0, len(c.Results))
 	for _, result := range c.Results {
-		parts = append(parts, a.searchMatchRow(cx, result.Kind == backend.EntryProduct, func() backend.PageEntry { return result }))
+		matches = append(matches, a.searchMatchRow(cx, result.Kind == backend.EntryProduct, func() backend.PageEntry { return result }))
 	}
+	parts = append(parts, cardGrid(cx, matches, core.Edges{}, 1, cardMinWidth))
 	if c.More != "" {
 		parts = append(parts, tap(c.More, func() { open(backend.CardItem{Title: c.Title, URL: c.URL}) },
 			core.Style{Direction: core.Row, Height: core.Pt(44), Padding: core.Symmetric(0, 16), Gap: 4, AlignItems: core.AlignCenter}, "",

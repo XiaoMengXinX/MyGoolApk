@@ -131,3 +131,158 @@ func TestPhoneRatingsUseThePhysicalDevice(t *testing.T) {
 		t.Fatalf("review actions should share a row: phone %v, system %v", phone, system)
 	}
 }
+
+type channelSectionsBackend struct{ *fakeBackend }
+
+func (b channelSectionsBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	if q.URL != backend.HeadlineURL {
+		return b.fakeBackend.PageEntries(ctx, q)
+	}
+	var entries []backend.PageEntry
+	add := func(kind backend.CardKind, title string, items ...string) {
+		c := &backend.Card{Kind: kind, Title: title}
+		for _, name := range items {
+			c.Items = append(c.Items, backend.CardItem{Title: name})
+		}
+		entries = append(entries, backend.PageEntry{Kind: backend.EntryCard, ID: title, Card: c})
+	}
+	add(backend.CardTimeline, "上市新机", "新机甲")
+	add(backend.CardTimeline, "即将上市", "新机乙")
+	add(backend.CardProductList, "屏幕榜", "屏幕甲", "屏幕乙")
+	add(backend.CardProductList, "续航榜", "续航甲")
+	add(backend.CardProductList, "音质榜", "音质甲")
+	add(backend.CardProductList, "最新产品", "产品甲", "产品乙", "产品丙")
+	add(backend.CardIcons, "产品分区", "入口甲", "入口乙", "入口丙", "入口丁")
+	return backend.PageEntriesResult{Entries: entries}, nil
+}
+
+func (b channelSectionsBackend) Search(context.Context, backend.SearchQuery) (backend.SearchPage, error) {
+	return backend.SearchPage{HotSearches: []backend.CardItem{{Title: "热搜样本"}}, HotRanks: []backend.SearchRank{{Title: "数码热榜", Items: []backend.CardItem{
+		{Title: "联想拯救者平板超长产品名称与版本型号及规格说明", Hot: "125.8万"}, {Title: "下一项", Hot: "99万"},
+	}}, {Title: "话题热榜", Items: []backend.CardItem{{Title: "热门话题"}}}}}, nil
+}
+
+func TestChannelSectionsAdaptToWindow(t *testing.T) {
+	b := channelSectionsBackend{newFakeBackend()}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true, Searches: []string{"旧搜索"}}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(1302, 1040), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	check := func(left, right string, beside bool) {
+		t.Helper()
+		a, b := app.Find("text:"+left).WindowFrame(), app.Find("text:"+right).WindowFrame()
+		if beside && (b.Origin.X < a.Origin.X+a.Size.Width || b.Origin.Y != a.Origin.Y) || !beside && b.Origin.Y < a.Origin.Y+a.Size.Height {
+			t.Errorf("positions of %s and %s (beside=%t): %v %v", left, right, beside, a, b)
+		}
+	}
+	for _, w := range []core.Points{1302, 730, 1302} {
+		app.Resize(w, 1040)
+		settle(app)
+		check("上市新机", "即将上市", w == 1302)
+		check("屏幕榜", "音质榜", w == 1302)
+		check("屏幕甲", "屏幕乙", false)
+		if w == 1302 {
+			check("最新产品", "产品分区", true)
+			check("入口甲", "入口丙", false)
+		}
+	}
+	app.Press("role:button 搜索")
+	settle(app)
+	check("搜索历史", "热门搜索", true)
+	heat, next := app.Find("text:125.8万").WindowFrame(), app.Find("role:button 下一项").WindowFrame()
+	if heat.Size.Width == 0 || next.Origin.X-heat.Origin.X-heat.Size.Width < 24 {
+		t.Errorf("heat touches the next rank: %v %v", heat, next)
+	}
+	app.Resize(730, 1040)
+	settle(app)
+	check("搜索历史", "热门搜索", false)
+	app.Press("role:tab 话题热榜")
+	app.Press("role:button 清空搜索历史")
+	app.Answer(1)
+	app.Settle()
+	app.Find("role:button 热门话题")
+	if shows(app, "text:搜索历史") {
+		t.Fatal("history remained after clearing it")
+	}
+}
+
+type reviewChannel struct{ *fakeBackend }
+
+func (b reviewChannel) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	if q.URL != backend.HeadlineURL {
+		return b.fakeBackend.PageEntries(ctx, q)
+	}
+	entries := []backend.PageEntry{}
+	add := func(c *backend.Card) {
+		entries = append(entries, backend.PageEntry{Kind: backend.EntryCard, ID: c.Title, Card: c})
+	}
+	add(&backend.Card{Kind: backend.CardRanking, Title: "游戏评分", Items: []backend.CardItem{{Title: "排名第一", URL: "/t/游戏"}}})
+	add(&backend.Card{Kind: backend.CardTopicStrip, Title: "热议手游", Inset: true, Items: []backend.CardItem{{Title: "热门游戏"}}})
+	reviews := &backend.Card{Kind: backend.CardEntries, Title: "最新点评"}
+	for i, name := range []string{"游戏甲", "游戏乙", "游戏丙"} {
+		text := "短评"
+		if i == 0 {
+			text = "第一行\n第二行\n第三行"
+		}
+		f := &backend.Feed{Kind: backend.PostRating, ID: name, Target: &backend.Target{Title: name}, Rating: &backend.FeedRating{Stars: 4, Sections: []backend.RatingSection{{Title: "点评", Text: text}}}}
+		reviews.Results = append(reviews.Results, backend.PageEntry{Kind: backend.EntryFeed, ID: name, Feed: f})
+	}
+	add(reviews)
+	add(&backend.Card{Kind: backend.CardSelector, Title: "讨论区", Items: []backend.CardItem{{Title: "最新回复"}, {Title: "最近热门"}}})
+	entries = append(entries, backend.PageEntry{Kind: backend.EntryFeed, ID: "post", Feed: &backend.Feed{ID: "post", Content: "列表正文"}})
+	return backend.PageEntriesResult{Entries: entries}, nil
+}
+
+func TestWideReviewRowsAlign(t *testing.T) {
+	b := reviewChannel{newFakeBackend()}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(1302, 1100), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	settle(app)
+	panel := func(name string) *nsgotest.View {
+		t.Helper()
+		for v := app.Find("text:" + name); v != nil; v = v.Parent {
+			if v.Style.CornerRadius == 12 && v.Style.Clip && v.WindowFrame().Size.Width > 300 {
+				return v
+			}
+		}
+		t.Fatalf("missing panel for %s", name)
+		return nil
+	}
+	left, right := panel("游戏评分").WindowFrame(), panel("热议手游").WindowFrame()
+	reviews := panel("最新点评").WindowFrame()
+	if left.Origin.Y != right.Origin.Y || left.Size != right.Size || right.Origin.X-left.Origin.X-left.Size.Width != staggerGap || reviews.Origin.Y-left.Origin.Y-left.Size.Height != staggerGap {
+		t.Fatalf("channel panels: %v %v %v", left, right, reviews)
+	}
+	next := app.Find("role:button 最新回复").WindowFrame()
+	post := panel("列表正文").WindowFrame()
+	if next.Origin.Y-reviews.Origin.Y-reviews.Size.Height != 12+staggerGap || post.Origin.Y-next.Origin.Y-next.Size.Height != 8+staggerGap {
+		t.Errorf("gaps around selector: %v %v %v", reviews, next, post)
+	}
+	for _, row := range [][3]string{
+		{"text:游戏甲", "text:游戏乙", "text:游戏丙"},
+		{"id:feed-counts >> nth=0", "id:feed-counts >> nth=1", "id:feed-counts >> nth=2"},
+	} {
+		first := app.Find(row[0]).WindowFrame()
+		for _, other := range row[1:] {
+			f := app.Find(other).WindowFrame()
+			if f.Origin.X <= first.Origin.X || f.Origin.Y != first.Origin.Y {
+				t.Errorf("%s and %s not aligned: %v %v", row[0], other, first, f)
+			}
+		}
+	}
+
+	app.Resize(930, 1100)
+	settle(app)
+	first := app.Find("id:feed-counts >> nth=0").WindowFrame()
+	second := app.Find("id:feed-counts >> nth=1").WindowFrame()
+	last := app.Find("id:feed-counts >> nth=2").WindowFrame()
+	if first.Origin.Y != second.Origin.Y || last.Origin.Y <= second.Origin.Y || last.Origin.X != second.Origin.X {
+		t.Errorf("wrapped review actions: %v %v %v", first, second, last)
+	}
+}

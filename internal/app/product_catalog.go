@@ -8,8 +8,6 @@ import (
 	"app/internal/backend"
 )
 
-const catalogColumns = 3
-
 // productCatalog keeps the category rail visible as the selected product grid scrolls.
 func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core.Node {
 	root.p.ensure()
@@ -68,11 +66,20 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 			}
 			root.catalogSelection = l
 			spec.empty, spec.bottom = "暂无数码产品", 8
-			return pagerRows(body, l.p, catalogRows, func(r catalogRow) string { return entryKey(r.entries[0]) }, spec,
+			width := core.NewSignal(body, core.Points(0))
+			spec.width = width
+			cols := gridColumns(body, width)
+			rows := func(entries []backend.PageEntry) []catalogRow { return catalogRows(entries, cols.Get()) }
+			return pagerRows(body, l.p, rows, func(r catalogRow) string { return entryKey(r.entries[0]) }, spec,
 				func(body *core.Scope, get func() catalogRow, _ core.ListRow) core.Node {
-					return dynamicShape(body, func() bool { return get().entries[0].Kind == backend.EntryProduct }, func(body *core.Scope, products bool) core.Node {
-						if products {
-							return a.catalogGridRow(body, get, followed, pending, toggle)
+					return dynamicShape(body, func() int {
+						if get().entries[0].Kind == backend.EntryProduct {
+							return cols.Get()
+						}
+						return 0
+					}, func(body *core.Scope, n int) core.Node {
+						if n > 0 {
+							return a.catalogGridRow(body, get, n, followed, pending, toggle)
 						}
 						return a.entryView(body, func() backend.PageEntry { return get().entries[0] }, l, nil)
 					})
@@ -109,12 +116,12 @@ type catalogRow struct {
 	entries []backend.PageEntry
 }
 
-func catalogRows(entries []backend.PageEntry) []catalogRow {
+func catalogRows(entries []backend.PageEntry, cols int) []catalogRow {
 	var rows []catalogRow
 	for i := 0; i < len(entries); {
 		end := i + 1
 		if entries[i].Kind == backend.EntryProduct {
-			for end < len(entries) && end-i < catalogColumns && entries[end].Kind == backend.EntryProduct {
+			for end < len(entries) && end-i < cols && entries[end].Kind == backend.EntryProduct {
 				end++
 			}
 		}
@@ -124,8 +131,8 @@ func catalogRows(entries []backend.PageEntry) []catalogRow {
 	return rows
 }
 
-func (a *App) catalogGridRow(cx *core.Scope, get func() catalogRow, followed, pending *core.Signal[map[string]bool], toggle func(backend.PageEntry, bool)) core.Node {
-	cells := make([]core.Node, catalogColumns)
+func (a *App) catalogGridRow(cx *core.Scope, get func() catalogRow, cols int, followed, pending *core.Signal[map[string]bool], toggle func(backend.PageEntry, bool)) core.Node {
+	cells := make([]core.Node, cols)
 	for i := range cells {
 		frame := fill.Merge(core.Style{MinWidth: core.Pt(0)})
 		cells[i] = dynamicShape(cx, func() bool { return i < len(get().entries) }, func(cx *core.Scope, present bool) core.Node {

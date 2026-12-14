@@ -151,9 +151,9 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 			backdrop := core.Show{When: func() bool { return !resultsVisible() }, Then: func(cx *core.Scope) core.Node {
 				return glassTopBackdrop(cx)
 			}}
-			return glassHeader(cx, backdrop, bar, func(*core.Scope) core.Node { return body })
+			return glassHeader(cx, backdrop, through(readingRow(bar)), func(*core.Scope) core.Node { return body })
 		}
-		return column(fill, "bg-background", bar, body)
+		return column(fill, "bg-background", readingRow(bar), body)
 	}
 	if s.board != nil {
 		hasQuery := core.NewMemo(cx, func() bool { return s.board.query.Get().Keyword != "" })
@@ -181,7 +181,7 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 		if search.keyword != "" {
 			return s.searchResults(cx, search, showSuggestions.Get)
 		}
-		return core.Show{When: showSuggestions.Get, Then: s.suggestionList, Else: s.discovery}
+		return centeredPage(core.Show{When: showSuggestions.Get, Then: s.suggestionList, Else: s.discovery})
 	})
 	return withBar(body, func() bool { return s.submitted.Get().keyword != "" && !showSuggestions.Get() })
 }
@@ -214,7 +214,7 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 		tabs[i] = s.resultTab(cx, search.keyword, backend.SearchKind(i))
 	}
 	watchInitialResults(cx, tabs[selected].list, search.attempt)
-	return core.Show{When: suggesting, Then: s.suggestionList, Else: func(cx *core.Scope) core.Node {
+	return core.Show{When: suggesting, Then: func(cx *core.Scope) core.Node { return centeredPage(s.suggestionList(cx)) }, Else: func(cx *core.Scope) core.Node {
 		g := a.newTabGroup(cx, searchTabs[:], selected)
 		g.pushed = true
 		glass := isGlassUI(cx)
@@ -431,80 +431,91 @@ func (s *searchPageState) suggestionList(cx *core.Scope) core.Node {
 	})}}
 }
 
+const searchColumnGap core.Points = 32
+
 func (s *searchPageState) discovery(cx *core.Scope) core.Node {
-	a := s.a
 	return core.Scroll{Style: fill, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsHandled}, Children: []core.Node{
 		glassTopSpacer(cx),
 		column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 24}, "",
 			core.Dynamic(func(cx *core.Scope) core.Node {
-				h := a.searchHistory.Get()
-				if len(h) == 0 {
-					return core.Group{}
-				}
-				chips := make([]core.Node, 0, len(h))
-				for _, keyword := range h {
-					chips = append(chips, searchChip(keyword, nil, func() { s.submit(keyword) }))
-				}
-				return searchChipSection("搜索历史", chips, iconAction(&symbols.Delete, "清空搜索历史", func() {
-					cx.ShowAlert(core.AlertConfig{
-						Title: "清空搜索历史？", Cancelable: true,
-						Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive}},
-					}, func(choice int) {
-						if choice == 1 {
-							a.keepSearches(nil)
-						}
-					})
-				}))
-			}),
-			core.Dynamic(func(cx *core.Scope) core.Node {
+				history := s.a.searchHistory.Get()
 				hot := s.hot.Get()
-				hideHotSearches, hideNews := a.hideHotSearches.Get(), a.hideNews.Get()
-				if hideHotSearches {
+				if s.a.hideHotSearches.Get() {
 					hot.HotSearches = nil
 				}
-				if hideNews {
+				if s.a.hideNews.Get() {
 					hot.HotRanks = slices.DeleteFunc(slices.Clone(hot.HotRanks), func(rank backend.SearchRank) bool {
 						return rank.Title == "资讯热榜"
 					})
 				}
-				switch {
-				case len(hot.HotSearches) > 0 || len(hot.HotRanks) > 0:
-					chips := make([]core.Node, 0, len(hot.HotSearches))
-					for _, item := range hot.HotSearches {
-						var pic core.Node
-						if item.Pic != "" {
-							pic = a.digitalPicture(cx, func() string { return item.Pic }, 16, 16)
-						}
-						chips = append(chips, searchChip(item.Title, pic, func() {
-							switch target := backend.ResolveLink(item.URL); {
-							case item.URL == "":
-								s.submit(item.Title)
-							case target.Kind == backend.LinkSearch:
-								s.submit(target.Param)
-							default:
-								s.cx.DismissKeyboard()
-								a.openCardItem(item)
-							}
-						}))
-					}
-					rankings := s.rankings(hot.HotRanks)
-					if len(chips) == 0 {
-						return rankings
-					}
-					return column(core.Style{Gap: 20}, "", searchChipSection("热门搜索", chips,
-						iconAction(&symbols.Refresh, "刷新热门搜索", s.loadHot)), rankings)
-				case s.hotLoading.Get():
-					return topLoading()
-				case s.hotErr.Get() != "":
-					return row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
-						core.Text{Content: "搜索推荐加载失败", Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 400))},
-						textButton("重试", s.loadHot))
+				var recent core.Node = core.Group{}
+				if len(history) > 0 {
+					recent = s.historyChips(cx, history)
 				}
-				return core.Group{}
-			}),
-		),
+				if len(hot.HotSearches) > 0 {
+					popular := s.hotChips(cx, hot.HotSearches)
+					rankings := s.rankings(hot.HotRanks)
+					if len(history) > 0 && multiColumn.Use(cx)() {
+						return core.Group{row(core.Style{Gap: searchColumnGap}, "",
+							column(fill, "", recent), column(fill, "", popular)), rankings}
+					}
+					return core.Group{recent, column(core.Style{Gap: 20}, "", popular, rankings)}
+				}
+				switch {
+				case len(hot.HotRanks) > 0:
+					return core.Group{recent, s.rankings(hot.HotRanks)}
+				case s.hotLoading.Get():
+					return core.Group{recent, topLoading()}
+				case s.hotErr.Get() != "":
+					return core.Group{recent, row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
+						core.Text{Content: "搜索推荐加载失败", Class: "text-on-surface-variant", Style: fill.Merge(textStyle(textSecondary, 400))},
+						textButton("重试", s.loadHot))}
+				}
+				return recent
+			})),
 		bottomSpace(24, true),
 	}}
+}
+
+func (s *searchPageState) historyChips(cx *core.Scope, h []string) core.Node {
+	a := s.a
+	chips := make([]core.Node, 0, len(h))
+	for _, keyword := range h {
+		chips = append(chips, searchChip(keyword, nil, func() { s.submit(keyword) }))
+	}
+	return searchChipSection("搜索历史", chips, iconAction(&symbols.Delete, "清空搜索历史", func() {
+		cx.ShowAlert(core.AlertConfig{
+			Title: "清空搜索历史？", Cancelable: true,
+			Actions: []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "清空", Role: core.AlertDestructive}},
+		}, func(choice int) {
+			if choice == 1 {
+				a.keepSearches(nil)
+			}
+		})
+	}))
+}
+
+func (s *searchPageState) hotChips(cx *core.Scope, items []backend.CardItem) core.Node {
+	a := s.a
+	chips := make([]core.Node, 0, len(items))
+	for _, item := range items {
+		var pic core.Node
+		if item.Pic != "" {
+			pic = a.digitalPicture(cx, func() string { return item.Pic }, 16, 16)
+		}
+		chips = append(chips, searchChip(item.Title, pic, func() {
+			switch target := backend.ResolveLink(item.URL); {
+			case item.URL == "":
+				s.submit(item.Title)
+			case target.Kind == backend.LinkSearch:
+				s.submit(target.Param)
+			default:
+				s.cx.DismissKeyboard()
+				a.openCardItem(item)
+			}
+		}))
+	}
+	return searchChipSection("热门搜索", chips, iconAction(&symbols.Refresh, "刷新热门搜索", s.loadHot))
 }
 
 func searchChip(title string, pic core.Node, pick func()) core.Node {
@@ -551,7 +562,7 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 	}
 	return column(core.Style{}, "",
 		sideScroll{Style: core.Style{Height: core.Pt(44), FlexGrow: 0}, Children: []core.Node{row(core.Style{Gap: 4}, "", tabs...)}},
-		core.Dynamic(func(*core.Scope) core.Node {
+		core.Dynamic(func(cx *core.Scope) core.Node {
 			rank := ranks[selected()]
 			rows := make([]core.Node, 0, len(rank.Items))
 			for i, item := range rank.Items {
@@ -561,7 +572,9 @@ func (s *searchPageState) rankings(ranks []backend.SearchRank) core.Node {
 					core.Text{Content: item.Title, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
 					heatLine(func() string { return item.Hot }, func() string { return item.Hot }, "text-error")))
 			}
-			return column(core.Style{}, "", rows...)
+			grid := cardGrid(cx, rows, core.Edges{}, 1, cardMinWidth)
+			grid.Style.ColumnGap = searchColumnGap
+			return grid
 		}))
 }
 
