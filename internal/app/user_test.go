@@ -52,6 +52,7 @@ func TestFollowingPageShowsPeopleAndProfileDetails(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, backend: followListBackend{newFakeBackend()}}
+		a.wideLayout = core.NewSignal(cx, false)
 		a.nav = a.newPageStack(cx)
 		return a.peoplePage(cx, "10", "关注的人", backend.UserFollowing)
 	}, nsgotest.Size(360, 760))

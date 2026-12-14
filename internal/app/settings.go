@@ -191,6 +191,17 @@ func (a *App) preferencesPage(cx *core.Scope) core.Node {
 					a.detailAuthor.Set(authorPlaces[i])
 					diaglog.Infof("settings: detail_author=%d", authorPlaces[i])
 				}),
+			core.Show{When: func() bool { return !a.nav.native() }, Then: func(*core.Scope) core.Node {
+				return core.Group{
+					settingsLabel("大屏"),
+					listGroup(toggleOptionRow("多列布局", "宽窗口里首页按多列显示，帖子正文和评论左右分栏。", a.wideLayout.Get, nil, func(on bool) {
+						a.local.WideLayout = on
+						a.saveLocalState()
+						a.wideLayout.Set(on)
+						diaglog.Infof("settings: wide_layout=%t", on)
+					})),
+				}
+			}},
 			settingsLabel("交互"),
 			listGroup(
 				toggleRow(nil, "自动识别剪贴板链接", clipboardLink.Get, func(on bool) {

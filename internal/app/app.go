@@ -83,7 +83,19 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 		a.waitDraftWrites(ctx)
 	})
 	a.publishingDrafts = core.NewSignalFunc[map[string]bool](cx, nil, nil)
+	a.wideLayout = core.NewSignal(cx, a.local.WideLayout)
+	a.postWidth = core.NewSignal(cx, a.local.PostWidth)
 	a.size = a.newSize(cx)
+	if cx.Env().OS() == core.OSMacOS {
+		// Each visible column adds a screen of pictures to decode again on the way back.
+		columns := core.NewMemo(cx, func() int {
+			if multiColumn.Use(cx)() {
+				return cardColumns(cx.Env().Window().Width - railWidth)
+			}
+			return 1
+		})
+		cx.Effect(func() { cx.SetImageCacheLimit(int64(columns.Get()) * core.DefaultImageCacheLimit) })
+	}
 	a.viewing = core.NewSignalFunc(cx, (*viewer)(nil), nil)
 	a.viewerShown = core.NewSignal(cx, false)
 	a.searchHistory = core.NewSignalFunc(cx, a.local.Searches, nil)
@@ -183,6 +195,8 @@ type App struct {
 	hideNews          *core.Signal[bool]
 	hideRecentVisits  *core.Signal[bool]
 	detailAuthor      *core.Signal[detailAuthor]
+	wideLayout        *core.Signal[bool]
+	postWidth         *core.Signal[core.Points]
 	history           *core.Signal[[]historyEntry]
 	aiSummaryEnabled  *core.Signal[bool]
 	officialAISummary *core.Signal[bool]

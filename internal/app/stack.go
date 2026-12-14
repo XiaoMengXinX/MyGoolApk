@@ -393,14 +393,14 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 			Children: []core.Node{paneContent(func(cx *core.Scope) core.Node {
 				covered := func() bool { return s.covers(-1) }
 				pageVisible.Provide(cx, func() bool { return !covered() })
-				return s.under(&s.shell, &s.shellScrim, covered, shell(cx), nil)
+				return s.under(&s.shell, &s.shellScrim, covered, shell(cx), "", nil)
 			})},
 		}
 		layers := core.Each(s.layers.Get, func(l *pageLayer) int { return l.id }, func(cx *core.Scope, item func() *pageLayer, _ func() int) core.Node {
 			l := core.Untracked(cx, item)
 			index := func() int { return slices.Index(s.layers.Get(), l) }
 			pageVisible.Provide(cx, func() bool { return !l.leaving.Get() && !s.covers(index()) })
-			return s.under(&l.view, &l.scrim, func() bool { return s.covers(index()) }, page(cx, l.route), func() core.Style {
+			return s.under(&l.view, &l.scrim, func() bool { return s.covers(index()) }, page(cx, l.route), l.route.kind, func() core.Style {
 				if !l.shown.Get() || l.leaving.Get() {
 					return core.Style{Transform: core.Transform{TranslateXPercent: 100}}
 				}
@@ -429,33 +429,12 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		}
 		return row(fill, "", listPane, pagePane,
 			core.Show{When: func() bool { return size.Get() == expanded }, Then: func(cx *core.Scope) core.Node {
-				const target core.Points = 8
-				var start, before core.Points
-				return core.View{TestID: "desktop-splitter", Label: "调整列表栏宽度", PointerEvents: core.PointerEventsBoxOnly,
-					Class: "hover:bg-on-surface/8",
-					Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0),
-						Width: core.Pt(target), Cursor: core.CursorColResize},
-					StyleFunc: func() core.Style { return core.Style{Left: core.Pt(paneW.Get() - target/2)} },
-					OnPan: func(e core.PanEvent) {
-						switch e.Phase {
-						case core.GestureBegan:
-							start, before = paneW.GetUntracked(), listWidth.GetUntracked()
-						case core.GestureChanged:
-							listWidth.Set(clampWidth(start + e.Translation.X))
-						case core.GestureEnded:
-							if width := clampWidth(start + e.Translation.X); width != start {
-								listWidth.Set(width)
-								s.a.local.DesktopListWidth = width
-								s.a.saveLocalState()
-								diaglog.Infof("nav: saved desktop list width %.0f", width)
-							} else {
-								listWidth.Set(before)
-							}
-						case core.GestureCancelled:
-							listWidth.Set(before)
-						}
-					},
-				}
+				split := paneSplit{width: paneW, preferred: listWidth, clamp: clampWidth, save: func(width core.Points) {
+					s.a.local.DesktopListWidth = width
+					s.a.saveLocalState()
+					diaglog.Infof("nav: saved desktop list width %.0f", width)
+				}}
+				return split.handle(cx, "desktop-splitter", "调整列表栏宽度")
 			}})
 	}
 	stack := s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, depth func() int) base.NavPage {
@@ -504,12 +483,8 @@ func emptyPane() core.Node {
 // shifts and dims while covered and takes no touches then; ref and scrim name
 // it and its dimming for a back gesture to move. place, when not nil, is
 // where the layer is while not covered. Pages are centered in a wide pane.
-func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content core.Node, place func() core.Style) core.Node {
+func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content core.Node, kind string, place func() core.Style) core.Node {
 	android := s.cx.Env().OS() == core.OSAndroid
-	maxWidth := pageMaxWidth
-	if s.cx.Env().Desktop() {
-		maxWidth = desktopPageMaxWidth
-	}
 	var surface core.Node
 	if place != nil {
 		// A covered page can still contain views that opt into pointer events.
@@ -534,7 +509,9 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 		},
 		Children: []core.Node{
 			surface,
-			core.View{Style: fill.Merge(core.Style{Width: core.Pct(100), MaxWidth: core.Pt(maxWidth)}), Children: []core.Node{content}},
+			core.View{Style: fill.Merge(core.Style{Width: core.Pct(100)}), StyleFunc: func() core.Style {
+				return core.Style{MaxWidth: core.Pt(layerMaxWidth(s.cx, kind))}
+			}, Children: []core.Node{content}},
 			core.View{
 				Ref:   scrim,
 				Class: "bg-black/10",

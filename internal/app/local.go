@@ -36,14 +36,18 @@ const defaultCustomAIMinLength = 800
 
 // localState is what the app keeps on the device.
 type localState struct {
-	RecentComposerEmoji  []string                     `json:"recentComposerEmoji,omitempty"`
-	ArticleMarkdownTools bool                         `json:"articleMarkdownTools"`
-	RecentPostBoards     []backend.PageEntry          `json:"recentPostBoards,omitempty"`
-	History              []historyEntry               `json:"history,omitempty"`
-	HideHotSearches      bool                         `json:"hideHotSearches,omitempty"`
-	HideNews             bool                         `json:"hideNews,omitempty"`
-	HideRecentVisits     bool                         `json:"hideRecentVisits,omitempty"`
-	DetailAuthor         detailAuthor                 `json:"detailAuthor,omitempty"`
+	RecentComposerEmoji  []string            `json:"recentComposerEmoji,omitempty"`
+	ArticleMarkdownTools bool                `json:"articleMarkdownTools"`
+	RecentPostBoards     []backend.PageEntry `json:"recentPostBoards,omitempty"`
+	History              []historyEntry      `json:"history,omitempty"`
+	HideHotSearches      bool                `json:"hideHotSearches,omitempty"`
+	HideNews             bool                `json:"hideNews,omitempty"`
+	HideRecentVisits     bool                `json:"hideRecentVisits,omitempty"`
+	DetailAuthor         detailAuthor        `json:"detailAuthor,omitempty"`
+	// WideLayout lays a wide window out as content rather than as a list
+	// beside a page: the home lists in columns, a post's text beside its
+	// comments, pages over the destinations.
+	WideLayout           bool                         `json:"wideLayout,omitempty"`
 	HistoryEnabled       bool                         `json:"historyEnabled"`
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`
@@ -100,6 +104,7 @@ type localState struct {
 	// Window is where a desktop's window was, to open there again.
 	Window           core.WindowFrame `json:"window,omitzero"`
 	DesktopListWidth core.Points      `json:"desktopListWidth,omitempty"`
+	PostWidth        core.Points      `json:"postWidth,omitempty"`
 
 	readErr error
 }

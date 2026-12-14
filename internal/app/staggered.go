@@ -280,3 +280,19 @@ func (a *App) tradeTile(cx *core.Scope, f backend.Feed, ratio float32) core.Node
 			Children: []core.Node{a.pic(cx, func() string { return url }, core.Cover, "", fillAbs)}},
 		body)
 }
+
+const (
+	cardInset    core.Points = 12
+	cardMinWidth core.Points = 360
+	cardMaxCols              = 4
+	// A page is spread across several columns. Start the next request
+	// while the shortest column still has three screens of cards.
+	cardLoadThreshold = 3
+)
+
+// cardColumns is how many columns of post cards a list width wide holds in
+// the wide layout; one keeps the list a single column.
+func cardColumns(width core.Points) int {
+	inner := width - 2*cardInset
+	return min(cardMaxCols, max(1, int((inner+staggerGap)/(cardMinWidth+staggerGap))))
+}

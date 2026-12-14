@@ -137,7 +137,16 @@ func (p composerPictures) view(add func(), grid bool) core.Node {
 		return core.Group(thumbs)
 	})
 	if grid {
-		return row(core.Style{Width: core.Pct(100), Wrap: core.Wrap, FlexShrink: core.NoShrink}, "", photos)
+		return core.View{
+			Style: core.Style{Direction: core.Row, Width: core.Pct(100), Wrap: core.Wrap, FlexShrink: core.NoShrink},
+			StyleFunc: func() core.Style {
+				if multiColumn.Use(p.cx)() {
+					return core.Style{MaxWidth: core.Pt(commentPicturesWidth)}
+				}
+				return core.Style{}
+			},
+			Children: []core.Node{photos},
+		}
 	}
 	return core.Show{When: func() bool { return add != nil || len(p.items.Get()) > 0 }, Then: func(*core.Scope) core.Node {
 		return sideScroll{Style: core.Style{Height: core.Pt(height), FlexShrink: core.NoShrink},

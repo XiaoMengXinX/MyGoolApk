@@ -15,6 +15,7 @@ func TestPageStackIgnoresRepeatedCurrentTopic(t *testing.T) {
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				cx.SetTheme(newTheme())
 				a := &App{size: core.NewMemo(cx, func() sizeClass { return compact })}
+				a.wideLayout = core.NewSignal(cx, false)
 				a.nav = a.newPageStack(cx)
 				return column(fill, "",
 					tap("open topic", func() { a.openTopic("话题甲") }, core.Style{}, "", core.Text{Content: "话题甲"}),
@@ -41,6 +42,7 @@ func TestPageStackBlocksPressesDuringSlides(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{size: core.NewMemo(cx, func() sizeClass { return compact })}
+		a.wideLayout = core.NewSignal(cx, false)
 		stack = a.newPageStack(cx)
 		button := func(name string, count *int) core.Node {
 			return tap(name, func() { (*count)++ }, fill, "", core.Text{Content: name})
@@ -102,6 +104,7 @@ func TestPageStackKeepsSettledPredictiveBackStyle(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{size: core.NewMemo(cx, func() sizeClass { return compact })}
+		a.wideLayout = core.NewSignal(cx, false)
 		stack = a.newPageStack(cx)
 		return stack.view(cx, func(*core.Scope) core.Node { return core.Group{} },
 			func(_ *core.Scope, r route) core.Node { return core.View{TestID: r.kind, Style: fill} })
@@ -144,6 +147,7 @@ func TestDesktopDetailPageUsesWideContent(t *testing.T) {
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				cx.SetTheme(newTheme())
 				a := &App{size: core.NewMemo(cx, func() sizeClass { return expanded })}
+				a.wideLayout = core.NewSignal(cx, false)
 				a.nav = a.newPageStack(cx)
 				a.nav.Push(route{kind: routeSettings})
 				return a.nav.view(cx, func(*core.Scope) core.Node { return core.Group{} },
@@ -167,6 +171,7 @@ func TestDesktopSplitterKeepsItsWidthWhenGlassChanges(t *testing.T) {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			glass.Get()
 			a := &App{dir: dir, local: loadLocalState(dir), size: core.NewMemo(cx, func() sizeClass { return classOf(cx.Env().Window().Width) })}
+			a.wideLayout = core.NewSignal(cx, false)
 			a.nav = a.newPageStack(cx)
 			return a.nav.view(cx, func(*core.Scope) core.Node { return core.View{TestID: "split-list", Style: fill} },
 				func(*core.Scope, route) core.Node { return nil })
@@ -216,6 +221,7 @@ func TestPageStackKeepsEmptySpaceInForeground(t *testing.T) {
 					size:    core.NewMemo(cx, func() sizeClass { return compact }),
 					viewing: core.NewSignal[*viewer](cx, nil),
 				}
+				a.wideLayout = core.NewSignal(cx, false)
 				stack = a.newPageStack(cx)
 				return core.View{TestID: "root", Style: fill, Children: []core.Node{stack.view(cx, func(cx *core.Scope) core.Node {
 					shellScope = cx

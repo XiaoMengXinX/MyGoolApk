@@ -89,6 +89,7 @@ func TestHistoryWaitsForCloudBeforeShowingMergedRows(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, backend: b, dir: dir}
+		a.wideLayout = core.NewSignal(cx, false)
 		a.nav = a.newPageStack(cx)
 
 		a.size = a.newSize(cx)

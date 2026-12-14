@@ -149,9 +149,11 @@ type backupSettings struct {
 	HideNews           bool           `json:"hideNews,omitempty"`
 	HideRecentVisits   bool           `json:"hideRecentVisits,omitempty"`
 	DetailAuthor       detailAuthor   `json:"detailAuthor,omitempty"`
+	WideLayout         bool           `json:"wideLayout,omitempty"`
 	HideTrending       bool           `json:"hideTrending,omitempty"` // legacy combined setting
 	PredictiveBack     bool           `json:"predictiveBack"`
 	DesktopListWidth   core.Points    `json:"desktopListWidth"`
+	PostWidth          core.Points    `json:"postWidth,omitempty"`
 
 	HDRDisplay        bool  `json:"hdrDisplay"`
 	LivePhotoAudio    bool  `json:"livePhotoAudio"`
@@ -209,8 +211,8 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 		f.Settings = &backupSettings{
 			ThemeMode: s.ThemeMode, TextScale: s.TextScale, Monet: s.Monet, ThemeColor: s.ThemeColor,
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
-			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, DisableLiquidGlass: s.DisableLiquidGlass,
-			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth,
+			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, WideLayout: s.WideLayout, DisableLiquidGlass: s.DisableLiquidGlass,
+			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth, PostWidth: s.PostWidth,
 			HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			FollowOnDevice: &s.FollowOnDevice, HistoryEnabled: s.HistoryEnabled, OpenClipboardLink: s.OpenClipboardLink, AutoCrashReports: s.AutoCrashReports,
 			AISummaryEnabled: s.AISummaryEnabled, OfficialAISummary: s.OfficialAISummary, OfficialAIRawMode: s.OfficialAIRawMode,
@@ -289,8 +291,9 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.CustomThemeColor, s.BackgroundMode, s.BackgroundColor = d.CustomThemeColor, d.BackgroundMode, d.BackgroundColor
 		s.HideHotSearches = d.HideHotSearches || d.HideTrending
 		s.HideNews = d.HideNews || d.HideTrending
-		s.HideRecentVisits, s.DetailAuthor = d.HideRecentVisits, d.DetailAuthor
-		s.DisableLiquidGlass, s.PredictiveBack, s.DesktopListWidth = d.DisableLiquidGlass, d.PredictiveBack, d.DesktopListWidth
+		s.HideRecentVisits, s.DetailAuthor, s.WideLayout = d.HideRecentVisits, d.DetailAuthor, d.WideLayout
+		s.DisableLiquidGlass, s.PredictiveBack = d.DisableLiquidGlass, d.PredictiveBack
+		s.DesktopListWidth, s.PostWidth = d.DesktopListWidth, d.PostWidth
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
 		if d.FollowOnDevice != nil {
 			s.FollowOnDevice = *d.FollowOnDevice

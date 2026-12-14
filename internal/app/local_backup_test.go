@@ -24,6 +24,7 @@ func backupSample() localState {
 	s.LocalFolders = []localFolder{{ID: "a", Name: "默认收藏夹", Items: []localFavorite{{FeedID: "75452181", Excerpt: "聊天背景"}}}}
 	s.History = []historyEntry{{FeedID: "1", Title: "看过"}}
 	s.ThemeMode, s.TextScale = 2, 1.1
+	s.DesktopListWidth, s.PostWidth = 420, 680
 	s.CustomAI = backend.SummaryProvider{APIKey: "sk-secret"}
 	s.Proxy, s.RandomDeviceModel = "user:pass@proxy:8080", true
 	return s
@@ -96,6 +97,9 @@ func TestBackupCarriesOnlyTheChosenParts(t *testing.T) {
 	if len(got.BlockRules) != 2 || len(got.LocalFollows) != 1 || len(got.LocalFolders) != 1 ||
 		len(got.LocalFolders[0].Items) != 1 || len(got.History) != 1 || got.ThemeMode != 2 || got.TextScale != 1.1 {
 		t.Errorf("restored state = %+v", got)
+	}
+	if got.DesktopListWidth != 420 || got.PostWidth != 680 {
+		t.Errorf("restored widths = %g, %g", got.DesktopListWidth, got.PostWidth)
 	}
 	if got.Proxy != "kept:1" || got.CustomAI.APIKey != "" || got.RandomDeviceModel {
 		t.Errorf("a restore changed what the backup does not hold: %+v", got)
