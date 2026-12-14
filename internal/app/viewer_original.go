@@ -67,7 +67,13 @@ func (o *viewerOriginal) indicator(visible func() bool) core.Node {
 						return core.Text{Content: "原图加载失败", Class: "bg-black/60 text-white", Role: core.RoleStatus,
 							Style: textStyle(textCaption, 500).Merge(core.Style{Padding: core.Symmetric(6, 12), CornerRadius: 16})}
 					},
-					Else: o.progressRing,
+					Else: func(cx *core.Scope) core.Node {
+						// Cached originals often decode within a few frames. Keep
+						// one timer across the download and decode phases.
+						show := core.NewSignal(cx, false)
+						cx.AfterFunc(150*time.Millisecond, func() { show.Set(true) })
+						return core.Show{When: show.Get, Then: o.progressRing}
+					},
 				}},
 			}
 		},
@@ -79,7 +85,7 @@ func (o *viewerOriginal) progressRing(cx *core.Scope) core.Node {
 	var sample func()
 	sample = func() {
 		if o.file().loading {
-			if value, ok := o.store.downloadPercent(o.url); ok {
+			if value, ok := o.store.downloadPercent(o.url); ok && value >= 0 {
 				percent.Set(value)
 			}
 			cx.AfterFunc(100*time.Millisecond, sample)
@@ -91,6 +97,13 @@ func (o *viewerOriginal) progressRing(cx *core.Scope) core.Node {
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 	}, Children: []core.Node{ui.ProgressRing{
 		TestID: "viewer-original-progress", Label: "加载原图", Size: 28, LineWidth: 3, Tint: func() core.Color { return core.RGB(0xffffff) },
-		Value: func() float32 { return float32(percent.Get()) }, Indeterminate: func() bool { return !o.file().loading || percent.Get() < 0 },
+		// Keep the same ring through decoding. Once the byte total is
+		// known, switching back to a spinner looks like another request.
+		Value: func() float32 {
+			if !o.file().loading {
+				return 100
+			}
+			return float32(percent.Get())
+		}, Indeterminate: func() bool { return percent.Get() < 0 },
 	}}}
 }

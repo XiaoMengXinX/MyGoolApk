@@ -348,8 +348,11 @@ func (s *imageStore) trimCacheLocked(limit int64, keep string) error {
 	var result error
 	if bytes > limit {
 		slices.SortFunc(files, func(a, b os.FileInfo) int { return a.ModTime().Compare(b.ModTime()) })
+		// Leave room for a batch of downloads. A full cache would otherwise
+		// rescan and sort the entire directory for each new thumbnail.
+		target := limit - limit/10
 		for _, info := range files {
-			if bytes <= limit {
+			if bytes <= target {
 				break
 			}
 			path := filepath.Join(s.dir, info.Name())

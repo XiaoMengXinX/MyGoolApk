@@ -37,6 +37,9 @@ func TestViewerOriginalProgressWaitsForHDRDecode(t *testing.T) {
 		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
 	})
 	const ring = "id:viewer-original-progress"
+	if shows(app, ring) {
+		t.Fatal("progress flashed before the original had time to decode")
+	}
 	app.WaitUntil(time.Second, func() bool {
 		return shows(app, ring) && app.Find(ring).Props.Value.Now == 50
 	})
@@ -51,8 +54,8 @@ func TestViewerOriginalProgressWaitsForHDRDecode(t *testing.T) {
 		})
 		return hdr != nil
 	})
-	if !app.Find(ring).Props.Value.NoNow {
-		t.Fatal("original should keep spinning while the HDR decoder has the file")
+	if v := app.Find(ring).Props.Value; v.NoNow || v.Now != 100 {
+		t.Fatalf("download restarted during HDR decode: %+v", v)
 	}
 	app.Report(nsgotest.Event{Kind: nsgotest.EventNative, ID: hdr.ID, Text: "decoded", Data: true})
 	if shows(app, ring) {
