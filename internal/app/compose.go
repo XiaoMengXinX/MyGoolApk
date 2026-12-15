@@ -408,10 +408,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				revealOnMount = false
 			}
 		})
-		var field core.Node = body
-		if !cx.Env().Desktop() {
-			field = composedEditor(body, bodyFocused.GetUntracked, scroll, &editorEditMenu)
-		}
+		field := composedEditor(body, bodyFocused.GetUntracked, scroll, &editorEditMenu)
 		wrapped := core.View{Ref: frame, Style: core.Style{FlexShrink: core.NoShrink},
 			OnLayout: func(core.Bounds) { laidOut.Set(true) }, Children: []core.Node{field}}
 		return wrapped

@@ -32,7 +32,9 @@ func composedEditor(body richeditor.View, focused func() bool, viewport func() *
 					content = dragComposerCaret(content, body, func() bool { return focused() && !composing })
 				}
 				// The composer owns the scroll offset, including while a selection is active.
-				content = scrollComposerSelection(content, viewport)
+				if !cx.Env().Desktop() {
+					content = scrollComposerSelection(content, viewport)
+				}
 				view.Children[i] = core.View{Style: scroll.Style, OnLayout: scroll.OnLayout, Children: []core.Node{content}}
 				// The form's viewport clips the editor: a handle's knob hangs out above its first line.
 				view.Style.Overflow = core.Visible
