@@ -6,8 +6,53 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 
+	"app/internal/backend"
 	"app/internal/diaglog"
 )
+
+type viewerMode string
+
+const (
+	viewerStandard viewerMode = "standard"
+	viewerFull     viewerMode = "original"
+	viewerAdaptive viewerMode = "adaptive"
+)
+
+func (m viewerMode) effective() viewerMode {
+	switch m {
+	case viewerStandard, viewerAdaptive:
+		return m
+	}
+	return viewerFull
+}
+
+// Keep the best available cached copy offline. Re-evaluate on reconnect.
+func (a *App) viewerURL(cx *core.Scope, url string) string {
+	if !cx.Env().Network().Online {
+		if _, ok := a.images.cached(url); !ok {
+			return ""
+		}
+	}
+	return url
+}
+
+func (a *App) viewerPreview(cx *core.Scope, im backend.Image) string {
+	// The detail page, feed and grid cache different sizes. A variant
+	// that resolves to the original belongs to the original layer only.
+	for _, size := range [...]string{thumbMedium, thumbSmall, thumbSquare} {
+		url := thumbURL(im, size)
+		if url == im.URL {
+			continue
+		}
+		if _, ok := a.images.cached(url); ok {
+			return url
+		}
+	}
+	if _, ok := a.images.cached(im.URL); ok || !cx.Env().Network().Online {
+		return ""
+	}
+	return thumbURL(im, thumbSmall)
+}
 
 type originalDecode uint8
 
@@ -22,13 +67,14 @@ type viewerOriginal struct {
 	store   *imageStore
 	file    func() imageFileResult
 	decoded *core.Signal[originalDecode]
+	request *core.Signal[bool]
 }
 
 func (a *App) loadViewerOriginal(cx *core.Scope, url string, wanted, raw func() bool) *viewerOriginal {
 	o := &viewerOriginal{url: url, store: a.images, decoded: core.NewSignal(cx, originalPending)}
 	o.file = a.loadImageFile(cx, func() string {
 		if wanted() {
-			return url
+			return a.viewerURL(cx, url)
 		}
 		return ""
 	}, raw)

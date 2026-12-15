@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,11 +67,14 @@ func TestViewerOriginalProgressWaitsForHDRDecode(t *testing.T) {
 func TestViewerOriginalFailureClearsProgress(t *testing.T) {
 	im := backend.Image{URL: "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg", Width: 900, Height: 600}
 	store := newImageStore(t.TempDir(), "")
-	preview := store.pathOf(thumbURL(im, thumbSmall))
+	preview := store.pathOf(thumbURL(im, thumbMedium))
 	if err := os.WriteFile(preview, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+	store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != im.URL {
+			t.Errorf("unexpected preview download %s", req.URL)
+		}
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 	})
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -384,5 +388,118 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 				t.Fatal("zooming replaced the full-size image or changed its sampling")
 			}
 		})
+	}
+}
+
+func TestViewerQuality(t *testing.T) {
+	const button = "role:button 查看原图"
+	im := backend.Image{URL: "https://image.coolapk.com/feed/large@2000x1500.jpg", Width: 2000, Height: 1500}
+	metered := core.Network{Online: true, Expensive: true}
+	wifi := core.Network{Online: true}
+	for _, tc := range []struct {
+		name                      string
+		mode                      viewerMode
+		network                   core.Network
+		desktop, cached, wantFull bool
+	}{
+		{"mobile wifi", "", wifi, false, false, true},
+		{"mobile metered", "", metered, false, false, true},
+		{"adaptive metered", viewerAdaptive, metered, false, false, false},
+		{"desktop metered", "", metered, true, false, true},
+		{"standard", viewerStandard, wifi, true, false, false},
+		{"original", viewerFull, metered, false, false, true},
+		{"cached offline", viewerStandard, core.Network{}, false, true, true},
+		{"offline preview", "", core.Network{}, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newImageStore(t.TempDir(), "")
+			medium := thumbURL(im, thumbMedium)
+			cached := medium
+			if tc.cached {
+				cached = im.URL
+			} else if tc.network.Online && !tc.wantFull {
+				cached = thumbURL(im, thumbSquare)
+			}
+			if err := os.WriteFile(store.pathOf(cached), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var expected atomic.Value
+			switch {
+			case !tc.network.Online:
+				expected.Store("")
+			case tc.wantFull:
+				expected.Store(im.URL)
+			default:
+				expected.Store(medium)
+			}
+			store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+				if want := expected.Load(); req.URL.String() != want {
+					t.Errorf("requested %s, allowed %q", req.URL, want)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			})
+			env := core.Environment{Network: &tc.network}
+			if tc.desktop {
+				env.Idiom = core.IdiomDesktop
+			}
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }), local: localState{ViewerMode: tc.mode}}
+				return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
+			}, nsgotest.Environment(env))
+			shown := func(url string) bool {
+				return findViewerNode(app.Find("id:image-pager"), func(v *nsgotest.View) bool { return v.Image.Source.URI == store.pathOf(url) }) != nil
+			}
+			if !tc.wantFull {
+				app.WaitUntil(time.Second, func() bool { return shown(medium) })
+				if shows(app, button) != tc.network.Online {
+					t.Fatal("manual original availability does not match network")
+				}
+				expected.Store(im.URL)
+				if tc.mode == viewerStandard {
+					app.Press(button)
+					app.FastForward(tapWindow + time.Millisecond)
+				} else {
+					app.SetEnvironment(core.Environment{Network: &wifi})
+				}
+			}
+			app.WaitUntil(time.Second, func() bool { return shown(im.URL) })
+			app.SetEnvironment(core.Environment{Network: &metered})
+			if !shown(im.URL) || shows(app, button) {
+				t.Fatal("viewer downgraded an original")
+			}
+		})
+	}
+}
+
+func TestViewerStopsAutomaticDownloadOnMeteredNetwork(t *testing.T) {
+	im := backend.Image{URL: "https://image.coolapk.com/feed/switch@2000x1500.jpg", Width: 2000, Height: 1500}
+	store := newImageStore(t.TempDir(), "")
+	for _, size := range []string{thumbSmall, thumbMedium} {
+		if err := os.WriteFile(store.pathOf(thumbURL(im, size)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, stopped := make(chan struct{}), make(chan struct{})
+	store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+		close(started)
+		<-req.Context().Done()
+		close(stopped)
+		return nil, req.Context().Err()
+	})
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }), local: localState{ViewerMode: viewerAdaptive}}
+		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
+	}, nsgotest.Environment(core.Environment{Network: &core.Network{Online: true}}))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("automatic download did not start")
+	}
+	app.SetEnvironment(core.Environment{Network: &core.Network{Online: true, Expensive: true}})
+	app.WaitFor("role:button 查看原图", time.Second)
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("automatic download continued on a metered connection")
 	}
 }

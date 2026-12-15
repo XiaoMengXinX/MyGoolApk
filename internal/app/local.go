@@ -77,6 +77,7 @@ type localState struct {
 	OfficialAIRawMode    bool                         `json:"officialAIRawMode,omitempty"`
 	OfficialAIShortPosts bool                         `json:"officialAIShortPosts,omitempty"`
 	OfficialAIShortAuto  bool                         `json:"officialAIShortAuto,omitempty"`
+	ViewerMode           viewerMode                   `json:"viewerMode,omitempty"`
 	HDRDisplay           bool                         `json:"hdrDisplay"`
 	LivePhotoAudio       bool                         `json:"livePhotoAudio,omitempty"`
 	ImageCacheLimitMB    int64                        `json:"imageCacheLimitMB,omitempty"`

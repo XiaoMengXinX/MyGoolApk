@@ -155,9 +155,10 @@ type backupSettings struct {
 	DesktopListWidth   core.Points    `json:"desktopListWidth"`
 	PostWidth          core.Points    `json:"postWidth,omitempty"`
 
-	HDRDisplay        bool  `json:"hdrDisplay"`
-	LivePhotoAudio    bool  `json:"livePhotoAudio"`
-	ImageCacheLimitMB int64 `json:"imageCacheLimitMB"`
+	ViewerMode        viewerMode `json:"viewerMode,omitempty"`
+	HDRDisplay        bool       `json:"hdrDisplay"`
+	LivePhotoAudio    bool       `json:"livePhotoAudio"`
+	ImageCacheLimitMB int64      `json:"imageCacheLimitMB"`
 
 	FollowOnDevice    *bool `json:"followOnDevice,omitempty"`
 	HistoryEnabled    bool  `json:"historyEnabled"`
@@ -213,7 +214,7 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
 			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, WideLayout: s.WideLayout, DisableLiquidGlass: s.DisableLiquidGlass,
 			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth, PostWidth: s.PostWidth,
-			HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
+			ViewerMode: s.ViewerMode, HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			FollowOnDevice: &s.FollowOnDevice, HistoryEnabled: s.HistoryEnabled, OpenClipboardLink: s.OpenClipboardLink, AutoCrashReports: s.AutoCrashReports,
 			AISummaryEnabled: s.AISummaryEnabled, OfficialAISummary: s.OfficialAISummary, OfficialAIRawMode: s.OfficialAIRawMode,
 			OfficialAIShortPosts: s.OfficialAIShortPosts, OfficialAIShortAuto: s.OfficialAIShortAuto,
@@ -294,6 +295,7 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.HideRecentVisits, s.DetailAuthor, s.WideLayout = d.HideRecentVisits, d.DetailAuthor, d.WideLayout
 		s.DisableLiquidGlass, s.PredictiveBack = d.DisableLiquidGlass, d.PredictiveBack
 		s.DesktopListWidth, s.PostWidth = d.DesktopListWidth, d.PostWidth
+		s.ViewerMode = d.ViewerMode
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
 		if d.FollowOnDevice != nil {
 			s.FollowOnDevice = *d.FollowOnDevice

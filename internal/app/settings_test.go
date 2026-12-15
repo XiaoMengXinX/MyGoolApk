@@ -84,6 +84,10 @@ func TestPreferencesPersist(t *testing.T) {
 	app.Press("role:tab 我的")
 	app.Press("role:button 设置")
 	app.Press("role:button 偏好设置")
+	if !app.Find("role:radio 原图").Props.Checked {
+		t.Fatal("viewer should default to originals")
+	}
+	app.Press("role:radio 普清")
 	const hdr, audio = "role:switch HDR显示", "role:switch 实况音频"
 	const hot, news = "role:switch 隐藏热搜", "role:switch 隐藏资讯"
 	if !app.Find(hdr).Props.Checked || app.Find(audio).Props.Checked {
@@ -92,14 +96,14 @@ func TestPreferencesPersist(t *testing.T) {
 	app.Press(hdr)
 	app.Press(audio)
 	app.Press(news)
-	if saved := loadLocalState(dir); saved.HDRDisplay || !saved.LivePhotoAudio || saved.HideHotSearches || !saved.HideNews {
-		t.Fatalf("saved HDR = %v, live photo audio = %v, hide hot searches = %v, hide news = %v", saved.HDRDisplay, saved.LivePhotoAudio, saved.HideHotSearches, saved.HideNews)
+	if saved := loadLocalState(dir); saved.ViewerMode != viewerStandard || saved.HDRDisplay || !saved.LivePhotoAudio || saved.HideHotSearches || !saved.HideNews {
+		t.Fatalf("saved viewer mode = %q, HDR = %v, live photo audio = %v, hide hot searches = %v, hide news = %v", saved.ViewerMode, saved.HDRDisplay, saved.LivePhotoAudio, saved.HideHotSearches, saved.HideNews)
 	}
 	app.Back()
 	app.WaitForGone(hdr, time.Second)
 	app.Press("role:button 偏好设置")
-	if app.Find(hdr).Props.Checked || !app.Find(audio).Props.Checked {
-		t.Fatal("image settings should retain both choices after reopening")
+	if !app.Find("role:radio 普清").Props.Checked || app.Find(hdr).Props.Checked || !app.Find(audio).Props.Checked {
+		t.Fatal("image settings changed after reopening")
 	}
 	if app.Find(hot).Props.Checked || !app.Find(news).Props.Checked {
 		t.Fatal("hiding news should leave hot searches enabled")

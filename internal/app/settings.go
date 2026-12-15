@@ -146,6 +146,8 @@ var authorPlaces = []detailAuthor{authorOverPost, authorScrollsToBar, authorInBa
 
 func (a *App) preferencesPage(cx *core.Scope) core.Node {
 	audio := core.NewSignal(cx, a.local.LivePhotoAudio)
+	mode := core.NewSignal(cx, a.local.ViewerMode.effective())
+	modes := []viewerMode{viewerStandard, viewerFull, viewerAdaptive}
 	clipboardLink := core.NewSignal(cx, a.local.OpenClipboardLink)
 	return a.screen(titled("偏好设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
@@ -171,6 +173,12 @@ func (a *App) preferencesPage(cx *core.Scope) core.Node {
 				}),
 			),
 			settingsLabel("图片与实况"),
+			segmentedSetting(cx, "图片浏览", []string{"普清", "原图", "网络自适应"},
+				func() int { return slices.Index(modes, mode.Get()) }, func(i int) {
+					mode.Set(modes[i])
+					a.local.ViewerMode = modes[i]
+					a.saveLocalState()
+				}),
 			listGroup(
 				toggleOptionRow("HDR显示", "关闭后以普通亮度显示，隐藏HDR标识。", a.hdrDisplay.Get, nil, func(on bool) {
 					a.hdrDisplay.Set(on)

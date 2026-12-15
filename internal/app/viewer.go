@@ -60,9 +60,6 @@ func (a *App) openViewer(images []viewerImage, index int) {
 	if a.viewing.GetUntracked() != nil {
 		return
 	}
-	if im := images[index]; im.data == nil && !viewerUsesOriginal(im.URL) {
-		go a.images.fetch(context.Background(), thumbURL(im.Image, thumbSmall))
-	}
 	diaglog.Infof("nav: open viewer at picture %d of %d", index+1, len(images))
 	noteFrameActivity()
 	a.viewerShown.Set(false)
@@ -242,6 +239,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	cx.OnKey("right", func() { turn(1) })
 	// zooms are the pictures built, by page, for a drag on a zoomed one.
 	zooms := map[int]*zoomPage{}
+	activeOriginal := core.NewSignal(cx, (*viewerOriginal)(nil))
 	var wheel func(core.WheelEvent)
 	if hoverable {
 		pageWheel := pagedWheel(func(to core.Point, animated bool) {
@@ -333,6 +331,11 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					}
 				}
 				pictures, original := a.viewerPictures(cx, item, selected, zoomedHere.Get, fitted)
+				cx.Effect(func() {
+					if current.Get() == i {
+						activeOriginal.Set(original)
+					}
+				})
 				scroll := core.Scroll{
 					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: 4, CenterContent: true, HideIndicator: true,
 					OnScroll: func(e core.ScrollEvent) {
@@ -725,7 +728,22 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 		},
 	}
-	return column(fill, "", black, content, counter, badges, save)
+	// Keep this button outside the pager's backdrop tap capture.
+	loadOriginal := core.Dynamic(func(cx *core.Scope) core.Node {
+		o := activeOriginal.Get()
+		if o == nil || o.request == nil || o.request.Get() || o.file() != (imageFileResult{}) ||
+			!cx.Env().Network().Online || dragging.Get() || saving.Get() {
+			return core.Group{}
+		}
+		return core.View{PointerEvents: core.PointerEventsBoxNone,
+			Style: core.Style{Position: core.Absolute, Right: core.Pt(16), Bottom: core.Pt(12),
+				PaddingEnv: core.EnvEdges{Right: core.EnvSafeArea, Bottom: core.EnvSafeArea}},
+			Children: []core.Node{tap("查看原图", func() { o.request.Set(true) },
+				core.Style{Padding: core.Symmetric(10, 16), CornerRadius: 22}, "bg-black/60",
+				label("查看原图", textSecondary, 500, "text-white"))},
+		}
+	})
+	return column(fill, "", black, content, counter, badges, loadOriginal, save)
 }
 
 func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed func() bool, fitted func() core.Size) ([]core.Node, *viewerOriginal) {
@@ -748,37 +766,66 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 	if isHDRPhoto(im.URL) || !long && viewerUsesOriginal(im.URL) {
 		return a.viewerOriginalPicture(cx, im, current)
 	}
-	if !long && thumbURL(im, thumbMedium) == im.URL {
+	mediumURL := thumbURL(im, thumbMedium)
+	if !long && mediumURL == im.URL {
 		shown := false
 		return a.viewerOriginalPicture(cx, im, func() bool {
 			shown = shown || current()
 			return shown
 		})
 	}
-	// Over the small copy, the page that is current gets the
-	// screen-wide copy, and a zoomed one the original: originals
-	// run to 2494x3326 and more, which cost frames to decode and
-	// draw at a size the screen does not show unzoomed. Each stays
-	// once loaded.
-	sharp, full := false, false
-	medium := func() string {
-		if long {
+	mode := a.local.ViewerMode.effective()
+	request := core.NewSignal(cx, false)
+	// A network change can cancel an automatic download. Keep completed
+	// originals and explicit requests through paging and network changes.
+	seen, keep := false, false
+	full := core.NewMemo(cx, func() bool {
+		if keep {
+			return true
+		}
+		if !current() && !seen {
+			return false
+		}
+		seen = true
+		if long || request.Get() || zoomed() {
+			keep = true
+			return true
+		}
+		if _, cached := a.images.cached(im.URL); cached {
+			keep = true
+			return true
+		}
+		net := cx.Env().Network()
+		return current() && net.Online && (mode == viewerFull || mode == viewerAdaptive && !net.Expensive)
+	})
+	original := a.loadViewerOriginal(cx, im.URL, full.Get, nil)
+	if !long {
+		original.request = request
+	}
+	preview := core.NewMemo(cx, func() string {
+		if long || original.decoded.Get() == originalReady {
 			return ""
 		}
-		if current() {
+		return a.viewerPreview(cx, im)
+	})
+	sharp := false
+	medium := func() string {
+		if long || original.decoded.Get() == originalReady || preview.Get() == mediumURL {
+			return ""
+		}
+		if current() && !full.Get() {
 			sharp = true
 		}
-		if sharp {
-			return thumbURL(im, thumbMedium)
+		if !sharp {
+			return ""
 		}
-		return ""
+		if full.Get() {
+			if _, cached := a.images.cached(mediumURL); !cached {
+				return ""
+			}
+		}
+		return a.viewerURL(cx, mediumURL)
 	}
-	original := a.loadViewerOriginal(cx, im.URL, func() bool {
-		if long && current() || zoomed() {
-			full = true
-		}
-		return full
-	}, nil)
 	picture := original.picture()
 	var originalView core.Node = picture
 	if long && im.Width <= maxLongImagePixels/im.Height {
@@ -791,12 +838,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		}
 	}
 	return []core.Node{
-		a.pic(cx, func() string {
-			if long {
-				return ""
-			}
-			return thumbURL(im, thumbSmall)
-		}, core.Contain, "", fillAbs),
+		a.pic(cx, preview.Get, core.Contain, "", fillAbs),
 		a.pic(cx, medium, core.Contain, "", fillAbs),
 		originalView,
 	}, original
@@ -811,7 +853,7 @@ func (a *App) viewerHDRPicture(cx *core.Scope, im backend.Image, selected, zoome
 	}, native.Get)
 	return []core.Node{
 		core.Show{When: func() bool { return original.decoded.Get() != originalReady }, Then: func(cx *core.Scope) core.Node {
-			return a.picOf(cx, thumbURL(im, thumbSmall), core.Contain, "", fillAbs)
+			return a.pic(cx, func() string { return a.viewerPreview(cx, im) }, core.Contain, "", fillAbs)
 		}},
 		core.Show{When: native.Get, Then: func(*core.Scope) core.Node {
 			return core.Show{When: func() bool { return original.path() != "" }, Then: func(*core.Scope) core.Node {
@@ -838,7 +880,7 @@ func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current fu
 	original := a.loadViewerOriginal(cx, im.URL, current, nil)
 	return []core.Node{
 		core.Show{When: func() bool { return original.decoded.Get() != originalReady }, Then: func(cx *core.Scope) core.Node {
-			return a.picOf(cx, thumb, core.Contain, "", fillAbs)
+			return a.pic(cx, func() string { return a.viewerPreview(cx, im) }, core.Contain, "", fillAbs)
 		}},
 		original.picture(),
 	}, original
