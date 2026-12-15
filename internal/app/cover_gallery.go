@@ -38,15 +38,23 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		}
 		ref.ScrollTo(core.Point{X: core.Points(next) * width.GetUntracked()}, animated)
 	}
-	pages := make([]core.Node, count)
-	for i := range pages {
-		image := func() backend.Image { return get()[i] }
+	coverBadges := func(image func() backend.Image) core.View {
 		badges := a.inlinePhotoBadges(image)
 		badges.StyleFunc = func() core.Style {
 			frame := core.Size{Width: width.Get(), Height: height.Get()}
 			fitted := viewerImageSize(image(), frame)
 			x := core.Pt((frame.Width-fitted.Width)/2 + 6)
 			return core.Style{Left: x, Right: x, Top: core.Pt((frame.Height-fitted.Height)/2 + 6)}
+		}
+		return badges
+	}
+	sharedBadges := slide != nil && env.OS() == core.OSIOS
+	pages := make([]core.Node, count)
+	for i := range pages {
+		image := func() backend.Image { return get()[i] }
+		var badges core.Node
+		if !sharedBadges {
+			badges = coverBadges(image)
 		}
 		pages[i] = core.View{
 			StyleFunc: func() core.Style {
@@ -112,7 +120,11 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		return pager
 	}
 	if !hoverable {
-		return column(core.Style{Gap: 8}, "", edgeBackStrip(cx, core.Style{}, pager), pageIndicators(at.Get, count, nil))
+		var gallery core.Node = pager
+		if sharedBadges {
+			gallery = core.View{Children: []core.Node{pager, coverBadges(func() backend.Image { return get()[at.Get()] })}}
+		}
+		return column(core.Style{Gap: 8}, "", edgeBackStrip(cx, core.Style{}, gallery), pageIndicators(at.Get, count, nil))
 	}
 	pager.OnScrollEnd = func(e core.ScrollEvent) {
 		if !e.Stale && e.Size.Width > 0 {

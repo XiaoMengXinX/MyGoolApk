@@ -436,7 +436,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		TestID: "image-pager", Horizontal: true, HideIndicator: true, Ref: &pager,
 		// A zoomed picture takes the drags, to move about in it.
 		BehaviorFunc: func() core.ScrollBehavior {
-			return core.ScrollBehavior{Paging: true, NoScroll: len(v.images) == 1 || slide != nil || zoomed.Get()}
+			return core.ScrollBehavior{Paging: true, NoScroll: len(v.images) == 1 || zoomed.Get()}
 		},
 		Style: fill.Merge(core.Style{Direction: core.Row}),
 		OnLayout: func(b core.Bounds) {
@@ -460,9 +460,6 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		OnScrollDragStart: func(core.ScrollEvent) { noteFrameActivity() },
 		OnScrollEnd:       func(e core.ScrollEvent) { reportPage(e, true) },
 		Children:          []core.Node{row},
-	}
-	if slide != nil {
-		paged.OnScroll, paged.OnScrollEnd, paged.OnScrollDragStart = nil, nil, nil
 	}
 	if cx.Env().OS() == core.OSAndroid {
 		flicks := newFlickPager()
@@ -662,6 +659,10 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 		}
 	}
+	var viewport core.Node = paged
+	if slide != nil {
+		viewport = panViewport(paged, row)
+	}
 	content := core.View{
 		// A zoomed picture's own scroll view takes a drag first, and only
 		// what goes on past its edge moves the pictures away.
@@ -674,7 +675,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 			return s
 		},
-		Children: []core.Node{paged},
+		Children: []core.Node{viewport},
 	}
 	counter := core.Dynamic(func(cx *core.Scope) core.Node {
 		if len(v.images) < 2 {

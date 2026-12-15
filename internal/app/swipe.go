@@ -42,6 +42,7 @@ type headed struct {
 	inset            func() core.Points
 	shift            core.Points
 	folds            []*core.Signal[core.Points]
+	foldSlack        []core.Points
 	filterHeights    []*core.Signal[core.Points]
 	editing          func() bool
 	tabBackdrop      *core.Signal[core.Points]
@@ -84,6 +85,7 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll 
 	h.ys, h.pulls = make([]*core.AnimatedValue, count), make([]*core.AnimatedValue, count)
 	if foldOnScroll {
 		h.folds = make([]*core.Signal[core.Points], count)
+		h.foldSlack = make([]core.Points, count)
 	}
 	for i := range h.rests {
 		if foldOnScroll {
@@ -103,7 +105,10 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll 
 		for i, y := range h.ys {
 			if h.folds != nil {
 				positive := core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, head}, ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend})
-				lifts[i] = core.Mul(core.Constant(-1), core.DiffClamp(positive, 0, head))
+				// Beyond the header, absorb small reversals before moving the bar.
+				past := core.Interpolate(y, core.Interpolation{Input: []float64{head, head + 1}, Output: []float64{0, 1}, ExtrapolateRight: core.ExtrapolateExtend})
+				slack := core.DiffClamp(past, 0, float64(core.DefaultPanSlop))
+				lifts[i] = core.Mul(core.Constant(-1), core.DiffClamp(core.Sub(positive, slack), 0, head))
 				continue
 			}
 			lifts[i] = core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, -head}, Extrapolate: core.ExtrapolateClamp})
@@ -147,6 +152,7 @@ func (h *headed) follow(i int) {
 	if h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != shift {
 		h.offsets[i] = shift
 		if h.folds != nil {
+			h.foldSlack[i] = 0
 			h.folds[i].Set(shift)
 		}
 		h.scrollTo(i, ref, shift)
@@ -323,9 +329,14 @@ func (h *headed) scrolled(i int) func(core.ScrollEvent) {
 		}
 		previous := h.offsets[i]
 		h.offsets[i] = max(0, e.Offset.Y)
-		shift := min(h.offsets[i], h.head.GetUntracked())
+		head := h.head.GetUntracked()
+		shift := min(h.offsets[i], head)
 		if h.folds != nil {
-			shift = min(shift, max(0, h.folds[i].GetUntracked()+(h.offsets[i]-previous)))
+			pastDelta := max(0, h.offsets[i]-head) - max(0, previous-head)
+			oldSlack := h.foldSlack[i]
+			h.foldSlack[i] = min(core.DefaultPanSlop, max(0, oldSlack+pastDelta))
+			delta := (h.offsets[i] - previous) - (h.foldSlack[i] - oldSlack)
+			shift = min(shift, max(0, h.folds[i].GetUntracked()+delta))
 			h.folds[i].Set(shift)
 		}
 		if h.held[i] {
@@ -518,6 +529,15 @@ func (s *pageSlide) pageStyle(selected *core.Signal[int], i int) func() core.Sty
 	}
 }
 
+// iOS culls text against scroll offsets before applying the row's TranslateX.
+func panViewport(scroll core.Scroll, row core.View) core.View {
+	row.Style.FlexShrink = core.NoShrink
+	return core.View{
+		TestID: scroll.TestID, OnLayout: scroll.OnLayout,
+		Style: scroll.Style.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{row},
+	}
+}
+
 // Wide tabs leave the content fixed until the selected page changes. On
 // desktop, route horizontal input to an empty native pager behind the row.
 // Inner lists and carousels still get first choice of their own axis.
@@ -533,6 +553,9 @@ func (s *pageSlide) tabs(selected *core.Signal[int], scroll core.Scroll, row cor
 			}
 			return core.Style{}
 		}
+	}
+	if s.cx.Env().OS() == core.OSIOS {
+		return panViewport(scroll, row)
 	}
 	if s.byPan || s.instant == nil {
 		scroll.Children = []core.Node{row}

@@ -370,6 +370,11 @@ func TestPhoneHomeSearchFoldsAboveTabs(t *testing.T) {
 		if tabY() != 44 {
 			t.Errorf("%v: pinned tabs at %v", platform, tabY())
 		}
+		app.Scroll(list, -7)
+		if tabY() != 44 {
+			t.Errorf("%v: slight reversal exposed the search bar at %v", platform, tabY())
+		}
+		app.Scroll(list, 7)
 		checkPicker := func() {
 			y := tabY()
 			app.Press("role:button 全部频道")
@@ -387,6 +392,11 @@ func TestPhoneHomeSearchFoldsAboveTabs(t *testing.T) {
 		if tabY() != startY {
 			t.Errorf("%v: tabs returned to %v, want %v", platform, tabY(), startY)
 		}
+		app.Scroll(list, 7)
+		if tabY() != startY {
+			t.Errorf("%v: slight reversal folded the search bar to %v", platform, tabY())
+		}
+		app.Scroll(list, -7)
 		checkPicker()
 		app.Scroll(list, 200)
 		settle(app)
