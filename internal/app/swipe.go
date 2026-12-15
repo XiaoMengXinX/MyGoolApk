@@ -283,14 +283,17 @@ func (h *headed) webScrolled(i int, ref *core.Ref) func(string) {
 	}
 }
 
-// rowsChanged refits the space under the rows after layout, preserving the
-// head's collapse if the list was already scrolled.
+// Preserve the offset of a collapsing cover across layout.
+// A direction-sensitive bar can be fully visible at any scroll offset.
 func (h *headed) rowsChanged(i int) {
 	ref := h.list(i)
 	if ref == nil || h.held[i] {
 		return
 	}
-	at := min(h.offsets[i], h.collapseDistance(i))
+	var at core.Points
+	if h.folds == nil {
+		at = min(h.offsets[i], h.collapseDistance(i))
+	}
 	if at > 0 {
 		h.held[i] = true
 	}
