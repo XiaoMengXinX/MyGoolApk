@@ -90,6 +90,21 @@ func TestImageDownloadBoundsTemporaryFile(t *testing.T) {
 	}
 }
 
+func TestImageDownloadRejectsOversizedContentLength(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	store.cacheLimitMB.Store(1)
+	source := bytes.NewReader(make([]byte, imageCacheMB+1))
+	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: source.Size(), Body: io.NopCloser(source)}, nil
+	})
+	if _, err := store.fetch(t.Context(), "https://example.org/oversized"); err == nil {
+		t.Fatal("accepted an oversized response")
+	}
+	if read := source.Size() - int64(source.Len()); read != 0 {
+		t.Fatalf("read %d bytes despite oversized Content-Length", read)
+	}
+}
+
 func TestHDRDownloadPreservesOriginalBytes(t *testing.T) {
 	// An EXIF orientation of 6 would trigger JPEG re-encoding in the SDR path.
 	var pic bytes.Buffer

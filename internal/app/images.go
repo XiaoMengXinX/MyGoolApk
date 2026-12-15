@@ -274,6 +274,10 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("CDN: %s", resp.Status)
 	}
+	limitMB := s.cacheLimitMB.Load()
+	if resp.ContentLength > limitMB*imageCacheMB {
+		return fmt.Errorf("image exceeds the %d MB cache limit", limitMB)
+	}
 	if media != "" {
 		kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 		if kind != media {
@@ -289,7 +293,6 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 	}
 	defer os.Remove(tmp.Name())
 	d.total.Store(resp.ContentLength)
-	limitMB := s.cacheLimitMB.Load()
 	body := io.LimitReader(resp.Body, limitMB*imageCacheMB+1)
 	if size, err = io.Copy(tmp, io.TeeReader(body, d)); err != nil {
 		tmp.Close()
