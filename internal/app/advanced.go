@@ -1,6 +1,9 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -40,8 +43,39 @@ const (
 	editingDNS
 )
 
+// NSGo reads its monitor option before the root scope has a DataDir.
+// Use a device-local marker so startup need not parse the browsing history.
+const monitorFile = "performance-monitor"
+
+func PerformanceMonitorEnabled() bool {
+	var dir string
+	switch runtime.GOOS {
+	case "android":
+		dir = os.Getenv("NSGO_DATA_DIR")
+	case "linux":
+		base := os.Getenv("XDG_DATA_HOME")
+		if base == "" {
+			base = filepath.Join(os.Getenv("HOME"), ".local", "share")
+		}
+		dir = filepath.Join(base, core.App().ID)
+	default:
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return false
+		}
+		dir = filepath.Join(base, core.App().ID)
+	}
+	return monitorEnabled(dir)
+}
+
+func monitorEnabled(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, monitorFile))
+	return err == nil
+}
+
 func (a *App) advancedSettingsPage(cx *core.Scope) core.Node {
 	proxy, dns := core.NewSignal(cx, a.local.Proxy), core.NewSignal(cx, a.local.DNS)
+	monitor := core.NewSignal(cx, monitorEnabled(a.dir))
 	editing := core.NewSignal(cx, editingNone)
 	warning := core.NewSignal(cx, false)
 	valueRow := func(title string, value func() string, field networkField) core.Node {
@@ -68,13 +102,29 @@ func (a *App) advancedSettingsPage(cx *core.Scope) core.Node {
 				valueRow("DNS", orDefault(dns, "系统 DNS"), editingDNS),
 			),
 			settingsLabel("调试"),
-			listGroup(toggleOptionRow("关闭证书验证", "仅供抓包调试，重新打开 App 后自动恢复", a.insecureTLS.Get, nil, func(on bool) {
-				if on {
-					warning.Set(true)
-					return
-				}
-				a.setInsecureTLS(false)
-			})),
+			listGroup(
+				toggleOptionRow("性能面板", "显示实时帧率和性能数据，重启应用后生效。", monitor.Get, nil, func(on bool) {
+					path := filepath.Join(a.dir, monitorFile)
+					var err error
+					if on {
+						err = os.WriteFile(path, nil, 0600)
+					} else {
+						err = os.Remove(path)
+					}
+					if err != nil {
+						a.notice("无法保存性能面板设置")
+						return
+					}
+					monitor.Set(on)
+				}),
+				toggleOptionRow("关闭证书验证", "仅供抓包调试，重新打开 App 后自动恢复", a.insecureTLS.Get, nil, func(on bool) {
+					if on {
+						warning.Set(true)
+						return
+					}
+					a.setInsecureTLS(false)
+				}),
+			),
 			bottomSpace(24, true),
 		)}},
 		sheetFor(editing.Get, editingNone, func(cx *core.Scope, field networkField, open func() bool) core.Node {

@@ -18,11 +18,15 @@ func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 func main() {
 	diaglog.Install()
 	netconf.Install()
-	nsgo.Run(app.Root(live.New),
+	opts := []nsgo.Option{
 		nsgo.WindowSize(1200, 800),
 		nsgo.UseAuthoredFontSizes(),
 		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
 		app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
 		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(), app.TabLensComponent(), app.WordBreakComponent(),
-	)
+	}
+	if app.PerformanceMonitorEnabled() {
+		opts = append(opts, nsgo.PerformanceMonitor())
+	}
+	nsgo.Run(app.Root(live.New), opts...)
 }

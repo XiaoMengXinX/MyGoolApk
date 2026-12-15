@@ -300,6 +300,25 @@ func TestAboutSettingsChecksForUpdatesOnWindows(t *testing.T) {
 	}
 }
 
+func TestPerformanceMonitorSettingPersists(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	const monitor = "role:switch 性能面板"
+	app.Press("role:button 高级")
+	for i, want := range []bool{false, true, false} {
+		if i > 0 {
+			app.Press(monitor)
+			app.Back()
+			app.WaitForGone(monitor, time.Second)
+			app.Press("role:button 高级")
+		}
+		if app.WaitFor(monitor, time.Second).Props.Checked != want {
+			t.Fatalf("open %d: expected monitor enabled = %v", i, want)
+		}
+	}
+}
+
 func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	first := &switchingBackend{fakeBackend: newFakeBackend()}
 	second := &switchingBackend{fakeBackend: newFakeBackend()}
