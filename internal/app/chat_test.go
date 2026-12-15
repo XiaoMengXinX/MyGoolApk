@@ -252,6 +252,11 @@ func (b *interruptedChatBackend) Chat(ctx context.Context, q backend.ChatQuery) 
 }
 
 func TestChatResumesPendingSendOnce(t *testing.T) {
+	t.Run("during regular poll", func(t *testing.T) { checkChatResume(t, true) })
+	t.Run("during sent message sync", func(t *testing.T) { checkChatResume(t, false) })
+}
+
+func checkChatResume(t *testing.T, pollBeforeSend bool) {
 	b := &interruptedChatBackend{
 		chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)},
 		requests:        make(chan context.Context, 3), resume: make(chan struct{}),
@@ -259,14 +264,17 @@ func TestChatResumesPendingSendOnce(t *testing.T) {
 	b.uid = "10"
 	app := start(t, b)
 	openTestChat(app)
-	app.FastForward(30 * time.Second)
-	app.WaitUntil(time.Second, func() bool { return len(b.requests) > 0 })
-	first := <-b.requests
+	if pollBeforeSend {
+		app.FastForward(30 * time.Second)
+		app.WaitUntil(time.Second, func() bool { return len(b.requests) > 0 })
+	}
 	app.Press("id:rich-editor-content")
 	app.Type("role:textbox", "同步完成")
 	app.Press("role:button 发送")
 	app.WaitUntil(time.Second, func() bool { return len(b.sent) == 1 })
 	settle(app)
+	app.WaitUntil(time.Second, func() bool { return len(b.requests) > 0 })
+	first := <-b.requests
 	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
 	if first.Err() != context.Canceled {
 		t.Fatal("poll remained active in background")

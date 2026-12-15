@@ -413,7 +413,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 			return
 		}
 		ctx := cx.Context()
-		polling := false
+		polling, syncingSend := false, false
 		var stop func() bool
 		poll = func() {
 			if stop != nil {
@@ -423,8 +423,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 			if polling || chat.loading || sending() {
 				return
 			}
-			polling = true
-			scroll := afterSend
+			polling, syncingSend = true, afterSend
 			afterSend = false
 			q := chatQueryAfter(ukey, chat.items.GetUntracked())
 			go func() {
@@ -441,7 +440,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 							chat.hasMore.Set(result.HasMore)
 						}
 						syncConversation(result.Read, &merged[0])
-						if scroll {
+						if syncingSend {
 							chat.list.ScrollToIndex(0, false)
 						}
 					}
@@ -457,6 +456,9 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 			stop = cx.AfterFunc(interval, poll)
 		}
 		cx.Cleanup(func() {
+			if polling && syncingSend {
+				afterSend = true
+			}
 			poll = nil
 			if stop != nil {
 				stop()
