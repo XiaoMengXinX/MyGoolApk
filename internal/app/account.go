@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 const (
@@ -107,21 +108,25 @@ func (a *App) loadAccount() {
 // the places that show them.
 func (a *App) refreshUnread() {
 	s := &a.account
-	if s.uid.GetUntracked() == "" {
+	uid := s.uid.GetUntracked()
+	if uid == "" {
 		return
 	}
 	gen := s.gen
 	s.unreadGen++
 	unreadGen := s.unreadGen
-	hidden := a.local.HiddenServiceNotices[s.uid.GetUntracked()]
+	hidden := a.local.HiddenServiceNotices[uid]
 	background(a, func(ctx context.Context) (backend.UnreadCounts, error) {
 		unread, err := a.backend.UnreadCounts(ctx)
-		if err == nil && unread.Service > 0 && len(hidden) > 0 {
-			if groups, err := a.backend.NoticeSenders(ctx); err == nil {
-				unread = visibleUnread(unread, groups, hidden)
-			}
+		if err != nil || unread.Service <= 0 || len(hidden) == 0 {
+			return unread, err
 		}
-		return unread, err
+		groups, err := a.backend.NoticeSenders(ctx)
+		if err != nil {
+			diaglog.Debugf("notifications: keeping server badges, service categories unavailable: %v", err)
+			return unread, nil
+		}
+		return visibleUnread(unread, groups, hidden), nil
 	}, func(unread backend.UnreadCounts, err error) {
 		if err == nil && gen == s.gen && unreadGen == s.unreadGen {
 			s.unread.Set(unread)
@@ -137,12 +142,16 @@ func visibleUnread(u backend.UnreadCounts, groups []backend.NoticeSender, hidden
 			muted += g.Unread
 		}
 	}
-	if total == u.Service {
-		if u.Badge >= u.Service+u.Messages {
-			u.Badge -= muted
-		}
-		u.Service -= muted
+	if total != u.Service {
+		diaglog.Debugf("notifications: service unread mismatch groups=%d service=%d", total, u.Service)
+		return u
 	}
+	if u.Badge >= u.Service+u.Messages {
+		u.Badge -= muted
+	} else {
+		diaglog.Debugf("notifications: badge mismatch badge=%d service=%d messages=%d", u.Badge, u.Service, u.Messages)
+	}
+	u.Service -= muted
 	return u
 }
 
