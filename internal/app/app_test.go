@@ -516,6 +516,76 @@ func TestSingleTopicDiscussionKeepsItsTabAndSort(t *testing.T) {
 	app.WaitFor("text:最新话题动态", time.Second)
 }
 
+type scrollingSearchBackend struct{ *fakeBackend }
+
+func (backendStub scrollingSearchBackend) Search(ctx context.Context, query backend.SearchQuery) (backend.SearchPage, error) {
+	if query.Keyword == "" {
+		return backendStub.fakeBackend.Search(ctx, query)
+	}
+	page := backend.SearchPage{}
+	for index := range 20 {
+		feed := backendStub.feed
+		feed.ID = fmt.Sprint(index + 1)
+		feed.Content = fmt.Sprintf("结果%d-%d", query.Kind, index)
+		page.Entries = append(page.Entries, backend.PageEntry{Kind: backend.EntryFeed, ID: feed.ID, Feed: &feed})
+	}
+	return page, nil
+}
+
+func TestPhoneSearchFoldsOnlyInput(t *testing.T) {
+	for _, platform := range []core.OS{core.OSAndroid, core.OSIOS} {
+		app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+			return scrollingSearchBackend{newFakeBackend()}, nil
+		}), nsgotest.Offscreen(), nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{
+			OS: platform, Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}, ReduceMotion: true,
+		}))
+		settle(app)
+		app.Press("role:button 搜索")
+		const field = "id:search-field"
+		app.Type(field, "相机")
+		app.Submit(field)
+		settle(app)
+		tabY := func() core.Points { return app.Find("role:tab 综合").WindowFrame().Origin.Y }
+		startY := tabY()
+		post := app.WaitFor(fmt.Sprintf("text:结果%d-0", backend.SearchAll), time.Second)
+		list := fmt.Sprintf("view:%d", detailList(t, post).ID)
+		app.Scroll(list, 240)
+		settle(app)
+		if tabY() != startY-phoneRootBarHeight || tabY() != 44 {
+			t.Fatalf("%v: tabs moved from %v to %v", platform, startY, tabY())
+		}
+		app.Scroll(list, -64)
+		settle(app)
+		if tabY() != startY || app.Find(field).Text != "相机" {
+			t.Fatal("reverse scroll did not restore search")
+		}
+		app.Scroll(list, -240)
+		settle(app)
+		result := fmt.Sprintf("text:结果%d-0", backend.SearchAll)
+		before := app.Find(result).WindowFrame().Origin.Y
+		app.Press("role:tab 动态")
+		app.FastForward(time.Second)
+		settle(app)
+		if after := app.QueryMounted(result)[0].WindowFrame().Origin.Y; before != after {
+			t.Errorf("%v: switching to filtered results moved the previous list from %v to %v", platform, before, after)
+		}
+		filter := app.WaitFor("role:button 实时", time.Second).WindowFrame()
+		if filter.Origin.X < 0 || filter.Origin.X+filter.Size.Width > 390 || filter.Origin.Y < tabY()+48 {
+			t.Fatalf("filter overlaps tabs: %v", filter)
+		}
+		feed := app.WaitFor(fmt.Sprintf("text:结果%d-0", backend.SearchFeeds), time.Second)
+		app.Scroll(fmt.Sprintf("view:%d", detailList(t, feed).ID), 240)
+		settle(app)
+		if got := app.Find("role:button 实时").WindowFrame().Origin.Y; got != filter.Origin.Y-phoneRootBarHeight {
+			t.Fatalf("filter moved from %v to %v on scroll", filter.Origin.Y, got)
+		}
+		app.Focus(field)
+		if !app.Find(field).Focused || tabY() != startY {
+			t.Fatal("editing should keep search expanded")
+		}
+	}
+}
+
 func TestSearchShowsResults(t *testing.T) {
 	app := start(t, newFakeBackend())
 	app.Press("role:button 搜索")
@@ -556,9 +626,13 @@ func TestSearchKeepsFocusWhenKeyboardAppears(t *testing.T) {
 func TestGlassSearchBackdropCoversInputTabsAndFilters(t *testing.T) {
 	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
 		return newFakeBackend(), nil
-	}), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}}),
+	}), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26}, SafeArea: core.Edges{Top: 62}}),
 		nsgotest.Size(390, 844))
 	settle(app)
+	if search := app.Find("role:button 搜索").WindowFrame(); search.Origin.Y != 62 || search.Size.Height != 40 {
+		t.Fatalf("home search outside safe area: %v", search)
+	}
+	homeTab := app.Find("role:tab 头条").WindowFrame()
 	app.Press("role:button 搜索")
 	app.Type("id:search-field", "markdown")
 	app.Submit("id:search-field")
@@ -566,6 +640,14 @@ func TestGlassSearchBackdropCoversInputTabsAndFilters(t *testing.T) {
 	withoutFilters := app.WaitFor(backdrop, time.Second).WindowFrame()
 	app.Press("role:tab 动态")
 	sort := app.WaitFor("role:button 实时", time.Second).WindowFrame()
+	category := app.Find("role:tab 动态").WindowFrame()
+	if homeTab.Origin.Y != category.Origin.Y {
+		t.Fatalf("tab position changed during search navigation: home %v, results %v", homeTab, category)
+	}
+	back := app.Find("role:button 返回").WindowFrame()
+	if category.Origin.Y-back.Origin.Y-back.Size.Height-glassTabInset != 10 || sort.Origin.Y-category.Origin.Y-category.Size.Height-glassTabInset != 10 {
+		t.Fatalf("uneven search spacing: back %v, category %v, filter %v", back, category, sort)
+	}
 	bounds := app.Find(backdrop).WindowFrame()
 	if bounds.Origin.Y != 0 || bounds.Size.Height <= withoutFilters.Size.Height || bounds.Size.Height < sort.Origin.Y+sort.Size.Height {
 		t.Fatalf("search backdrop = %v, initial = %v, filter = %v", bounds, withoutFilters, sort)

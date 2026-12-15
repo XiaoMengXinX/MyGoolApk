@@ -40,6 +40,7 @@ type searchPageState struct {
 	submitted *core.Signal[searchSubmission]
 	editing   *core.Signal[bool]
 	board     *searchResultTab
+	header    *core.Signal[*headed]
 
 	hot         *core.Signal[backend.SearchPage]
 	hotTab      *core.Signal[string]
@@ -102,28 +103,35 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 		Class:  "text-on-surface",
 		Style:  func() core.Style { st := textStyle(textBody, 400); st.FlexGrow, st.MinWidth = 1, core.Pt(0); return st }(),
 	}
-	bar := a.underStatusBar(
-		row(core.Style{Height: core.Pt(topBarHeight), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter}, "",
-			row(fill.Merge(core.Style{Height: core.Pt(48), CornerRadius: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
-				iconAction(&symbols.Back, "返回", func() {
-					s.cx.DismissKeyboard()
-					a.nav.Pop()
-				}),
-				input,
-				core.Dynamic(func(cx *core.Scope) core.Node {
-					if s.input.Get() == "" {
-						return core.Group{}
-					}
-					return iconAction(&symbols.Close, "清除", s.clear)
-				}),
-				iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) }))))
+	barHeight, fieldHeight, radius := topBarHeight, core.Points(48), core.Points(12)
+	if !isGlassUI(cx) && cx.Env().Idiom() == core.IdiomPhone {
+		barHeight, fieldHeight, radius = phoneRootBarHeight, phoneSearchHeight, phoneSearchHeight/2
+		if s.board == nil && scope.UserID == "" {
+			s.header = core.NewSignal[*headed](cx, nil)
+		}
+	}
+	barRow := row(core.Style{Height: core.Pt(barHeight), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter}, "bg-background",
+		row(fill.Merge(core.Style{Height: core.Pt(fieldHeight), CornerRadius: radius, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
+			iconAction(&symbols.Back, "返回", func() {
+				s.cx.DismissKeyboard()
+				a.nav.Pop()
+			}),
+			input,
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				if s.input.Get() == "" {
+					return core.Group{}
+				}
+				return iconAction(&symbols.Close, "清除", s.clear)
+			}),
+			iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) })))
+	bar := a.underStatusBar(barRow)
 	if isGlassUI(cx) {
 		pillStyle := fill.Merge(core.Style{
 			Direction: core.Row, Height: core.Pt(40), Padding: core.Edges{Left: 14, Right: 4}, Gap: 6,
 			CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, Overflow: core.Hidden,
 		})
 		glassBar := through(a.underStatusBar(
-			through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
+			through(row(core.Style{Height: core.Pt(glassChannelBarHeight(cx)), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
 				glassCircleButton(&symbols.Back, "返回", "text-on-surface", func() {
 					s.cx.DismissKeyboard()
 					a.nav.Pop()
@@ -152,6 +160,16 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 				return glassTopBackdrop(cx)
 			}}
 			return glassHeader(cx, backdrop, through(readingRow(bar)), func(*core.Scope) core.Node { return body })
+		}
+		if s.header != nil {
+			return column(fill, "bg-background", a.underStatusBar(), core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
+				core.View{Style: core.Style{FlexShrink: core.NoShrink, ZIndex: 1}, StyleFunc: func() core.Style {
+					if header := s.header.Get(); header != nil {
+						return core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Animated: header.lift()}
+					}
+					return core.Style{}
+				}, Children: []core.Node{barRow}}, body,
+			}})
 		}
 		return column(fill, "bg-background", readingRow(bar), body)
 	}
@@ -218,10 +236,27 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 		g := a.newTabGroup(cx, searchTabs[:], selected)
 		g.pushed = true
 		glass := isGlassUI(cx)
+		if s.header != nil {
+			g.head = core.View{Style: core.Style{Height: core.Pt(phoneRootBarHeight)}}
+			g.foldOnScroll = true
+			g.bindHeader = func(header *headed) {
+				header.editing = s.editing.Get
+				s.header.Set(header)
+				cx.Cleanup(func() { s.header.Set(nil) })
+			}
+		}
 		if glass {
+			if isIOSGlass(cx) && cx.Env().Idiom() == core.IdiomPhone {
+				gap := glassChannelGap(cx)
+				g.glassStripPadding = &core.Edges{Top: gap, Bottom: gap - searchFilterPadding(cx)}
+			}
 			g.wrapStrip = func(cx *core.Scope, strip, pages core.Node) core.Node {
 				filters := core.Dynamic(func(cx *core.Scope) core.Node {
-					return a.searchFilters(cx, tabs[g.selected.Get()])
+					controls := a.searchFilters(cx, tabs[g.selected.Get()])
+					if g.glassStripPadding != nil && controls == nil {
+						return core.View{Style: core.Style{Height: core.Pt(glassTabBottom - g.glassStripPadding.Bottom)}}
+					}
+					return controls
 				})
 				header := through(column(core.Style{}, "", strip, filters))
 				return searchResultsHeader(cx, header, func(*core.Scope) core.Node { return pages })
@@ -242,6 +277,13 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 			return l
 		}
 		g.listView = func(cx *core.Scope, i int, spec listSpec) core.Node {
+			if s.header != nil {
+				list := a.searchResultList(cx, tabs[i], spec)
+				if filters := a.searchFilters(cx, tabs[i]); filters != nil {
+					return s.header.GetUntracked().withFilters(cx, i, list, filters)
+				}
+				return list
+			}
 			if glass {
 				return a.searchResultList(cx, tabs[i], spec)
 			}

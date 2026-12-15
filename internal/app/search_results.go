@@ -98,13 +98,18 @@ const (
 	searchFilterChipLine core.Points = 18
 )
 
+func searchFilterPadding(cx *core.Scope) core.Points {
+	pillHeight := scaledPillHeight(cx, searchFilterChipLine, 32, 12)
+	return max(7, (optionMenuTouchHeight-pillHeight)/2)
+}
+
 func searchFilterBar(children ...core.Node) core.Node {
 	if !glassUI {
 		return row(core.Style{Height: core.Pt(56), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
 	}
 	return core.Func(func(cx *core.Scope) core.Node {
 		pillH := scaledPillHeight(cx, searchFilterChipLine, 32, 12)
-		barH := max(core.Points(48), pillH+14)
+		barH := pillH + 2*searchFilterPadding(cx)
 		return row(core.Style{Height: core.Pt(barH), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 12), Gap: 6, AlignItems: core.AlignCenter}, "", children...)
 	})
 }
