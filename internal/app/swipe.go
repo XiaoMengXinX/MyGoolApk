@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 // swipesByPan reports whether pages swipe by the pan rather than by the scroll view.
@@ -40,6 +41,9 @@ type headed struct {
 	viewport         *core.Signal[core.Points]
 	inset            func() core.Points
 	shift            core.Points
+	folds            []*core.Signal[core.Points]
+	filterHeights    []*core.Signal[core.Points]
+	editing          func() bool
 	tabBackdrop      *core.Signal[core.Points]
 	clearTabBackdrop bool
 	// ys follow the lists' offsets on the platform, which moves the head with
@@ -67,7 +71,7 @@ type headed struct {
 
 // newHeaded is a head over count lists that list returns the refs of, nil for
 // one not made yet, of which shown is in sight.
-func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, list func(i int) *core.Ref) *headed {
+func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll bool, list func(i int) *core.Ref) *headed {
 	h := &headed{shown: shown, count: count, list: list, head: core.NewSignal(cx, core.Points(0)), top: core.NewSignal(cx, core.Points(0)),
 		viewport: core.NewSignal(cx, core.Points(0)), inset: func() core.Points { return floatingTopInset(cx) },
 		offsets: map[int]core.Points{}, held: map[int]bool{}}
@@ -78,7 +82,13 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, list func(i i
 	}
 	h.rests, h.ends = make([]*core.Signal[core.Points], count), make([][2]core.Ref, count)
 	h.ys, h.pulls = make([]*core.AnimatedValue, count), make([]*core.AnimatedValue, count)
+	if foldOnScroll {
+		h.folds = make([]*core.Signal[core.Points], count)
+	}
 	for i := range h.rests {
+		if foldOnScroll {
+			h.folds[i] = core.NewSignal(cx, core.Points(0))
+		}
 		h.rests[i] = core.NewSignal(cx, core.Points(0))
 		h.ys[i] = core.NewAnimatedValue(cx, 0)
 		h.pulls[i] = core.NewAnimatedValue(cx, 0)
@@ -91,6 +101,11 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, list func(i i
 		}
 		lifts := make([]core.AnimatedNode, count)
 		for i, y := range h.ys {
+			if h.folds != nil {
+				positive := core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, head}, ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend})
+				lifts[i] = core.Mul(core.Constant(-1), core.DiffClamp(positive, 0, head))
+				continue
+			}
 			lifts[i] = core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, -head}, Extrapolate: core.ExtrapolateClamp})
 		}
 		return lifts
@@ -99,6 +114,9 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, list func(i i
 	cx.Effect(func() {
 		i := shown.Get()
 		h.shift = min(h.offsets[i], h.head.Get())
+		if h.folds != nil {
+			h.shift = h.folds[i].GetUntracked()
+		}
 		h.updateTabBackdrop()
 		h.follow(i - 1)
 		h.follow(i + 1)
@@ -128,6 +146,9 @@ func (h *headed) follow(i int) {
 	shift := h.shift
 	if h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != shift {
 		h.offsets[i] = shift
+		if h.folds != nil {
+			h.folds[i].Set(shift)
+		}
 		h.scrollTo(i, ref, shift)
 	}
 }
@@ -162,6 +183,34 @@ func (h *headed) fit(i int, ref *core.Ref) bool {
 // under the head, which a list that grew short would bring back.
 func (h *headed) totalHeight() core.Points { return h.top.Get() + h.inset() }
 
+func (h *headed) listTop(i int) core.Points {
+	if h.filterHeights != nil && h.filterHeights[i] != nil {
+		return h.totalHeight() + h.filterHeights[i].Get()
+	}
+	return h.totalHeight()
+}
+
+func (h *headed) withFilters(cx *core.Scope, i int, list, filters core.Node) core.Node {
+	if h.filterHeights == nil {
+		h.filterHeights = make([]*core.Signal[core.Points], h.count)
+	}
+	h.filterHeights[i] = core.NewSignal(cx, core.Points(0))
+	return core.View{Style: fill, Children: []core.Node{list, core.View{
+		Style:        core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
+		StyleFunc:    func() core.Style { return core.Style{Top: core.Pt(h.totalHeight()), Animated: h.lift()} },
+		OnLayout:     func(b core.Bounds) { h.filterHeights[i].Set(b.Size.Height) },
+		ScrollTarget: func() *core.Ref { return h.list(i) },
+		Children:     []core.Node{filters},
+	}}}
+}
+
+func (h *headed) visibleHeight(index int) core.Points {
+	if h.editing != nil && h.editing() {
+		return h.listTop(index)
+	}
+	return h.listTop(index) - h.folds[index].Get()
+}
+
 func (h *headed) updateTabBackdrop() {
 	if h.tabBackdrop == nil || h.clearTabBackdrop {
 		return
@@ -175,8 +224,8 @@ func (h *headed) updateTabBackdrop() {
 }
 
 func (h *headed) under(cx *core.Scope, i int, spec listSpec, rows func()) listSpec {
-	spec.header = core.View{Ref: &h.ends[i][0], StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.totalHeight())} }}
-	spec.refreshTop = h.totalHeight
+	spec.header = core.View{Ref: &h.ends[i][0], StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.listTop(i))} }}
+	spec.refreshTop = func() core.Points { return h.listTop(i) }
 	spec.footer = core.View{
 		Ref:       &h.ends[i][1],
 		StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.rests[i].Get())} },
@@ -269,7 +318,13 @@ func (h *headed) scrolled(i int) func(core.ScrollEvent) {
 		if e.Stale {
 			return
 		}
+		previous := h.offsets[i]
 		h.offsets[i] = max(0, e.Offset.Y)
+		shift := min(h.offsets[i], h.head.GetUntracked())
+		if h.folds != nil {
+			shift = min(shift, max(0, h.folds[i].GetUntracked()+(h.offsets[i]-previous)))
+			h.folds[i].Set(shift)
+		}
 		if h.held[i] {
 			return
 		}
@@ -277,7 +332,6 @@ func (h *headed) scrolled(i int) func(core.ScrollEvent) {
 			h.onScroll(i, h.offsets[i])
 		}
 		if i == h.shown.GetUntracked() {
-			shift := min(h.offsets[i], h.head.GetUntracked())
 			if shift == h.shift {
 				return
 			}
@@ -302,6 +356,9 @@ func (h *headed) scrollTo(i int, ref *core.Ref, y core.Points) {
 // lift moves the head up with the shown list, by as much as the list
 // scrolled up to the head's height.
 func (h *headed) lift() *core.AnimatedStyle {
+	if h.editing != nil && h.editing() {
+		return nil
+	}
 	lifts, i := h.lifts.Get(), h.shown.Get()
 	if i < 0 || i >= len(lifts) {
 		return nil
@@ -325,6 +382,11 @@ func (h *headed) view(cx *core.Scope, head, bar, pages core.Node) core.Node {
 		},
 	}
 	layers := []core.Node{column(fill, "", pages)}
+	if h.folds != nil {
+		layers = append(layers, core.View{PointerEvents: core.PointerEventsBoxNone, Style: fillAbs, StyleFunc: func() core.Style {
+			return core.Style{Top: core.Pt(h.visibleHeight(h.shown.Get()))}
+		}, Children: []core.Node{ui.Scrollbar{TestID: "channel-scrollbar", Scroll: func() *core.Ref { return h.list(h.shown.Get()) }}}})
+	}
 	if h.tabBackdrop != nil {
 		backdrop := glassTopBackdrop(cx)
 		backdrop.Style = core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)}

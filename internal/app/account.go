@@ -192,7 +192,7 @@ func (a *App) accountContent(cx *core.Scope) core.Node {
 			Style:         core.Style{FlexShrink: core.NoShrink},
 			StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8), Bottom: 6}} },
 			Children: []core.Node{
-				through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Edges{Left: 16, Right: 12}, Gap: 8, AlignItems: core.AlignCenter}, "",
+				through(row(core.Style{Height: core.Pt(glassChannelBarHeight(cx)), Padding: core.Edges{Left: 16, Right: 12}, Gap: 8, AlignItems: core.AlignCenter}, "",
 					core.Text{Content: "我的", Style: fill.Merge(core.Style{FontSize: zoomed(26), LineHeight: zoomed(32), FontWeight: 700}), Class: "text-on-surface"},
 					scan, core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }}, manage, settings,
 				)),

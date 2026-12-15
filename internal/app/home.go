@@ -8,6 +8,22 @@ import (
 
 // topBarHeight is the Material 3 small top app bar, as Google Play draws it.
 const topBarHeight core.Points = 56
+const phoneRootBarHeight core.Points = 48
+const phoneSearchHeight core.Points = 40
+
+func glassChannelGap(cx *core.Scope) core.Points {
+	if cx.Env().Idiom() == core.IdiomPhone {
+		return 10
+	}
+	return glassTabTop
+}
+
+func glassChannelBarHeight(cx *core.Scope) core.Points {
+	if cx.Env().Idiom() == core.IdiomPhone {
+		return scaledPillHeight(cx, 32, 40, 0)
+	}
+	return glassTopBarHeight
+}
 
 // topBar is the strip above a page: it keeps clear of the status bar and
 // holds a 56dp row.
@@ -79,15 +95,38 @@ func (a *App) homePage(cx *core.Scope) core.Node {
 			},
 		}
 	}
-	return column(fill, "bg-background",
-		a.homeTopBar(cx),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			g := a.home.Get()
-			g.trailing = iconAction(&symbols.Tune, "全部频道", channels.openPicker)
-			return g.view(cx, a.topics.view)
-		}),
-		channels.view(),
-	)
+	return column(fill, "bg-background", a.rootTabs(cx, a.home, a.homeTopBar(cx)), channels.view())
+}
+
+func (a *App) rootTabs(cx *core.Scope, group *core.Signal[*tabGroup], top core.Node) core.Node {
+	fixed := top
+	var folding core.Node
+	if cx.Env().Idiom() == core.IdiomPhone {
+		fixed, folding = a.underStatusBar(), top
+	}
+	return column(fill, "bg-background", fixed, core.Dynamic(func(cx *core.Scope) core.Node {
+		tabs := group.Get()
+		tabs.head = folding
+		tabs.foldOnScroll = folding != nil
+		if group == a.home {
+			var header *headed
+			tabs.bindHeader = func(h *headed) { header = h }
+			tabs.trailing = iconAction(&symbols.Tune, "全部频道", func() {
+				if header != nil {
+					a.channels.folded = header.folds[header.shown.GetUntracked()].GetUntracked()
+				}
+				a.channels.openPicker()
+			})
+		}
+		return tabs.view(cx, a.topics.view)
+	}))
+}
+
+func (a *App) rootBarRow(children ...core.Node) core.Node {
+	if a.cx.Env().Idiom() != core.IdiomPhone {
+		return a.topBar(children...)
+	}
+	return row(core.Style{Height: core.Pt(phoneRootBarHeight), Padding: core.Edges{Left: 16, Right: 4}, Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
 }
 
 func (a *App) homeTopBar(cx *core.Scope) core.Node {
@@ -121,7 +160,7 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 			Style:         core.Style{FlexShrink: core.NoShrink},
 			StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8)}} },
 			Children: []core.Node{
-				through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
+				through(row(core.Style{Height: core.Pt(glassChannelBarHeight(cx)), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
 					account, searchBtn,
 					actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
 						popupAction(&symbols.Comment, "发动态", a.openCompose),
@@ -139,26 +178,29 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 			},
 		}
 	}
-	return a.topBar(
-		tap("账号", func() { a.tab.Set(3) }, core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, AlignItems: core.AlignCenter,
-			JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", a.accountAvatar(cx, 32)),
-		tap("搜索", a.openSearch, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24, Padding: core.Symmetric(0, 16),
-			Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
-			icon(&symbols.Search, 24, "text-on-surface-variant"),
-			core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)}),
-		actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
-			popupAction(&symbols.Comment, "发动态", a.openCompose),
-			popupAction(&symbols.Article, "写图文", func() {
-				if a.requireLogin() {
-					a.push(routeComposeArticle, "")
-				}
-			}),
-			popupAction(&symbols.Folder, "草稿箱", func() {
-				if a.requireLogin() {
-					a.push(routeComposeDrafts, "")
-				}
-			})),
-	)
+	account := tap("账号", func() { a.tab.Set(3) }, core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, AlignItems: core.AlignCenter,
+		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", a.accountAvatar(cx, 32))
+	searchHeight := core.Points(48)
+	if cx.Env().Idiom() == core.IdiomPhone {
+		searchHeight = phoneSearchHeight
+	}
+	search := tap("搜索", a.openSearch, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(searchHeight), CornerRadius: searchHeight / 2, Padding: core.Symmetric(0, 16),
+		Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
+		icon(&symbols.Search, 24, "text-on-surface-variant"),
+		core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)})
+	compose := actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
+		popupAction(&symbols.Comment, "发动态", a.openCompose),
+		popupAction(&symbols.Article, "写图文", func() {
+			if a.requireLogin() {
+				a.push(routeComposeArticle, "")
+			}
+		}),
+		popupAction(&symbols.Folder, "草稿箱", func() {
+			if a.requireLogin() {
+				a.push(routeComposeDrafts, "")
+			}
+		}))
+	return a.rootBarRow(account, search, compose)
 }
 
 // pageHeader is the top bar of the digital and discovery pages.
@@ -170,14 +212,14 @@ func (a *App) rootTopBar(title string) core.Node {
 			Style:         core.Style{FlexShrink: core.NoShrink},
 			StyleFunc:     func() core.Style { return core.Style{Padding: core.Edges{Top: max(env.SafeArea().Top, 8)}} },
 			Children: []core.Node{
-				through(row(core.Style{Height: core.Pt(glassTopBarHeight), Padding: core.Edges{Left: 16, Right: 12}, Gap: 8, AlignItems: core.AlignCenter}, "",
+				through(row(core.Style{Height: core.Pt(glassChannelBarHeight(a.cx)), Padding: core.Edges{Left: 16, Right: 12}, Gap: 8, AlignItems: core.AlignCenter}, "",
 					core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(core.Style{FontSize: zoomed(26), LineHeight: zoomed(32), FontWeight: 700})},
 					glassCircleButton(&symbols.Search, "搜索", "text-on-surface", a.openSearch),
 				)),
 			},
 		}
 	}
-	return a.topBar(
+	return a.rootBarRow(
 		core.Text{Content: title, Class: "text-on-surface", Style: fill.Merge(textStyle(textTitle, 400))},
 		iconAction(&symbols.Search, "搜索", a.openSearch),
 	)

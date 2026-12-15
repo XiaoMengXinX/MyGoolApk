@@ -16,6 +16,7 @@ const builtInHomeChannels = headlineTab + 1
 
 type homeChannelPicker struct {
 	a        *App
+	folded   core.Points
 	open     *core.Signal[bool]
 	editing  *core.Signal[bool]
 	draft    *core.Signal[[]pageTab]
@@ -111,7 +112,9 @@ func (p *homeChannelPicker) view() core.Node {
 	top := func() core.Points {
 		h := topBarHeight
 		if glass {
-			h = glassTopBarHeight + glassTabTop
+			h = glassChannelBarHeight(p.a.cx) + glassChannelGap(p.a.cx)
+		} else if env.Idiom() == core.IdiomPhone {
+			h = phoneRootBarHeight - p.folded
 		}
 		return max(env.SafeArea().Top, 8) + h
 	}

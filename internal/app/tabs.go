@@ -106,7 +106,9 @@ type tabGroup struct {
 	// pushed says the group is on a page pushed over the shell.
 	pushed bool
 	// head, when set, is above the tabs and scrolls away with the shown list.
-	head core.Node
+	head         core.Node
+	bindHeader   func(*headed)
+	foldOnScroll bool
 	// liquidSort animates the handoff from a topic's sort chips to its tab bar.
 	liquidSort bool
 	selected   *core.Signal[int]
@@ -124,7 +126,8 @@ type tabGroup struct {
 	// topBar, when set on iOS Liquid Glass, floats above the tab strip over the pager.
 	topBar core.Node
 	// wrapStrip lays out the strip and pager inside a page's own header.
-	wrapStrip func(cx *core.Scope, strip, pager core.Node) core.Node
+	wrapStrip         func(cx *core.Scope, strip, pager core.Node) core.Node
+	glassStripPadding *core.Edges
 }
 
 // scrollToTop shows the first row of the selected tab.
@@ -271,16 +274,19 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 				webScrolls[i] = new(core.Ref)
 			}
 		}
-		over = newHeaded(cx, g.selected, len(g.tabs), func(i int) *core.Ref {
+		over = newHeaded(cx, g.selected, len(g.tabs), g.foldOnScroll, func(i int) *core.Ref {
 			if ref := webScrolls[i]; ref != nil {
 				return ref
 			}
 			return listRefs[i].Get()
 		})
 		over.clearTabBackdrop = g.liquidSort
+		if g.bindHeader != nil {
+			g.bindHeader(over)
+		}
 	}
 	var sorts []tabSort
-	if over != nil && g.trailing == nil {
+	if over != nil && over.folds == nil && g.trailing == nil {
 		sorts = make([]tabSort, len(g.tabs))
 		for i := range sorts {
 			sorts[i] = tabSort{card: core.NewSignal[*backend.Card](cx, nil), height: core.NewSignal(cx, core.Points(0))}
@@ -314,11 +320,19 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					return built
 				},
 				Then: func(cx *core.Scope) core.Node {
+					fixedPage := func(content core.Node) core.Node {
+						if over == nil {
+							return content
+						}
+						return column(fill, "", core.View{StyleFunc: func() core.Style {
+							return core.Style{Height: core.Pt(over.totalHeight()), FlexShrink: core.NoShrink}
+						}}, content)
+					}
 					if g.tabs[i].Kind == tabTopics {
-						return topics(cx)
+						return fixedPage(topics(cx))
 					}
 					if g.tabs[i].Kind == tabLocal {
-						return g.local(cx, i)
+						return fixedPage(g.local(cx, i))
 					}
 					if g.tabs[i].Kind == tabWeb {
 						if android && over != nil {
@@ -354,16 +368,20 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 								l.p.ensure()
 							})
 						}
-						if over != nil {
-							listRefs[i].Set(&l.p.list)
-							spec = over.under(cx, i, spec, func() { l.p.items.Get(); l.p.loaded.Get() })
+						bind := func(scope *core.Scope, page *pageList) listSpec {
+							if over == nil {
+								return spec
+							}
+							listRefs[i].Set(&page.p.list)
+							spec.hideIndicator = over.folds != nil
+							return over.under(scope, i, spec, func() { page.p.items.Get(); page.p.loaded.Get() })
 						}
-						switch g.tabs[i].URL {
-						case backend.ProductCategoriesURL:
-							return g.a.productCatalog(cx, l, spec)
+						if g.tabs[i].URL == backend.ProductCategoriesURL {
+							return g.a.productCatalog(cx, l, bind, over, i)
 						}
+						spec = bind(cx, l)
 						if l.deviceEnvironment != nil {
-							spec.header = g.a.currentDeviceRating(cx, l, func() bool { return g.selected.Get() == i })
+							spec.header = core.Group{spec.header, g.a.currentDeviceRating(cx, l, func() bool { return g.selected.Get() == i })}
 						}
 						if g.listView != nil {
 							return g.listView(cx, i, spec)
@@ -375,7 +393,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					}
 					if g.tabs[i].Kind == tabFollow {
 						return core.Show{When: g.a.usesLocalFollows, Then: func(cx *core.Scope) core.Node {
-							return g.a.localFollowsList(cx, listSpec{pushed: g.pushed})
+							return fixedPage(g.a.localFollowsList(cx, listSpec{pushed: g.pushed}))
 						}, Else: tabBody}
 					}
 					return tabBody(cx)
@@ -543,6 +561,11 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 			barChildren = append(barChildren, trailing)
 		}
 		barStyle := core.Style{Padding: core.Edges{Left: glassBarGutter, Right: glassBarGutter, Top: glassTabTop, Bottom: glassTabBottom}, Gap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}
+		if padding := g.glassStripPadding; padding != nil {
+			barStyle.Padding.Top, barStyle.Padding.Bottom = padding.Top, padding.Bottom
+		} else if g.topBar != nil {
+			barStyle.Padding.Top = glassChannelGap(cx)
+		}
 		if g.liquidSort && isIOSGlass(cx) {
 			barStyle.MinHeight = core.Pt(max(optionMenuTouchHeight, capsuleH) + glassTabTop + glassTabBottom)
 		}

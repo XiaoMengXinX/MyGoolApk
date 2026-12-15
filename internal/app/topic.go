@@ -409,7 +409,7 @@ func (a *App) listPage(cx *core.Scope, param string) core.Node {
 		return centeredPage(a.recentVisitsPage(cx, title))
 	case backend.ProductCategoriesURL:
 		return centeredPage(a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node {
-			return a.productCatalog(cx, a.newPageList(cx, url, title, nil, 0, ""), listSpec{pushed: true})
+			return a.productCatalog(cx, a.newPageList(cx, url, title, nil, 0, ""), func(*core.Scope, *pageList) listSpec { return listSpec{pushed: true} }, nil, 0)
 		}))
 	case backend.TradeBrandsURL:
 		return centeredPage(a.tradeBrandsPage(cx, title))

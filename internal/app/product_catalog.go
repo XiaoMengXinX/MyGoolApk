@@ -9,7 +9,7 @@ import (
 )
 
 // productCatalog keeps the category rail visible as the selected product grid scrolls.
-func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core.Node {
+func (a *App) productCatalog(cx *core.Scope, root *pageList, bind func(*core.Scope, *pageList) listSpec, over *headed, index int) core.Node {
 	root.p.ensure()
 	picked := core.NewSignal(cx, 0)
 	followed := core.NewSignalFunc(cx, map[string]bool{}, nil)
@@ -65,6 +65,7 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 				lists[e.URL] = l
 			}
 			root.catalogSelection = l
+			spec := bind(body, l)
 			spec.empty, spec.bottom = "暂无数码产品", 8
 			width := core.NewSignal(body, core.Points(0))
 			spec.width = width
@@ -105,10 +106,12 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, spec listSpec) core
 			}
 			return row(fill, "bg-surface-container-low", sidebar, column(fill, "bg-surface-container-low", content))
 		}
-		return row(fill, "",
-			core.Scroll{HideIndicator: true, Class: "bg-background", Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
-				Children: []core.Node{column(core.Style{Gap: 4, Padding: core.Symmetric(6, 6), PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", rail...)}},
-			column(fill, "bg-surface-container-low", content))
+		sidebar := core.Scroll{HideIndicator: true, Class: "bg-background", Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
+			Children: []core.Node{column(core.Style{Gap: 4, Padding: core.Symmetric(6, 6), PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", rail...)}}
+		if over != nil && over.folds != nil {
+			sidebar.StyleFunc = func() core.Style { return core.Style{Margin: core.Edges{Top: over.visibleHeight(index)}} }
+		}
+		return row(fill, "", sidebar, column(fill, "bg-surface-container-low", content))
 	})
 }
 

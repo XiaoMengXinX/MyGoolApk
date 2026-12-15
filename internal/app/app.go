@@ -260,7 +260,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 					return g.view(cx, topics)
 				})
 			}
-			return column(fill, "bg-background", a.rootTopBar("数码"), core.Dynamic(func(cx *core.Scope) core.Node { return a.digital.Get().view(cx, topics) }))
+			return a.rootTabs(cx, a.digital, a.rootTopBar("数码"))
 		}},
 		{title: "发现", sfSymbol: "safari", outline: &symbols.Explore, filled: &symbols.ExploreFill, content: func(cx *core.Scope) core.Node {
 			if isGlassUI(cx) {
@@ -270,7 +270,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 					return g.view(cx, topics)
 				})
 			}
-			return column(fill, "bg-background", a.rootTopBar("发现"), core.Dynamic(func(cx *core.Scope) core.Node { return a.discovery.Get().view(cx, topics) }))
+			return a.rootTabs(cx, a.discovery, a.rootTopBar("发现"))
 		}},
 		{title: "我的", sfSymbol: "person", outline: &symbols.Person, filled: &symbols.PersonFill, content: a.mePage,
 			unread: func() int { return a.account.unread.Get().Total() }, eager: true},

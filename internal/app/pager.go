@@ -371,7 +371,8 @@ type listSpec struct {
 	onRefresh func()
 	noRefresh bool
 	// refreshTop leaves room for a header over the list's viewport.
-	refreshTop func() core.Points
+	refreshTop    func() core.Points
+	hideIndicator bool
 	// onScroll hears the list scroll.
 	onScroll func(core.ScrollEvent)
 	// offset follows the list's offset on the platform's main thread.
@@ -495,7 +496,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 		Count:         count,
 		EstimatedSize: estimatedSize,
 		Inverted:      spec.inverted,
-		HideIndicator: hideGlassBar,
+		HideIndicator: hideGlassBar || spec.hideIndicator,
 		Header:        inset(core.Group(header)),
 		Footer:        inset(footerNode),
 		Key: func(i int) any {

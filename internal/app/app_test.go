@@ -332,6 +332,107 @@ func openCard(app *nsgotest.App) {
 // shows reports whether a view matches sel.
 func shows(app *nsgotest.App, sel string) bool { return len(app.Query(sel)) > 0 }
 
+func TestPhoneHomeSearchFoldsAboveTabs(t *testing.T) {
+	for _, platform := range []core.OS{core.OSAndroid, core.OSIOS} {
+		root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+			return &columnPages{fakeBackend: newFakeBackend()}, nil
+		})
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "follow"}, DisableLiquidGlass: true}); err != nil {
+				t.Fatal(err)
+			}
+			return root(cx)
+		}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{
+			OS: platform, Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}, ReduceMotion: true,
+		}))
+		settle(app)
+		post := app.WaitFor("text:动态100", time.Second)
+		list := fmt.Sprintf("view:%d", detailList(t, post).ID)
+		tabY := func() core.Points { return app.Find("role:tab 头条").WindowFrame().Origin.Y }
+		startY := tabY()
+		search := app.Find("role:button 搜索").WindowFrame()
+		if startY != 44+48 || post.WindowFrame().Origin.Y < startY || search.Size.Height != 40 || search.Origin.X <= app.Find("role:button 账号").WindowFrame().Origin.X {
+			t.Fatalf("%v: unexpected home header at %v", platform, startY)
+		}
+		checkBar := func() {
+			bar := app.QueryMounted("id:channel-scrollbar")[0].WindowFrame()
+			if bar.Origin.Y != tabY()+49 {
+				t.Errorf("%v: scrollbar at %v, tabs at %v", platform, bar, tabY())
+			}
+		}
+		checkBar()
+		app.Scroll(list, 24)
+		settle(app)
+		checkBar()
+		app.Scroll(list, 216)
+		settle(app)
+		checkBar()
+		if tabY() != 44 {
+			t.Errorf("%v: pinned tabs at %v", platform, tabY())
+		}
+		checkPicker := func() {
+			y := tabY()
+			app.Press("role:button 全部频道")
+			app.FastForward(time.Second)
+			if closeY := app.Find("role:button 关闭全部频道").WindowFrame().Origin.Y; closeY != y+4 {
+				t.Errorf("%v: channel picker close button at %v, tabs at %v", platform, closeY, y)
+			}
+			app.Press("role:button 关闭全部频道")
+			app.FastForward(time.Second)
+		}
+		checkPicker()
+		app.Scroll(list, -64)
+		settle(app)
+		checkBar()
+		if tabY() != startY {
+			t.Errorf("%v: tabs returned to %v, want %v", platform, tabY(), startY)
+		}
+		checkPicker()
+		app.Scroll(list, 200)
+		settle(app)
+		app.Press("role:tab 首页")
+		app.FastForward(time.Second)
+		settle(app)
+		if tabY() != startY {
+			t.Errorf("%v: header stayed folded after returning to top", platform)
+		}
+	}
+}
+
+func TestPhoneCatalogHeaderTracksSelectedCategory(t *testing.T) {
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return catalogBackend{newFakeBackend()}, nil
+	}), nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone, ReduceMotion: true}))
+	settle(app)
+	app.Press("role:tab 数码")
+	settle(app)
+	app.Press("role:tab 数码库")
+	settle(app)
+	tabY := func() core.Points { return app.Find("role:tab 数码库").WindowFrame().Origin.Y }
+	railY := func() core.Points { return app.Find("role:tab 热门分类").WindowFrame().Origin.Y }
+	startY, gap := tabY(), railY()-tabY()
+	checkAlignment := func() {
+		t.Helper()
+		bar := app.Find("id:channel-scrollbar").WindowFrame()
+		if railY()-tabY() != gap || bar.Origin.Y != tabY()+49 {
+			t.Fatalf("tabs %v, category rail %v, scrollbar %v", tabY(), railY(), bar)
+		}
+	}
+	list := detailList(t, app.Find("text:手机甲"))
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), 48)
+	settle(app)
+	if tabY() >= startY {
+		t.Fatal("catalog header did not fold")
+	}
+	checkAlignment()
+	app.Press("role:tab 平板分类")
+	settle(app)
+	checkAlignment()
+	if app.Find("text:平板甲").WindowFrame().Origin.Y < tabY()+48 {
+		t.Fatal("first product is behind the tabs after switching categories")
+	}
+}
+
 func TestHomeShowsTheHeadlineFeed(t *testing.T) {
 	app := start(t, newFakeBackend())
 	if !shows(app, "text:第一条") {

@@ -122,7 +122,7 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 	}
 	tab := core.NewSignal(cx, selected)
 	// The profile is over the tabs' lists and scrolls away with the shown one.
-	over := newHeaded(cx, tab, len(lists), func(i int) *core.Ref { return &lists[i].list })
+	over := newHeaded(cx, tab, len(lists), false, func(i int) *core.Ref { return &lists[i].list })
 	slide := newTabSlide(cx, core.NewSignal(cx, core.Points(0)), len(lists))
 	pages := tabPages(cx, tab, slide, func(cx *core.Scope, i int) core.Node {
 		p := lists[i]
