@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -112,11 +113,37 @@ func (a *App) refreshUnread() {
 	gen := s.gen
 	s.unreadGen++
 	unreadGen := s.unreadGen
-	background(a, a.backend.UnreadCounts, func(unread backend.UnreadCounts, err error) {
+	hidden := a.local.HiddenServiceNotices[s.uid.GetUntracked()]
+	background(a, func(ctx context.Context) (backend.UnreadCounts, error) {
+		unread, err := a.backend.UnreadCounts(ctx)
+		if err == nil && unread.Service > 0 && len(hidden) > 0 {
+			if groups, err := a.backend.NoticeSenders(ctx); err == nil {
+				unread = visibleUnread(unread, groups, hidden)
+			}
+		}
+		return unread, err
+	}, func(unread backend.UnreadCounts, err error) {
 		if err == nil && gen == s.gen && unreadGen == s.unreadGen {
 			s.unread.Set(unread)
 		}
 	})
+}
+
+func visibleUnread(u backend.UnreadCounts, groups []backend.NoticeSender, hidden []string) backend.UnreadCounts {
+	total, muted := 0, 0
+	for _, g := range groups {
+		total += g.Unread
+		if slices.Contains(hidden, g.Kind) {
+			muted += g.Unread
+		}
+	}
+	if total == u.Service {
+		if u.Badge >= u.Service+u.Messages {
+			u.Badge -= muted
+		}
+		u.Service -= muted
+	}
+	return u
 }
 
 // accountAvatar is the signed-in user's picture, or a gray disc for a guest.

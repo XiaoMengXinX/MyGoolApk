@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // Lists of the message center opened from its entries, as the ids of
@@ -26,11 +27,7 @@ type messageCenter struct {
 	notices, likes, follows *pager[backend.Notification]
 	conversations           *pager[backend.Conversation]
 	updating                *core.Signal[bool]
-	// senders are the senders of service notices, sender the kind of the one
-	// shown, and service its notices.
-	senders *core.Signal[[]backend.NoticeSender]
-	sender  *core.Signal[string]
-	service *pager[backend.Notification]
+	sender                  *core.Signal[string]
 }
 
 func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
@@ -53,43 +50,14 @@ func (a *App) newMessageCenter(cx *core.Scope) *messageCenter {
 		a.watchBlocks(cx, p.refilter)
 		return p
 	}
-	m := &messageCenter{
+	return &messageCenter{
 		notices:       notices(backend.NoticesAll),
 		likes:         notices(backend.NoticesLikes),
 		follows:       notices(backend.NoticesFollows),
 		conversations: a.newConversationPager(cx),
 		updating:      core.NewSignal(cx, false),
-		senders:       core.NewSignalFunc(cx, []backend.NoticeSender(nil), nil),
 		sender:        core.NewSignal(cx, ""),
 	}
-	m.service = newBatchPager(cx, func(page int, cursor backend.ListCursor) func(context.Context) (pageBatch[backend.Notification], error) {
-		selected := m.sender.GetUntracked()
-		return func(ctx context.Context) (pageBatch[backend.Notification], error) {
-			sender := selected
-			var senders []backend.NoticeSender
-			if sender == "" {
-				var err error
-				senders, err = a.backend.NoticeSenders(ctx)
-				if err != nil || len(senders) == 0 {
-					return pageBatch[backend.Notification]{}, err
-				}
-				sender = senders[0].Kind
-			}
-			r, err := a.backend.ServiceNotices(ctx, sender, page, cursor)
-			batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}
-			if page == 1 {
-				batch.apply = func() {
-					if senders != nil {
-						m.senders.Set(senders)
-						m.sender.Set(sender)
-					}
-					a.refreshUnread()
-				}
-			}
-			return batch, err
-		}
-	}, func(n backend.Notification) string { return n.ID })
-	return m
 }
 
 func (a *App) newConversationPager(cx *core.Scope) *pager[backend.Conversation] {
@@ -238,7 +206,7 @@ func (a *App) noticesPage(cx *core.Scope, id string) core.Node {
 	case noticesFollows:
 		return a.screen(titled("关注"), nil, a.noticeList(cx, m.follows, listSpec{pushed: true, empty: "暂无新关注"}))
 	case noticesService:
-		return a.screen(titled("服务通知"), nil, a.serviceNotices(cx))
+		return a.serviceNotices(cx)
 	}
 	return a.conversationsPage(cx)
 }
@@ -263,34 +231,129 @@ func (a *App) noticeRow(cx *core.Scope, get func() backend.Notification, _ core.
 // serviceNotices are the notices of the site itself: a chip for each of
 // their senders over the notices of the picked one.
 func (a *App) serviceNotices(cx *core.Scope) core.Node {
-	m := a.messages
-	if m.service.started {
-		m.service.reload()
-	}
-	chips := core.Dynamic(func(cx *core.Scope) core.Node {
-		senders := m.senders.Get()
+	groups := core.NewResource(cx, nil, func(ctx context.Context, _ struct{}, _ core.ResourceInfo) ([]backend.NoticeSender, error) {
+		return a.backend.NoticeSenders(ctx)
+	})
+	uid := a.account.uid.GetUntracked()
+	hidden := core.NewSignalFunc(cx, a.local.HiddenServiceNotices[uid], nil)
+	selected := a.messages.sender
+	visible := core.NewMemoFunc(cx, func() []backend.NoticeSender {
+		senders, _ := groups.Get()
+		off := hidden.Get()
+		return slices.DeleteFunc(slices.Clone(senders), func(g backend.NoticeSender) bool { return slices.Contains(off, g.Kind) })
+	}, nil)
+	current := core.NewMemo(cx, func() string {
+		senders := visible.Get()
 		if len(senders) == 0 {
-			return core.Group{}
+			return ""
+		}
+		kind := selected.Get()
+		if slices.ContainsFunc(senders, func(g backend.NoticeSender) bool { return g.Kind == kind }) {
+			return kind
+		}
+		return senders[0].Kind
+	})
+	editing := core.NewSignal(cx, false)
+	manage := func() {
+		diaglog.Infof("notifications: opened service categories")
+		editing.Set(true)
+	}
+	settings := core.Dynamic(func(*core.Scope) core.Node {
+		senders, _ := groups.Get()
+		if len(senders) == 0 {
+			return nil
+		}
+		return iconAction(&symbols.Settings, "通知类别", manage)
+	})
+	sheet := sheetFor(editing.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
+		senders, _ := groups.Get()
+		return a.serviceCategorySheet(cx, open, senders, hidden.GetUntracked(), func(next []string) {
+			diaglog.Infof("notifications: closed service categories hidden=%d", len(next))
+			editing.Set(false)
+			if slices.Equal(next, hidden.GetUntracked()) {
+				return
+			}
+			if a.local.HiddenServiceNotices == nil {
+				a.local.HiddenServiceNotices = make(map[string][]string)
+			}
+			a.local.HiddenServiceNotices[uid] = next
+			a.saveLocalState()
+			selected.Set(current.GetUntracked())
+			hidden.Set(next)
+			a.refreshUnread()
+		})
+	})
+	chips := core.Dynamic(func(cx *core.Scope) core.Node {
+		senders := visible.Get()
+		if len(senders) == 0 {
+			return nil
 		}
 		kids := make([]core.Node, len(senders))
 		for i, sender := range senders {
-			kids[i] = compactChip(sender.Name, func() bool { return m.sender.Get() == sender.Kind }, func() {
-				if m.sender.GetUntracked() != sender.Kind {
-					m.sender.Set(sender.Kind)
-					m.service.reset()
-				}
+			kids[i] = compactChip(sender.Name, func() bool { return current.Get() == sender.Kind }, func() {
+				diaglog.Infof("notifications: selected service category index=%d", i)
+				selected.Set(sender.Kind)
 			})
 		}
 		return sideScroll{Style: core.Style{FlexGrow: 0}, Children: []core.Node{
 			row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8}, "", kids...)}}
 	})
+	body := core.Dynamic(func(cx *core.Scope) core.Node {
+		if groups.Loading() {
+			return topLoading()
+		}
+		if err := groups.Err(); err != nil {
+			return statusBlock("加载失败", err.Error(), "重试", groups.Refetch)
+		}
+		if senders, _ := groups.Get(); len(senders) == 0 {
+			return statusBlock("暂无通知", "", "刷新", groups.Refetch)
+		}
+		kind := current.Get()
+		if kind == "" {
+			return statusBlock("已隐藏所有通知类别", "", "管理通知类别", manage)
+		}
+		return a.serviceNoticeList(cx, kind)
+	})
+	return a.screen(titled("服务通知"), settings, chips, body, sheet)
+}
+
+func (a *App) serviceCategorySheet(cx *core.Scope, open func() bool, senders []backend.NoticeSender, hidden []string, save func([]string)) core.Node {
+	draft := core.NewSignalFunc(cx, hidden, nil)
+	close := func() { save(draft.GetUntracked()) }
+	rows := make([]core.Node, 0, len(senders))
+	for _, sender := range senders {
+		rows = append(rows, toggleOptionRow(sender.Name, "", func() bool {
+			return !slices.Contains(draft.Get(), sender.Kind)
+		}, nil, func(on bool) {
+			off := slices.DeleteFunc(slices.Clone(draft.GetUntracked()), func(kind string) bool { return kind == sender.Kind })
+			if !on {
+				off = append(off, sender.Kind)
+			}
+			draft.Set(off)
+		}))
+	}
+	header := row(core.Style{AlignItems: core.AlignCenter}, "", label("通知类别", textTitle, 500, "text-on-surface"), spacer, textButton("完成", close))
+	return a.bottomSheetWithHeader(open, close, header,
+		label("仅在本机隐藏当前账号的通知，重新开启后可查看历史消息。", textSecondary, 400, "text-on-surface-variant"),
+		sheetScroll(core.Scroll{StyleFunc: func() core.Style { return core.Style{MaxHeight: core.Pt(cx.Env().Window().Height / 2)} }, Children: []core.Node{sheetRows(rows...)}}))
+}
+
+func (a *App) serviceNoticeList(cx *core.Scope, sender string) core.Node {
+	p := newCursorPager(cx, func(ctx context.Context, page int, cursor backend.ListCursor) (pageBatch[backend.Notification], error) {
+		r, err := a.backend.ServiceNotices(ctx, sender, page, cursor)
+		batch := pageBatch[backend.Notification]{items: r.Items, hasMore: r.HasMore, cursor: r.Cursor}
+		if page == 1 {
+			batch.apply = a.refreshUnread
+		}
+		return batch, err
+	}, func(n backend.Notification) string { return n.ID })
 	// On glass the help buttons float over the list's end, which leaves room for them.
 	glass := isGlassUI(cx)
 	spec := listSpec{empty: "暂无通知"}
 	if glass {
 		spec.bottom = 72
 	}
-	list := pagerList(cx, m.service, spec,
+	list := pagerList(cx, p, spec,
 		func(cx *core.Scope, get func() backend.Notification, _ core.ListRow) core.Node {
 			body := column(core.Style{Padding: core.Symmetric(12, 16), Gap: 6}, "",
 				row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
@@ -309,17 +372,17 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 				tap("通知", func() { a.openURL(get().URL) }, core.Style{CornerRadius: 12}, "bg-surface-container-low", body))
 		})
 	if glass {
-		return column(fill, "", chips, core.View{Style: fill, Children: []core.Node{list, a.serviceNoticeActions(true)}})
+		return core.View{Style: fill, Children: []core.Node{list, a.serviceNoticeActions(sender, true)}}
 	}
-	return column(fill, "", chips, list, a.serviceNoticeActions(false))
+	return column(fill, "", list, a.serviceNoticeActions(sender, false))
 }
 
 // serviceNoticeActions are a sender's help links: a bar under the list, or
 // on glass, buttons floating over its end.
-func (a *App) serviceNoticeActions(floating bool) core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
+func (a *App) serviceNoticeActions(sender string, floating bool) core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
 		var actions []core.Node
-		switch a.messages.sender.Get() {
+		switch sender {
 		case "notify_system":
 			help := func(title, query string) core.Node {
 				return textButton(title, func() { a.openServiceHelp(cx, title, query) })

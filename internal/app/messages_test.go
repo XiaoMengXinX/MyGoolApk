@@ -188,6 +188,104 @@ func TestServiceNotificationActionsFollowSelectedGroup(t *testing.T) {
 	}
 }
 
+type filteredServiceBackend struct {
+	serviceMessagesBackend
+	secretaryRequests atomic.Int32
+}
+
+func (b *filteredServiceBackend) NoticeSenders(ctx context.Context) ([]backend.NoticeSender, error) {
+	groups, err := b.serviceMessagesBackend.NoticeSenders(ctx)
+	groups[0].Unread, groups[2].Unread = 7, 2
+	return groups, err
+}
+
+func (b *filteredServiceBackend) UnreadCounts(context.Context) (backend.UnreadCounts, error) {
+	return backend.UnreadCounts{Service: 9, Messages: 3, Badge: 12}, nil
+}
+
+func (b *filteredServiceBackend) ServiceNotices(_ context.Context, sender string, _ int, _ backend.ListCursor) (backend.NotificationPage, error) {
+	if sender == "notify_xms_v18" {
+		b.secretaryRequests.Add(1)
+	}
+	return backend.NotificationPage{Items: []backend.Notification{{ID: "1", Summary: "内容-" + sender}}}, nil
+}
+
+func TestServiceNoticeCategories(t *testing.T) {
+	b := &filteredServiceBackend{serviceMessagesBackend: serviceMessagesBackend{newFakeBackend()}}
+	b.uid = "10"
+	var dir string
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		dir = cx.DataDir()
+		s := loadLocalState(dir)
+		s.HiddenServiceNotices = map[string][]string{"10": {"notify_xms_v18"}, "11": {"notify_system"}}
+		if err := writeLocalState(dir, s); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(360, 760), nsgotest.Environment(core.Environment{OS: core.OSAndroid}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.WaitFor("text:/^5$/ >> nth=0", time.Second)
+	app.Press("role:button 消息")
+	app.WaitFor("role:button 服务通知 >> text:/^2$/", time.Second)
+	app.Press("role:button 服务通知")
+	app.WaitFor("text:内容-notify_system", time.Second)
+	if shows(app, "role:button 酷安小秘书") || b.secretaryRequests.Load() != 0 {
+		t.Fatal("opened a hidden category")
+	}
+	app.Press("role:button 通知类别")
+	app.WaitFor("role:switch 系统消息", time.Second)
+	if app.Find("role:switch 酷安小秘书").Props.Checked {
+		t.Fatal("hidden category appears enabled")
+	}
+	app.Press("role:switch 酷安小秘书")
+	app.Press("role:button 完成")
+	app.WaitForGone("role:dialog", time.Second)
+	app.Find("role:button 酷安小秘书")
+	app.Find("text:内容-notify_system")
+	if b.secretaryRequests.Load() != 0 {
+		t.Fatal("re-enabling an earlier category opened its messages")
+	}
+	app.Press("role:button 通知类别")
+	app.Press("role:switch 酷安小秘书")
+	app.Press("role:switch 系统消息")
+	app.Press("role:switch 活动消息")
+	app.Press("role:button 完成")
+	app.WaitFor("text:已隐藏所有通知类别", time.Second)
+	app.WaitForGone("role:dialog", time.Second)
+	if shows(app, "role:button 常见问题") || shows(app, "text:内容-notify_system") {
+		t.Fatal("hidden category content or actions are still visible")
+	}
+	app.Press("role:button 管理通知类别")
+	app.Press("role:switch 酷安小秘书")
+	app.Press("role:button 完成")
+	app.WaitFor("text:内容-notify_xms_v18", time.Second)
+	if b.secretaryRequests.Load() != 1 {
+		t.Fatal("expected one request when re-enabling a category")
+	}
+	got := loadLocalState(dir).HiddenServiceNotices
+	if !slices.Equal(got["10"], []string{"notify_system", "notify_activity"}) || !slices.Equal(got["11"], []string{"notify_system"}) {
+		t.Fatalf("saved categories = %v", got)
+	}
+}
+
+func TestServiceNoticeBadgeKeepsOtherUnread(t *testing.T) {
+	u := backend.UnreadCounts{Service: 3, Messages: 2, Likes: 4, Badge: 9}
+	groups := []backend.NoticeSender{{Kind: "notify_xms_v18", Unread: 3}}
+	hidden := []string{"notify_xms_v18"}
+	if got := visibleUnread(u, groups, hidden); got.Service != 0 || got.Total() != 6 || got.Messages != 2 || got.Likes != 4 {
+		t.Fatalf("unexpected badges: %+v", got)
+	}
+	u.Badge = 4
+	if got := visibleUnread(u, groups, hidden); got.Service != 0 || got.Total() != u.Badge {
+		t.Fatalf("inconsistent total affected other unread messages: %+v", got)
+	}
+	groups[0].Unread = 2
+	if got := visibleUnread(u, groups, hidden); got != u {
+		t.Fatalf("inconsistent counts changed the badges: %+v", got)
+	}
+}
+
 type blockedMessagesBackend struct{ *fakeBackend }
 
 func (b blockedMessagesBackend) BlockRules(context.Context) (backend.BlockConfig, error) {

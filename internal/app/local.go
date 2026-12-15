@@ -66,6 +66,7 @@ type localState struct {
 	HomeBuiltInOrder     []tabKind                    `json:"homeBuiltInOrder,omitempty"` // legacy order within the first three slots
 	AccountCards         map[string]accountCardLayout `json:"accountCards,omitempty"`
 	AccountShortcuts     map[string][]string          `json:"accountShortcuts,omitempty"`
+	HiddenServiceNotices map[string][]string          `json:"hiddenServiceNotices,omitempty"`
 	RandomDeviceModel    bool                         `json:"randomDeviceModel,omitempty"`
 	CustomAIEnabled      bool                         `json:"customAIEnabled,omitempty"`
 	CustomAIManual       bool                         `json:"customAIManual,omitempty"`

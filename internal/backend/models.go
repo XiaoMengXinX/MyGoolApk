@@ -847,8 +847,9 @@ type Notification struct {
 // NoticeSender is a sender of service notices, as the system or the
 // activities: its note type and its name.
 type NoticeSender struct {
-	Kind string
-	Name string
+	Kind   string
+	Name   string
+	Unread int
 }
 
 // NotificationPage is one page of message-center entries.

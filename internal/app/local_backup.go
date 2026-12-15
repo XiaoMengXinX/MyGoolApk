@@ -172,12 +172,13 @@ type backupSettings struct {
 	OfficialAIShortPosts bool `json:"officialAIShortPosts"`
 	OfficialAIShortAuto  bool `json:"officialAIShortAuto"`
 
-	HomeChannelOrder []string                     `json:"homeChannelOrder"`
-	HomeChannels     []string                     `json:"homeChannels"`
-	HomeBuiltInOrder []tabKind                    `json:"homeBuiltInOrder"`
-	FollowGroup      int                          `json:"followGroup"`
-	AccountCards     map[string]accountCardLayout `json:"accountCards"`
-	AccountShortcuts map[string][]string          `json:"accountShortcuts"`
+	HomeChannelOrder     []string                     `json:"homeChannelOrder"`
+	HomeChannels         []string                     `json:"homeChannels"`
+	HomeBuiltInOrder     []tabKind                    `json:"homeBuiltInOrder"`
+	FollowGroup          int                          `json:"followGroup"`
+	AccountCards         map[string]accountCardLayout `json:"accountCards"`
+	AccountShortcuts     map[string][]string          `json:"accountShortcuts"`
+	HiddenServiceNotices map[string][]string          `json:"hiddenServiceNotices"`
 
 	ArticleMarkdownTools bool                `json:"articleMarkdownTools"`
 	RecentComposerEmoji  []string            `json:"recentComposerEmoji"`
@@ -222,9 +223,11 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 			OfficialAIShortPosts: s.OfficialAIShortPosts, OfficialAIShortAuto: s.OfficialAIShortAuto,
 			HomeChannelOrder: s.HomeChannelOrder, HomeChannels: s.HomeChannels, HomeBuiltInOrder: s.HomeBuiltInOrder,
 			FollowGroup: s.FollowGroup, AccountCards: s.AccountCards, AccountShortcuts: s.AccountShortcuts,
+			HiddenServiceNotices: make(map[string][]string, len(s.HiddenServiceNotices)),
 			ArticleMarkdownTools: s.ArticleMarkdownTools, RecentComposerEmoji: s.RecentComposerEmoji,
 			RecentPostBoards: s.RecentPostBoards, TradeCity: s.TradeCity,
 		}
+		maps.Copy(f.Settings.HiddenServiceNotices, s.HiddenServiceNotices)
 	}
 	if parts[partServices] {
 		f.Services = &backupServices{Proxy: s.Proxy, DNS: s.DNS, CustomAIEnabled: s.CustomAIEnabled,
@@ -310,6 +313,9 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.OfficialAIShortPosts, s.OfficialAIShortAuto = d.OfficialAIShortPosts, d.OfficialAIShortAuto
 		s.HomeChannelOrder, s.HomeChannels, s.HomeBuiltInOrder = d.HomeChannelOrder, d.HomeChannels, d.HomeBuiltInOrder
 		s.FollowGroup, s.AccountCards, s.AccountShortcuts = d.FollowGroup, d.AccountCards, d.AccountShortcuts
+		if d.HiddenServiceNotices != nil {
+			s.HiddenServiceNotices = d.HiddenServiceNotices
+		}
 		s.ArticleMarkdownTools, s.RecentComposerEmoji = d.ArticleMarkdownTools, d.RecentComposerEmoji
 		s.RecentPostBoards, s.TradeCity = d.RecentPostBoards, d.TradeCity
 	}

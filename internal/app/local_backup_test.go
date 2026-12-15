@@ -438,6 +438,28 @@ func TestLocalFeatureSwitchesInSettingsBackup(t *testing.T) {
 	}
 }
 
+func TestServiceNoticeSettingsBackup(t *testing.T) {
+	parts := partSet{partSettings: true}
+	current := localState{HiddenServiceNotices: map[string][]string{"10": {"notify_system"}}}
+	for _, hidden := range [][]string{nil, {"notify_xms_v18", "notify_activity"}} {
+		source := backupSample()
+		if hidden != nil {
+			source.HiddenServiceNotices = map[string][]string{"10": hidden}
+		}
+		f, err := readZip(zipBackup(t, backupOf(source, parts, nil, "", time.Now()), t.TempDir()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.restoreInto(current, parts).HiddenServiceNotices["10"]; !slices.Equal(got, hidden) {
+			t.Errorf("hidden categories = %v, want %v", got, hidden)
+		}
+	}
+	legacy := backupFile{Settings: &backupSettings{}}
+	if got := legacy.restoreInto(current, parts).HiddenServiceNotices["10"]; !slices.Equal(got, current.HiddenServiceNotices["10"]) {
+		t.Errorf("older backup changed hidden categories to %v", got)
+	}
+}
+
 func TestHiddenDiscoveryPreferencesMigrateAndRestore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "local-state.json"), []byte(`{"hideTrending":true}`), 0o600); err != nil {

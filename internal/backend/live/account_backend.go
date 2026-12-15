@@ -123,7 +123,9 @@ func (b *coolapkBackend) NoticeSenders(ctx context.Context) ([]backend.NoticeSen
 			continue
 		}
 		seen[kind] = true
-		senders = append(senders, backend.NoticeSender{Kind: kind, Name: firstAPIString(object, "from_username", "fromusername")})
+		senders = append(senders, backend.NoticeSender{
+			Kind: kind, Name: firstAPIString(object, "from_username", "fromusername"), Unread: apiInt(object, "unread_count"),
+		})
 	}
 	return senders, nil
 }

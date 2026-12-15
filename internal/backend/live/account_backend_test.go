@@ -155,7 +155,7 @@ func TestServiceNotificationsUseTheirOwnGroupsAndCursor(t *testing.T) {
 		fmt.Fprint(w, `{"data":[]}`)
 	})
 	mux.HandleFunc("GET /v6/notificationV18/subGroupList", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"data":[{"note_type":"notify_xms_v18","from_username":"酷安小秘书","subitem_notify":1}]}`)
+		fmt.Fprint(w, `{"data":[{"note_type":"notify_xms_v18","from_username":"酷安小秘书","subitem_notify":1,"unread_count":"3"}]}`)
 	})
 	mux.HandleFunc("GET /v6/notificationV18/subList", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -188,7 +188,7 @@ func TestServiceNotificationsUseTheirOwnGroupsAndCursor(t *testing.T) {
 		t.Fatalf("main notifications = %+v, %v", main, err)
 	}
 	groups, err := b.NoticeSenders(t.Context())
-	if err != nil || len(groups) != 1 || groups[0] != (backend.NoticeSender{Kind: "notify_xms_v18", Name: "酷安小秘书"}) {
+	if err != nil || len(groups) != 1 || groups[0] != (backend.NoticeSender{Kind: "notify_xms_v18", Name: "酷安小秘书", Unread: 3}) {
 		t.Fatalf("groups = %+v, %v", groups, err)
 	}
 	first, err := b.ServiceNotices(t.Context(), groups[0].Kind, 1, backend.ListCursor{})
