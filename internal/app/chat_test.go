@@ -232,6 +232,54 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 	}
 }
 
+type interruptedChatBackend struct {
+	*chatTestBackend
+	requests chan context.Context
+	resume   chan struct{}
+}
+
+func (b *interruptedChatBackend) Chat(ctx context.Context, q backend.ChatQuery) (backend.ChatPage, error) {
+	if q.Newest == "" {
+		return b.chatTestBackend.Chat(ctx, q)
+	}
+	b.requests <- ctx
+	select {
+	case <-ctx.Done():
+		return backend.ChatPage{}, ctx.Err()
+	case <-b.resume:
+		return backend.ChatPage{Items: []backend.ChatMessage{{ID: "12", Text: "同步完成", Mine: true}}}, nil
+	}
+}
+
+func TestChatResumesPendingSendOnce(t *testing.T) {
+	b := &interruptedChatBackend{
+		chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend(), sent: make(chan backend.MessageDraft, 1)},
+		requests:        make(chan context.Context, 3), resume: make(chan struct{}),
+	}
+	b.uid = "10"
+	app := start(t, b)
+	openTestChat(app)
+	app.FastForward(30 * time.Second)
+	app.WaitUntil(time.Second, func() bool { return len(b.requests) > 0 })
+	first := <-b.requests
+	app.Press("id:rich-editor-content")
+	app.Type("role:textbox", "同步完成")
+	app.Press("role:button 发送")
+	app.WaitUntil(time.Second, func() bool { return len(b.sent) == 1 })
+	settle(app)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
+	if first.Err() != context.Canceled {
+		t.Fatal("poll remained active in background")
+	}
+	close(b.resume)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	app.WaitUntil(time.Second, func() bool { return len(app.Query("id:list >> text:同步完成")) > 0 })
+	settle(app)
+	if n := len(b.requests); n != 1 {
+		t.Fatalf("got %d polls on resume, want one", n)
+	}
+}
+
 type pagingChatBackend struct {
 	*chatTestBackend
 	pages chan int

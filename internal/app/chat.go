@@ -406,7 +406,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 	var poll func()
 	// afterSend asks for the next answer to bring the sent message into view;
 	// a send while a request is on the way asks again after it.
-	afterSend, again := false, false
+	afterSend := false
 	cx.Effect(func() {
 		if !visible() || cx.Env().Lifecycle() != core.LifecycleActive || uid == "" ||
 			a.account.uid.Get() != uid || !chat.loaded.Get() {
@@ -420,11 +420,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 				stop()
 			}
 			stop = cx.AfterFunc(interval, poll)
-			if polling {
-				again = again || afterSend
-				return
-			}
-			if chat.loading || sending() {
+			if polling || chat.loading || sending() {
 				return
 			}
 			polling = true
@@ -449,8 +445,7 @@ func (a *App) pollChat(cx *core.Scope, chat *pager[backend.ChatMessage], ukey st
 							chat.list.ScrollToIndex(0, false)
 						}
 					}
-					if again {
-						again, afterSend = false, true
+					if afterSend {
 						poll()
 					}
 				})
