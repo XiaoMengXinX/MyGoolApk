@@ -683,6 +683,7 @@ func categoryTab(title string, selected func() bool, pick func()) core.Node {
 
 func (a *App) topicGridRow(cx *core.Scope, get func() []backend.TopicItem, cols int) core.Node {
 	var cells []core.Node
+	cell := fill.Merge(core.Style{Padding: core.Symmetric(8, 4)})
 	for i := range cols {
 		item := func() (backend.TopicItem, bool) {
 			r := get()
@@ -692,7 +693,6 @@ func (a *App) topicGridRow(cx *core.Scope, get func() []backend.TopicItem, cols 
 			return backend.TopicItem{}, false
 		}
 		has := core.NewMemo(cx, func() bool { _, ok := item(); return ok })
-		cell := core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)}
 		cells = append(cells, core.Dynamic(func(cx *core.Scope) core.Node {
 			if !has.Get() {
 				return core.View{Style: cell}
@@ -701,7 +701,7 @@ func (a *App) topicGridRow(cx *core.Scope, get func() []backend.TopicItem, cols 
 				if it, ok := item(); ok {
 					a.openTopic(it.Title)
 				}
-			}, cell.Merge(core.Style{Padding: core.Symmetric(8, 4), Gap: 6, AlignItems: core.AlignCenter, CornerRadius: 12, Overflow: core.Hidden}), "",
+			}, cell.Merge(core.Style{Gap: 6, AlignItems: core.AlignCenter, CornerRadius: 12, Overflow: core.Hidden}), "",
 				a.clippedPicFrom(cx, func() string { it, _ := item(); return it.LogoURL }, 56, 56, topicThumbnailRadius),
 				core.Text{ContentFunc: func() string { it, _ := item(); return it.Title }, MaxLines: 2, Class: "text-on-surface", Style: func() core.Style {
 					s := textStyle(textSecondary, 500)

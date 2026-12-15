@@ -133,8 +133,9 @@ func catalogRows(entries []backend.PageEntry, cols int) []catalogRow {
 
 func (a *App) catalogGridRow(cx *core.Scope, get func() catalogRow, cols int, followed, pending *core.Signal[map[string]bool], toggle func(backend.PageEntry, bool)) core.Node {
 	cells := make([]core.Node, cols)
+	// Empty slots need the same padding to share the row width equally.
+	frame := fill.Merge(core.Style{Padding: core.Symmetric(8, 2)})
 	for i := range cells {
-		frame := fill.Merge(core.Style{MinWidth: core.Pt(0)})
 		cells[i] = dynamicShape(cx, func() bool { return i < len(get().entries) }, func(cx *core.Scope, present bool) core.Node {
 			if !present {
 				return core.View{Style: frame}
@@ -181,7 +182,7 @@ func (a *App) catalogGridRow(cx *core.Scope, get func() catalogRow, cols int, fo
 				heatCount(func() string { return item().Hot }),
 			)
 			product.LabelFunc = func() string { return item().Title }
-			return column(frame.Merge(core.Style{CornerRadius: 12, Padding: core.Symmetric(8, 2), Gap: 6, AlignItems: core.AlignCenter}), "bg-background",
+			return column(frame.Merge(core.Style{CornerRadius: 12, Gap: 6, AlignItems: core.AlignCenter}), "bg-background",
 				product, button)
 		})
 	}

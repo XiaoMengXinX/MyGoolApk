@@ -128,6 +128,7 @@ func tradeRows(entries []backend.PageEntry) []tradeRow {
 // white, as the pictures come with white backgrounds of their own.
 func (a *App) tileRow(cx *core.Scope, get func() []tradeTile) core.Node {
 	cells := make([]core.Node, 3)
+	cell := fill.Merge(core.Style{Padding: core.Edges{Top: 12, Right: 6, Bottom: 10, Left: 6}})
 	for i := range cells {
 		tile := func() tradeTile {
 			if ts := get(); i < len(ts) {
@@ -137,10 +138,10 @@ func (a *App) tileRow(cx *core.Scope, get func() []tradeTile) core.Node {
 		}
 		cells[i] = dynamicShape(cx, func() bool { return tile().url != "" }, func(cx *core.Scope, shown bool) core.Node {
 			if !shown {
-				return core.View{Style: fill}
+				return core.View{Style: cell}
 			}
 			return tap("条目", func() { a.openList(tile().title, tile().url) },
-				fill.Merge(core.Style{Padding: core.Edges{Top: 12, Right: 6, Bottom: 10, Left: 6}, Gap: 6, AlignItems: core.AlignCenter, CornerRadius: 12}), "bg-white",
+				cell.Merge(core.Style{Gap: 6, AlignItems: core.AlignCenter, CornerRadius: 12}), "bg-white",
 				core.View{Style: core.Style{Width: core.Pt(64), Height: core.Pt(64)}, Children: []core.Node{
 					a.pic(cx, func() string { return tile().pic }, core.Contain, "", fillAbs)}},
 				core.Text{ContentFunc: func() string { return tile().title }, MaxLines: 2, Class: "text-black",

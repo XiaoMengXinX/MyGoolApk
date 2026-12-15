@@ -85,6 +85,51 @@ func TestProductCatalogSwitchesCategory(t *testing.T) {
 	}
 }
 
+func TestPartialGridRowsKeepColumns(t *testing.T) {
+	const cols = 8
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{cx: cx, images: newImageStore(t.TempDir(), ""), localOff: core.NewSignalFunc(cx, []localFeature{localFollows}, nil)}
+		flags := core.NewSignalFunc(cx, map[string]bool{}, nil)
+		var rows []core.Node
+		for _, count := range []int{cols, 4} {
+			products := catalogRow{entries: make([]backend.PageEntry, count)}
+			topics := make([]backend.TopicItem, count)
+			for i := range count {
+				products.entries[i].Title = "产品"
+				topics[i].Title = "话题"
+			}
+			rows = append(rows, a.catalogGridRow(cx, func() catalogRow { return products }, cols, flags, flags, nil),
+				a.topicGridRow(cx, func() []backend.TopicItem { return topics }, cols))
+		}
+		for _, count := range []int{3, 2} {
+			tiles := make([]tradeTile, count)
+			for i := range tiles {
+				tiles[i] = tradeTile{title: "手机", url: "/phone"}
+			}
+			rows = append(rows, a.tileRow(cx, func() []tradeTile { return tiles }))
+		}
+		return column(core.Style{}, "", rows...)
+	}, nsgotest.Size(1260, 960))
+	app.Settle()
+	check := func(name string, cols, tail int) {
+		t.Helper()
+		items := app.Query("role:button " + name)
+		if len(items) != cols+tail {
+			t.Fatalf("%s: got %d cells", name, len(items))
+		}
+		for i, item := range items[cols:] {
+			first, last := items[i].WindowFrame(), item.WindowFrame()
+			if first.Origin.X != last.Origin.X || first.Size.Width != last.Size.Width {
+				t.Errorf("%s column %d shifted from %v to %v", name, i, first, last)
+			}
+		}
+	}
+	check("产品", cols, 4)
+	check("话题", cols, 4)
+	check("条目", 3, 2)
+}
+
 type phoneRatingsBackend struct{ *fakeBackend }
 
 func (b phoneRatingsBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
