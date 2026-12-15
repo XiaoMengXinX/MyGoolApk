@@ -418,6 +418,26 @@ func TestFollowOnDevicePreferenceSurvivesBackup(t *testing.T) {
 	}
 }
 
+func TestLocalFeatureSwitchesInSettingsBackup(t *testing.T) {
+	parts := partSet{partSettings: true}
+	current := localState{LocalOff: []localFeature{localFollows}}
+	for _, disabled := range [][]localFeature{nil, {localFavorites, localBlocks}} {
+		source := backupSample()
+		source.LocalOff = disabled
+		f, err := readZip(zipBackup(t, backupOf(source, parts, nil, "", time.Now()), t.TempDir()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.restoreInto(current, parts).LocalOff; !slices.Equal(got, disabled) {
+			t.Errorf("disabled features = %v, want %v", got, disabled)
+		}
+	}
+	legacy := backupFile{Settings: &backupSettings{}}
+	if got := legacy.restoreInto(current, parts).LocalOff; !slices.Equal(got, current.LocalOff) {
+		t.Errorf("older backup changed disabled features to %v", got)
+	}
+}
+
 func TestHiddenDiscoveryPreferencesMigrateAndRestore(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "local-state.json"), []byte(`{"hideTrending":true}`), 0o600); err != nil {

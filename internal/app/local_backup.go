@@ -160,10 +160,11 @@ type backupSettings struct {
 	LivePhotoAudio    bool       `json:"livePhotoAudio"`
 	ImageCacheLimitMB int64      `json:"imageCacheLimitMB"`
 
-	FollowOnDevice    *bool `json:"followOnDevice,omitempty"`
-	HistoryEnabled    bool  `json:"historyEnabled"`
-	OpenClipboardLink bool  `json:"openClipboardLink"`
-	AutoCrashReports  bool  `json:"autoCrashReports"`
+	LocalOff          []localFeature `json:"localOff"`
+	FollowOnDevice    *bool          `json:"followOnDevice,omitempty"`
+	HistoryEnabled    bool           `json:"historyEnabled"`
+	OpenClipboardLink bool           `json:"openClipboardLink"`
+	AutoCrashReports  bool           `json:"autoCrashReports"`
 
 	AISummaryEnabled     bool `json:"aiSummaryEnabled"`
 	OfficialAISummary    bool `json:"officialAISummary"`
@@ -215,6 +216,7 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, WideLayout: s.WideLayout, DisableLiquidGlass: s.DisableLiquidGlass,
 			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth, PostWidth: s.PostWidth,
 			ViewerMode: s.ViewerMode, HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
+			LocalOff:       append([]localFeature{}, s.LocalOff...),
 			FollowOnDevice: &s.FollowOnDevice, HistoryEnabled: s.HistoryEnabled, OpenClipboardLink: s.OpenClipboardLink, AutoCrashReports: s.AutoCrashReports,
 			AISummaryEnabled: s.AISummaryEnabled, OfficialAISummary: s.OfficialAISummary, OfficialAIRawMode: s.OfficialAIRawMode,
 			OfficialAIShortPosts: s.OfficialAIShortPosts, OfficialAIShortAuto: s.OfficialAIShortAuto,
@@ -297,6 +299,9 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.DesktopListWidth, s.PostWidth = d.DesktopListWidth, d.PostWidth
 		s.ViewerMode = d.ViewerMode
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
+		if d.LocalOff != nil {
+			s.LocalOff = d.LocalOff
+		}
 		if d.FollowOnDevice != nil {
 			s.FollowOnDevice = *d.FollowOnDevice
 		}
