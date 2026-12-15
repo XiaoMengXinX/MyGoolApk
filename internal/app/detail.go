@@ -1574,8 +1574,6 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 			},
 		}
 	}
-	// The bar's 64dp stand above the system's bar, whose room is the padding
-	// of the view around it.
 	reply := tap("", writeComment, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
 		Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
 		icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
@@ -1583,8 +1581,11 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	reply.LabelFunc = writeTitle
 	return core.View{TestID: "post-bar", Class: "bg-surface-container",
 		Style: core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}},
-		Children: []core.Node{row(core.Style{Height: core.Pt(64), Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter}, "",
-			append([]core.Node{reply}, actionNodes("text-on-surface-variant")...)...)}}
+		Children: []core.Node{core.View{
+			Style:     core.Style{Direction: core.Row, Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter},
+			StyleFunc: d.a.bottomBarStyle,
+			Children:  append([]core.Node{reply}, actionNodes("text-on-surface-variant")...),
+		}}}
 }
 
 func barAction(glyph *symbol, class string, count func() int, name string, fn func()) core.Node {

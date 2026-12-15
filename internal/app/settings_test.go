@@ -393,6 +393,35 @@ func TestAdvancedSettingsSaveNetworkAndHoldBackInsecureTLS(t *testing.T) {
 	app.WaitUntil(time.Second, func() bool { return !app.Find("role:switch 关闭证书验证").Props.Checked })
 }
 
+func TestPlainBottomBarsAlign(t *testing.T) {
+	for _, platform := range []core.OS{core.OSIOS, core.OSAndroid} {
+		for _, scale := range []float32{1, 1.45} {
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				if err := writeLocalState(cx.DataDir(), localState{DisableLiquidGlass: true, TextScale: scale}); err != nil {
+					t.Fatal(err)
+				}
+				return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+					return newFakeBackend(), nil
+				})(cx)
+			}, nsgotest.Size(402, 874), nsgotest.Environment(core.Environment{
+				OS: platform, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 26},
+				SafeArea: core.Edges{Bottom: 34}, ReduceMotion: true,
+			}))
+			settle(app)
+			homeY := app.Find("role:tab 首页").WindowFrame().Origin.Y
+			if platform == core.OSIOS && scale == 1 && homeY != 874-34-54 {
+				t.Errorf("iOS bottom bar height = %v, want 54", 874-34-homeY)
+			}
+			app.OpenLinks("coolmarket://feed/1")
+			settle(app)
+			postY := app.WaitFor("id:post-bar", time.Second).WindowFrame().Origin.Y
+			if homeY != postY {
+				t.Errorf("%v scale %v: home bar starts at %v, post bar at %v", platform, scale, homeY, postY)
+			}
+		}
+	}
+}
+
 func TestIPhonePlainTabBarFitsLargestText(t *testing.T) {
 	root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
 		return newFakeBackend(), nil

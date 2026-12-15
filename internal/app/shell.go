@@ -17,21 +17,19 @@ var (
 	fadeThrough = core.Transition{Duration: 250 * time.Millisecond, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}
 )
 
-// navBarHeight is the height of the navigation bar above the system's:
-// the 64dp Google Play draws, with a 56x32 indicator. On iOS the bar sits
-// over the home indicator's 34 points, as the system's tab bar does, and
-// keeps to 54, near the system's 49.
-const navBarHeight, navBarHeightIOS core.Points = 64, 54
 const navIndicatorHeight core.Points = 32
 
-// navBar is the height of the navigation bar on this platform, and the
-// room above its indicator and below it, over its label.
-func (a *App) navBar() (height, top, gap core.Points) {
-	height, top, gap = navBarHeight, 6, 4
+func (a *App) navBarMetrics() (minHeight, top, gap core.Points) {
 	if a.cx.Env().OS() == core.OSIOS {
-		height, top, gap = navBarHeightIOS, 4, 2
+		return 54, 4, 2
 	}
-	return scaledPillHeight(a.cx, lineHeight(textCaption), height, top+navIndicatorHeight+gap), top, gap
+	return 64, 6, 4
+}
+
+func (a *App) bottomBarStyle() core.Style {
+	minHeight, top, gap := a.navBarMetrics()
+	height := scaledPillHeight(a.cx, lineHeight(textCaption), minHeight, top+navIndicatorHeight+gap)
+	return core.Style{Height: core.Pt(height)}
 }
 
 type destination struct {
@@ -190,10 +188,8 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 		core.View{Style: fill, Children: sections},
 		core.Show{When: func() bool { return !a.wide() }, Then: func(*core.Scope) core.Node {
 			return row(core.Style{Padding: core.Symmetric(0, 8), FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
-				core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1}, StyleFunc: func() core.Style {
-					height, _, _ := a.navBar()
-					return core.Style{Height: core.Pt(height)}
-				}, Role: core.RoleTabList, Label: "酷安", Children: items})
+				core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1}, StyleFunc: a.bottomBarStyle,
+					Role: core.RoleTabList, Label: "酷安", Children: items})
 		}},
 	)
 }
@@ -399,7 +395,7 @@ func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
 // that grows from the center when the destination is selected, over its
 // label.
 func (a *App) navItem(i int, d destination, rail bool) core.Node {
-	_, top, gap := a.navBar()
+	_, top, gap := a.navBarMetrics()
 	size := core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Height: core.Pct(100)}
 	if rail {
 		top, gap = 0, 4
