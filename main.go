@@ -20,7 +20,6 @@ func main() {
 	netconf.Install()
 	opts := []nsgo.Option{
 		nsgo.WindowSize(1200, 800),
-		nsgo.UseAuthoredFontSizes(),
 		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
 		app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
 		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(), app.TabLensComponent(), app.WordBreakComponent(),

@@ -48,7 +48,7 @@ Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`ww
 
 ### 准备依赖目录
 
-`go.mod`通过本地`replace`引用CoolapkApi-Go的`iOS`分支和打过补丁的NSGo `v0.5.0`。克隆前请确认有权读取API库。[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)和[NSGo补丁说明](patches/nsgo/README.md)
+`go.mod`通过本地`replace`引用[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)的`iOS`分支和[打过补丁的NSGo](patches/nsgo/README.md)。克隆前请确认有权读取API库。
 
 ```sh
 # 从存放项目的父目录开始
@@ -58,12 +58,12 @@ mkdir -p coolapk-mygo && cd coolapk-mygo
 git clone https://github.com/XiaoMengXinX/MyGoolApk.git app-nsgo
 
 # 应用NSGo补丁
-git clone --filter=blob:none https://github.com/nsgo-dev/nsgo.git nsgo
-git -C nsgo checkout v0.5.0
+nsgo_ver=$(awk '$1 == "github.com/nsgo-dev/nsgo" { print $2; exit }' app-nsgo/go.mod)
+git clone --depth 1 --branch "$nsgo_ver" https://github.com/nsgo-dev/nsgo.git nsgo
 git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ```
 
-构建Android版前需要重编NSGo的Android运行时。先将`ANDROID_HOME`设为本机Android SDK目录，然后从`coolapk-mygo/`执行：
+当前NSGo nightly预编译的Android运行时落后于Java源码。构建Android版前，将`ANDROID_HOME`设为本机Android SDK目录，在`coolapk-mygo/`重编运行时。
 
 ```sh
 sh nsgo/internal/platform/android/runtime/build.sh

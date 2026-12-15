@@ -4,38 +4,34 @@ Date: Tue, 8 Dec 2026 04:07:50 +0800
 Subject: [PATCH] feat(updates): try ordered HTTPS mirrors
 
 ---
- changelog.d/update-mirrors.md                 |   3 +
- cmd/nsgo/build.go                             |   9 +
- cmd/nsgo/plistvalue.go                        |  34 ++++
- cmd/nsgo/tags.go                              |   3 +
- cmd/nsgo/updates.go                           |  15 ++
- cmd/nsgo/updates_test.go                      |  23 +++
- core/updates.go                               |   4 +-
- docs/architecture/updates.md                  |   1 +
- docs/public/en/building/publishing.md         |   3 +
- internal/backend/updates.go                   |   6 +-
- internal/driver/services.go                   |   1 +
- internal/platform/macos/macos.go              |   4 +-
- internal/platform/macos/update_mirrors.go     |  12 ++
- internal/platform/macos/updates.go            |  45 ++++-
- internal/platform/macos/updates_steam.go      |   2 +-
- internal/platform/updatedownload/download.go  |  55 +++++-
- .../platform/updatedownload/download_test.go  |  32 ++++
- internal/platform/updates/mirrors.go          |  60 ++++++
- internal/platform/updates/sparkle_sources.go  | 174 ++++++++++++++++++
- .../platform/updates/sparkle_sources_test.go  |  37 ++++
- internal/platform/updates/state.go            |   2 +
- internal/platform/updates/updates.go          |  32 ++--
- internal/platform/updates/updates_test.go     |  30 +++
- project/project.go                            |  11 +-
- project/validate.go                           |   2 +-
- skills/nsgo/references/shipping.md            |   2 +
- 26 files changed, 566 insertions(+), 36 deletions(-)
- create mode 100644 changelog.d/update-mirrors.md
- create mode 100644 internal/platform/macos/update_mirrors.go
- create mode 100644 internal/platform/updates/mirrors.go
- create mode 100644 internal/platform/updates/sparkle_sources.go
- create mode 100644 internal/platform/updates/sparkle_sources_test.go
+ changelog.d/update-mirrors.md                     |   3 +
+ cmd/nsgo/build.go                                 |   9 ++
+ cmd/nsgo/plistvalue.go                            |  34 +++++
+ cmd/nsgo/tags.go                                  |   3 +
+ cmd/nsgo/updates.go                               |  15 ++
+ cmd/nsgo/updates_test.go                          |  23 +++
+ core/updates.go                                   |   4 +-
+ docs/architecture/updates.md                      |   1 +
+ docs/public/en/building/publishing.md             |   3 +
+ internal/backend/updates.go                       |   6 +-
+ internal/driver/services.go                       |   1 +
+ internal/platform/macos/macos.go                  |   4 +-
+ internal/platform/macos/update_mirrors.go         |  12 ++
+ internal/platform/macos/updates.go                |  45 +++++-
+ internal/platform/macos/updates_none.go           |   5 +-
+ internal/platform/macos/updates_steam.go          |   2 +-
+ internal/platform/updatedownload/download.go      |  46 ++++++
+ internal/platform/updatedownload/download_test.go |  31 ++++
+ internal/platform/updates/mirrors.go              |  62 ++++++++
+ internal/platform/updates/sparkle_sources.go      | 174 ++++++++++++++++++++++
+ internal/platform/updates/sparkle_sources_test.go |  37 +++++
+ internal/platform/updates/state.go                |   2 +
+ internal/platform/updates/updates.go              |  32 ++--
+ internal/platform/updates/updates_test.go         |  30 ++++
+ project/project.go                                |  11 +-
+ project/validate.go                               |   2 +-
+ skills/nsgo/references/shipping.md                |   2 +
+ 27 files changed, 564 insertions(+), 35 deletions(-)
 
 diff --git a/changelog.d/update-mirrors.md b/changelog.d/update-mirrors.md
 new file mode 100644
@@ -47,10 +43,10 @@ index 000000000..4569c88b8
 +
 +- Try configured HTTPS mirrors for direct updates on Android, macOS and Linux.
 diff --git a/cmd/nsgo/build.go b/cmd/nsgo/build.go
-index 18a141503..f3022c813 100644
+index 36242e454..a8ec54f82 100644
 --- a/cmd/nsgo/build.go
 +++ b/cmd/nsgo/build.go
-@@ -2577,6 +2577,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
+@@ -2680,6 +2680,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
  	if err := p.validatePlistMinimum(t); err != nil {
  		return err
  	}
@@ -67,11 +63,11 @@ index 18a141503..f3022c813 100644
  	if err := t.Execute(&out, p); err != nil {
  		return err
 diff --git a/cmd/nsgo/plistvalue.go b/cmd/nsgo/plistvalue.go
-index b38c8a16f..06c15ccab 100644
+index 7492a11f6..914daa3d6 100644
 --- a/cmd/nsgo/plistvalue.go
 +++ b/cmd/nsgo/plistvalue.go
-@@ -40,6 +40,40 @@ func (p *project) InfoPlist() (map[string]any, error) {
- 	return info, nil
+@@ -84,6 +84,40 @@ func appendInfoList(info map[string]any, key, value, what string) error {
+ 	return nil
  }
  
 +// sparkleMirrorInfo allows Sparkle's HTTP requests to the loopback relay
@@ -112,10 +108,10 @@ index b38c8a16f..06c15ccab 100644
  // Keep strings as strings: YAML booleans and numbers have their own
  // native types. Reject unsupported values rather than stringify them.
 diff --git a/cmd/nsgo/tags.go b/cmd/nsgo/tags.go
-index 6c18c70db..2374ab19c 100644
+index b8b487243..79e84e3c3 100644
 --- a/cmd/nsgo/tags.go
 +++ b/cmd/nsgo/tags.go
-@@ -24,6 +24,9 @@ func goTags(ctx context.Context, p *project, env []string, extra ...string) ([]s
+@@ -26,6 +26,9 @@ func goTags(ctx context.Context, p *project, env []string, extra ...string) ([]s
  	if p.steamBuild(envTarget(env)) {
  		tags = append(tags, steamBuildTag)
  	}
@@ -126,10 +122,10 @@ index 6c18c70db..2374ab19c 100644
  	return uniqueTags(tags), nil
  }
 diff --git a/cmd/nsgo/updates.go b/cmd/nsgo/updates.go
-index 8bbdc9bfa..6e9255ec6 100644
+index 7f5bbf020..a73b38677 100644
 --- a/cmd/nsgo/updates.go
 +++ b/cmd/nsgo/updates.go
-@@ -193,6 +193,18 @@ func (p *project) checkUpdateFeed(target string) error {
+@@ -192,6 +192,18 @@ func (p *project) checkUpdateFeed(target string) error {
  	if p.updates() && feedTarget(target) && p.feedBase() == "" {
  		return errors.New("updates: no feed for the appcasts: set updates.feed, or release.github to the repository whose releases hold them")
  	}
@@ -148,18 +144,18 @@ index 8bbdc9bfa..6e9255ec6 100644
  	return nil
  }
  
-@@ -246,6 +258,9 @@ func (p *project) updateLdflags(env []string) []string {
+@@ -245,6 +257,9 @@ func (p *project) updateLdflags(env []string) []string {
  	if feed := p.appcastURL(envTarget(env)); feed != "" && p.updates() {
- 		flags = append(flags, fmt.Sprintf("-X '%s.updateFeed=%s'", pkgPath, feed),
- 			fmt.Sprintf("-X %s.updateKey=%s", pkgPath, updatekey.EncodePublic(p.updatesPublic)))
+ 		flags = append(flags, xflag(pkgPath+".updateFeed", feed),
+ 			fmt.Sprintf("-X %s.updateKey=%s", pkgPath, base64.StdEncoding.EncodeToString(p.updatesPublic)))
 +		if len(p.Updates.Mirrors) != 0 {
-+			flags = append(flags, fmt.Sprintf("-X %s.updateMirrors=%s", pkgPath, strings.Join(p.Updates.Mirrors, ",")))
++			flags = append(flags, xflag(pkgPath+".updateMirrors", strings.Join(p.Updates.Mirrors, ",")))
 +		}
  	}
  	if p.updatesAutomatic() {
  		flags = append(flags, fmt.Sprintf("-X %s.updateAutomatic=1", pkgPath))
 diff --git a/cmd/nsgo/updates_test.go b/cmd/nsgo/updates_test.go
-index 9ace0b199..b6d789e38 100644
+index 76c53bf6d..4f9905bf7 100644
 --- a/cmd/nsgo/updates_test.go
 +++ b/cmd/nsgo/updates_test.go
 @@ -87,6 +87,29 @@ func TestUpdatesConfig(t *testing.T) {
@@ -193,10 +189,10 @@ index 9ace0b199..b6d789e38 100644
  // and check.
  func TestUpdateChannels(t *testing.T) {
 diff --git a/core/updates.go b/core/updates.go
-index 3d1cc73d5..35fdc6297 100644
+index b22617ff9..15a168c20 100644
 --- a/core/updates.go
 +++ b/core/updates.go
-@@ -32,6 +32,7 @@ type UpdateCheck struct {
+@@ -33,6 +33,7 @@ type UpdateCheck struct {
  	// the public Ed25519 key from the app's update configuration.
  	Download, Signature, SHA256, Key string
  	Size                             int64
@@ -204,7 +200,7 @@ index 3d1cc73d5..35fdc6297 100644
  	// Err says why the updater could not check.
  	Err error
  }
-@@ -72,7 +73,7 @@ func DownloadUpdate(ctx context.Context, update UpdateCheck, dir string, progres
+@@ -73,7 +74,7 @@ func DownloadUpdate(ctx context.Context, update UpdateCheck, dir string, progres
  		return "", errors.New("core: update download is unavailable")
  	}
  	d := driver.Update{App: update.App, Current: update.Current, Version: update.Version, URL: update.URL, Notes: update.Notes,
@@ -213,7 +209,7 @@ index 3d1cc73d5..35fdc6297 100644
  	path, err := driver.UpdateDownload(ctx, d, dir, func(p driver.UpdateDownloadProgress) {
  		if progress != nil {
  			progress(UpdateDownloadProgress(p))
-@@ -201,6 +202,7 @@ func (cx *Scope) CheckForUpdates(r UpdateRequest, done func(UpdateCheck)) {
+@@ -242,6 +243,7 @@ func (cx *Scope) CheckForUpdates(r UpdateRequest, done func(UpdateCheck)) {
  			c.Managed, c.Store = UpdaterManaged(u.Managed), u.Store
  			c.App, c.Current, c.Version, c.URL, c.Notes = u.App, u.Current, u.Version, u.URL, u.Notes
  			c.Download, c.Signature, c.SHA256, c.Key, c.Size = u.Download, u.Signature, u.SHA256, u.Key, u.Size
@@ -222,10 +218,10 @@ index 3d1cc73d5..35fdc6297 100644
  				c.Err = errors.New(u.Err)
  			}
 diff --git a/docs/architecture/updates.md b/docs/architecture/updates.md
-index 005369a5c..b86f3b65c 100644
+index 1de34b993..351620697 100644
 --- a/docs/architecture/updates.md
 +++ b/docs/architecture/updates.md
-@@ -97,6 +97,7 @@ Linux cannot tell a distribution's package from a downloaded one, so its package
+@@ -97,6 +97,7 @@ Nix is a store rather than a page (`ManagedStore`, not `ManagedPage`): `/nix/sto
  
  - Play checks support the immediate flow only, preserve user cancellation, and resume a consented flow when its activity returns. Standalone runtime builds include the checksum-pinned Play In-App Updates SDK; embedding hosts supply it and retain its reflected entry points ([embedding](../public/en/embedding.md#android)).
  - The direct channel reads `releases/latest/download/` by default, so every release must carry the appcast of each target it updates: a target a release leaves out answers 404 until one carries it again.
@@ -234,7 +230,7 @@ index 005369a5c..b86f3b65c 100644
  - Windows applies a release channel the user chose from the next launch and has no phased rollouts; App Store, Google Play, the web and mini programs have no release channels.
  - Linux asks `OnQuitRequest` before restarting after its package manager finishes. Cancellation keeps the current process running; a deferred answer can finish saving first. The package is already installed on disk. On Windows, WinSparkle waits on its worker thread for the same decision, leaving the app's main thread free; denial prevents installer launch, and cleanup releases an unanswered callback before joining the updater's workers. The approved shutdown bypasses a second close request, so a tray or window-close handler cannot strand an installer beside the old process.
 diff --git a/docs/public/en/building/publishing.md b/docs/public/en/building/publishing.md
-index 9301989c6..a12481a9f 100644
+index 31f6dd668..0cce29c9d 100644
 --- a/docs/public/en/building/publishing.md
 +++ b/docs/public/en/building/publishing.md
 @@ -52,6 +52,7 @@ updates:
@@ -246,7 +242,7 @@ index 9301989c6..a12481a9f 100644
    # automatic_downloads: true          # Sparkle downloads automatically; false by default, macOS only
    # interval: 6h                      # how long automatic checks leave between them, an hour at least; a day by default
 @@ -61,6 +62,8 @@ updates:
- 2. Each direct build signs its installers and writes `appcast-<target>.xml`, a [Sparkle](https://sparkle-project.org) feed. Upload them with the installers.
+ 2. With `NSGO_UPDATES_KEY`, each direct build signs its installers and writes `appcast-<target>.xml`, a [Sparkle](https://sparkle-project.org) feed, and `nsgo-update.yaml`, one signed manifest of every target's packages, which NSGo's own updater is to read. Upload them with the installers. Replacing an installer or APK removes that target's old feeds and checksums. Windows channels share a setup file, so build separate streams in separate output directories.
  3. `-release-notes notes.md` adds release notes to the update prompt.
  
 +`updates.mirrors` lists HTTPS reverse proxies in priority order for direct Android, macOS and Linux builds. Each entry is a prefix, with its trailing slash, put before the full original URL. Appcasts and same-origin packages try them in order and the original URL last; the updater still verifies the package signature. On macOS Sparkle reads through a loopback relay, so a transfer resumes on the next source only when it supports byte ranges.
@@ -278,10 +274,10 @@ index 65115d0f8..0492e9080 100644
  		c.Interval = time.Duration(seconds) * time.Second
  	}
 diff --git a/internal/driver/services.go b/internal/driver/services.go
-index cde5c92a7..90da59ece 100644
+index 6088e5c22..349ff3409 100644
 --- a/internal/driver/services.go
 +++ b/internal/driver/services.go
-@@ -20,6 +20,7 @@ type Update struct {
+@@ -22,6 +22,7 @@ type Update struct {
  	Version, URL, Notes              string
  	Download, Signature, SHA256, Key string
  	Size                             int64
@@ -290,10 +286,10 @@ index cde5c92a7..90da59ece 100644
  	Store                            string
  	Err                              string
 diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
-index 10d8f4a22..48a995456 100644
+index f8a23ec7a..a6edb0afb 100644
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -825,7 +825,9 @@ func Run(app engine.App, opts Options) {
+@@ -849,7 +849,9 @@ func Run(app engine.App, opts Options) {
  			})
  		}
  	})
@@ -306,11 +302,11 @@ index 10d8f4a22..48a995456 100644
  		rebuildDefaultMenu(defaultLanguage)
 diff --git a/internal/platform/macos/update_mirrors.go b/internal/platform/macos/update_mirrors.go
 new file mode 100644
-index 000000000..bcdf18821
+index 000000000..dfff6a55b
 --- /dev/null
 +++ b/internal/platform/macos/update_mirrors.go
 @@ -0,0 +1,12 @@
-+//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam
++//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam && !nsgo_noupdates
 +
 +package macos
 +
@@ -323,7 +319,7 @@ index 000000000..bcdf18821
 +	}
 +}
 diff --git a/internal/platform/macos/updates.go b/internal/platform/macos/updates.go
-index 99559be70..6a08ca978 100644
+index c7da01ef9..4d203881a 100644
 --- a/internal/platform/macos/updates.go
 +++ b/internal/platform/macos/updates.go
 @@ -29,13 +29,21 @@ func sparkleChannel() string {
@@ -353,7 +349,7 @@ index 99559be70..6a08ca978 100644
 @@ -47,9 +55,9 @@ func startSparkle(c updates.Config) {
  	if controller == 0 {
  		sparkleFailure = "updates: this direct build's Sparkle.framework could not be loaded"
- 		log.Printf("nsgo: %s: %s", sparkleFailure, path)
+ 		logging.Errorf("nsgo: %s: %s", sparkleFailure, path)
 -		return
 +		return nil
  	}
@@ -375,7 +371,7 @@ index 99559be70..6a08ca978 100644
 +		var err error
 +		sources, err = openSparkleSources(c)
 +		if err != nil {
-+			log.Printf("nsgo: updates: %v", err)
++			logging.Errorf("nsgo: updates: %v", err)
 +		} else {
 +			methods = append(methods,
 +				objc.MethodDef{Cmd: sel("feedURLStringForUpdater:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) objc.ID {
@@ -402,6 +398,22 @@ index 99559be70..6a08ca978 100644
  }
  
  func sparkleStatus() driver.UpdaterState {
+diff --git a/internal/platform/macos/updates_none.go b/internal/platform/macos/updates_none.go
+index e559fafe7..9c8f87947 100644
+--- a/internal/platform/macos/updates_none.go
++++ b/internal/platform/macos/updates_none.go
+@@ -11,7 +11,10 @@ const sparkleEnabled = false
+ 
+ var sparkleConfig updates.Config
+ 
+-func startSparkle(c updates.Config) { sparkleConfig = c }
++func startSparkle(c updates.Config) func() {
++	sparkleConfig = c
++	return nil
++}
+ 
+ func sparkleStatus() driver.UpdaterState { return sparkleConfig.State(false) }
+ 
 diff --git a/internal/platform/macos/updates_steam.go b/internal/platform/macos/updates_steam.go
 index 803beab53..59a490979 100644
 --- a/internal/platform/macos/updates_steam.go
@@ -416,84 +428,63 @@ index 803beab53..59a490979 100644
  	return driver.UpdaterState{Managed: driver.UpdateManagedChannel}
  }
 diff --git a/internal/platform/updatedownload/download.go b/internal/platform/updatedownload/download.go
-index e19a06d5b..80e646998 100644
+index b7f044e21..6f5a42144 100644
 --- a/internal/platform/updatedownload/download.go
 +++ b/internal/platform/updatedownload/download.go
-@@ -12,6 +12,7 @@ import (
- 	"os"
- 	"path/filepath"
+@@ -19,6 +19,7 @@ import (
+ 	"strconv"
  	"strings"
+ 	"sync"
 +	"time"
  
  	"github.com/nsgo-dev/nsgo/internal/driver"
  	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
-@@ -46,6 +47,38 @@ func Download(ctx context.Context, update driver.Update, dir string, progress fu
- 	if name == "" || name == "." || name == string(filepath.Separator) {
- 		name = "update-" + strings.ReplaceAll(update.Version, "/", "-")
+@@ -133,6 +134,38 @@ func Download(ctx context.Context, update driver.Update, dir string, progress fu
+ 	if err != nil {
+ 		return "", err
  	}
-+	urls := Sources(update.Download, update.Mirrors)
-+	var last error
-+	for i, source := range urls {
++	for _, source := range Sources(update.Download, update.Mirrors) {
 +		if err := ctx.Err(); err != nil {
 +			return "", err
 +		}
-+		if i != 0 && progress != nil {
++		if source == update.Download {
++			break
++		}
++		mirror, err := imageload.ParseHTTPSURL(source, false)
++		if err != nil {
++			continue
++		}
++		attempt, cancel := context.WithCancel(ctx)
++		timer := time.AfterFunc(MirrorIdleTimeout, cancel)
++		file, err := downloadSource(attempt, update, mirror, dir, key, sig, func(p driver.UpdateDownloadProgress) {
++			timer.Reset(MirrorIdleTimeout)
++			if progress != nil {
++				progress(p)
++			}
++		})
++		timer.Stop()
++		cancel()
++		if err == nil {
++			return file, nil
++		}
++		if progress != nil {
 +			progress(driver.UpdateDownloadProgress{Total: update.Size})
 +		}
-+		var path string
-+		if i < len(urls)-1 {
-+			attempt, cancel := context.WithCancel(ctx)
-+			timer := time.AfterFunc(MirrorIdleTimeout, cancel)
-+			path, last = downloadSource(attempt, source, update, dir, name, key, sig, func(p driver.UpdateDownloadProgress) {
-+				timer.Reset(MirrorIdleTimeout)
-+				if progress != nil {
-+					progress(p)
-+				}
-+			})
-+			cancel()
-+			timer.Stop()
-+		} else {
-+			path, last = downloadSource(ctx, source, update, dir, name, key, sig, progress)
-+		}
-+		if last == nil {
-+			return path, nil
-+		}
 +	}
-+	return "", last
++	return downloadSource(ctx, update, startURL, dir, key, sig, progress)
 +}
 +
-+func downloadSource(ctx context.Context, source string, update driver.Update, dir, name string, key ed25519.PublicKey, sig []byte, progress func(driver.UpdateDownloadProgress)) (string, error) {
- 	part, err := os.CreateTemp(dir, ".nsgo-update-*")
++func downloadSource(ctx context.Context, update driver.Update, startURL *url.URL, dir string, key ed25519.PublicKey, sig []byte, progress func(driver.UpdateDownloadProgress)) (string, error) {
+ 	dir, createdTempDir, err := prepareStagingDir(dir)
  	if err != nil {
- 		return "", fmt.Errorf("updater: create staging file: %w", err)
-@@ -66,13 +99,13 @@ func Download(ctx context.Context, update driver.Update, dir string, progress fu
- 	headers := imageload.Header{"Cache-Control": {"no-cache"}}
- 	var status int
- 	if imageload.HTTPToFile != nil {
--		resp, err := imageload.HTTPToFile(ctx, update.Download, headers, partName, report)
-+		resp, err := imageload.HTTPToFile(ctx, source, headers, partName, report)
- 		if err != nil {
- 			return "", fmt.Errorf("updater: download: %w", err)
- 		}
- 		status = resp.Status
- 	} else {
--		resp, err := imageload.HTTP(ctx, update.Download, headers, report)
-+		resp, err := imageload.HTTP(ctx, source, headers, report)
- 		if err != nil {
- 			return "", fmt.Errorf("updater: download: %w", err)
- 		}
-@@ -147,3 +180,21 @@ func verifyFile(path string, update driver.Update, key ed25519.PublicKey, sig []
+ 		return "", err
+@@ -642,3 +675,16 @@ func verifyFile(path string, update driver.Update, key ed25519.PublicKey, sig []
  	}
- 	return nil
+ 	return Verified{SHA256: gotSHA256, Size: size}, nil
  }
 +
-+// MirrorIdleTimeout is how long a stalled mirror holds a download before the
-+// next source gets a turn; a download making progress keeps the overall
-+// deadline.
 +const MirrorIdleTimeout = 15 * time.Second
 +
-+// Sources is the order a download of original tries: each comma-separated
-+// HTTPS prefix in mirrors followed by original, then original itself.
 +func Sources(original, mirrors string) []string {
 +	if mirrors == "" || !strings.HasPrefix(original, "https://") {
 +		return []string{original}
@@ -505,19 +496,19 @@ index e19a06d5b..80e646998 100644
 +	return append(prefixes, original)
 +}
 diff --git a/internal/platform/updatedownload/download_test.go b/internal/platform/updatedownload/download_test.go
-index e47335831..268be9761 100644
+index 97d30ac87..336c7003c 100644
 --- a/internal/platform/updatedownload/download_test.go
 +++ b/internal/platform/updatedownload/download_test.go
-@@ -33,6 +33,38 @@ func signedUpdateFixture(t *testing.T, url string, body []byte) driver.Update {
- 	}
+@@ -79,6 +79,37 @@ func privateStagingDir(t *testing.T) string {
+ 	return dir
  }
  
 +func TestDownloadRetriesBadSignatureFromMirror(t *testing.T) {
++	saveHTTPGlobals(t)
 +	body := []byte("signed update")
 +	u := signedUpdateFixture(t, "https://example.com/update.apk", body)
 +	u.SHA256 = "" // Isolate package-signature rejection.
 +	u.Mirrors = "https://one.example/,https://two.example/"
-+	was := imageload.HTTPToFile
 +	var asked []string
 +	imageload.HTTPToFile = func(_ context.Context, address string, _ imageload.Header, dst string, _ imageload.Progress) (*imageload.Response, error) {
 +		asked = append(asked, address)
@@ -527,8 +518,7 @@ index e47335831..268be9761 100644
 +		}
 +		return &imageload.Response{Status: 200}, os.WriteFile(dst, data, 0o600)
 +	}
-+	t.Cleanup(func() { imageload.HTTPToFile = was })
-+	dir := t.TempDir()
++	dir := privateStagingDir(t)
 +	file, err := Download(t.Context(), u, dir, nil)
 +	if err != nil {
 +		t.Fatal(err)
@@ -544,15 +534,17 @@ index e47335831..268be9761 100644
 +	}
 +}
 +
- func TestDownloadVerifiesAndStagesPackage(t *testing.T) {
+ func TestDownloadVerifiesAndStagesPackageWithUnpredictableName(t *testing.T) {
+ 	saveHTTPGlobals(t)
  	body := []byte("signed update")
- 	u := signedUpdateFixture(t, "https://example.com/hello-2.0.apk", body)
 diff --git a/internal/platform/updates/mirrors.go b/internal/platform/updates/mirrors.go
 new file mode 100644
-index 000000000..c90114887
+index 000000000..fbd7018a7
 --- /dev/null
 +++ b/internal/platform/updates/mirrors.go
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
++//go:build !nsgo_noupdates
++
 +package updates
 +
 +import (
@@ -615,11 +607,11 @@ index 000000000..c90114887
 +}
 diff --git a/internal/platform/updates/sparkle_sources.go b/internal/platform/updates/sparkle_sources.go
 new file mode 100644
-index 000000000..8e068a5c9
+index 000000000..c4ca606ac
 --- /dev/null
 +++ b/internal/platform/updates/sparkle_sources.go
 @@ -0,0 +1,174 @@
-+//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam
++//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam && !nsgo_noupdates
 +
 +package updates
 +
@@ -795,11 +787,11 @@ index 000000000..8e068a5c9
 +}
 diff --git a/internal/platform/updates/sparkle_sources_test.go b/internal/platform/updates/sparkle_sources_test.go
 new file mode 100644
-index 000000000..13cc026d8
+index 000000000..1fcd57d84
 --- /dev/null
 +++ b/internal/platform/updates/sparkle_sources_test.go
 @@ -0,0 +1,37 @@
-+//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam
++//go:build darwin && !ios && nsgo_update_mirrors && !nsgo_steam && !nsgo_noupdates
 +
 +package updates
 +
@@ -837,7 +829,7 @@ index 000000000..13cc026d8
 +	}
 +}
 diff --git a/internal/platform/updates/state.go b/internal/platform/updates/state.go
-index 294bfe787..14d49902d 100644
+index c1d36f38e..eb9fbbcac 100644
 --- a/internal/platform/updates/state.go
 +++ b/internal/platform/updates/state.go
 @@ -19,6 +19,8 @@ type Config struct {
@@ -850,10 +842,10 @@ index 294bfe787..14d49902d 100644
  	// and nsgo.Run once a day as the app starts elsewhere.
  	Automatic bool
 diff --git a/internal/platform/updates/updates.go b/internal/platform/updates/updates.go
-index 1258bccd0..4f8228e73 100644
+index 6c42139c9..10cc017c2 100644
 --- a/internal/platform/updates/updates.go
 +++ b/internal/platform/updates/updates.go
-@@ -71,23 +71,21 @@ func FindMatching(ctx context.Context, c Config, r driver.UpdateRequest, match f
+@@ -66,23 +66,21 @@ func FindMatching(ctx context.Context, c Config, r driver.UpdateRequest, match f
  	if !c.Checks(false) {
  		return u
  	}
@@ -893,10 +885,10 @@ index 1258bccd0..4f8228e73 100644
  			}
  		}
 diff --git a/internal/platform/updates/updates_test.go b/internal/platform/updates/updates_test.go
-index 94e707d2a..fd902fe40 100644
+index 4304a570e..ae2b0af66 100644
 --- a/internal/platform/updates/updates_test.go
 +++ b/internal/platform/updates/updates_test.go
-@@ -116,6 +116,36 @@ func TestFind(t *testing.T) {
+@@ -119,6 +119,36 @@ func TestFind(t *testing.T) {
  	}
  }
  
@@ -934,10 +926,10 @@ index 94e707d2a..fd902fe40 100644
  	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
  	serve(t, 200, signed)
 diff --git a/project/project.go b/project/project.go
-index 622deebb1..ac89d9477 100644
+index cf2dffe60..9fe4e6b66 100644
 --- a/project/project.go
 +++ b/project/project.go
-@@ -782,11 +782,12 @@ type ReleaseConfig struct {
+@@ -859,11 +859,12 @@ type ReleaseConfig struct {
  
  // UpdatesConfig is nsgo.yaml's updates section.
  type UpdatesConfig struct {
@@ -956,10 +948,10 @@ index 622deebb1..ac89d9477 100644
  	Interval string `yaml:"interval"`
  }
 diff --git a/project/validate.go b/project/validate.go
-index 67c7c09a3..c12e31a18 100644
+index f24e47ef5..88ca20a39 100644
 --- a/project/validate.go
 +++ b/project/validate.go
-@@ -1004,7 +1004,7 @@ func (c *Config) validateUpdates() error {
+@@ -1313,7 +1313,7 @@ func (c *Config) validateUpdates() error {
  		}
  	}
  	if u.Key == "" {
@@ -969,10 +961,10 @@ index 67c7c09a3..c12e31a18 100644
  		}
  		return nil
 diff --git a/skills/nsgo/references/shipping.md b/skills/nsgo/references/shipping.md
-index 812de4560..4139bda50 100644
+index 34584e33b..bdba71789 100644
 --- a/skills/nsgo/references/shipping.md
 +++ b/skills/nsgo/references/shipping.md
-@@ -53,6 +53,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre
+@@ -54,6 +54,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre
  
  ## Build
  
@@ -981,6 +973,3 @@ index 812de4560..4139bda50 100644
  ```sh
  nsgo build                       # every target nsgo.yaml lists
  nsgo build -target web           # or all, macos, windows, macos_arm64, ios, android_arm64, miniprogram_wechat, minigame_wechat, ...
--- 
-2.54.0 (Apple Git-157)
-

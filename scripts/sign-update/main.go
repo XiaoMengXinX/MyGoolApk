@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	key, err := updatekey.DecodeSecret(os.Getenv("NSGO_UPDATES_KEY"))
+	key, err := updatekey.ParseSecret(os.Getenv("NSGO_UPDATES_KEY"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -20,5 +20,5 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(base64.StdEncoding.EncodeToString(ed25519.Sign(key, data)))
+	fmt.Println(base64.StdEncoding.EncodeToString(ed25519.Sign(key.Ed25519(), data)))
 }
