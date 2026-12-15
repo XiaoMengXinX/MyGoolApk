@@ -27,6 +27,7 @@ const (
 	imageCacheMB             = 1 << 20
 	defaultImageCacheLimitMB = 500
 	maxImageCacheLimitMB     = 1000
+	imageIdleTimeout         = 30 * time.Second
 )
 
 // imageStore keeps pictures on disk. Coolapk's CDN answers only requests
@@ -49,6 +50,7 @@ type download struct {
 	done            chan struct{}
 	err             error
 	received, total atomic.Int64
+	idle            *time.Timer
 	// waiters are the fetches that wait for it; when the last gives up, the
 	// download stops and frees its slot for the pictures still on screen.
 	waiters int
@@ -56,6 +58,7 @@ type download struct {
 }
 
 func (d *download) Write(p []byte) (int, error) {
+	d.idle.Reset(imageIdleTimeout)
 	d.received.Add(int64(len(p)))
 	return len(p), nil
 }
@@ -64,7 +67,7 @@ func newImageStore(dir, userAgent string) *imageStore {
 	s := &imageStore{
 		dir:        dir,
 		userAgent:  userAgent,
-		client:     &http.Client{Timeout: 30 * time.Second},
+		client:     &http.Client{},
 		slots:      make(chan struct{}, 6),
 		inflight:   make(map[string]*download),
 		cacheBytes: -1,
@@ -244,7 +247,9 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 		diaglog.Count("image_bytes", size)
 		diaglog.Debugf("image %s %dKB in %dms", label, size>>10, elapsed.Milliseconds())
 	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	requestCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -253,11 +258,19 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 	if strings.HasSuffix(req.URL.Hostname(), ".sinaimg.cn") {
 		req.Header.Set("Referer", "https://weibo.com/")
 	}
+	d.idle = time.AfterFunc(imageIdleTimeout, func() { cancel(context.DeadlineExceeded) })
+	defer func() {
+		d.idle.Stop()
+		if context.Cause(requestCtx) == context.DeadlineExceeded && errors.Is(err, context.Canceled) {
+			err = context.DeadlineExceeded
+		}
+	}()
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	d.idle.Reset(imageIdleTimeout)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("CDN: %s", resp.Status)
 	}
@@ -276,12 +289,17 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 	}
 	defer os.Remove(tmp.Name())
 	d.total.Store(resp.ContentLength)
-	if size, err = io.Copy(tmp, io.TeeReader(resp.Body, d)); err != nil {
+	limitMB := s.cacheLimitMB.Load()
+	body := io.LimitReader(resp.Body, limitMB*imageCacheMB+1)
+	if size, err = io.Copy(tmp, io.TeeReader(body, d)); err != nil {
 		tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	if size > limitMB*imageCacheMB {
+		return fmt.Errorf("image exceeds the %d MB cache limit", limitMB)
 	}
 	return s.storeDownload(tmp.Name(), path)
 }

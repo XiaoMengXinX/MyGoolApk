@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -21,6 +22,73 @@ import (
 type imageTestTransport func(*http.Request) (*http.Response, error)
 
 func (fn imageTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestImageDownloadProgressExtendsTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newImageStore(t.TempDir(), "")
+		store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+			r, w := io.Pipe()
+			go func() {
+				defer w.Close()
+				for range 3 {
+					select {
+					case <-req.Context().Done():
+						w.CloseWithError(req.Context().Err())
+						return
+					case <-time.After(20 * time.Second):
+						io.WriteString(w, "abc")
+					}
+				}
+			}()
+			return &http.Response{StatusCode: http.StatusOK, Body: r}, nil
+		})
+		path, err := store.fetch(t.Context(), "https://example.org/original")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != "abcabcabc" {
+			t.Fatalf("downloaded %q, %v", b, err)
+		}
+	})
+}
+
+func TestImageDownloadStopsOnStall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newImageStore(t.TempDir(), "")
+		store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+			r, w := io.Pipe()
+			go func() {
+				io.WriteString(w, "partial")
+				<-req.Context().Done()
+				w.CloseWithError(req.Context().Err())
+			}()
+			return &http.Response{StatusCode: http.StatusOK, Body: r}, nil
+		})
+		start := time.Now()
+		_, err := store.fetch(t.Context(), "https://example.org/stalled")
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 30*time.Second {
+			t.Fatalf("stalled request ended after %v with %v", time.Since(start), err)
+		}
+		if files, err := os.ReadDir(store.dir); err != nil || len(files) != 0 {
+			t.Fatalf("partial download left files %v, %v", files, err)
+		}
+	})
+}
+
+func TestImageDownloadBoundsTemporaryFile(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	store.cacheLimitMB.Store(1)
+	source := bytes.NewReader(make([]byte, 2*imageCacheMB))
+	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: io.NopCloser(source)}, nil
+	})
+	if _, err := store.fetch(t.Context(), "https://example.org/oversized"); err == nil || source.Len() == 0 {
+		t.Fatalf("oversized response left %d bytes unread, error %v", source.Len(), err)
+	}
+	if files, err := os.ReadDir(store.dir); err != nil || len(files) != 0 {
+		t.Fatalf("oversized download left files %v, %v", files, err)
+	}
+}
 
 func TestHDRDownloadPreservesOriginalBytes(t *testing.T) {
 	// An EXIF orientation of 6 would trigger JPEG re-encoding in the SDR path.
