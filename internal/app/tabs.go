@@ -320,6 +320,12 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					return built
 				},
 				Then: func(cx *core.Scope) core.Node {
+					switch g.tabs[i].Kind {
+					case tabHeadline:
+						scrollPage.Provide(cx, "headline")
+					case tabFollow:
+						scrollPage.Provide(cx, "follow")
+					}
 					fixedPage := func(content core.Node) core.Node {
 						if over == nil {
 							return content

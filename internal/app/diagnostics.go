@@ -103,10 +103,6 @@ func environmentFacts(cx *core.Scope, local localState, insecureTLS bool) []diag
 		model += " (" + name + ")"
 	}
 	window, display := env.Window(), env.Display()
-	refresh := fmt.Sprintf("%.0fHz", display.RefreshRate)
-	if display.MaxRefreshRate > display.RefreshRate+0.5 {
-		refresh += fmt.Sprintf("/%.0fHz", display.MaxRefreshRate)
-	}
 	network := env.Network()
 	textScale := "system"
 	if local.TextScale > 0 {
@@ -130,7 +126,7 @@ func environmentFacts(cx *core.Scope, local localState, insecureTLS bool) []diag
 		{Key: "idiom", Value: pick(env.Idiom(), "phone", "tablet", "desktop", "mac", "tv", "watch")},
 		{Key: "window", Value: fmt.Sprintf("%.0fx%.0fdp", window.Width, window.Height)},
 		{Key: "display", Value: fmt.Sprintf("%.0fx%.0fdp@%gx %s hdr=%t", display.Frame.Size.Width, display.Frame.Size.Height,
-			display.Scale, refresh, display.HDR)},
+			display.Scale, displayRate(env.OS(), display), display.HDR)},
 		{Key: "font_scale", Value: strconv.FormatFloat(float64(env.FontScale()), 'g', 3, 32)}, {Key: "text_scale", Value: textScale},
 		{Key: "dark", Value: strconv.FormatBool(env.Dark())}, {Key: "theme_mode", Value: pick(local.ThemeMode, "system", "light", "dark")},
 		{Key: "monet", Value: strconv.FormatBool(local.Monet)}, {Key: "reduce_motion", Value: strconv.FormatBool(env.ReduceMotion())},

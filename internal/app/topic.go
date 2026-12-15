@@ -43,6 +43,7 @@ func (a *App) topicPage(cx *core.Scope, param string, ratings bool) core.Node {
 	title := "#" + name + "#"
 	if productID != "" {
 		title = name
+		scrollPage.Provide(cx, "product")
 	}
 	detail := core.NewSignalFunc(cx, backend.TopicDetail{}, nil)
 	loaded, errText := core.NewSignal(cx, false), core.NewSignal(cx, "")

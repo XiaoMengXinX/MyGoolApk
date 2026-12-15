@@ -14,12 +14,14 @@ const (
 
 type pagerListView struct {
 	list       core.List
+	scrollPage string
 	refreshTop func() core.Points
 	pull       *core.AnimatedValue
 }
 
 func (v pagerListView) Render(cx *core.Scope) core.Node {
 	list := v.list
+	observeListScroll(cx, &list, v.scrollPage)
 	if list.OnRefresh == nil {
 		return list
 	}

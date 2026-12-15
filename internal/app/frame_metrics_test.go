@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
+	"app/internal/backend"
 	"app/internal/diaglog"
 )
 
@@ -49,6 +51,69 @@ func TestParseAndroidFrameBatch(t *testing.T) {
 		if _, ok := parseAndroidFrameBatch(bad); ok {
 			t.Fatalf("parseAndroidFrameBatch(%q) unexpectedly succeeded", bad)
 		}
+	}
+}
+
+func TestHeadlineScrollSamplesExcludeIdleAndProgrammaticMovement(t *testing.T) {
+	root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return &columnPages{fakeBackend: newFakeBackend()}, nil
+	})
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "follow"}, PerfLogUntil: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		return root(cx)
+	}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{
+		OS: core.OSIOS, Idiom: core.IdiomPhone, ReduceMotion: true,
+	}))
+	post := app.WaitFor("text:动态100", time.Second)
+	list := fmt.Sprintf("view:%d", detailList(t, post).ID)
+	if initial := diaglog.TakeTimings(); strings.Contains(initial, "scroll_") {
+		t.Fatalf("initial layout counted as scrolling: %s", initial)
+	}
+	app.Scroll(list, 480)
+	if dragged := diaglog.TakeTimings(); !strings.Contains(dragged, "scroll_headline[n=") {
+		t.Fatalf("missing headline scroll: %s", dragged)
+	}
+	app.ScrollTo(list, core.Point{})
+	app.Advance(50 * time.Millisecond)
+	if after := diaglog.TakeTimings(); strings.Contains(after, "scroll_") {
+		t.Fatalf("frames after scroll end attributed to the list: %s", after)
+	}
+}
+
+func TestScrollFramesStayWithTheirList(t *testing.T) {
+	diaglog.SetPerf(true)
+	t.Cleanup(func() { diaglog.SetPerf(false) })
+	var sampler rafFrameSampler
+	headline := core.List{Ref: new(core.Ref)}
+	product := core.List{Ref: new(core.Ref)}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		sampler.setActive(cx, true)
+		frameSampler.Provide(cx, &sampler)
+		observeListScroll(cx, &headline, "headline")
+		observeListScroll(cx, &product, "product")
+		return core.View{}
+	}, nsgotest.Environment(core.Environment{
+		OS: core.OSIOS, DisplayID: "main", Displays: []core.DisplayInfo{{ID: "main", RefreshRate: 120, MaxRefreshRate: 120}},
+	}), nsgotest.ManualFrames())
+	headline.OnScrollDragStart(core.ScrollEvent{})
+	app.Advance(8 * time.Millisecond)
+	app.Advance(8 * time.Millisecond)
+	product.OnScrollDragStart(core.ScrollEvent{})
+	headline.OnScrollEnd(core.ScrollEvent{})
+	app.Advance(16 * time.Millisecond)
+	app.Advance(15 * time.Millisecond)
+	product.OnScrollEnd(core.ScrollEvent{})
+	app.Advance(16 * time.Millisecond)
+	got := diaglog.TakeTimings()
+	for _, want := range []string{"frames[n=4 ", "scroll_headline[n=1 jank=0", "scroll_product[n=1 jank=1", "max=15.0ms]"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+	if next := diaglog.TakeTimings(); next != "" {
+		t.Fatalf("carried samples into the next window: %s", next)
 	}
 }
 

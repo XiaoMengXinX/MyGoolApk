@@ -67,6 +67,10 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	sections := make([]core.Node, len(dests))
 	for i, d := range dests {
 		i, d := i, d
+		content := func(cx *core.Scope) core.Node {
+			scrollPage.Provide(cx, pick(i, "home", "digital", "discovery", "account"))
+			return d.content(cx)
+		}
 		seen := d.eager
 		on := func() bool { return a.tab.Get() == i }
 		if useGlassShell {
@@ -84,7 +88,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 				AccessibilityElementsHidden: func() bool { return !on() },
 				Children: []core.Node{core.Show{
 					When: func() bool { seen = seen || on(); return seen },
-					Then: d.content,
+					Then: content,
 				}},
 			}
 			continue
@@ -113,7 +117,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 			OnTransitionEnd: func() { away.Set(!on()) },
 			Children: []core.Node{core.Show{
 				When: func() bool { seen = seen || on(); return seen },
-				Then: d.content,
+				Then: content,
 			}},
 		}
 	}

@@ -22,6 +22,9 @@ const (
 // watchPerf keeps one sampling window until the app goes into the background.
 func (d *diagnostics) watchPerf(cx *core.Scope) {
 	env := cx.Env()
+	if env.OS() != core.OSAndroid {
+		frameSampler.Provide(cx, &d.raf)
+	}
 	foreground := core.NewMemo(cx, func() bool { return env.Lifecycle() != core.LifecycleBackground })
 	var currentBudget time.Duration
 	cx.Effect(func() {
@@ -59,7 +62,10 @@ func (d *diagnostics) watchPerf(cx *core.Scope) {
 		d.samplePlatform = samplePlatform
 		if env.OS() != core.OSAndroid {
 			d.raf.setActive(cx, true)
-			setFrameActivityHook(d.raf.noteActivity)
+			setFrameActivityHook(func() {
+				d.raf.endScroll()
+				d.raf.noteActivity()
+			})
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cx.Cleanup(func() {
@@ -107,7 +113,7 @@ func (d *diagnostics) preparePerfFlush(reason string) func() {
 	env := d.a.cx.Env()
 	thermal := pick(env.ThermalState(), "unknown", "nominal", "fair", "serious", "critical")
 	lowPower := env.LowPowerMode() == core.LowPowerOn
-	battery, display := batteryLevel(env.Battery()), displayRate(env.Display())
+	battery, display := batteryLevel(env.Battery()), displayRate(env.OS(), env.Display())
 	samplePlatform := d.samplePlatform
 	return func() {
 		// Another flush may already have taken the timings. Wait until it has
@@ -127,10 +133,10 @@ func (d *diagnostics) preparePerfFlush(reason string) func() {
 	}
 }
 
-// displayRate is the rate the display refreshes at now over the highest it
-// can, which tells a display the system holds at a lower rate from frames
-// the app renders late.
-func displayRate(d core.DisplayInfo) string {
+func displayRate(platform core.OS, d core.DisplayInfo) string {
+	if platform == core.OSIOS && d.MaxRefreshRate > 0 {
+		return fmt.Sprintf("max_%.0fhz", d.MaxRefreshRate)
+	}
 	if d.RefreshRate < 1 {
 		return "unknown"
 	}

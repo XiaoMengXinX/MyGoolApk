@@ -140,13 +140,53 @@ func displayFrameBudget(d core.DisplayInfo) time.Duration {
 // Windows). It runs only during short bursts triggered by user interaction so
 // stationary screens stay completely idle.
 type rafFrameSampler struct {
-	cx      *core.Scope
-	active  bool
-	running bool
-	until   time.Time
-	stopRAF func()
-	prevAt  time.Time
-	hasPrev bool
+	cx         *core.Scope
+	active     bool
+	running    bool
+	until      time.Time
+	stopRAF    func()
+	prevAt     time.Time
+	hasPrev    bool
+	scrolling  *core.Ref
+	scrollPage string
+	prevScroll *core.Ref
+}
+
+var frameSampler = core.NewKey[*rafFrameSampler]("frame-sampler", nil)
+var scrollPage = core.NewKey("scroll-page", "")
+
+func observeListScroll(cx *core.Scope, list *core.List, page string) {
+	sampler := frameSampler.Use(cx)
+	if sampler == nil || page == "" {
+		return
+	}
+	ref := list.Ref
+	start, end := list.OnScrollDragStart, list.OnScrollEnd
+	list.OnScrollDragStart = func(event core.ScrollEvent) {
+		if sampler.active {
+			sampler.scrolling, sampler.scrollPage, sampler.prevScroll = ref, page, nil
+			sampler.noteActivity()
+		}
+		if start != nil {
+			start(event)
+		}
+	}
+	finish := func() {
+		if sampler.scrolling == ref {
+			sampler.endScroll()
+		}
+	}
+	list.OnScrollEnd = func(event core.ScrollEvent) {
+		finish()
+		if end != nil {
+			end(event)
+		}
+	}
+	cx.Cleanup(finish)
+}
+
+func (s *rafFrameSampler) endScroll() {
+	s.scrolling, s.prevScroll = nil, nil
 }
 
 func (s *rafFrameSampler) setActive(cx *core.Scope, on bool) {
@@ -171,6 +211,7 @@ func (s *rafFrameSampler) stop() {
 	}
 	s.running = false
 	s.hasPrev = false
+	s.endScroll()
 }
 
 func (s *rafFrameSampler) noteActivity() {
@@ -183,7 +224,7 @@ func (s *rafFrameSampler) noteActivity() {
 	}
 	s.running = true
 	s.hasPrev = false
-	s.schedule()
+	s.cx.Run(s.schedule)
 }
 
 func (s *rafFrameSampler) schedule() {
@@ -204,6 +245,9 @@ func (s *rafFrameSampler) onFrame(at time.Time) {
 		budget := displayFrameBudget(s.cx.Env().Display())
 		// Half a frame of room keeps the display's own jitter from counting.
 		sample := diaglog.FrameSample{Duration: dt, Jank: dt > budget*3/2}
+		if s.scrolling != nil && s.prevScroll == s.scrolling {
+			sample.ScrollPage = s.scrollPage
+		}
 		if sample.Jank {
 			sample.Hitch = dt - budget
 		}
@@ -213,6 +257,7 @@ func (s *rafFrameSampler) onFrame(at time.Time) {
 		diaglog.ObserveFrame(sample)
 	}
 	s.prevAt = at
+	s.prevScroll = s.scrolling
 	s.hasPrev = true
 	if time.Now().Before(s.until) {
 		s.schedule()

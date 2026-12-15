@@ -3,6 +3,7 @@ package diaglog
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -40,6 +41,7 @@ var perf struct {
 	timings  map[string]*timing
 	counters map[string]int64
 	frames   *frameBucket
+	scrolls  map[string]*frameBucket
 	mainLoop *mainLoopBucket
 	dwm      *DWMDelta
 	gcCount  uint32
@@ -51,7 +53,7 @@ func SetPerf(on bool) {
 	perf.mu.Lock()
 	defer perf.mu.Unlock()
 	perf.timings, perf.counters = nil, nil
-	perf.frames, perf.mainLoop, perf.dwm = nil, nil, nil
+	perf.frames, perf.scrolls, perf.mainLoop, perf.dwm = nil, nil, nil, nil
 }
 
 func PerfEnabled() bool { return perf.on.Load() }
@@ -110,9 +112,9 @@ func Count(kind string, n int64) {
 func TakeTimings() string {
 	perf.mu.Lock()
 	timings, counters := perf.timings, perf.counters
-	frames, mainLoop, dwm := perf.frames, perf.mainLoop, perf.dwm
+	frames, scrolls, mainLoop, dwm := perf.frames, perf.scrolls, perf.mainLoop, perf.dwm
 	perf.timings, perf.counters = nil, nil
-	perf.frames, perf.mainLoop, perf.dwm = nil, nil, nil
+	perf.frames, perf.scrolls, perf.mainLoop, perf.dwm = nil, nil, nil, nil
 	perf.mu.Unlock()
 	kinds := make([]string, 0, len(timings))
 	for kind := range timings {
@@ -129,9 +131,12 @@ func TakeTimings() string {
 		}
 		s.WriteString(part)
 	}
-	writePart(formatFrames(frames))
+	writePart(formatFrames("frames", frames))
 	writePart(formatMainLoop(mainLoop))
 	writePart(formatDWM(dwm))
+	for _, page := range slices.Sorted(maps.Keys(scrolls)) {
+		writePart(formatFrames("scroll_"+page, scrolls[page]))
+	}
 	for _, kind := range kinds {
 		t := timings[kind]
 		d := t.durations

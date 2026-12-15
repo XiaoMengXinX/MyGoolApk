@@ -571,7 +571,11 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 			}
 		}
 	}
-	return pagerListView{list: list, refreshTop: spec.refreshTop, pull: spec.pull}
+	view := pagerListView{list: list, refreshTop: spec.refreshTop, pull: spec.pull}
+	if !spec.inSheet && !spec.inverted {
+		view.scrollPage = scrollPage.Use(cx)
+	}
+	return view
 }
 
 // pagerFooter ends the list: a spinner while more is coming, a retry after
@@ -603,13 +607,21 @@ var scrolledUnder = core.NewKey[*core.Signal[bool]]("scrolled-under", nil)
 // the page's top bar whether rows have gone under it.
 func scrollReport(cx *core.Scope, spec listSpec) func(core.ScrollEvent) {
 	under := scrolledUnder.Use(cx)
-	if under == nil || spec.inSheet || spec.inverted {
+	if spec.inSheet || spec.inverted {
+		return spec.onScroll
+	}
+	sampler := frameSampler.Use(cx)
+	if under == nil && sampler == nil {
 		return spec.onScroll
 	}
 	return func(e core.ScrollEvent) {
 		if !e.Stale {
-			noteFrameActivity()
-			under.Set(e.Offset.Y > 0)
+			if sampler != nil {
+				sampler.noteActivity()
+			}
+			if under != nil {
+				under.Set(e.Offset.Y > 0)
+			}
 		}
 		if spec.onScroll != nil {
 			spec.onScroll(e)

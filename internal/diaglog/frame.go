@@ -12,10 +12,11 @@ const frameSampleCap = 2048
 // FrameSample is the interval between two display frames, as a platform
 // without frame reports measures it while something moves.
 type FrameSample struct {
-	Duration time.Duration // from the frame before to this one
-	Interval time.Duration // Duration when the two frames belong to one run of motion
-	Jank     bool          // the frame came later than its display interval allows
-	Hitch    time.Duration // how much later
+	ScrollPage string
+	Duration   time.Duration // from the frame before to this one
+	Interval   time.Duration // Duration when the two frames belong to one run of motion
+	Jank       bool          // the frame came later than its display interval allows
+	Hitch      time.Duration // how much later
 }
 
 // FrameBatch merges a pre-aggregated slice of frames (for example from a
@@ -89,12 +90,16 @@ func ObserveFrame(f FrameSample) {
 	if f.Interval > 0 {
 		batch.ActiveSpan, batch.ActiveIntervals = f.Interval, 1
 	}
-	ObserveFrameBatch(batch)
+	observeFrames(batch, f.ScrollPage)
 }
 
 // ObserveFrameBatch merges a batch of frames into the current performance
 // window while the performance log is on.
 func ObserveFrameBatch(batch FrameBatch) {
+	observeFrames(batch, "")
+}
+
+func observeFrames(batch FrameBatch, page string) {
 	if !perf.on.Load() || batch.Count <= 0 {
 		return
 	}
@@ -103,7 +108,19 @@ func ObserveFrameBatch(batch FrameBatch) {
 	if perf.frames == nil {
 		perf.frames = &frameBucket{}
 	}
-	b := perf.frames
+	perf.frames.add(batch)
+	if page != "" {
+		if perf.scrolls == nil {
+			perf.scrolls = make(map[string]*frameBucket)
+		}
+		if perf.scrolls[page] == nil {
+			perf.scrolls[page] = &frameBucket{}
+		}
+		perf.scrolls[page].add(batch)
+	}
+}
+
+func (b *frameBucket) add(batch FrameBatch) {
 	seen := b.count
 	b.count += batch.Count
 	b.jank += batch.Jank
@@ -168,12 +185,12 @@ func ObserveDWM(d DWMDelta) {
 	perf.dwm.Late += d.Late
 }
 
-func formatFrames(b *frameBucket) string {
+func formatFrames(name string, b *frameBucket) string {
 	if b == nil || b.count == 0 {
 		return ""
 	}
 	var s strings.Builder
-	fmt.Fprintf(&s, "frames[n=%d", b.count)
+	fmt.Fprintf(&s, "%s[n=%d", name, b.count)
 	if b.activeIntervals >= 3 && b.activeSpan > 0 {
 		fps := float64(b.activeIntervals) / b.activeSpan.Seconds()
 		fmt.Fprintf(&s, " fps=%.0f", fps)
