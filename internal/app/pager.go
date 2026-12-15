@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"runtime"
@@ -187,6 +188,10 @@ func (p *pager[T]) load(more bool) {
 		started := time.Now()
 		batch, err := fetch(ctx)
 		elapsed := time.Since(started)
+		if ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
+			diaglog.Debugf("list %s: page %d canceled after %dms", name, page, elapsed.Milliseconds())
+			return batch, err
+		}
 		diaglog.ObserveNamed("list", name, elapsed, err == nil)
 		switch {
 		case err != nil:
@@ -521,31 +526,33 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 			}
 			return k
 		},
+		RowType: func(index int) any { return kind(index) },
 		Row: func(cx *core.Scope, r core.ListRow) core.Node {
-			k := core.NewMemo(cx, func() rowKind { return kind(r.Index()) })
-			get := func() R { it, _ := at(r.Index()); return it }
-			return inset(core.Dynamic(func(cx *core.Scope) core.Node {
-				switch k.Get() {
-				case rowItem:
-					return item(cx, get, r)
-				case rowLoading:
-					if spec.skeleton != nil {
-						return spec.skeleton()
-					}
-					return column(core.Style{Padding: core.All(32), AlignItems: core.AlignCenter}, "", spinner())
-				case rowFailed:
-					return statusBlock("加载失败", p.err.Get(), "重试", p.retry)
-				case rowEmpty:
-					if !spec.singlePage && (p.hasMore.Get() || p.moreErr.Get() != "") {
-						return pagerFooter(cx, p, spec.inverted)
-					}
-					title, hint := spec.empty, spec.emptyHint
-					if spec.emptyFor != nil {
-						title, hint = spec.emptyFor()
-					}
-					return statusBlock(title, hint, "刷新", p.reload)
+			switch r.Type() {
+			case rowItem:
+				get := func() R { it, _ := at(r.Index()); return it }
+				return inset(item(cx, get, r))
+			case rowLoading:
+				if spec.skeleton != nil {
+					return inset(spec.skeleton())
 				}
-				return pagerFooter(cx, p, spec.inverted)
+				return inset(column(core.Style{Padding: core.All(32), AlignItems: core.AlignCenter}, "", spinner()))
+			case rowFooter:
+				return inset(pagerFooter(cx, p, spec.inverted))
+			case rowFailed:
+				return inset(core.Dynamic(func(*core.Scope) core.Node {
+					return statusBlock("加载失败", p.err.Get(), "重试", p.retry)
+				}))
+			}
+			return inset(core.Dynamic(func(cx *core.Scope) core.Node {
+				if !spec.singlePage && (p.hasMore.Get() || p.moreErr.Get() != "") {
+					return pagerFooter(cx, p, spec.inverted)
+				}
+				title, hint := spec.empty, spec.emptyHint
+				if spec.emptyFor != nil {
+					title, hint = spec.emptyFor()
+				}
+				return statusBlock(title, hint, "刷新", p.reload)
 			}))
 		},
 		OnScroll:          scrollReport(cx, spec),

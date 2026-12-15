@@ -69,6 +69,32 @@ func TestPagerRefreshDiscardsLatePageCursor(t *testing.T) {
 	app.WaitFor("text:next-page", time.Second)
 }
 
+func TestPagerRetryEmptyAndRefresh(t *testing.T) {
+	var requests atomic.Int32
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		p := newPager(cx, func(context.Context, int) ([]string, bool, error) {
+			switch requests.Add(1) {
+			case 1:
+				return nil, false, fmt.Errorf("请求失败")
+			case 2:
+				return nil, false, nil
+			default:
+				return []string{"第一条"}, false, nil
+			}
+		}, func(string) string { return "first" })
+		return pagerList(cx, p, listSpec{empty: "暂无内容", skeleton: skeletonCard},
+			func(_ *core.Scope, get func() string, _ core.ListRow) core.Node {
+				return core.Text{ContentFunc: get}
+			})
+	})
+	app.WaitFor("text:加载失败", time.Second)
+	app.Press("role:button 重试")
+	app.WaitFor("text:暂无内容", time.Second)
+	app.Press("role:button 刷新")
+	app.WaitFor("text:第一条", time.Second)
+	app.WaitFor("text:没有更多了", time.Second)
+}
+
 func TestPagerContinuesWhenPagesExtendOneRow(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		p := newPager(cx, func(_ context.Context, page int) ([]int, bool, error) {
