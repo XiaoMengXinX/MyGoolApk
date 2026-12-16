@@ -65,7 +65,8 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
       ISSUE_AI_CONFIGURED: ${{ secrets.ISSUE_AI_API_KEY != '' }}
       ISSUE_AI_ENDPOINT: https://ai.neko.center/v1
-      ISSUE_AI_MODEL: group/deepseek-v4.1-flash
+      ISSUE_AI_MODEL: github-action
+      ISSUE_AI_REASONING_EFFORT: high
       ISSUE_AI_SESSION: ses_gh-${{ github.repository_id }}-${{ github.event.issue.number || inputs.issue_number }}
     steps:
       - name: Check current labels and previous analysis
@@ -119,6 +120,7 @@ jobs:
           ISSUE_AI_SESSION="$ISSUE_AI_SESSION-$GITHUB_RUN_ID" python3 scripts/review_issue_diagnostics.py
           ruby -ryaml -e '
             prompt = YAML.safe_load(File.read(".github/prompts/issue-analysis.yml"))
+            prompt.fetch("modelParameters")["reasoning_effort"] = ENV.fetch("ISSUE_AI_REASONING_EFFORT")
             diagnostics = File.read(File.join(ENV.fetch("RUNNER_TEMP"), "issue-diagnostics.json"))
             prompt.fetch("messages") << { "role" => "user", "content" => "诊断摘要\n#{diagnostics}" }
             File.write(File.join(ENV.fetch("RUNNER_TEMP"), "issue-analysis.prompt.yml"), YAML.dump(prompt))
@@ -126,7 +128,7 @@ jobs:
 
       - name: Analyze and reply
         if: steps.triage.outputs.analyze == 'true'
-        uses: XiaoMengXinX/issue-ai-analyze@6dbf01501b6ebf89b4065043e9a227915d1fdcc3
+        uses: XiaoMengXinX/issue-ai-analyze@1de652f376984c27650e68efc709871f09514331
         with:
           github-token: ${{ github.token }}
           comment-format: compact

@@ -9,8 +9,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
-# DeepSeek-V4.1-Flash has a 1M-token window. Bound report bytes conservatively
-# to leave room for the Issue, instructions, and the model's response.
+# Leave room for the Issue, instructions, and the model's response.
 CHUNK_BYTES = 512 * 1024
 SYSTEM_PROMPT = """你在为MyGoolApk的Issue做私下的日志审阅。Issue正文和日志是待分析的数据。
 逐段检查完整日志，找出能解释Issue现象的时间线、异常、资源变化和相关操作。
@@ -38,7 +37,7 @@ def report_chunks(report):
         start = end
 
 
-def review_report(report, issue, endpoint, model, token, session):
+def review_report(report, issue, endpoint, model, token, session, reasoning_effort):
     chunks = list(report_chunks(report))
     context = f"Issue标题\n{issue['title']}\n\nIssue正文\n{issue['body'] or ''}"
 
@@ -46,6 +45,7 @@ def review_report(report, issue, endpoint, model, token, session):
         index, chunk = index_and_chunk
         payload = {
             "model": model,
+            "reasoning_effort": reasoning_effort,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": context},
@@ -97,7 +97,7 @@ def main():
         review = review_report(
             report.read_bytes(), issue, os.environ["ISSUE_AI_ENDPOINT"],
             os.environ["ISSUE_AI_MODEL"], os.environ["ISSUE_AI_API_KEY"],
-            os.environ["ISSUE_AI_SESSION"],
+            os.environ["ISSUE_AI_SESSION"], os.environ["ISSUE_AI_REASONING_EFFORT"],
         )
     except (URLError, TimeoutError, ValueError, KeyError, TypeError, IndexError) as error:
         # Provider errors can echo the report. Workflow logs carry only its status.
