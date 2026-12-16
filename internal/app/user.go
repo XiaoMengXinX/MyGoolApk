@@ -162,7 +162,11 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 				})
 			})
 	})
-	return over.view(cx, u.header(cx), simpleTabs(cx, tab, slide, titles...), pages)
+	bar := simpleTabs(cx, tab, slide, titles...).(core.View)
+	if over.frosted = u.a.frostsTabs(cx); over.frosted {
+		bar.Class = ""
+	}
+	return over.view(cx, u.header(cx), bar, pages)
 }
 
 func (a *App) userEntriesPager(cx *core.Scope, uid, title string, kind backend.UserFeedKind) *pager[backend.PageEntry] {

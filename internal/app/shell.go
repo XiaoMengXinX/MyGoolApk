@@ -27,9 +27,14 @@ func (a *App) navBarMetrics() (minHeight, top, gap core.Points) {
 }
 
 func (a *App) bottomBarStyle() core.Style {
+	return core.Style{Height: core.Pt(a.bottomBarHeight())}
+}
+
+// bottomBarHeight is a bottom bar's above the safe area, the navigation
+// bar's and a post's.
+func (a *App) bottomBarHeight() core.Points {
 	minHeight, top, gap := a.navBarMetrics()
-	height := scaledPillHeight(a.cx, lineHeight(textCaption), minHeight, top+navIndicatorHeight+gap)
-	return core.Style{Height: core.Pt(height)}
+	return scaledPillHeight(a.cx, lineHeight(textCaption), minHeight, top+navIndicatorHeight+gap)
 }
 
 type destination struct {
@@ -52,14 +57,26 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	useIOSBar := isIOSGlass(cx)
 	useMacGlass := isMacGlass(cx)
 	useGlassShell := useIOSBar || useMacGlass
+	var dockLook *dockLook
+	switch {
+	case useMacGlass:
+		dockLook = macGlassDock(cx)
+	case env.OS() == core.OSAndroid && a.floatingNavBar.GetUntracked():
+		dockLook = a.androidFloatingDock(cx)
+	}
+	// Frosted, the docked bar lies over the destinations too.
+	frostedBar := !useGlassShell && dockLook == nil && a.frostedBars()
 	tabBarHeight := core.NewSignal(cx, core.Points(83))
-	if useGlassShell {
+	if useIOSBar || dockLook != nil || frostedBar {
 		floatingTabInsetKey.Provide(cx, func() core.Points {
 			if a.wide() || env.KeyboardHeight() > 0 {
 				return 0
 			}
-			if useMacGlass {
-				return 76
+			switch {
+			case dockLook != nil:
+				return dockLook.inset()
+			case frostedBar:
+				return a.bottomBarHeight() + env.SafeArea().Bottom
 			}
 			return tabBarHeight.Get()
 		})
@@ -108,7 +125,9 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 					s = core.Style{Opacity: core.Alpha(0), PointerEvents: core.PointerEventsNone, Transform: core.Transform{Scale: 0.96}}
 				}
 				if away.Get() && !on() {
-					s.Left, s.Right = core.Pct(100), core.Pct(-100)
+					// Hidden, a destination stays out of the frames drawn,
+					// and out of the backdrops a frosted bar blurs.
+					s.Left, s.Right, s.Visibility = core.Pct(100), core.Pct(-100), core.VisibilityHidden
 				} else {
 					s.Left, s.Right = core.Pt(0), core.Pt(0)
 				}
@@ -174,10 +193,10 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 			nativeBar,
 		}}
 	}
-	if useMacGlass {
+	if dockLook != nil {
 		dock := core.Show{
-			When: func() bool { return !a.wide() },
-			Then: func(cx *core.Scope) core.Node { return a.glassBottomDock(cx, dests) },
+			When: func() bool { return !a.wide() && env.KeyboardHeight() == 0 },
+			Then: func(cx *core.Scope) core.Node { return a.floatingDock(cx, dests, dockLook) },
 		}
 		return core.View{Class: "bg-background", Style: fill, Children: []core.Node{
 			core.View{Style: fill, Children: sections},
@@ -188,14 +207,28 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	for i, d := range dests {
 		items[i] = a.navItem(i, d, false)
 	}
-	return column(fill, "bg-background",
-		core.View{Style: fill, Children: sections},
-		core.Show{When: func() bool { return !a.wide() }, Then: func(*core.Scope) core.Node {
-			return row(core.Style{Padding: core.Symmetric(0, 8), FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
-				core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1}, StyleFunc: a.bottomBarStyle,
-					Role: core.RoleTabList, Label: "酷安", Children: items})
-		}},
-	)
+	bar := func(*core.Scope) core.Node {
+		v := row(core.Style{Padding: core.Symmetric(0, 8), FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "bg-surface-container",
+			core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1}, StyleFunc: a.bottomBarStyle,
+				Role: core.RoleTabList, Label: "酷安", Children: items}).(core.View)
+		if frostedBar {
+			v.Class = ""
+			v.Style.Position, v.Style.Left, v.Style.Right, v.Style.Bottom = core.Absolute, core.Pt(0), core.Pt(0), core.Pt(0)
+			v.StyleFunc = func() core.Style {
+				st := frostedSurface(cx, "surface-container")
+				if env.KeyboardHeight() > 0 {
+					st.Display = core.DisplayNone
+				}
+				return st
+			}
+		}
+		return v
+	}
+	shown := core.Show{When: func() bool { return !a.wide() }, Then: bar}
+	if frostedBar {
+		return core.View{Class: "bg-background", Style: fill, Children: []core.Node{core.View{Style: fill, Children: sections}, shown}}
+	}
+	return column(fill, "bg-background", core.View{Style: fill, Children: sections}, shown)
 }
 
 // rail is Material 3's navigation rail, or a floating Liquid Glass sidebar
@@ -302,22 +335,71 @@ func (a *App) glassRail(cx *core.Scope, dests []destination) core.Node {
 	}
 }
 
-// glassBottomDock renders a centered fixed-width floating Liquid Glass bottom
-// dock capsule when a macOS window is resized narrow (compact size class).
-// Keeping the capsule width fixed avoids NSGlassEffectView reallocation during
-// live window resizing and matches macOS's centered floating dock aesthetic.
-func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
-	const dockWidth core.Points = 336
+// dockLook is how a floating bottom dock draws: the fixed-width Liquid Glass
+// capsule of a narrow macOS window, or Android's floating bar.
+type dockLook struct {
+	width, height, radius core.Points
+	// margin is the dock's distance from the window's bottom, over the
+	// bottom safe area when safeArea is set.
+	margin   core.Points
+	safeArea bool
+	iconSize core.Points
+	// item gives a destination its press feedback.
+	item    func(core.View) core.View
+	surface func() core.Style
+	indicatorClass,
+	selectedText, selectedIcon string
+	// inset is the room a destination's last row leaves below it.
+	inset func() core.Points
+}
+
+// macGlassDock keeps its width fixed, which avoids reallocating the
+// NSGlassEffectView during a live window resize.
+func macGlassDock(cx *core.Scope) *dockLook {
+	return &dockLook{
+		width: 336, height: 56, radius: 26, margin: 12, iconSize: 22, item: pressable,
+		surface:        func() core.Style { return glassSurfaceStyle(cx, 26, false) },
+		indicatorClass: "bg-primary/16", selectedText: "text-primary", selectedIcon: "text-primary",
+		inset: func() core.Points { return 76 },
+	}
+}
+
+// floatingBarMargin is how far a floating bottom bar keeps from the window's
+// sides and bottom.
+const floatingBarMargin core.Points = 12
+
+// androidFloatingDock is Material 3 Expressive's floating navigation bar:
+// a pill over the destinations whose indicator slides between the items.
+func (a *App) androidFloatingDock(cx *core.Scope) *dockLook {
+	const margin = floatingBarMargin
+	minHeight, top, gap := a.navBarMetrics()
+	height := scaledPillHeight(cx, lineHeight(textCaption), minHeight, 2*top+navIndicatorHeight+gap)
+	return &dockLook{
+		// As on the docked bar, the indicator is the item's only feedback.
+		width: 320, height: height, radius: height / 2, margin: margin, safeArea: true, iconSize: 24, item: pointing,
+		surface:        func() core.Style { return floatingSurface(cx) },
+		indicatorClass: "bg-secondary-container", selectedText: "text-on-secondary-container", selectedIcon: "text-on-secondary-container",
+		inset: func() core.Points { return height + margin + cx.Env().SafeArea().Bottom },
+	}
+}
+
+// floatingDock is a centered capsule over the bottom of the destinations
+// in a compact window.
+func (a *App) floatingDock(cx *core.Scope, dests []destination, look *dockLook) core.Node {
+	const pad core.Points = 4
 	n := len(dests)
-	seg := float64(dockWidth-8) / float64(max(n, 1))
-	pillX := core.NewAnimatedValue(cx, float64(a.tab.GetUntracked())*seg)
+	// A window narrower than the dock and its margins narrows it, so the
+	// indicator follows the width it is laid out at.
+	width := core.NewSignal(cx, look.width)
+	seg := func() float64 { return float64(width.Get()-2*pad) / float64(max(n, 1)) }
+	pillX := core.NewAnimatedValue(cx, float64(a.tab.GetUntracked())*core.Untracked(cx, seg))
 	lastTab := a.tab.GetUntracked()
 	cx.Effect(func() {
 		idx := a.tab.Get()
 		if n == 0 {
 			return
 		}
-		target := float64(idx) * seg
+		target := float64(idx) * seg()
 		tabChanged := lastTab != idx
 		lastTab = idx
 		if !tabChanged || cx.Env().ReduceMotion() {
@@ -328,14 +410,16 @@ func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
 			Stiffness: 440, Damping: 33, Mass: 1,
 		}), nil)
 	})
+	inner := look.radius - pad
 	indicator := core.View{
 		PointerEvents: core.PointerEventsNone,
-		Class:         "bg-primary/16",
+		Class:         look.indicatorClass,
 		Style: core.Style{
-			Position: core.Absolute, Top: core.Pt(4), Bottom: core.Pt(4), Left: core.Pt(4),
-			Width: core.Pt(core.Points(seg)), CornerRadius: 22, BorderCurve: core.BorderCurveContinuous,
+			Position: core.Absolute, Top: core.Pt(pad), Bottom: core.Pt(pad), Left: core.Pt(pad),
+			CornerRadius: inner, BorderCurve: cornerCurve,
 			Animated: &core.AnimatedStyle{TranslateX: pillX},
 		},
+		StyleFunc: func() core.Style { return core.Style{Width: core.Pt(core.Points(seg()))} },
 	}
 	items := make([]core.Node, n)
 	for i, d := range dests {
@@ -344,20 +428,20 @@ func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
 		selected := core.NewMemo(cx, on)
 		glyph := core.Dynamic(func(*core.Scope) core.Node {
 			if selected.Get() {
-				return icon(d.filled, 22, "text-primary")
+				return icon(d.filled, look.iconSize, look.selectedIcon)
 			}
-			return icon(d.outline, 22, "text-on-surface-variant")
+			return icon(d.outline, look.iconSize, "text-on-surface-variant")
 		})
-		items[i] = pressable(core.View{
+		items[i] = look.item(core.View{
 			Role: core.RoleTab, Label: d.title,
 			OnPress: func(core.PressEvent) { a.selectDestination(i) },
 			Style: core.Style{
 				FlexGrow: 1, FlexBasis: core.Pt(0), Height: core.Pct(100),
 				Gap: 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-				CornerRadius: 22, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+				CornerRadius: inner, BorderCurve: cornerCurve, Overflow: core.Hidden,
 			},
 			Children: []core.Node{
-				core.View{Style: core.Style{Width: core.Pt(32), Height: core.Pt(24), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+				core.View{Style: core.Style{Width: core.Pt(look.iconSize + 10), Height: core.Pt(look.iconSize + 2), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 					Children: []core.Node{glyph,
 						core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(-2), Right: core.Pt(-4)}, PointerEvents: core.PointerEventsNone,
 							Children: []core.Node{badge(func() int {
@@ -368,7 +452,7 @@ func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
 							})}}}},
 				core.Text{Content: d.title, MaxLines: 1, Style: textStyle(textCaption, 500), ClassFunc: func() string {
 					if on() {
-						return "text-primary"
+						return look.selectedText
 					}
 					return "text-on-surface-variant"
 				}},
@@ -378,21 +462,28 @@ func (a *App) glassBottomDock(cx *core.Scope, dests []destination) core.Node {
 	capsule := core.View{
 		Role: core.RoleTabList, Label: "酷安",
 		Style: core.Style{
-			Direction: core.Row, Width: core.Pt(dockWidth), MaxWidth: core.Pct(100), Height: core.Pt(56),
-			CornerRadius: 26, BorderCurve: core.BorderCurveContinuous,
-			Padding: core.Symmetric(0, 4), Overflow: core.Hidden,
+			Direction: core.Row, Width: core.Pt(look.width), MaxWidth: core.Pct(100), Height: core.Pt(look.height),
+			CornerRadius: look.radius, BorderCurve: cornerCurve,
+			Padding: core.Symmetric(0, pad), Overflow: core.Hidden,
 		},
-		StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 26, false) },
-		Children:  append([]core.Node{indicator}, items...),
-	}
-	return core.View{
-		PointerEvents: core.PointerEventsBoxNone,
-		Style: core.Style{
-			Position: core.Absolute, Left: core.Pt(12), Right: core.Pt(12), Bottom: core.Pt(12),
-			AlignItems: core.AlignCenter,
+		StyleFunc: look.surface,
+		OnLayout: func(b core.Bounds) {
+			if w, d := b.Size.Width, b.Size.Width-width.GetUntracked(); w > 0 && (d >= 0.5 || d <= -0.5) {
+				width.Set(w)
+			}
 		},
-		Children: []core.Node{capsule},
+		Children: append([]core.Node{indicator}, items...),
 	}
+	place := core.Style{
+		Position: core.Absolute, Left: core.Pt(look.margin), Right: core.Pt(look.margin), Bottom: core.Pt(look.margin),
+		AlignItems: core.AlignCenter,
+	}
+	if look.safeArea {
+		place.Bottom = core.Pt(0)
+		place.Padding = core.Edges{Bottom: look.margin}
+		place.PaddingEnv = core.EnvEdges{Bottom: core.EnvSafeArea}
+	}
+	return core.View{PointerEvents: core.PointerEventsBoxNone, Style: place, Children: []core.Node{capsule}}
 }
 
 // navItem is a destination of the bar or the rail: its icon in a 56x32 pill

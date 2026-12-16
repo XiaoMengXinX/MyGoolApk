@@ -10,7 +10,56 @@ var (
 	glassUI        bool
 	iosGlassUI     bool
 	nativeSwitchUI bool
+	// frostedUI is Android's frosted glass, and floatingUI its floating
+	// bottom bars, set with the tree as glassUI is.
+	frostedUI, floatingUI bool
 )
+
+// floatingSurface is a bottom bar floating over the content in the palette's
+// surface-container: frosted when frostedUI, with the shadow that lifts it.
+func floatingSurface(cx *core.Scope) core.Style {
+	var st core.Style
+	if frostedUI {
+		st = frostedSurface(cx, "surface-container")
+	} else {
+		palette := cx.Palette()
+		st.Background, _ = palette.Color("surface-container")
+	}
+	st.Shadows = []core.BoxShadow{{Offset: core.Point{Y: 3}, Blur: 12, Color: core.RGBA(0, 0.18)}}
+	return st
+}
+
+// fieldFill fills v, a field or pill seated in a bar, with the palette's
+// role. In a frosted bar the fill lets the blur through, more as the frost's
+// transparency rises, and keeps a trace of its shape at the most.
+func fieldFill(cx *core.Scope, v core.View, role string, frosted bool) core.View {
+	if !frosted {
+		v.Class = "bg-" + role
+		return v
+	}
+	v.Class = ""
+	prev := v.StyleFunc
+	v.StyleFunc = func() core.Style {
+		var st core.Style
+		if prev != nil {
+			st = prev()
+		}
+		palette := cx.Palette()
+		color, _ := palette.Color(role)
+		st.Background = color.Faded(max(0.15, 0.6*(1-frostTransparency(cx))/(1-frostDefaultTransparency)))
+		return st
+	}
+	return v
+}
+
+// barClass is the background of a bar over scrolling content: clear over
+// Android's frost, which lies behind it.
+func barClass() string {
+	if frostedUI {
+		return ""
+	}
+	return "bg-background"
+}
 
 var liquidGlassKey = core.NewKey[*core.Signal[bool]]("liquid-glass", nil)
 
@@ -106,9 +155,47 @@ func glassSurfaceStyle(cx *core.Scope, radius core.Points, interactive bool) cor
 	surface, _ := palette.Color("surface-container-low")
 	outline, _ := palette.Color("outline-variant")
 	return core.Style{
-		CornerRadius: radius, BorderCurve: core.BorderCurveContinuous,
+		CornerRadius: radius, BorderCurve: cornerCurve,
 		Background: surface.Faded(0.92), BorderWidth: 0.5, BorderColor: outline.Faded(0.35),
 	}
+}
+
+// frostedBars reports whether Android's frosted glass setting is on where
+// Android draws a backdrop blur, from Android 12. The tree is rebuilt when
+// the setting changes.
+func (a *App) frostedBars() bool {
+	env := a.cx.Env()
+	return env.OS() == core.OSAndroid && env.OSVersion().AtLeast(31, 0) && a.frostedGlass.GetUntracked()
+}
+
+// The frosted bars' transparency, which the appearance settings set between the bounds in steps:
+// how much of the blur behind shows through their tint.
+const (
+	frostDefaultTransparency float32 = 0.3
+	frostMinTransparency             = 0.1
+	frostMaxTransparency             = 1.0
+	frostTransparencyStep            = 0.05
+)
+
+// frostTransparencyKey gives the chosen transparency, 0 for the default.
+var frostTransparencyKey = core.NewKey[func() float32]("frost-transparency", nil)
+
+// frostedSurface is a bar in the palette's role, translucent over a blur of
+// what scrolls behind it. Read in a StyleFunc, it follows the transparency
+// as it is being chosen.
+func frostedSurface(cx *core.Scope, role string) core.Style {
+	palette := cx.Palette()
+	color, _ := palette.Color(role)
+	return core.Style{Background: color.Faded(1 - frostTransparency(cx)), BackdropFilters: []core.Filter{core.Blur(24), core.Saturate(1.4)}}
+}
+
+func frostTransparency(cx *core.Scope) float32 {
+	if fn := frostTransparencyKey.Use(cx); fn != nil {
+		if t := fn(); t > 0 {
+			return t
+		}
+	}
+	return frostDefaultTransparency
 }
 
 // floatingTabInsetKey provides the height of iOS's floating Liquid Glass tab bar
@@ -116,8 +203,9 @@ func glassSurfaceStyle(cx *core.Scope, radius core.Points, interactive bool) cor
 // reachable above it.
 var floatingTabInsetKey = core.NewKey[func() core.Points]("floating-tab-inset", nil)
 
-// floatingTopInsetKey provides the height of a floating Liquid Glass top header
-// so scrollable lists extend behind it and place pull-to-refresh below it.
+// floatingTopInsetKey provides the height of a floating top header, Liquid
+// Glass or Android's frost, so scrollable lists extend behind it and place
+// pull-to-refresh below it.
 var floatingTopInsetKey = core.NewKey[func() core.Points]("floating-top-inset", nil)
 
 // Headed lists draw the shared backdrop between their scrolling rows and chrome.
@@ -202,6 +290,11 @@ func glassCircleButtonFace(name string, fn func(), face core.Node) core.View {
 var macResizingScope *core.Scope
 
 func glassTopBackdrop(cx *core.Scope) core.View {
+	if !isGlassUI(cx) {
+		// Android's frosted bars float in the same places.
+		return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs,
+			StyleFunc: func() core.Style { return frostedSurface(cx, "background") }}
+	}
 	return core.View{
 		PointerEvents: core.PointerEventsNone,
 		Style:         fillAbs,
@@ -329,7 +422,7 @@ func glassSegmentedControl(cx *core.Scope, role core.Role, labels []string, sele
 }
 
 // glassTopSpacer reserves room at the top of a scroll view or list for a
-// floating Liquid Glass header provided via floatingTopInsetKey.
+// floating header provided via floatingTopInsetKey.
 func glassTopSpacer(cx *core.Scope) core.Node {
 	if floatingTopInsetKey.Use(cx) == nil {
 		return core.Group{}

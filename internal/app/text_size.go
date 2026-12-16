@@ -31,10 +31,14 @@ func (a *App) textScaled(cx *core.Scope, view func(*core.Scope) core.Node) core.
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		textZoom = zoom.Get()
 		a.liquidGlass.Get()
+		a.floatingNavBar.Get()
+		a.frostedGlass.Get()
 		cx.Untrack(func() {
 			iosGlassUI = isIOSGlass(cx)
 			macGlass := isMacGlass(cx)
 			glassUI = iosGlassUI || macGlass
+			frostedUI = a.frostedBars()
+			floatingUI = env.OS() == core.OSAndroid && a.floatingNavBar.GetUntracked()
 			nativeSwitchUI = iosGlassUI || (macGlass && env.Display().Scale > 0)
 		})
 		return view(cx)

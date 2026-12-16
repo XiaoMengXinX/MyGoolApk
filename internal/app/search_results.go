@@ -105,7 +105,7 @@ func searchFilterPadding(cx *core.Scope) core.Points {
 
 func searchFilterBar(children ...core.Node) core.Node {
 	if !glassUI {
-		return row(core.Style{Height: core.Pt(56), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
+		return row(core.Style{Height: core.Pt(56), FlexShrink: core.NoShrink, Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, barClass(), children...)
 	}
 	return core.Func(func(cx *core.Scope) core.Node {
 		pillH := scaledPillHeight(cx, searchFilterChipLine, 32, 12)

@@ -106,8 +106,20 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, bind func(*core.Sco
 			}
 			return row(fill, "bg-surface-container-low", sidebar, column(fill, "bg-surface-container-low", content))
 		}
+		// Without a folding head above it, the rail starts below a bar
+		// floating over the page; it ends above one floating at the bottom.
+		railList := core.View{Style: core.Style{Gap: 4}, Children: rail, StyleFunc: func() core.Style {
+			top := core.Points(6)
+			if over == nil {
+				top += floatingTopInset(body)
+			}
+			return core.Style{Padding: core.Edges{Top: top, Left: 6, Right: 6, Bottom: floatingTabInset(body) + 6}}
+		}}
+		if floatingTabInsetKey.Use(body) == nil {
+			railList.Style.PaddingEnv = core.EnvEdges{Bottom: core.EnvSafeArea}
+		}
 		sidebar := core.Scroll{HideIndicator: true, Class: "bg-background", Style: core.Style{Width: core.Pt(86), FlexShrink: core.NoShrink},
-			Children: []core.Node{column(core.Style{Gap: 4, Padding: core.Symmetric(6, 6), PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", rail...)}}
+			Children: []core.Node{railList}}
 		if over != nil && over.folds != nil {
 			sidebar.StyleFunc = func() core.Style { return core.Style{Margin: core.Edges{Top: over.visibleHeight(index)}} }
 		}

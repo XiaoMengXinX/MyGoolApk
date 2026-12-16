@@ -77,8 +77,15 @@ func (d *detail) splitView(cx *core.Scope) core.Node {
 		core.View{StyleFunc: func() core.Style { return core.Style{Height: core.Pt(d.commentsTop())} }},
 		comments.list.Header)
 	header := core.View{
-		Style:        core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
-		StyleFunc:    func() core.Style { return core.Style{Top: core.Pt(d.commentsInset())} },
+		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
+		StyleFunc: func() core.Style {
+			var st core.Style
+			if frostedUI {
+				st = frostedSurface(cx, "background")
+			}
+			st.Top = core.Pt(d.commentsInset())
+			return st
+		},
 		ScrollTarget: func() *core.Ref { return &d.replies.list },
 		Children:     []core.Node{d.commentsHeader(cx)},
 	}

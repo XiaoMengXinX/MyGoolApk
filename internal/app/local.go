@@ -57,6 +57,9 @@ type localState struct {
 	BackgroundMode       backgroundMode               `json:"backgroundMode,omitempty"`
 	BackgroundColor      core.Color                   `json:"backgroundColor,omitempty"`
 	DisableLiquidGlass   bool                         `json:"disableLiquidGlass,omitempty"`
+	FloatingNavBar       bool                         `json:"floatingNavBar,omitempty"`    // Android's bar floats over the destinations
+	FrostedGlass         bool                         `json:"frostedGlass,omitempty"`      // the bars blur what scrolls behind them
+	FrostTransparency    float32                      `json:"frostTransparency,omitempty"` // how much of the blur shows through the frosted bars' tint; 0 for frostDefaultTransparency
 	PredictiveBack       bool                         `json:"predictiveBack"`
 	ThemeMode            int                          `json:"themeMode"`           // 0 follows the system, 1 light, 2 dark
 	TextScale            float32                      `json:"textScale,omitempty"` // 0 follows the system

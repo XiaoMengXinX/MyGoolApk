@@ -110,25 +110,31 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 			s.header = core.NewSignal[*headed](cx, nil)
 		}
 	}
-	barRow := row(core.Style{Height: core.Pt(barHeight), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter}, "bg-background",
-		row(fill.Merge(core.Style{Height: core.Pt(fieldHeight), CornerRadius: radius, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
-			iconAction(&symbols.Back, "返回", func() {
-				s.cx.DismissKeyboard()
-				a.nav.Pop()
-			}),
-			input,
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				if s.input.Get() == "" {
-					return core.Group{}
-				}
-				return iconAction(&symbols.Close, "清除", s.clear)
-			}),
-			iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) })))
+	frosted := s.header != nil && a.frostedBars()
+	barClass := "bg-background"
+	if frosted {
+		barClass = ""
+	}
+	field := row(fill.Merge(core.Style{Height: core.Pt(fieldHeight), CornerRadius: radius, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "",
+		iconAction(&symbols.Back, "返回", func() {
+			s.cx.DismissKeyboard()
+			a.nav.Pop()
+		}),
+		input,
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			if s.input.Get() == "" {
+				return core.Group{}
+			}
+			return iconAction(&symbols.Close, "清除", s.clear)
+		}),
+		iconAction(&symbols.Search, "提交搜索", func() { s.submit(s.input.GetUntracked()) })).(core.View)
+	barRow := row(core.Style{Height: core.Pt(barHeight), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter}, barClass,
+		fieldFill(cx, field, "surface-container-high", frosted))
 	bar := a.underStatusBar(barRow)
 	if isGlassUI(cx) {
 		pillStyle := fill.Merge(core.Style{
 			Direction: core.Row, Height: core.Pt(40), Padding: core.Edges{Left: 14, Right: 4}, Gap: 6,
-			CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, Overflow: core.Hidden,
+			CornerRadius: 20, BorderCurve: cornerCurve, AlignItems: core.AlignCenter, Overflow: core.Hidden,
 		})
 		glassBar := through(a.underStatusBar(
 			through(row(core.Style{Height: core.Pt(glassChannelBarHeight(cx)), Padding: core.Symmetric(0, 12), Gap: 10, AlignItems: core.AlignCenter}, "",
@@ -160,6 +166,9 @@ func (a *App) searchPage(cx *core.Scope, scope backend.SearchQuery) core.Node {
 				return glassTopBackdrop(cx)
 			}}
 			return glassHeader(cx, backdrop, through(readingRow(bar)), func(*core.Scope) core.Node { return body })
+		}
+		if frosted {
+			return s.frostedBar(barRow, body)
 		}
 		if s.header != nil {
 			return column(fill, "bg-background", a.underStatusBar(), core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
@@ -239,6 +248,8 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 		if s.header != nil {
 			g.head = core.View{Style: core.Style{Height: core.Pt(phoneRootBarHeight)}}
 			g.foldOnScroll = true
+			g.frosted = a.frostedBars()
+			g.clearHead = g.frosted
 			g.bindHeader = func(header *headed) {
 				header.editing = s.editing.Get
 				s.header.Set(header)
@@ -291,6 +302,42 @@ func (s *searchPageState) searchResults(cx *core.Scope, search searchSubmission,
 		}
 		return g.view(cx, nil)
 	}}
+}
+
+// frostedBar lays the search bar over body under Android's frosted glass:
+// the results run under the status bar and the bar, which fold away with
+// them; the hot searches and suggestions start below the bar.
+func (s *searchPageState) frostedBar(bar, body core.Node) core.Node {
+	env := s.a.cx.Env()
+	status := func() core.Points { return max(env.SafeArea().Top, 8) }
+	content := core.Func(func(cx *core.Scope) core.Node {
+		floatingTopInsetKey.Provide(cx, func() core.Points {
+			if s.header.Get() == nil {
+				return 0
+			}
+			return status()
+		})
+		return core.View{Style: fill, StyleFunc: func() core.Style {
+			if s.header.Get() == nil {
+				return core.Style{Padding: core.Edges{Top: status() + phoneRootBarHeight}}
+			}
+			return core.Style{}
+		}, Children: []core.Node{body}}
+	})
+	// The bar folds away under the status bar, clipped at its edge.
+	lane := core.View{PointerEvents: core.PointerEventsBoxNone, Style: fillAbs.Merge(core.Style{Overflow: core.Hidden, ZIndex: 1}),
+		StyleFunc: func() core.Style { return core.Style{Top: core.Pt(status())} },
+		Children: []core.Node{core.View{
+			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
+			StyleFunc: func() core.Style {
+				if header := s.header.Get(); header != nil {
+					return core.Style{Animated: header.lift()}
+				}
+				return core.Style{}
+			},
+			Children: []core.Node{bar},
+		}}}
+	return core.View{Class: "bg-background", Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{content, lane}}
 }
 
 // The result controls sit below the input. Their backdrop extends above them

@@ -550,7 +550,7 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 		}
 		glass := isGlassUI(cx)
 		grid := core.Dynamic(func(cx *core.Scope) core.Node {
-			spec := listSpec{pushed: !glass, empty: "暂无话题", width: core.NewSignal(cx, core.Points(0))}
+			spec := listSpec{empty: "暂无话题", width: core.NewSignal(cx, core.Points(0))}
 			if glass {
 				spec.bottom = 16
 			}
@@ -590,7 +590,10 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 		}
 		return row(fill, "",
 			core.Scroll{HideIndicator: true, Style: core.Style{Width: core.Pt(88), FlexShrink: core.NoShrink}, Class: "bg-surface-container-low",
-				Children: []core.Node{column(core.Style{Padding: core.Symmetric(8, 8), Gap: 4}, "", rail...)}},
+				Children: []core.Node{core.View{Style: core.Style{Padding: core.Symmetric(8, 8), Gap: 4},
+					StyleFunc: func() core.Style {
+						return core.Style{Padding: core.Edges{Top: 8 + floatingTopInset(cx), Bottom: 8 + floatingTabInset(cx), Left: 8, Right: 8}}
+					}, Children: rail}}},
 			grid,
 		)
 	})

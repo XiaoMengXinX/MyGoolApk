@@ -47,6 +47,11 @@ type headed struct {
 	editing          func() bool
 	tabBackdrop      *core.Signal[core.Points]
 	clearTabBackdrop bool
+	// frosted blurs the lists behind the head, the bar and the inset above them.
+	frosted bool
+	// clearHead says the head draws no background of its own, so the frost
+	// runs behind it too.
+	clearHead bool
 	// ys follow the lists' offsets on the platform, which moves the head with
 	// the shown list in the frame it scrolls; lifts turn them into the head's
 	// translation.
@@ -202,8 +207,16 @@ func (h *headed) withFilters(cx *core.Scope, i int, list, filters core.Node) cor
 	}
 	h.filterHeights[i] = core.NewSignal(cx, core.Points(0))
 	return core.View{Style: fill, Children: []core.Node{list, core.View{
-		Style:        core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
-		StyleFunc:    func() core.Style { return core.Style{Top: core.Pt(h.totalHeight()), Animated: h.lift()} },
+		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
+		StyleFunc: func() core.Style {
+			var st core.Style
+			if h.frosted {
+				// Under the bar's rule, the filters frost the list on their own.
+				st = frostedSurface(cx, "background")
+			}
+			st.Top, st.Animated = core.Pt(h.totalHeight()), h.lift()
+			return st
+		},
 		OnLayout:     func(b core.Bounds) { h.filterHeights[i].Set(b.Size.Height) },
 		ScrollTarget: func() *core.Ref { return h.list(i) },
 		Children:     []core.Node{filters},
@@ -396,12 +409,32 @@ func (h *headed) view(cx *core.Scope, head, bar, pages core.Node) core.Node {
 		},
 	}
 	layers := []core.Node{column(fill, "", pages)}
+	if h.frosted {
+		// One frost behind the bar and an inset's height above it, moving
+		// with the chrome: lifted by the head, it covers the inset and the
+		// bar. An opaque head needs none under it, which would be spent on
+		// every frame for nothing; a clear one is frosted whole. Kept out of
+		// the clipping layer, which Android draws unclipped around a backdrop.
+		layers = append(layers, core.View{PointerEvents: core.PointerEventsNone,
+			Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)},
+			StyleFunc: func() core.Style {
+				st := frostedSurface(cx, "background")
+				var top core.Points
+				if !h.clearHead {
+					top = h.head.Get()
+				}
+				st.Top = core.Pt(top)
+				st.Height = core.Pt(h.totalHeight() - top)
+				st.Animated = h.lift()
+				return st
+			}})
+	}
 	if h.folds != nil {
 		layers = append(layers, core.View{PointerEvents: core.PointerEventsBoxNone, Style: fillAbs, StyleFunc: func() core.Style {
 			return core.Style{Top: core.Pt(h.visibleHeight(h.shown.Get()))}
 		}, Children: []core.Node{ui.Scrollbar{TestID: "channel-scrollbar", Scroll: func() *core.Ref { return h.list(h.shown.Get()) }}}})
 	}
-	if h.tabBackdrop != nil {
+	if h.tabBackdrop != nil && !h.frosted {
 		backdrop := glassTopBackdrop(cx)
 		backdrop.Style = core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0)}
 		material := backdrop.StyleFunc

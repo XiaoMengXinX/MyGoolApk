@@ -245,15 +245,22 @@ func (a *App) accountContent(cx *core.Scope) core.Node {
 			}}
 		})
 	}
-	return column(fill, "bg-background",
-		a.topBar(
-			core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
-			scan, core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }}, manage, settings),
-		core.Scroll{Ref: &scroll, Style: fill, Children: []core.Node{
+	bar := a.topBar(
+		core.Text{Content: "我的", Style: fill.Merge(textStyle(textTitle, 400)), Class: "text-on-surface"},
+		scan, core.Show{When: signedIn, Then: func(*core.Scope) core.Node { return messages }}, manage, settings).(core.View)
+	cards := func(cx *core.Scope) core.Node {
+		return core.Scroll{Ref: &scroll, Style: fill, Children: []core.Node{
+			glassTopSpacer(cx),
 			column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Bottom: meCardGap, Left: 16}, Gap: meCardGap}, "",
 				head, column(core.Style{}, "", shortcuts, a.accountCardSection(&scroll))),
-		}},
-	)
+			bottomSpace(0, false),
+		}}
+	}
+	if a.frostedBars() {
+		bar.Class = ""
+		return glassFloatingHeader(cx, bar, cards)
+	}
+	return column(fill, "bg-background", bar, cards(cx))
 }
 
 const routeAccountArticles = "account-articles"

@@ -101,13 +101,24 @@ func (a *App) homePage(cx *core.Scope) core.Node {
 func (a *App) rootTabs(cx *core.Scope, group *core.Signal[*tabGroup], top core.Node) core.Node {
 	fixed := top
 	var folding core.Node
+	frosted := false
 	if cx.Env().Idiom() == core.IdiomPhone {
 		fixed, folding = a.underStatusBar(), top
+		// Frosted, the lists run under the status bar and the head.
+		if frosted = a.frostedBars(); frosted {
+			fixed = nil
+		}
 	}
 	return column(fill, "bg-background", fixed, core.Dynamic(func(cx *core.Scope) core.Node {
+		if frosted {
+			env := cx.Env()
+			floatingTopInsetKey.Provide(cx, func() core.Points { return max(env.SafeArea().Top, 8) })
+		}
 		tabs := group.Get()
 		tabs.head = folding
 		tabs.foldOnScroll = folding != nil
+		tabs.frosted = frosted
+		tabs.clearHead = frosted
 		if group == a.home {
 			var header *headed
 			tabs.bindHeader = func(h *headed) { header = h }
@@ -126,7 +137,11 @@ func (a *App) rootBarRow(children ...core.Node) core.Node {
 	if a.cx.Env().Idiom() != core.IdiomPhone {
 		return a.topBar(children...)
 	}
-	return row(core.Style{Height: core.Pt(phoneRootBarHeight), Padding: core.Edges{Left: 16, Right: 4}, Gap: 8, AlignItems: core.AlignCenter}, "bg-background", children...)
+	class := "bg-background"
+	if a.frostedBars() {
+		class = ""
+	}
+	return row(core.Style{Height: core.Pt(phoneRootBarHeight), Padding: core.Edges{Left: 16, Right: 4}, Gap: 8, AlignItems: core.AlignCenter}, class, children...)
 }
 
 func (a *App) homeTopBar(cx *core.Scope) core.Node {
@@ -181,13 +196,15 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 	account := tap("账号", func() { a.tab.Set(3) }, core.Style{Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, AlignItems: core.AlignCenter,
 		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden}, "", a.accountAvatar(cx, 32))
 	searchHeight := core.Points(48)
-	if cx.Env().Idiom() == core.IdiomPhone {
+	phone := cx.Env().Idiom() == core.IdiomPhone
+	if phone {
 		searchHeight = phoneSearchHeight
 	}
 	search := tap("搜索", a.openSearch, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(searchHeight), CornerRadius: searchHeight / 2, Padding: core.Symmetric(0, 16),
-		Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-high",
+		Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "",
 		icon(&symbols.Search, 24, "text-on-surface-variant"),
 		core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)})
+	search = fieldFill(cx, search, "surface-container-high", phone && a.frostedBars())
 	compose := actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
 		popupAction(&symbols.Comment, "发动态", a.openCompose),
 		popupAction(&symbols.Article, "写图文", func() {
@@ -257,7 +274,16 @@ func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Nod
 // that fills the room between the way back and trailing.
 func (a *App) glassScreenHeading(cx *core.Scope, heading, trailing core.Node, body func(cx *core.Scope) core.Node, belowTitle ...core.Node) core.Node {
 	if !isGlassUI(cx) {
-		return a.screenBackHeading(func() { a.nav.Pop() }, heading, trailing, append(belowTitle, body(cx))...)
+		if !a.frostedBars() {
+			return a.screenBackHeading(func() { a.nav.Pop() }, heading, trailing, append(belowTitle, body(cx))...)
+		}
+		bar := a.pageHeadingBar(backAction(func() { a.nav.Pop() }), heading, trailing)
+		bar.Class = ""
+		var header core.Node = bar
+		if len(belowTitle) > 0 {
+			header = column(core.Style{FlexShrink: core.NoShrink}, "", append([]core.Node{bar}, belowTitle...)...)
+		}
+		return glassFloatingNavHeader(cx, header, body)
 	}
 	env := a.cx.Env()
 	barItems := []core.Node{

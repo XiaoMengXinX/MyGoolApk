@@ -1287,8 +1287,14 @@ func (d *detail) commentsTop() core.Points {
 
 func (d *detail) commentsSpec(cx *core.Scope) listSpec {
 	bottom := core.Points(24)
-	if isGlassUI(cx) {
+	switch {
+	case isGlassUI(cx):
 		bottom = 82
+	case floatingUI:
+		bottom += d.a.bottomBarHeight() + floatingBarMargin
+	case frostedUI:
+		// The post's bar lies over the end of the list.
+		bottom += d.a.bottomBarHeight()
 	}
 	return listSpec{pushed: true, emptyFor: d.repliesEmpty, bottom: bottom, skeleton: skeletonCard,
 		onRefresh: d.refresh, manualStart: true}
@@ -1420,7 +1426,12 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
 				StyleFunc: func() core.Style {
-					return core.Style{Animated: &core.AnimatedStyle{TranslateY: position()}}
+					var st core.Style
+					if frostedUI {
+						st = frostedSurface(cx, "background")
+					}
+					st.Animated = &core.AnimatedStyle{TranslateY: position()}
+					return st
 				},
 				ScrollTarget: func() *core.Ref { return &d.replies.list },
 				Children:     []core.Node{d.commentsHeader(cx)},
@@ -1489,13 +1500,13 @@ func (d *detail) commentsHeader(cx *core.Scope) core.Node {
 		}
 	}
 	title.Style = textStyle(textBody, 500)
-	return row(core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, "bg-background",
+	return row(core.Style{Height: core.Pt(commentsHeaderHeight), Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter}, barClass(),
 		title, count, spacer, sortPicker(false),
 	)
 }
 
 func (d *detail) withActionBar(cx *core.Scope, list core.Node) core.Node {
-	if isGlassUI(cx) {
+	if isGlassUI(cx) || frostedUI || floatingUI {
 		return core.View{Style: fill, Children: []core.Node{list, d.actionBar(cx)}}
 	}
 	return column(fill, "", list, d.actionBar(cx))
@@ -1574,18 +1585,46 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 			},
 		}
 	}
-	reply := tap("", writeComment, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
-		Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "bg-surface-container-highest",
+	replyStyle := fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(48), CornerRadius: 24,
+		Padding: core.Symmetric(0, 16), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden})
+	replyContent := []core.Node{
 		icon(&symbols.BorderColor, 18, "text-on-surface-variant"),
-		labelFunc(writeTitle, textSecondary, 400, "text-on-surface-variant"))
+		labelFunc(writeTitle, textSecondary, 400, "text-on-surface-variant"),
+	}
+	if floatingUI {
+		// A capsule like the floating navigation bar, kept clear of the
+		// window's edges and its gesture area. The write field lies on it as
+		// the bar's items do, with no fill, ripple or hover of its own.
+		height := d.a.bottomBarHeight()
+		replyStyle.Margin.Left = (height - 48) / 2
+		reply := pointing(core.View{Style: replyStyle, Role: core.RoleButton, LabelFunc: writeTitle,
+			OnPress: func(core.PressEvent) { writeComment() }, Children: replyContent})
+		return core.View{TestID: "post-bar", PointerEvents: core.PointerEventsBoxNone,
+			Style: core.Style{Position: core.Absolute, Left: core.Pt(floatingBarMargin), Right: core.Pt(floatingBarMargin), Bottom: core.Pt(0),
+				Padding: core.Edges{Bottom: floatingBarMargin}, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}},
+			Children: []core.Node{core.View{
+				Style: core.Style{Direction: core.Row, Height: core.Pt(height), CornerRadius: height / 2, Padding: core.Edges{Right: 8},
+					Gap: 2, AlignItems: core.AlignCenter},
+				StyleFunc: func() core.Style { return floatingSurface(cx) },
+				Children:  append([]core.Node{reply}, actionNodes("text-on-surface-variant")...),
+			}}}
+	}
+	reply := tap("", writeComment, replyStyle, "", replyContent...)
 	reply.LabelFunc = writeTitle
-	return core.View{TestID: "post-bar", Class: "bg-surface-container",
+	reply = fieldFill(cx, reply, "surface-container-highest", frostedUI)
+	bar := core.View{TestID: "post-bar", Class: "bg-surface-container",
 		Style: core.Style{FlexShrink: core.NoShrink, PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}},
 		Children: []core.Node{core.View{
 			Style:     core.Style{Direction: core.Row, Padding: core.Edges{Right: 4, Left: 16}, Gap: 4, AlignItems: core.AlignCenter},
 			StyleFunc: d.a.bottomBarStyle,
 			Children:  append([]core.Node{reply}, actionNodes("text-on-surface-variant")...),
 		}}}
+	if frostedUI {
+		bar.Class = ""
+		bar.Style.Position, bar.Style.Left, bar.Style.Right, bar.Style.Bottom = core.Absolute, core.Pt(0), core.Pt(0), core.Pt(0)
+		bar.StyleFunc = func() core.Style { return frostedSurface(cx, "surface-container") }
+	}
+	return bar
 }
 
 func barAction(glyph *symbol, class string, count func() int, name string, fn func()) core.Node {

@@ -51,8 +51,7 @@ func (a *App) settingsPage(cx *core.Scope) core.Node {
 		})
 	}
 	body := func(cx *core.Scope) core.Node {
-		return core.Scroll{HideIndicator: isGlassUI(cx), Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
-			glassTopSpacer(cx),
+		return core.Scroll{HideIndicator: isGlassUI(cx), Style: fill, Children: []core.Node{glassTopSpacer(cx), column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			listGroup(
 				entry(&symbols.Palette, "外观", routeAppearanceSettings),
 				entry(&symbols.Tune, "偏好设置", routePreferences),
@@ -128,6 +127,25 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			a.liquidGlass.Set(on)
 		}))
 	}
+	var navBarSetting core.Node
+	if env := cx.Env(); env.OS() == core.OSAndroid {
+		rows := []core.Node{toggleOptionRow("悬浮底栏", "底栏浮在内容上方，列表可以滚动到它下面。", a.floatingNavBar.Get, nil, func(on bool) {
+			a.local.FloatingNavBar = on
+			a.saveLocalState()
+			diaglog.Infof("appearance: floating_nav_bar=%t", on)
+			a.floatingNavBar.Set(on)
+		})}
+		// Android draws a backdrop blur from Android 12.
+		if env.OSVersion().AtLeast(31, 0) {
+			rows = append(rows, toggleOptionRow("毛玻璃效果", "顶栏和底栏模糊显示背后的内容。", a.frostedGlass.Get, nil, func(on bool) {
+				a.local.FrostedGlass = on
+				a.saveLocalState()
+				diaglog.Infof("appearance: frosted_glass=%t", on)
+				a.frostedGlass.Set(on)
+			}), core.Show{When: a.frostedGlass.Get, Then: a.frostTransparencySetting})
+		}
+		navBarSetting = listGroup(rows...)
+	}
 	return a.screen(titled("外观"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			segmentedSetting(cx, "深色模式", []string{"系统", "浅色", "深色"}, mode.Get, setMode),
@@ -135,6 +153,7 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			a.themeColorSetting(),
 			a.backgroundColorSetting(),
 			glassSetting,
+			navBarSetting,
 			settingsLabel("字体大小"),
 			a.textSizeSetting(cx),
 			bottomSpace(24, true),

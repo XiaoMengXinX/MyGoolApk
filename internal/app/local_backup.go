@@ -145,6 +145,9 @@ type backupSettings struct {
 	BackgroundMode     backgroundMode `json:"backgroundMode"`
 	BackgroundColor    core.Color     `json:"backgroundColor"`
 	DisableLiquidGlass bool           `json:"disableLiquidGlass"`
+	FloatingNavBar     bool           `json:"floatingNavBar,omitempty"`
+	FrostedGlass       bool           `json:"frostedGlass,omitempty"`
+	FrostTransparency  float32        `json:"frostTransparency,omitempty"`
 	HideHotSearches    bool           `json:"hideHotSearches,omitempty"`
 	HideNews           bool           `json:"hideNews,omitempty"`
 	HideRecentVisits   bool           `json:"hideRecentVisits,omitempty"`
@@ -215,6 +218,7 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 			ThemeMode: s.ThemeMode, TextScale: s.TextScale, Monet: s.Monet, ThemeColor: s.ThemeColor,
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
 			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, WideLayout: s.WideLayout, DisableLiquidGlass: s.DisableLiquidGlass,
+			FloatingNavBar: s.FloatingNavBar, FrostedGlass: s.FrostedGlass, FrostTransparency: s.FrostTransparency,
 			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth, PostWidth: s.PostWidth,
 			ViewerMode: s.ViewerMode, HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			LocalOff:       append([]localFeature{}, s.LocalOff...),
@@ -298,7 +302,8 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.HideHotSearches = d.HideHotSearches || d.HideTrending
 		s.HideNews = d.HideNews || d.HideTrending
 		s.HideRecentVisits, s.DetailAuthor, s.WideLayout = d.HideRecentVisits, d.DetailAuthor, d.WideLayout
-		s.DisableLiquidGlass, s.PredictiveBack = d.DisableLiquidGlass, d.PredictiveBack
+		s.DisableLiquidGlass, s.PredictiveBack, s.FloatingNavBar = d.DisableLiquidGlass, d.PredictiveBack, d.FloatingNavBar
+		s.FrostedGlass, s.FrostTransparency = d.FrostedGlass, d.FrostTransparency
 		s.DesktopListWidth, s.PostWidth = d.DesktopListWidth, d.PostWidth
 		s.ViewerMode = d.ViewerMode
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
@@ -520,6 +525,8 @@ func (d *backupSettings) check() error {
 		return errors.New("字体大小设置无效")
 	case d.ImageCacheLimitMB <= 0 || d.ImageCacheLimitMB > maxImageCacheLimitMB:
 		return errors.New("图片缓存上限无效")
+	case d.FrostTransparency != 0 && (d.FrostTransparency < frostMinTransparency || d.FrostTransparency > frostMaxTransparency):
+		return errors.New("毛玻璃透明度设置无效")
 	}
 	return nil
 }

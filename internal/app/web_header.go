@@ -9,10 +9,11 @@ import (
 )
 
 // Android scrolls only the document. The WebView begins beneath the pinned
-// tabs; a spacer in the document leaves room for the collapsible native head.
+// tabs and any bar floating above them; a spacer in the document leaves
+// room for the collapsible native head.
 func (h *headed) androidWebPage(web core.Node) core.Node {
 	return core.View{Style: fill, StyleFunc: func() core.Style {
-		return core.Style{Padding: core.Edges{Top: max(0, h.top.Get()-h.head.Get())}}
+		return core.Style{Padding: core.Edges{Top: max(0, h.totalHeight()-h.head.Get())}}
 	}, Children: []core.Node{web}}
 }
 

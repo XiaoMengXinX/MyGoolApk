@@ -109,6 +109,9 @@ type tabGroup struct {
 	head         core.Node
 	bindHeader   func(*headed)
 	foldOnScroll bool
+	// frosted draws the head and the tabs over a blur of the lists;
+	// clearHead says the head has no background of its own.
+	frosted, clearHead bool
 	// liquidSort animates the handoff from a topic's sort chips to its tab bar.
 	liquidSort bool
 	selected   *core.Signal[int]
@@ -260,11 +263,20 @@ func (g *tabGroup) reload(kinds ...tabKind) {
 	}
 }
 
+// frostsTabs says the tabs of a page whose bar floats over a frost float
+// with it, on Android's frosted bars.
+func (a *App) frostsTabs(cx *core.Scope) bool {
+	return !isGlassUI(cx) && a.frostedBars() && (navBackdropHostedKey.Use(cx) != nil || floatingTopInsetKey.Use(cx) != nil)
+}
+
 // view shows the tabs of g over its swiping pages.
 func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) core.Node {
 	var over *headed
 	var listRefs []*core.Signal[*core.Ref]
 	android := cx.Env().OS() == core.OSAndroid
+	if g.a.frostsTabs(cx) {
+		g.frosted = true
+	}
 	webScrolls := make(map[int]*core.Ref)
 	if g.head != nil {
 		listRefs = make([]*core.Signal[*core.Ref], len(g.tabs))
@@ -281,6 +293,8 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			return listRefs[i].Get()
 		})
 		over.clearTabBackdrop = g.liquidSort
+		over.frosted = g.frosted
+		over.clearHead = g.clearHead
 		if g.bindHeader != nil {
 			g.bindHeader(over)
 		}
@@ -326,19 +340,23 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					case tabFollow:
 						scrollPage.Provide(cx, "follow")
 					}
-					fixedPage := func(content core.Node) core.Node {
+					fixedPage := func(content func(*core.Scope) core.Node) core.Node {
 						if over == nil {
-							return content
+							return content(cx)
 						}
 						return column(fill, "", core.View{StyleFunc: func() core.Style {
 							return core.Style{Height: core.Pt(over.totalHeight()), FlexShrink: core.NoShrink}
-						}}, content)
+						}}, core.Func(func(cx *core.Scope) core.Node {
+							// The room above already keeps the page under the bars.
+							floatingTopInsetKey.Provide(cx, nil)
+							return content(cx)
+						}))
 					}
 					if g.tabs[i].Kind == tabTopics {
-						return fixedPage(topics(cx))
+						return fixedPage(topics)
 					}
 					if g.tabs[i].Kind == tabLocal {
-						return fixedPage(g.local(cx, i))
+						return fixedPage(func(cx *core.Scope) core.Node { return g.local(cx, i) })
 					}
 					if g.tabs[i].Kind == tabWeb {
 						if android && over != nil {
@@ -399,7 +417,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					}
 					if g.tabs[i].Kind == tabFollow {
 						return core.Show{When: g.a.usesLocalFollows, Then: func(cx *core.Scope) core.Node {
-							return fixedPage(g.a.localFollowsList(cx, listSpec{pushed: g.pushed}))
+							return fixedPage(func(cx *core.Scope) core.Node { return g.a.localFollowsList(cx, listSpec{pushed: g.pushed}) })
 						}, Else: tabBody}
 					}
 					return tabBody(cx)
@@ -519,7 +537,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 	if g.wrapStrip != nil {
 		return g.wrapStrip(cx, strip, pager)
 	}
-	if isGlassUI(cx) {
+	if isGlassUI(cx) || g.frosted {
 		if g.topBar != nil {
 			strip = through(column(core.Style{FlexShrink: core.NoShrink}, "", g.topBar, strip))
 		}
@@ -654,7 +672,11 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 		}}
 		strip = row(core.Style{Height: core.Pt(48), AlignItems: core.AlignCenter, Padding: core.Edges{Right: 4}}, "", viewport, trailing)
 	}
-	return column(core.Style{FlexShrink: core.NoShrink}, "bg-background", strip,
+	class := "bg-background"
+	if g.frosted {
+		class = ""
+	}
+	return column(core.Style{FlexShrink: core.NoShrink}, class, strip,
 		core.View{Style: core.Style{Height: core.Pt(1)}, Class: "bg-outline-variant"},
 	)
 }
@@ -1094,7 +1116,9 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 		if slot := sorts[i].slot; slot != nil {
 			trigger.OnLayout = func(b core.Bounds) { slot.Set(b) }
 		}
-		if isGlassUI(cx) {
+		// Over glass or Android's frost the strip ends at the menu: a fade
+		// would lay a lighter band over the material.
+		if isGlassUI(cx) || frostedUI {
 			return trigger
 		}
 		const fadeWidth = 16

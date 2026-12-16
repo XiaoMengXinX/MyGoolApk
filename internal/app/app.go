@@ -119,6 +119,10 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.themeColor = core.NewSignal(cx, a.local.ThemeColor)
 	a.liquidGlass = core.NewSignal(cx, !a.local.DisableLiquidGlass)
 	liquidGlassKey.Provide(cx, a.liquidGlass)
+	a.floatingNavBar = core.NewSignal(cx, a.local.FloatingNavBar)
+	a.frostedGlass = core.NewSignal(cx, a.local.FrostedGlass)
+	a.frostTransparency = core.NewSignal(cx, a.local.FrostTransparency)
+	frostTransparencyKey.Provide(cx, a.frostTransparency.Get)
 	a.applyColorTheme()
 	a.textScale = core.NewSignal(cx, a.local.TextScale)
 	a.hdrDisplay = core.NewSignal(cx, a.local.HDRDisplay)
@@ -216,6 +220,9 @@ type App struct {
 	followSystemColor *core.Signal[bool]
 	themeColor        *core.Signal[core.Color]
 	liquidGlass       *core.Signal[bool]
+	floatingNavBar    *core.Signal[bool]
+	frostedGlass      *core.Signal[bool]
+	frostTransparency *core.Signal[float32]
 	textScale         *core.Signal[float32]
 	monetPalette      []schemeRole
 	// lastPress is the bar's last press on a destination, which a second

@@ -187,8 +187,17 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), onBack func
 	if glass {
 		popupClass = ""
 	}
+	// base.Sheet lifts its panel above the keyboard itself, which covers
+	// the bottom safe area; iosSheet leaves the keyboard to the sheet.
+	lifted := env.OS() != core.OSIOS
 	bottomInset := core.NewMemo(cx, func() core.Points {
-		return max(env.SafeArea().Bottom, env.KeyboardHeight())
+		if kb := env.KeyboardHeight(); kb > 0 {
+			if lifted {
+				return 0
+			}
+			return max(env.SafeArea().Bottom, kb)
+		}
+		return env.SafeArea().Bottom
 	})
 	style := func() core.Style {
 		bottom := bottomInset.Get()
