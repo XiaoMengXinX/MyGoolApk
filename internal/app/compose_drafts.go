@@ -263,7 +263,7 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		drafts := drafts.Get()
 		if len(drafts) == 0 {
-			return statusBlock("还没有草稿", "", "", nil)
+			return column(fill, "", glassTopSpacer(cx), statusBlock("还没有草稿", "", "", nil))
 		}
 		items := make([]core.Node, 0, len(drafts))
 		for _, draft := range drafts {
@@ -316,20 +316,22 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 			remove.Style.Position, remove.Style.Right = core.Absolute, core.Pt(4)
 			items = append(items, row(core.Style{AlignItems: core.AlignCenter}, "", open, export, remove))
 		}
-		return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(12), Gap: 8}, "", items...)}}
+		return core.Scroll{Style: fill, Children: []core.Node{glassTopSpacer(cx), column(core.Style{Padding: core.All(12), Gap: 8}, "", items...)}}
 	})
-	return a.screen(titled("我的草稿箱"), actions,
-		core.Show{When: importing.Get, Then: func(*core.Scope) core.Node {
-			return row(core.Style{Padding: core.Symmetric(8, 16), Gap: 12, AlignItems: core.AlignCenter}, "",
-				spinner(), label("正在导入草稿和图片…", textSecondary, 400, "text-on-surface-variant"))
-		}}, list, core.Show{When: scanning.Get, Then: func(scannerScope *core.Scope) core.Node {
+	importProgress := core.Show{When: importing.Get, Then: func(*core.Scope) core.Node {
+		return row(core.Style{Padding: core.Symmetric(8, 16), Gap: 12, AlignItems: core.AlignCenter}, "",
+			spinner(), label("正在导入草稿和图片…", textSecondary, 400, "text-on-surface-variant"))
+	}}
+	return a.glassScreen(cx, titled("我的草稿箱"), actions, func(*core.Scope) core.Node {
+		return core.Group{list, core.Show{When: scanning.Get, Then: func(scannerScope *core.Scope) core.Node {
 			return a.draftScanner(scannerScope, func() { scanning.Set(false) }, transfer)
 		}}, core.Dynamic(func(cx *core.Scope) core.Node {
 			if id := exportID.Get(); id != "" {
 				return a.draftExportDialog(cx, root, id, func() { exportID.Set("") })
 			}
 			return nil
-		}))
+		})}
+	}, importProgress)
 }
 
 func (a *App) queueDraftWrite(write func() error, failure string) {

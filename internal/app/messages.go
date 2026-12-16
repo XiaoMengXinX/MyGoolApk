@@ -90,8 +90,9 @@ func (a *App) messagesPage(cx *core.Scope) core.Node {
 		entry(&symbols.PersonFill, "关注", noticesFollows, func() int { return unread().Follows }),
 		entry(&symbols.MailFill, "私信", noticesChats, func() int { return unread().Messages }),
 		entry(&symbols.Campaign, "服务通知", noticesService, func() int { return unread().Service }))
-	list := a.noticeList(cx, a.messages.notices, listSpec{pushed: true, empty: "暂无通知", header: core.Group{entries, a.replySubscription(cx)}})
-	return a.screen(titled("通知中心"), a.notificationActions(cx), list)
+	return a.glassScreen(cx, titled("通知中心"), a.notificationActions(cx), func(cx *core.Scope) core.Node {
+		return a.noticeList(cx, a.messages.notices, listSpec{pushed: true, empty: "暂无通知", header: core.Group{entries, a.replySubscription(cx)}})
+	})
 }
 
 func (a *App) replySubscription(cx *core.Scope) core.Node {
@@ -202,9 +203,13 @@ func (a *App) noticesPage(cx *core.Scope, id string) core.Node {
 	m := a.messages
 	switch id {
 	case noticesLikes:
-		return a.screen(titled("点赞"), nil, a.noticeList(cx, m.likes, listSpec{pushed: true, empty: "暂无点赞"}))
+		return a.glassScreen(cx, titled("点赞"), nil, func(cx *core.Scope) core.Node {
+			return a.noticeList(cx, m.likes, listSpec{pushed: true, empty: "暂无点赞"})
+		})
 	case noticesFollows:
-		return a.screen(titled("关注"), nil, a.noticeList(cx, m.follows, listSpec{pushed: true, empty: "暂无新关注"}))
+		return a.glassScreen(cx, titled("关注"), nil, func(cx *core.Scope) core.Node {
+			return a.noticeList(cx, m.follows, listSpec{pushed: true, empty: "暂无新关注"})
+		})
 	case noticesService:
 		return a.serviceNotices(cx)
 	}
@@ -298,7 +303,7 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 		return sideScroll{Style: core.Style{FlexGrow: 0}, Children: []core.Node{
 			row(core.Style{Padding: core.Symmetric(8, 16), Gap: 8}, "", kids...)}}
 	})
-	body := core.Dynamic(func(cx *core.Scope) core.Node {
+	status := func(cx *core.Scope) core.Node {
 		if groups.Loading() {
 			return topLoading()
 		}
@@ -308,13 +313,20 @@ func (a *App) serviceNotices(cx *core.Scope) core.Node {
 		if senders, _ := groups.Get(); len(senders) == 0 {
 			return statusBlock("暂无通知", "", "刷新", groups.Refetch)
 		}
-		kind := current.Get()
-		if kind == "" {
+		if current.Get() == "" {
 			return statusBlock("已隐藏所有通知类别", "", "管理通知类别", manage)
 		}
-		return a.serviceNoticeList(cx, kind)
+		return nil
+	}
+	body := core.Dynamic(func(cx *core.Scope) core.Node {
+		if node := status(cx); node != nil {
+			return column(fill, "", glassTopSpacer(cx), node)
+		}
+		return a.serviceNoticeList(cx, current.Get())
 	})
-	return a.screen(titled("服务通知"), settings, chips, body, sheet)
+	return a.glassScreen(cx, titled("服务通知"), settings, func(*core.Scope) core.Node {
+		return core.Group{body, sheet}
+	}, chips)
 }
 
 func (a *App) serviceCategorySheet(cx *core.Scope, open func() bool, senders []backend.NoticeSender, hidden []string, save func([]string)) core.Node {

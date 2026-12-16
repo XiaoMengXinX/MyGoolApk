@@ -263,9 +263,10 @@ func (a *App) screen(title func() string, trailing core.Node, body ...core.Node)
 	return a.screenBack(func() { a.nav.Pop() }, title, trailing, body...)
 }
 
-// glassScreen is a pushed page whose Liquid Glass top bar floats over the
-// scrolling body on Apple platforms (iOS/macOS) so content visibly passes and
-// refracts underneath it. Elsewhere it behaves identically to screen.
+// glassScreen is a pushed page whose top bar floats over the scrolling body:
+// Liquid Glass on Apple platforms, the frost on Android 12+ with frosted bars.
+// Elsewhere it behaves as screen does. body builds the page in the scope that
+// knows the bar's height, so lists start below the bar.
 func (a *App) glassScreen(cx *core.Scope, title func() string, trailing core.Node, body func(cx *core.Scope) core.Node, belowTitle ...core.Node) core.Node {
 	return a.glassScreenHeading(cx, a.titleText(title), trailing, body, belowTitle...)
 }

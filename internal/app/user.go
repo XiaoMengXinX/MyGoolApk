@@ -215,11 +215,12 @@ func (a *App) peoplePage(cx *core.Scope, uid, title string, kind backend.UserCon
 		r, err := a.backend.UserConnections(ctx, uid, kind, page, cursor)
 		return pageBatch[backend.UserConnection]{items: r.Users, hasMore: r.HasMore, cursor: r.Cursor}, err
 	}, func(p backend.UserConnection) string { return p.Author.ID })
-	return a.screen(titled(title), nil,
-		pagerList(cx, people, listSpec{pushed: true, empty: empty, bottom: 24},
+	return a.glassScreen(cx, titled(title), nil, func(cx *core.Scope) core.Node {
+		return pagerList(cx, people, listSpec{pushed: true, empty: empty, bottom: 24},
 			func(cx *core.Scope, get func() backend.UserConnection, _ core.ListRow) core.Node {
 				return a.personRow(cx, get)
-			}))
+			})
+	})
 }
 
 func (u *userPageState) load() {

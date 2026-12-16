@@ -59,13 +59,15 @@ func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.No
 	}
 	loadTrends()
 
-	return a.screen(titled("评分详情"), nil, pagerList(cx, p, listSpec{
-		pushed: true, bottom: 16, empty: "暂无打分记录",
-		onRefresh: func() { p.reload(); loadTrends() },
-		header:    a.ratingDataHeader(cx, topic, trends.Get, trendError.Get, loadTrends, filters),
-	}, func(cx *core.Scope, get func() backend.NodeRating, _ core.ListRow) core.Node {
-		return a.nodeRatingRow(cx, get)
-	}))
+	return a.glassScreen(cx, titled("评分详情"), nil, func(cx *core.Scope) core.Node {
+		return pagerList(cx, p, listSpec{
+			pushed: true, bottom: 16, empty: "暂无打分记录",
+			onRefresh: func() { p.reload(); loadTrends() },
+			header:    a.ratingDataHeader(cx, topic, trends.Get, trendError.Get, loadTrends, filters),
+		}, func(cx *core.Scope, get func() backend.NodeRating, _ core.ListRow) core.Node {
+			return a.nodeRatingRow(cx, get)
+		})
+	})
 }
 
 func (a *App) ratingDataHeader(cx *core.Scope, topic *backend.TopicDetail, trends func() backend.RatingTrends, failed func() bool, retry func(), filters core.Node) core.Node {

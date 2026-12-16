@@ -21,7 +21,9 @@ func (a *App) collectionsChanged() {
 func (a *App) collectionsPage(cx *core.Scope, preferLocal bool) core.Node {
 	if a.account.uid.GetUntracked() == "" {
 		add := iconAction(&symbols.Add, "新建收藏夹", func() { a.push(routeCollectionNew, "local") })
-		return a.screen(titled("本地收藏"), add, a.localFoldersList(cx, listSpec{pushed: true}))
+		return a.glassScreen(cx, titled("本地收藏"), add, func(cx *core.Scope) core.Node {
+			return a.localFoldersList(cx, listSpec{pushed: true})
+		})
 	}
 	tabs := accountTabs(accountCollections)
 	selected := 0
@@ -240,6 +242,7 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 			load()
 		}
 	})
-	return a.screen(func() string { return detail.Get().Title }, actions,
-		a.entryList(cx, l, listSpec{pushed: true, header: header, onRefresh: func() { load(); l.p.reload() }}))
+	return a.glassScreen(cx, func() string { return detail.Get().Title }, actions, func(cx *core.Scope) core.Node {
+		return a.entryList(cx, l, listSpec{pushed: true, header: header, onRefresh: func() { load(); l.p.reload() }})
+	})
 }

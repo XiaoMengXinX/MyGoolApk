@@ -54,7 +54,7 @@ func (a *App) tradeBrandsPage(cx *core.Scope, title string) core.Node {
 			})
 		}
 		return core.Scroll{HideIndicator: true, Class: "bg-surface-container-low", Style: core.Style{Width: core.Pt(96), FlexGrow: 0, FlexShrink: core.NoShrink},
-			Children: []core.Node{column(core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", items...)}}
+			Children: []core.Node{column(core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvSafeArea}}, "", append([]core.Node{glassTopSpacer(cx)}, items...)...)}}
 	})
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		rows := rail.GetUntracked()
@@ -76,7 +76,9 @@ func (a *App) tradeBrandsPage(cx *core.Scope, title string) core.Node {
 				})
 			})
 	})
-	return a.screen(titled(title), nil, row(fill, "", names, column(fill, "bg-surface-container-low", list)))
+	return a.glassScreen(cx, titled(title), nil, func(*core.Scope) core.Node {
+		return row(fill, "", names, column(fill, "bg-surface-container-low", list))
+	})
 }
 
 // tradeTile is a kind of goods or a product on the brand page: its picture
@@ -211,7 +213,7 @@ func (a *App) tradeCityPage(cx *core.Scope, title string) core.Node {
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		name := shown.Get()
 		if name == "" {
-			return statusBlock("选择城市", "选择城市后查看当地的二手帖子。", "选择城市", open)
+			return column(fill, "", glassTopSpacer(cx), statusBlock("选择城市", "选择城市后查看当地的二手帖子。", "选择城市", open))
 		}
 		return a.entryList(cx, a.newPageList(cx, backend.TradeListURL("", name), title, nil, 0, ""), listSpec{pushed: true})
 	})
@@ -229,5 +231,7 @@ func (a *App) tradeCityPage(cx *core.Scope, title string) core.Node {
 			}),
 			row(core.Style{Gap: 8}, "", spacer, textButton("取消", cancel),
 				filledButton("确定", func() bool { return city.Get() != "" }, choose))))
-	return a.screen(titled(title), nil, bar, column(fill, "", list), sheet)
+	return a.glassScreen(cx, titled(title), nil, func(*core.Scope) core.Node {
+		return core.Group{column(fill, "", list), sheet}
+	}, bar)
 }

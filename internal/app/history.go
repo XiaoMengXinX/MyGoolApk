@@ -31,15 +31,16 @@ func (a *App) historyPage(cx *core.Scope, localOnly bool) core.Node {
 	if localOnly {
 		title = "本地浏览历史"
 	}
-	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		uid := ""
-		if !localOnly {
-			uid = a.account.uid.Get()
-		}
-		return a.historyRows(cx, uid, listSpec{empty: "暂无浏览记录", pushed: true}, true, nil,
-			func(item backend.BrowseHistoryItem) { a.openInApp(item.Target) })
+	return a.glassScreen(cx, titled(title), clear, func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			uid := ""
+			if !localOnly {
+				uid = a.account.uid.Get()
+			}
+			return a.historyRows(cx, uid, listSpec{empty: "暂无浏览记录", pushed: true}, true, nil,
+				func(item backend.BrowseHistoryItem) { a.openInApp(item.Target) })
+		})
 	})
-	return a.screen(titled(title), clear, body)
 }
 
 func (a *App) historyRows(cx *core.Scope, uid string, spec listSpec, manage bool, filter func([]backend.BrowseHistoryItem) []backend.BrowseHistoryItem, choose func(backend.BrowseHistoryItem)) core.Node {

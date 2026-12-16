@@ -120,11 +120,12 @@ func (a *App) blockRulesPage(cx *core.Scope, preferLocal bool) core.Node {
 	add := iconAction(&symbols.Add, "添加屏蔽规则", func() {
 		a.openRuleEditor(nil, 0, false)
 	})
-	return a.screen(titled("屏蔽规则"), add,
-		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
+	return a.glassScreen(cx, titled("屏蔽规则"), add, func(cx *core.Scope) core.Node {
+		return core.Scroll{Style: fill, Children: []core.Node{glassTopSpacer(cx), column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			settingsNote("「仅首页」在首页的头条和热榜中隐藏匹配的帖子，「全局」作用于所有帖子列表和评论，全局用户规则还会隐藏对方的通知与私信。"),
 			storeSetting,
 			body,
 			bottomSpace(24, true),
-		)}})
+		)}}
+	})
 }

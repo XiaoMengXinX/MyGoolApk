@@ -383,29 +383,31 @@ func (a *App) localFolderPage(cx *core.Scope, id string) core.Node {
 			}},
 			description)
 	})
-	list := localRows(cx, func() []localFavorite { f, _ := folder(); return f.Items }, func(f localFavorite) string { return f.FeedID },
-		listSpec{pushed: true, empty: "收藏夹是空的", bottom: 24, header: header},
-		func(cx *core.Scope, get func() localFavorite) core.Node {
-			post := func() string {
-				it := get()
-				kind := it.PostType
-				if kind == "" {
-					kind = "动态"
-				}
-				return displayName(it.Author) + "的" + kind
-			}
-			return a.savedRow(cx, "打开帖子", func() string { return get().AvatarURL }, true,
-				post, func() string { return get().Excerpt }, func() string {
-					if get().Unavailable {
-						return "已删除或不存在"
+	list := func(cx *core.Scope) core.Node {
+		return localRows(cx, func() []localFavorite { f, _ := folder(); return f.Items }, func(f localFavorite) string { return f.FeedID },
+			listSpec{pushed: true, empty: "收藏夹是空的", bottom: 24, header: header},
+			func(cx *core.Scope, get func() localFavorite) core.Node {
+				post := func() string {
+					it := get()
+					kind := it.PostType
+					if kind == "" {
+						kind = "动态"
 					}
-					return ""
-				},
-				func() { a.push(routeFeed, get().FeedID) },
-				actionPopup(core.PlaceBottom, core.AlignEnd, "收藏操作", menuIcon(&symbols.More, "text-on-surface-variant"),
-					popupAction(&symbols.Delete, "移出收藏夹", func() { a.removeFavorite(id, get().FeedID) })))
-		})
-	return a.screen(title, menu, list)
+					return displayName(it.Author) + "的" + kind
+				}
+				return a.savedRow(cx, "打开帖子", func() string { return get().AvatarURL }, true,
+					post, func() string { return get().Excerpt }, func() string {
+						if get().Unavailable {
+							return "已删除或不存在"
+						}
+						return ""
+					},
+					func() { a.push(routeFeed, get().FeedID) },
+					actionPopup(core.PlaceBottom, core.AlignEnd, "收藏操作", menuIcon(&symbols.More, "text-on-surface-variant"),
+						popupAction(&symbols.Delete, "移出收藏夹", func() { a.removeFavorite(id, get().FeedID) })))
+			})
+	}
+	return a.glassScreen(cx, title, menu, list)
 }
 
 // postActions are the card's and the post menu's own: saving the post to a

@@ -18,8 +18,8 @@ func (a *App) postHistoryPage(cx *core.Scope, id string) core.Node {
 		changes, err := a.backend.FeedChanges(ctx, id, page)
 		return changes, len(changes) > 0, err
 	}, func(change backend.FeedChange) string { return change.ID })
-	return a.screen(titled("编辑历史"), nil,
-		pagerList(cx, p, listSpec{empty: "暂无编辑记录"}, func(_ *core.Scope, get func() backend.FeedChange, _ core.ListRow) core.Node {
+	return a.glassScreen(cx, titled("编辑历史"), nil, func(cx *core.Scope) core.Node {
+		return pagerList(cx, p, listSpec{pushed: true, empty: "暂无编辑记录"}, func(_ *core.Scope, get func() backend.FeedChange, _ core.ListRow) core.Node {
 			row := tap("查看历史版本", func() {
 				if change := get(); change.History {
 					a.push(routePostVersion, change.ID)
@@ -48,7 +48,8 @@ func (a *App) postHistoryPage(cx *core.Scope, id string) core.Node {
 					return detail
 				}, textCaption, 400, "text-on-surface-variant"))
 			return row
-		}))
+		})
+	})
 }
 
 func (a *App) postVersionPage(cx *core.Scope, historyID string) core.Node {
@@ -69,33 +70,35 @@ func (a *App) postVersionPage(cx *core.Scope, historyID string) core.Node {
 		}()
 	}
 	load()
-	return a.screen(titled("历史版本"), nil, core.Dynamic(func(cx *core.Scope) core.Node {
-		if err := failure.Get(); err != "" {
-			return statusBlock("加载失败", err, "重试", load)
-		}
-		feed := version.Get()
-		if feed == nil {
-			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
-		}
-		documents := preparePostDocuments(*feed)
-		markdown := func() bool { return true }
-		nodes := make([]core.Node, 0, 3)
-		if cover := feed.Cover; cover != nil {
-			nodes = append(nodes, a.picOf(cx, thumbURL(*cover, thumbMedium), core.Cover, "",
-				core.Style{Width: core.Pct(100), AspectRatio: articleCoverRatio, CornerRadius: 12}))
-		}
-		if feed.Title != "" {
-			nodes = append(nodes, label(feed.Title, textTitle, 600, "text-on-surface"))
-		}
-		if len(feed.Blocks) != 0 {
-			nodes = append(nodes, a.articleBlocks(cx, *feed, documents.parts, markdown))
-		} else {
-			nodes = append(nodes, a.postDocument(cx, documents.body, markdown,
-				func() ([]backend.RichSpan, string) { return feed.Rich, feed.Content }))
-		}
-		if len(feed.Images) != 0 {
-			nodes = append(nodes, a.imageGrid(cx, func() []backend.Image { return feed.Images }, len(feed.Images), 3))
-		}
-		return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(16), Gap: 12}, "", nodes...)}}
-	}))
+	return a.glassScreen(cx, titled("历史版本"), nil, func(*core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			if err := failure.Get(); err != "" {
+				return column(fill, "", glassTopSpacer(cx), statusBlock("加载失败", err, "重试", load))
+			}
+			feed := version.Get()
+			if feed == nil {
+				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
+			}
+			documents := preparePostDocuments(*feed)
+			markdown := func() bool { return true }
+			nodes := make([]core.Node, 0, 3)
+			if cover := feed.Cover; cover != nil {
+				nodes = append(nodes, a.picOf(cx, thumbURL(*cover, thumbMedium), core.Cover, "",
+					core.Style{Width: core.Pct(100), AspectRatio: articleCoverRatio, CornerRadius: 12}))
+			}
+			if feed.Title != "" {
+				nodes = append(nodes, label(feed.Title, textTitle, 600, "text-on-surface"))
+			}
+			if len(feed.Blocks) != 0 {
+				nodes = append(nodes, a.articleBlocks(cx, *feed, documents.parts, markdown))
+			} else {
+				nodes = append(nodes, a.postDocument(cx, documents.body, markdown,
+					func() ([]backend.RichSpan, string) { return feed.Rich, feed.Content }))
+			}
+			if len(feed.Images) != 0 {
+				nodes = append(nodes, a.imageGrid(cx, func() []backend.Image { return feed.Images }, len(feed.Images), 3))
+			}
+			return core.Scroll{Style: fill, Children: []core.Node{glassTopSpacer(cx), column(core.Style{Padding: core.All(16), Gap: 12}, "", nodes...)}}
+		})
+	})
 }
