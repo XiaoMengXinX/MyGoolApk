@@ -993,9 +993,11 @@ func (a *articleComposer) preview(cx *core.Scope) core.Node {
 	tab := func(name string) core.View {
 		return radioChip(name, func() bool { return mode.Get() == name }, nil, func() { mode.Set(name) })
 	}
+	// The preview lays the article out as wide as a post's page shows it.
+	lane := core.Style{Width: core.Pct(100), MaxWidth: core.Pt(readingWidth(cx)), AlignSelf: core.AlignCenter}
 	return column(fill, "",
 		core.Show{When: a.markdownTools.Get, Then: func(*core.Scope) core.Node {
-			return row(core.Style{Padding: core.Symmetric(4, 16), Gap: 4}, "", tab(published), tab(bodyOnly), tab(markdown))
+			return row(lane.Merge(core.Style{Padding: core.Symmetric(4, 16), Gap: 4}), "", tab(published), tab(bodyOnly), tab(markdown))
 		}},
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			var body core.Node
@@ -1013,7 +1015,7 @@ func (a *articleComposer) preview(cx *core.Scope) core.Node {
 					body = a.renderedPreview(cx, source, richHTML)
 				}
 			}
-			return core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.All(16)}, "", body)}}
+			return core.Scroll{Style: fill, Children: []core.Node{column(lane.Merge(core.Style{Padding: core.All(16)}), "", body)}}
 		}))
 }
 

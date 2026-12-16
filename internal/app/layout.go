@@ -107,6 +107,11 @@ func layerMaxWidth(cx *core.Scope, kind string) core.Points {
 			return pageMaxWidth
 		}
 	}
+	return readingWidth(cx)
+}
+
+// readingWidth bounds a single-column page, such as a post's, on the platform.
+func readingWidth(cx *core.Scope) core.Points {
 	if cx.Env().Desktop() {
 		return desktopPageMaxWidth
 	}
