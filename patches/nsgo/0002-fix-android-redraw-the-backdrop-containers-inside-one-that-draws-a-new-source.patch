@@ -1,0 +1,65 @@
+From 4ce64d7bc29230f381ff642bfecfc2f8dbae0c49 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Thu, 17 Dec 2026 02:41:20 +0800
+Subject: [PATCH 2/2] fix(android): redraw the backdrop containers inside one
+ that draws a new source
+
+---
+ changelog.d/android-backdrop-redraw-chain.md  |  1 +
+ .../android/java/dev/oneo/nsgo/NsgoView.java  | 24 ++++++++++++++++++-
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/changelog.d/android-backdrop-redraw-chain.md b/changelog.d/android-backdrop-redraw-chain.md
+index 6eb6e7dfd..bc61ff136 100644
+--- a/changelog.d/android-backdrop-redraw-chain.md
++++ b/changelog.d/android-backdrop-redraw-chain.md
+@@ -1,3 +1,4 @@
+ ### Fixed
+ 
+ - Keep Android backdrop filters blurring what lies behind them after a view in their container is restyled, scrolled or moved, which left a frosted bar showing only its tint (#4802 by @XiaoMengXinX).
++- Keep Android frosted bars inside a container blurring its content once children it had left out off screen come back, as when a pushed page slides into view (#4802 by @XiaoMengXinX).
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
+index 28cdcbe3d..b761d896d 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
+@@ -452,7 +452,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+      */
+     private final ViewTreeObserver.OnPreDrawListener backdropMoves = () -> {
+         for (ViewGroup g : backdropAncestors) {
+-            if (Backdrop.moved(g, backdropStateOf(g))) redrawBackdrops(g);
++            if (Backdrop.moved(g, backdropStateOf(g))) {
++                redrawBackdropsWithin(g);
++                redrawBackdrops(g);
++            }
+         }
+         return true;
+     };
+@@ -673,6 +676,25 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+         }
+     }
+ 
++    /**
++     * Redraws the backdrop containers inside g. A container that brings back
++     * children it had culled, or that a cover stopped hiding, draws a new
++     * source, but the containers inside it keep blurring the one they
++     * recorded until they draw again.
++     */
++    private void redrawBackdropsWithin(ViewGroup g) {
++        for (ViewGroup d : backdropAncestors) {
++            if (d == g) continue;
++            for (ViewParent p = d.getParent(); p instanceof View; p = p.getParent()) {
++                if (p == g) {
++                    d.invalidate();
++                    break;
++                }
++                if (p == this) break;
++            }
++        }
++    }
++
+     /** Rebuilds the set of containers holding a backdrop-filtered descendant, letting the new ones draw and releasing what those that no longer hold one kept. */
+     private void updateBackdropAncestors() {
+         boolean wasEmpty = backdropAncestors.isEmpty();
+-- 
+2.54.0 (Apple Git-157)
+

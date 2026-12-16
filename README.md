@@ -48,7 +48,7 @@ Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`ww
 
 ### 准备依赖目录
 
-`go.mod`通过本地`replace`引用[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)的`iOS`分支和[打过补丁的NSGo](patches/nsgo/README.md)。克隆前请确认有权读取API库。
+`go.mod`通过本地`replace`引用[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)的`iOS`分支和NSGo源码，框架补丁的维护方式见[补丁说明](patches/nsgo/README.md)。NSGo固定在`go.mod`记录的上游main提交，版本号末尾的12位是提交哈希。克隆前请确认有权读取API库。
 
 ```sh
 # 从存放项目的父目录开始
@@ -57,16 +57,27 @@ git clone --depth 1 --branch iOS https://github.com/XiaoMengXinX/CoolapkApi-Go.g
 mkdir -p coolapk-mygo && cd coolapk-mygo
 git clone https://github.com/XiaoMengXinX/MyGoolApk.git app-nsgo
 
-# 应用NSGo补丁
+# 检出go.mod指定的NSGo提交
 nsgo_ver=$(awk '$1 == "github.com/nsgo-dev/nsgo" { print $2; exit }' app-nsgo/go.mod)
-git clone --depth 1 --branch "$nsgo_ver" https://github.com/nsgo-dev/nsgo.git nsgo
-git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
+git clone --filter=blob:none --no-checkout https://github.com/nsgo-dev/nsgo.git nsgo
+git -C nsgo checkout --detach "${nsgo_ver##*-}"
+# patches/nsgo/有补丁时依次应用
+ls app-nsgo/patches/nsgo/*.patch >/dev/null 2>&1 && git -C nsgo am "$PWD"/app-nsgo/patches/nsgo/*.patch
 ```
 
-当前NSGo nightly预编译的Android运行时落后于Java源码。构建Android版前，将`ANDROID_HOME`设为本机Android SDK目录，在`coolapk-mygo/`重编运行时。
+NSGo上游预编译的Android运行时落后于Java源码。构建Android版前，将`ANDROID_HOME`设为本机Android SDK目录，在`coolapk-mygo/`重编运行时。
 
 ```sh
 sh nsgo/internal/platform/android/runtime/build.sh
+```
+
+运行时与源码一致后可去掉NSGo的本地`replace`和重编步骤。在NSGo目录用下面三条命令核对，三个哈希相同即为一致。
+
+```sh
+runtime=internal/platform/android/runtime
+sh "$runtime/build.sh" --print-source-hash
+cat "$runtime/source.sha256"
+unzip -p "$runtime/classes.jar" META-INF/nsgo-runtime.sha256
 ```
 
 ### PostHog接收备用域名

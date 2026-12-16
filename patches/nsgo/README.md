@@ -1,24 +1,7 @@
 # NSGo patches
 
-Apply the patch to the NSGo tag pinned in [`go.mod`](../../go.mod). See the [workspace setup](../../README.md#准备依赖目录) for checkout and build commands.
+`0001` redraws the backdrop containers above one that is restyled, scrolled or moved, so a frosted bar keeps blurring the content behind it after its tint changes ([PR #4802](https://github.com/nsgo-dev/nsgo/pull/4802)). `0002`, from the same PR, also redraws the backdrop containers inside one that moves or brings back children it had left out off screen, so the frosted bar of a page that slides in blurs the content under it. Drop both once the commit `go.mod` pins contains that change.
 
-`0001` adds `updates.mirrors` so Android, Linux and macOS try appcasts and same-origin update packages from ordered sources, then fall back to the original URL. Android and Linux use NSGo's resumable downloader and verify each package. On macOS a loopback relay serves the appcast and streams the package to Sparkle, which verifies it and performs the update.
+When a fix cannot wait for upstream, export it here as `NNNN-<subject>.patch` with `git format-patch` from the commit pinned in [`go.mod`](../../go.mod), and open the same change as an upstream PR. CI's [workspace setup](../../.github/actions/setup-workspace/action.yml) applies every `*.patch` in this folder in order with `git am`; for local work, apply them to the checkout that `go.work` selects. Drop a patch once the commit `go.mod` pins contains it.
 
-The release workflow publishes appcasts. Before publishing `nsgo-update.yaml`, merge the platform manifests and sign the result using the hashes and sizes of the final installers. Android recompresses and signs the APK after NSGo generates the manifest.
-
-## Upgrading NSGo
-
-[`v0.6.1-nightly.20261215`](https://github.com/nsgo-dev/nsgo/releases/tag/v0.6.1-nightly.20261215) includes the iOS bundle lookup, Android predictive back, macOS scale, AppKit and mouse-up changes previously carried in patches `0002`–`0006`.
-
-This nightly ships an older Android runtime than its Java sources. Keep `rebuild-android-runtime` enabled in CI and Release until the following checks agree on a fresh patched checkout. Run them from the NSGo directory before rebuilding.
-
-```sh
-runtime=internal/platform/android/runtime
-sh "$runtime/build.sh" --print-source-hash
-cat "$runtime/source.sha256"
-unzip -p "$runtime/classes.jar" META-INF/nsgo-runtime.sha256
-```
-
-Drop `0001` once the [upstream mirror implementation](https://github.com/nsgo-dev/nsgo/issues/4340) covers the app's update channels. Remove the `../nsgo` replacement once all patches have been removed and the packaged Android runtime matches the sources.
-
-Local development can select a separate patched framework worktree with a Go workspace. Keep that workspace file local.
+A patch that changes the Android Java sources needs the Android runtime rebuilt, as described under [准备依赖目录](../../README.md#准备依赖目录). CI and Release already rebuild it.

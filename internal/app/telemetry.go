@@ -165,17 +165,20 @@ func (t *telemetryControl) watchUpdater(cx *core.Scope) {
 	var lastPhase updater.Phase
 	var download *telemetry.Attempt
 	cx.Effect(func() {
-		s := core.UpdaterStatus(cx)
-		if s.Available != lastVersion && s.Available != "" {
+		s := updater.Status(cx)
+		if v := s.Available.Version; v != lastVersion && v != "" {
 			t.record(telemetry.UpdateCheck, telemetry.Available)
 		}
-		lastVersion = s.Available
+		lastVersion = s.Available.Version
 		if s.Phase == lastPhase {
 			return
 		}
 		switch s.Phase {
 		case updater.PhaseDownloading:
 			download = t.begin(telemetry.UpdateDownload)
+		case updater.PhaseReady:
+			download.Finish(telemetry.Success)
+			download = nil
 		case updater.PhaseInstalling:
 			download.Finish(telemetry.Success)
 			download = nil

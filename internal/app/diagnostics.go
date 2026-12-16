@@ -183,15 +183,16 @@ func logUpdater(cx *core.Scope) {
 	var phase updater.Phase
 	var available string
 	cx.Effect(func() {
-		s := core.UpdaterStatus(cx)
-		if s.Available != available && s.Available != "" {
-			diaglog.Infof("update: %s available", s.Available)
+		s := updater.Status(cx)
+		if v := s.Available.Version; v != available && v != "" {
+			diaglog.Infof("update: %s available", v)
 		}
-		available = s.Available
+		available = s.Available.Version
 		if s.Phase != phase {
 			phase = s.Phase
 			diaglog.Infof("update: %s", map[updater.Phase]string{
-				updater.PhaseIdle: "idle", updater.PhaseDownloading: "downloading", updater.PhaseInstalling: "installing"}[phase])
+				updater.PhaseIdle: "idle", updater.PhaseDownloading: "downloading",
+				updater.PhaseReady: "ready", updater.PhaseInstalling: "installing"}[phase])
 		}
 	})
 }

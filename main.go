@@ -1,8 +1,11 @@
 package main
 
 import (
+	"net/http"
+
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/i18n"
+	"github.com/nsgo-dev/nsgo/updater/updatehttp"
 
 	"app/internal/app"
 	"app/internal/backend/live"
@@ -18,6 +21,8 @@ func init() { i18n.SetApp(i18n.NewCatalog("zh-Hans")) }
 func main() {
 	diaglog.Install()
 	netconf.Install()
+	// Updates go through the proxy and DNS the user set, as the app's own requests do.
+	updatehttp.Use(&http.Client{})
 	opts := []nsgo.Option{
 		nsgo.WindowSize(1200, 800),
 		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),

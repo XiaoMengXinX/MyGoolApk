@@ -74,6 +74,8 @@ func (a *App) updateItem(cx *core.Scope) core.Node {
 		switch s.Phase {
 		case updater.PhaseDownloading:
 			return label(fmt.Sprintf("下载中 %d%%", int(s.Fraction()*100)), textSecondary, 400, "text-on-surface-variant")
+		case updater.PhaseReady:
+			return label("已下载", textSecondary, 400, "text-on-surface-variant")
 		case updater.PhaseInstalling:
 			return label("正在安装", textSecondary, 400, "text-on-surface-variant")
 		}
