@@ -337,7 +337,7 @@ func (p *homeChannelPicker) visibleGrid(cx *core.Scope, tabs []pageTab, editing 
 	if isGlassUI(cx) {
 		previewClass, selectedClass = "bg-on-surface/16", "bg-primary/20"
 	}
-	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(tileHeight), CornerRadius: tile.radius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+	tileStyle := core.Style{Position: core.Absolute, Height: core.Pt(tileHeight), CornerRadius: tile.radius, BorderCurve: cornerCurve, Overflow: core.Hidden,
 		JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
 	removeStyle, titleStyle := tile.mark, tile.title
 	revealOrder := func() {
@@ -483,7 +483,7 @@ func (p *homeChannelPicker) channelOptions(cx *core.Scope) core.Node {
 			continue
 		}
 		children = append(children, tap("添加"+tab.Title, func() { p.setDraft(append(slices.Clone(tabs), tab)) },
-			core.Style{Height: core.Pt(tile.height), CornerRadius: tile.radius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+			core.Style{Height: core.Pt(tile.height), CornerRadius: tile.radius, BorderCurve: cornerCurve, Overflow: core.Hidden,
 				JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}, tile.class,
 			core.Text{Content: tab.Title, MaxLines: 1, Class: "text-on-surface", Style: tile.title},
 			core.View{Style: tile.mark, Children: []core.Node{icon(&symbols.Add, 16, "text-on-surface-variant")}}))

@@ -16,6 +16,10 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 	return func(cx *core.Scope) core.Node {
 		provideMacResizing(cx)
 		hoverable = cx.Env().Desktop()
+		cornerCurve = core.BorderCurveCircular
+		if os := cx.Env().OS(); os == core.OSIOS || os == core.OSMacOS {
+			cornerCurve = core.BorderCurveContinuous
+		}
 		local := loadLocalState(cx.DataDir())
 		startDiagnostics(cx, local)
 		applyNetwork(local, false)

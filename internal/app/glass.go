@@ -143,7 +143,7 @@ func floatingTopInset(cx *core.Scope) core.Points {
 func glassRegular(radius core.Points, interactive bool) core.Style {
 	return core.Style{
 		CornerRadius:     radius,
-		BorderCurve:      core.BorderCurveContinuous,
+		BorderCurve:      cornerCurve,
 		GlassEffect:      core.GlassRegular,
 		GlassInteractive: interactive,
 		BackdropFilters:  []core.Filter{core.Blur(20)},
@@ -155,7 +155,7 @@ func glassRegular(radius core.Points, interactive bool) core.Style {
 func glassClear(radius core.Points, interactive bool) core.Style {
 	return core.Style{
 		CornerRadius:     radius,
-		BorderCurve:      core.BorderCurveContinuous,
+		BorderCurve:      cornerCurve,
 		GlassEffect:      core.GlassClear,
 		GlassInteractive: interactive,
 		BackdropFilters:  []core.Filter{core.Blur(16)},
@@ -276,7 +276,7 @@ func glassSegmentedControl(cx *core.Scope, role core.Role, labels []string, sele
 			Left:         core.Pt(0),
 			Height:       core.Pt(30),
 			CornerRadius: 15,
-			BorderCurve:  core.BorderCurveContinuous,
+			BorderCurve:  cornerCurve,
 			Animated:     &core.AnimatedStyle{TranslateX: pillX},
 		},
 		StyleFunc: func() core.Style {
@@ -302,7 +302,7 @@ func glassSegmentedControl(cx *core.Scope, role core.Role, labels []string, sele
 			},
 			Style: core.Style{
 				Height: core.Pt(30), MinWidth: core.Pt(50), Padding: core.Symmetric(0, 12),
-				CornerRadius: 15, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+				CornerRadius: 15, BorderCurve: cornerCurve, Overflow: core.Hidden,
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink,
 			},
 			Children: []core.Node{

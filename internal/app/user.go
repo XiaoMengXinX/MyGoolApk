@@ -357,7 +357,7 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 				}
 				if isGlassUI(cx) {
 					return core.View{
-						Style: core.Style{Background: core.RGBA(0xFFFFFF, 0.22), CornerRadius: 10, BorderCurve: core.BorderCurveContinuous, Padding: core.Symmetric(2, 7)},
+						Style: core.Style{Background: core.RGBA(0xFFFFFF, 0.22), CornerRadius: 10, BorderCurve: cornerCurve, Padding: core.Symmetric(2, 7)},
 						Children: []core.Node{core.Text{
 							ContentFunc: func() string { return "Lv." + formatCount(p().Level) },
 							MaxLines:    1,

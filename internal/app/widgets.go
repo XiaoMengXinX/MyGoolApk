@@ -66,7 +66,7 @@ func tonalButtonFunc(text func() string, fn func()) core.Node {
 		button.LabelFunc = text
 		return button
 	}
-	button := tap("", fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
+	button := tap("", fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: cornerCurve, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, "bg-secondary-container",
 		core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-on-secondary-container"})
 	button.LabelFunc = text
 	return button
@@ -331,7 +331,7 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 					return core.View{
 						PointerEvents: core.PointerEventsNone,
 						Class:         "bg-primary/14",
-						Style:         fillAbs.Merge(core.Style{CornerRadius: 16, BorderCurve: core.BorderCurveContinuous}),
+						Style:         fillAbs.Merge(core.Style{CornerRadius: 16, BorderCurve: cornerCurve}),
 					}
 				}},
 				core.Show{When: leads, Then: func(*core.Scope) core.Node { return icon(&symbols.Check, 16, "text-primary") }},
@@ -358,7 +358,7 @@ func chip(name string, on func() bool, fn func(), check bool) core.View {
 			}
 			return core.Style{}
 		},
-		Style: core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 8, BorderWidth: 1, CornerRadius: 8, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter,
+		Style: core.Style{Direction: core.Row, Height: core.Pt(32), Padding: core.Symmetric(0, 12), Gap: 8, BorderWidth: 1, CornerRadius: 8, BorderCurve: cornerCurve, AlignItems: core.AlignCenter,
 			JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
 		// The chip takes presses over 48dp, as Material 3 asks of a target.
 		HitSlop: core.Edges{Top: 8, Bottom: 8},
@@ -441,7 +441,7 @@ func filledButton(text string, enabled func() bool, fn func()) core.View {
 
 func filledButtonFunc(text func() string, enabled func() bool, fn func()) core.View {
 	if !glassUI {
-		v := tap("", fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+		v := tap("", fn, core.Style{Padding: core.Symmetric(10, 24), CornerRadius: 20, BorderCurve: cornerCurve,
 			Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 			Disabled: &core.Style{Opacity: core.Alpha(0.4)}}, "bg-primary",
 			core.Text{ContentFunc: text, MaxLines: 1, Style: textStyle(textSecondary, 500), Class: "text-on-primary"})
@@ -450,7 +450,7 @@ func filledButtonFunc(text func() string, enabled func() bool, fn func()) core.V
 		return v
 	}
 	style := core.Style{Height: core.Pt(36), Padding: core.Symmetric(0, 18), CornerRadius: 20,
-		BorderCurve: core.BorderCurveContinuous, Overflow: core.Visible, FlexShrink: core.NoShrink,
+		BorderCurve: cornerCurve, Overflow: core.Visible, FlexShrink: core.NoShrink,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Disabled: &core.Style{Opacity: core.Alpha(0.4)}}
 	if iosGlassUI {
 		return nativeSizedGlassActionFunc(text, "", style, enabled, fn,
@@ -464,7 +464,7 @@ func filledButtonFunc(text func() string, enabled func() bool, fn func()) core.V
 }
 
 func solidButton(text string, horizontalPadding core.Points, enabled func() bool, fn func()) core.View {
-	v := tap(text, fn, core.Style{Padding: core.Symmetric(10, horizontalPadding), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+	v := tap(text, fn, core.Style{Padding: core.Symmetric(10, horizontalPadding), CornerRadius: 20, BorderCurve: cornerCurve,
 		Overflow: core.Hidden, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 		Disabled: &core.Style{Opacity: core.Alpha(0.4)}}, "bg-primary", label(text, textSecondary, 500, "text-on-primary"))
 	v.Disabled = func() bool { return !enabled() }

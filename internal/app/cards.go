@@ -332,7 +332,7 @@ func (a *App) channelSections(cx *core.Scope, sections []backend.PageEntry, getL
 	}
 	panels := make([]core.Node, len(sections))
 	for i := range sections {
-		style := fill.Merge(core.Style{CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden})
+		style := fill.Merge(core.Style{CornerRadius: 12, BorderCurve: cornerCurve, Overflow: core.Hidden})
 		if sections[i].Card.Kind == backend.CardLogos {
 			style.JustifyContent = core.JustifyCenter
 		}

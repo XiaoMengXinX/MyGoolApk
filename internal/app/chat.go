@@ -238,7 +238,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 	if isGlassUI(cx) {
 		inputPillStyle = fill.Merge(core.Style{
 			Direction: core.Row, MinHeight: core.Pt(44), AlignItems: core.AlignCenter,
-			CornerRadius: 22, BorderCurve: core.BorderCurveContinuous,
+			CornerRadius: 22, BorderCurve: cornerCurve,
 			Padding: core.Edges{Left: 4, Right: 8}, Overflow: core.Hidden,
 		})
 		inputPillClass = ""

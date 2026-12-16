@@ -520,7 +520,7 @@ func followActionButton(cx *core.Scope, spec followButtonSpec) core.Node {
 		Height:         core.Pt(spec.height),
 		Padding:        core.Symmetric(0, spec.hPad),
 		CornerRadius:   spec.height / 2,
-		BorderCurve:    core.BorderCurveContinuous,
+		BorderCurve:    cornerCurve,
 		Gap:            6,
 		AlignItems:     core.AlignCenter,
 		JustifyContent: core.JustifyCenter,

@@ -229,7 +229,7 @@ func qrScanner(cx *core.Scope, title string, dismiss func(), receive func(string
 
 func scanCircle(glyph *symbol, title string, size core.Points, action func()) core.View {
 	return tap(title, action, core.Style{
-		Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, BorderCurve: core.BorderCurveContinuous,
+		Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, BorderCurve: cornerCurve,
 		BorderWidth: 0.5, BorderColor: core.RGBA(0xffffff, 0.25), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 	}, "bg-white/15", icon(glyph, 24, "text-white"))
 }

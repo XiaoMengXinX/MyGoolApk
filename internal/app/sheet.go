@@ -115,7 +115,7 @@ func (a *App) sheetDialog(cx *core.Scope, open func() bool, onClose func(), onBa
 		Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12}
 	if glass {
 		popupStyle.CornerRadius = 24
-		popupStyle.BorderCurve = core.BorderCurveContinuous
+		popupStyle.BorderCurve = cornerCurve
 		popupStyle.Shadows = []core.BoxShadow{
 			{Offset: core.Point{Y: 10}, Blur: 32, Color: core.RGBA(0, 0.22)},
 		}
@@ -196,7 +196,7 @@ func bottomSheetOf(cx *core.Scope, open func() bool, onClose func(), onBack func
 			CornerRadii: core.Corners{TopLeft: 28, TopRight: 28}}
 		if glass {
 			st.CornerRadii = core.Corners{TopLeft: 34, TopRight: 34}
-			st.BorderCurve = core.BorderCurveContinuous
+			st.BorderCurve = cornerCurve
 			st.Overflow = core.Hidden
 			st.GlassEffect = core.GlassRegular
 			st.BackdropFilters = []core.Filter{core.Blur(24)}

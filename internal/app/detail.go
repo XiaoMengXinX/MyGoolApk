@@ -1064,7 +1064,7 @@ func (d *detail) summaryCard(cx *core.Scope) core.Node {
 	style := core.Style{Padding: core.Symmetric(12, 16), Gap: 6, CornerRadius: 16, Overflow: core.Hidden}
 	cardClass := "bg-surface-container-high"
 	if isGlassUI(cx) {
-		style = core.Style{Padding: core.Symmetric(14, 16), Gap: 6, CornerRadius: 22, BorderCurve: core.BorderCurveContinuous, BorderWidth: 1, Overflow: core.Hidden}
+		style = core.Style{Padding: core.Symmetric(14, 16), Gap: 6, CornerRadius: 22, BorderCurve: cornerCurve, BorderWidth: 1, Overflow: core.Hidden}
 		cardClass = "bg-primary/8 border-primary/20"
 	}
 	card := func(clickable bool) core.Node {
@@ -1477,7 +1477,7 @@ func (d *detail) commentsHeader(cx *core.Scope) core.Node {
 		bar := core.View{
 			Style: core.Style{
 				Direction: core.Row, Height: core.Pt(44), Padding: core.Edges{Left: 16, Right: 8}, Gap: 8,
-				CornerRadius: 22, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, Overflow: core.Hidden,
+				CornerRadius: 22, BorderCurve: cornerCurve, AlignItems: core.AlignCenter, Overflow: core.Hidden,
 			},
 			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 22, false) },
 			Children:  []core.Node{title, count, spacer, sortPicker(true)},
@@ -1532,12 +1532,12 @@ func (d *detail) actionBar(cx *core.Scope) core.Node {
 	if isGlassUI(cx) {
 		radius := glassActionBarHeight / 2
 		inputStyle := fill.Merge(core.Style{
-			Direction: core.Row, Height: core.Pt(glassActionBarHeight), CornerRadius: radius, BorderCurve: core.BorderCurveContinuous,
+			Direction: core.Row, Height: core.Pt(glassActionBarHeight), CornerRadius: radius, BorderCurve: cornerCurve,
 			Padding: core.Symmetric(0, 14), Gap: 8, AlignItems: core.AlignCenter, Overflow: core.Hidden,
 		})
 		actionsStyle := core.Style{
 			Direction: core.Row, Height: core.Pt(glassActionBarHeight),
-			CornerRadius: radius, BorderCurve: core.BorderCurveContinuous,
+			CornerRadius: radius, BorderCurve: cornerCurve,
 			Padding: core.Symmetric(0, 8), Gap: 2,
 			AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Overflow: core.Hidden,
 		}

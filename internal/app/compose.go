@@ -775,7 +775,7 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		toolDivider = nil
 		dock := core.View{TestID: "compose-tools",
 			Style: toolLane.Merge(core.Style{
-				FlexShrink: core.NoShrink, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous,
+				FlexShrink: core.NoShrink, CornerRadius: 28, BorderCurve: cornerCurve,
 				Overflow: core.Hidden, Padding: core.Symmetric(4, 0)}),
 			StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 28, false) },
 			Children:  []core.Node{topicStrip, toolbar}}

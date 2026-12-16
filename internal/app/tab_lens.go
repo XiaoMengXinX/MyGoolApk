@@ -791,7 +791,7 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 			Height:         core.Pt(segmentH),
 			Padding:        core.Symmetric(0, 14),
 			CornerRadius:   segmentH / 2,
-			BorderCurve:    core.BorderCurveContinuous,
+			BorderCurve:    cornerCurve,
 			JustifyContent: core.JustifyCenter,
 			AlignItems:     core.AlignCenter,
 			Overflow:       core.Hidden,
@@ -882,7 +882,7 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 			Class:         "bg-primary/16",
 			Style: core.Style{
 				Position: core.Absolute, Top: core.Pt(glassTabInset), Left: core.Pt(0), Height: core.Pt(segmentH),
-				CornerRadius: segmentH / 2, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
+				CornerRadius: segmentH / 2, BorderCurve: cornerCurve, Overflow: core.Hidden,
 			},
 			StyleFunc: func() core.Style {
 				pw := pillW()
@@ -945,7 +945,7 @@ func glassTabLensCapsule(cx *core.Scope, opts glassTabLensOpts) core.Node {
 		Style: fill.Merge(core.Style{
 			Height:       core.Pt(capsuleH),
 			CornerRadius: capsuleH / 2,
-			BorderCurve:  core.BorderCurveContinuous,
+			BorderCurve:  cornerCurve,
 			Overflow:     core.Visible,
 		}),
 		StyleFunc: func() core.Style { return glassSurfaceStyle(cx, capsuleH/2, false) },

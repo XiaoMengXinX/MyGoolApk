@@ -37,6 +37,12 @@ func link(label string, fn func(), s core.Style, children ...core.Node) core.Vie
 // as the app starts.
 var hoverable bool
 
+// cornerCurve is the curve of the app's rounded corners, set once as the app
+// starts: continuous on Apple's platforms, as their system shapes are, and
+// Material 3's circular elsewhere. Android draws a continuous corner as a
+// path, which costs far more on the GPU than a round rect, in clips most.
+var cornerCurve core.BorderCurve
+
 // pressable gives a view that takes presses the feedback of Material 3:
 // Android's ripple, and where a pointer hovers, the pointing hand and an
 // on-surface state layer at 8% over the view while hovered.

@@ -41,7 +41,7 @@ func settingsNote(text string) core.Node {
 }
 
 func listGroup(items ...core.Node) core.Node {
-	return column(core.Style{CornerRadius: 28, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, "bg-surface-container-low", items...)
+	return column(core.Style{CornerRadius: 28, BorderCurve: cornerCurve, Overflow: core.Hidden}, "bg-surface-container-low", items...)
 }
 
 func (a *App) settingsPage(cx *core.Scope) core.Node {

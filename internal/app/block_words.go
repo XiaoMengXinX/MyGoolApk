@@ -268,7 +268,7 @@ func (a *App) wordSheet() core.Node {
 					}
 					next[i] = !next[i]
 					chosen.Set(next)
-				}, core.Style{Padding: core.Symmetric(6, 8), CornerRadius: chipRadius, BorderCurve: core.BorderCurveContinuous,
+				}, core.Style{Padding: core.Symmetric(6, 8), CornerRadius: chipRadius, BorderCurve: cornerCurve,
 					MinWidth: core.Pt(32), AlignItems: core.AlignCenter}, "",
 					core.Text{Content: text, Style: textStyle(textBody, 400), ClassFunc: func() string {
 						if on() {

@@ -135,7 +135,7 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 		searchStyle := fill.Merge(core.Style{
 			Direction: core.Row, Height: core.Pt(40),
 			Padding: core.Symmetric(0, 14), Gap: 8,
-			CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+			CornerRadius: 20, BorderCurve: cornerCurve,
 			AlignItems: core.AlignCenter, Overflow: core.Visible,
 		})
 		searchBtn := tap("搜索", a.openSearch, searchStyle, "",

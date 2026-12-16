@@ -240,7 +240,7 @@ func (a *App) glassRail(cx *core.Scope, dests []destination) core.Node {
 		Class:         "bg-primary/16",
 		Style: core.Style{
 			Position: core.Absolute, Top: core.Pt(padY), Left: core.Pt(padX), Right: core.Pt(padX),
-			Height: core.Pt(itemH), CornerRadius: 16, BorderCurve: core.BorderCurveContinuous,
+			Height: core.Pt(itemH), CornerRadius: 16, BorderCurve: cornerCurve,
 			Animated: &core.AnimatedStyle{TranslateY: pillY},
 		},
 	}
@@ -259,7 +259,7 @@ func (a *App) glassRail(cx *core.Scope, dests []destination) core.Node {
 			Role: core.RoleTab, Label: d.title,
 			OnPress: func(core.PressEvent) { a.selectDestination(i) },
 			Style: core.Style{
-				Height: core.Pt(itemH), CornerRadius: 16, BorderCurve: core.BorderCurveContinuous,
+				Height: core.Pt(itemH), CornerRadius: 16, BorderCurve: cornerCurve,
 				Gap: 3, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
 			},
 			Children: []core.Node{
@@ -284,7 +284,7 @@ func (a *App) glassRail(cx *core.Scope, dests []destination) core.Node {
 	capsule := core.View{
 		Role: core.RoleTabList, Label: "酷安",
 		Style: core.Style{
-			Width: core.Pt(68), CornerRadius: 22, BorderCurve: core.BorderCurveContinuous,
+			Width: core.Pt(68), CornerRadius: 22, BorderCurve: cornerCurve,
 			Padding: core.Symmetric(padY, padX), Gap: itemGap, Overflow: core.Hidden,
 		},
 		StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 22, false) },

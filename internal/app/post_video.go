@@ -60,7 +60,7 @@ func (a *App) videoCardPreview(cx *core.Scope, get func() backend.Feed, openPost
 		var button core.View
 		if isGlassUI(cx) {
 			buttonStyle := core.Style{
-				Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, BorderCurve: core.BorderCurveContinuous,
+				Width: core.Pt(40), Height: core.Pt(40), CornerRadius: 20, BorderCurve: cornerCurve,
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden,
 			}
 			button = row(buttonStyle, "", glassTintedFill("", core.RGBA(0, 0.30), 1, 20, true), icon(&symbols.More, 22, "text-white")).(core.View)

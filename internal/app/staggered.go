@@ -689,7 +689,7 @@ func (a *App) cardBand(cx *core.Scope, line entryLine, getLine func() entryLine,
 					default:
 						content = a.feedEntryCard(cx, entry.Get, feedPlain)
 					}
-					return core.View{Style: core.Style{CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
+					return core.View{Style: core.Style{CornerRadius: 12, BorderCurve: cornerCurve, Overflow: core.Hidden},
 						Children: []core.Node{content}}
 				})
 			},

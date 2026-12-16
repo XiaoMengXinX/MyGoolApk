@@ -503,7 +503,7 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 			pillClass = "bg-on-surface/8"
 			pillStyle = core.Style{
 				Height: core.Pt(macPillH), Padding: core.Symmetric(0, 10), Gap: 4,
-				CornerRadius: macPillH / 2, BorderCurve: core.BorderCurveContinuous,
+				CornerRadius: macPillH / 2, BorderCurve: cornerCurve,
 				AlignItems: core.AlignCenter, Overflow: core.Hidden,
 			}
 		case optionMenuCompactPill:

@@ -13,7 +13,7 @@ func isLongPhoto(im backend.Image) bool {
 func photoBadge(name string, leading, trailing core.Node) core.View {
 	if glassUI {
 		return row(core.Style{
-			CornerRadius: 12, BorderCurve: core.BorderCurveContinuous,
+			CornerRadius: 12, BorderCurve: cornerCurve,
 			Padding: core.Symmetric(3, 8), Gap: 3, MinHeight: core.Pt(24),
 			AlignItems: core.AlignCenter, Overflow: core.Hidden,
 		}, "",

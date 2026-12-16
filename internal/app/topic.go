@@ -634,13 +634,13 @@ func glassSidebarRail(cx *core.Scope, selected func() int, rail []core.Node) cor
 			Right:        core.Pt(glassSidebarPadX),
 			Height:       core.Pt(glassSidebarItemHeight),
 			CornerRadius: 19,
-			BorderCurve:  core.BorderCurveContinuous,
+			BorderCurve:  cornerCurve,
 			Animated:     &core.AnimatedStyle{TranslateY: pillY},
 		},
 	}
 	items := append([]core.Node{indicator}, rail...)
 	return core.View{
-		Style:     fill.Merge(core.Style{CornerRadius: 24, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}),
+		Style:     fill.Merge(core.Style{CornerRadius: 24, BorderCurve: cornerCurve, Overflow: core.Hidden}),
 		StyleFunc: func() core.Style { return glassSurfaceStyle(cx, 24, false) },
 		Children: []core.Node{
 			core.Scroll{HideIndicator: true, Style: fill,
@@ -653,7 +653,7 @@ func categoryTab(title string, selected func() bool, pick func()) core.Node {
 	if glassUI {
 		return pressable(core.View{
 			Role: core.RoleTab, Label: title, OnPress: func(core.PressEvent) { pick() },
-			Style: core.Style{Height: core.Pt(glassSidebarItemHeight), CornerRadius: 19, BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
+			Style: core.Style{Height: core.Pt(glassSidebarItemHeight), CornerRadius: 19, BorderCurve: cornerCurve, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
 			Children: []core.Node{
 				core.Text{Content: title, MaxLines: 1, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
 					if selected() {

@@ -150,7 +150,7 @@ func (a *App) postVisibilitySheet(open func() bool, close func(), private func()
 	}
 	return a.bottomSheet(open, close, core.View{
 		Class: "bg-surface", Role: core.RoleRadioGroup, Label: "谁可以看",
-		Style: core.Style{CornerRadius: 16, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden},
+		Style: core.Style{CornerRadius: 16, BorderCurve: cornerCurve, Overflow: core.Hidden},
 		Children: []core.Node{
 			choice("公开", false),
 			core.View{Class: "bg-outline-variant", Style: core.Style{Height: core.Pt(0.5), Margin: core.Symmetric(0, 16)}},

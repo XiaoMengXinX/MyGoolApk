@@ -333,7 +333,7 @@ func (a *App) guestCard() core.Node {
 	if glassUI {
 		action = filledButton("登录", func() bool { return true }, a.openLogin)
 	}
-	return row(core.Style{Padding: core.All(16), Gap: 16, AlignItems: core.AlignCenter, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous}, "bg-surface-container-low",
+	return row(core.Style{Padding: core.All(16), Gap: 16, AlignItems: core.AlignCenter, CornerRadius: 28, BorderCurve: cornerCurve}, "bg-surface-container-low",
 		guestAvatar(56),
 		column(fill, "", label("未登录", textBody, 500, "text-on-surface")),
 		action,
@@ -350,7 +350,7 @@ func (a *App) profileCard(cx *core.Scope) core.Node {
 			core.Text{ContentFunc: func() string { return formatCount(n()) }, Class: "text-on-surface", Style: textStyle(textBody, 600)},
 			label(name, textCaption, 400, "text-on-surface-variant"))
 	}
-	return tap("我的主页", func() { a.openUser(author()) }, core.Style{Padding: core.All(16), Gap: 16, CornerRadius: 28, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden}, "bg-surface-container-low",
+	return tap("我的主页", func() { a.openUser(author()) }, core.Style{Padding: core.All(16), Gap: 16, CornerRadius: 28, BorderCurve: cornerCurve, Overflow: core.Hidden}, "bg-surface-container-low",
 		row(core.Style{Gap: 16, AlignItems: core.AlignCenter}, "",
 			a.avatar(cx, author, 56),
 			column(fill.Merge(core.Style{Gap: 4}), "",
