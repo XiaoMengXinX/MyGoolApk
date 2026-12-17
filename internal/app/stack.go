@@ -19,7 +19,8 @@ import (
 // window shows the pages beside the destinations rather than over them. Each
 // layer slides in from the right and out again, and what it covers, the shell
 // or a page, shifts a little. A covered page stays laid out, which keeps its
-// lists' places.
+// lists' places, and is hidden once the slide ends, so it stops drawing and
+// its animated images stop asking for frames.
 const (
 	pageMotion     = 300 * time.Millisecond
 	pageEntryDelay = 16 * time.Millisecond
@@ -92,13 +93,16 @@ type pageStack struct {
 	shell, shellScrim core.Ref
 	detailPane        core.Ref
 	settling          *core.Signal[bool]
-	transitioning     *core.Signal[bool]
-	resumeInput       func() bool
+	// peeking is the covered layer a back gesture shows again. A cancelled
+	// gesture tells the app nothing, so the next touch hides it again (touched).
+	peeking       *core.Signal[*core.Ref]
+	transitioning *core.Signal[bool]
+	resumeInput   func() bool
 }
 
 func (a *App) newPageStack(cx *core.Scope) *pageStack {
 	return &pageStack{a: a, cx: cx, nav: base.NewNav(cx, route{}), layers: core.NewSignalFunc(cx, []*pageLayer(nil), nil),
-		settling: core.NewSignal(cx, false), transitioning: core.NewSignal(cx, false)}
+		settling: core.NewSignal(cx, false), peeking: core.NewSignal[*core.Ref](cx, nil), transitioning: core.NewSignal(cx, false)}
 }
 
 // native reports whether the pages are the platform's own stack.
@@ -174,6 +178,7 @@ func (s *pageStack) Push(r route) {
 	// closes as it pushes would otherwise take them away with the sheet.
 	s.cx.Run(func() {
 		s.settling.Set(false)
+		s.peeking.Set(nil)
 		s.nextID++
 		reduceMotion := s.cx.Env().ReduceMotion()
 		l := &pageLayer{id: s.nextID, route: r, shown: core.NewSignal(s.cx, reduceMotion), leaving: core.NewSignal(s.cx, false)}
@@ -254,11 +259,13 @@ func (s *pageStack) preview() (moving, uncovered, scrim *core.Ref) {
 		return nil, nil, nil
 	}
 	if _, below := s.top(layers[:i], leaving); below != nil {
+		s.peeking.Set(&below.view)
 		return &top.view, &below.view, &below.scrim
 	}
 	if s.a.size.GetUntracked() == expanded {
 		return nil, nil, nil
 	}
+	s.peeking.Set(&s.shell)
 	return &top.view, &s.shell, &s.shellScrim
 }
 
@@ -273,6 +280,7 @@ func (s *pageStack) dropTop() {
 	diaglog.Infof("nav: predictive back from %s", l.route.kind)
 	noteFrameActivity()
 	s.settling.Set(true)
+	s.peeking.Set(nil)
 	s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
 }
 
@@ -305,6 +313,7 @@ func (s *pageStack) leave(l *pageLayer) {
 		s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
 	}
 	s.settling.Set(false)
+	s.peeking.Set(nil)
 	if s.cx.Env().ReduceMotion() {
 		remove()
 		return
@@ -327,6 +336,15 @@ func (s *pageStack) blockInput(duration time.Duration) {
 			s.transitioning.Set(false)
 		})
 	})
+}
+
+// touched hides a layer a cancelled back gesture left shown. Only a touch
+// going down does: the system cancels the touch it takes for the gesture
+// once the gesture has begun.
+func (s *pageStack) touched(e core.TouchEvent) {
+	if e.Phase == core.TouchStart {
+		s.peeking.Set(nil)
+	}
 }
 
 // The slide moves the hit regions with the pages. Keep the affected pane
@@ -389,7 +407,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 				return fill
 			},
 			OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = true },
-			OnTouchCapture: func(core.TouchEvent) { s.fromList = true },
+			OnTouchCapture: func(e core.TouchEvent) { s.fromList = true; s.touched(e) },
 			Children: []core.Node{paneContent(func(cx *core.Scope) core.Node {
 				covered := func() bool { return s.covers(-1) }
 				pageVisible.Provide(cx, func() bool { return !covered() })
@@ -417,7 +435,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 			},
 			Class:          "border-outline-variant",
 			OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = false },
-			OnTouchCapture: func(core.TouchEvent) { s.fromList = false },
+			OnTouchCapture: func(e core.TouchEvent) { s.fromList = false; s.touched(e) },
 			Children: []core.Node{
 				core.Show{When: func() bool { return size.Get() == expanded && s.Depth() == 0 }, Then: func(*core.Scope) core.Node { return emptyPane() }},
 				paneContent(func(*core.Scope) core.Node { return layers }),
@@ -501,6 +519,9 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 			var st core.Style
 			if covered() {
 				st = core.Style{Transform: core.Transform{TranslateXPercent: shellShift}, PointerEvents: core.PointerEventsNone}
+				if !s.transitioning.Get() && s.peeking.Get() != ref {
+					st.Visibility = core.VisibilityHidden
+				}
 			} else if place != nil {
 				st = place()
 			}
