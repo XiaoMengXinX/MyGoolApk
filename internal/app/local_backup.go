@@ -137,26 +137,26 @@ type backupLocal struct {
 }
 
 type backupSettings struct {
-	ThemeMode          int            `json:"themeMode"`
-	TextScale          float32        `json:"textScale"`
-	Monet              bool           `json:"monet"`
-	ThemeColor         core.Color     `json:"themeColor"`
-	CustomThemeColor   core.Color     `json:"customThemeColor"`
-	BackgroundMode     backgroundMode `json:"backgroundMode"`
-	BackgroundColor    core.Color     `json:"backgroundColor"`
-	DisableLiquidGlass bool           `json:"disableLiquidGlass"`
-	FloatingNavBar     bool           `json:"floatingNavBar,omitempty"`
-	FrostedGlass       bool           `json:"frostedGlass,omitempty"`
-	FrostTransparency  float32        `json:"frostTransparency,omitempty"`
-	HideHotSearches    bool           `json:"hideHotSearches,omitempty"`
-	HideNews           bool           `json:"hideNews,omitempty"`
-	HideRecentVisits   bool           `json:"hideRecentVisits,omitempty"`
-	DetailAuthor       detailAuthor   `json:"detailAuthor,omitempty"`
-	WideLayout         bool           `json:"wideLayout,omitempty"`
-	HideTrending       bool           `json:"hideTrending,omitempty"` // legacy combined setting
-	PredictiveBack     bool           `json:"predictiveBack"`
-	DesktopListWidth   core.Points    `json:"desktopListWidth"`
-	PostWidth          core.Points    `json:"postWidth,omitempty"`
+	ThemeMode           int            `json:"themeMode"`
+	TextScale           float32        `json:"textScale"`
+	Monet               bool           `json:"monet"`
+	ThemeColor          core.Color     `json:"themeColor"`
+	CustomThemeColor    core.Color     `json:"customThemeColor"`
+	BackgroundMode      backgroundMode `json:"backgroundMode"`
+	BackgroundColor     core.Color     `json:"backgroundColor"`
+	DisableLiquidGlass  bool           `json:"disableLiquidGlass"`
+	FloatingNavBar      bool           `json:"floatingNavBar,omitempty"`
+	DisableFrostedGlass bool           `json:"disableFrostedGlass"`
+	FrostTransparency   float32        `json:"frostTransparency,omitempty"`
+	HideHotSearches     bool           `json:"hideHotSearches,omitempty"`
+	HideNews            bool           `json:"hideNews,omitempty"`
+	HideRecentVisits    bool           `json:"hideRecentVisits,omitempty"`
+	DetailAuthor        detailAuthor   `json:"detailAuthor,omitempty"`
+	WideLayout          bool           `json:"wideLayout,omitempty"`
+	HideTrending        bool           `json:"hideTrending,omitempty"` // legacy combined setting
+	PredictiveBack      bool           `json:"predictiveBack"`
+	DesktopListWidth    core.Points    `json:"desktopListWidth"`
+	PostWidth           core.Points    `json:"postWidth,omitempty"`
 
 	ViewerMode        viewerMode `json:"viewerMode,omitempty"`
 	HDRDisplay        bool       `json:"hdrDisplay"`
@@ -218,7 +218,7 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 			ThemeMode: s.ThemeMode, TextScale: s.TextScale, Monet: s.Monet, ThemeColor: s.ThemeColor,
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
 			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, WideLayout: s.WideLayout, DisableLiquidGlass: s.DisableLiquidGlass,
-			FloatingNavBar: s.FloatingNavBar, FrostedGlass: s.FrostedGlass, FrostTransparency: s.FrostTransparency,
+			FloatingNavBar: s.FloatingNavBar, DisableFrostedGlass: s.DisableFrostedGlass, FrostTransparency: s.FrostTransparency,
 			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth, PostWidth: s.PostWidth,
 			ViewerMode: s.ViewerMode, HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			LocalOff:       append([]localFeature{}, s.LocalOff...),
@@ -303,7 +303,7 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.HideNews = d.HideNews || d.HideTrending
 		s.HideRecentVisits, s.DetailAuthor, s.WideLayout = d.HideRecentVisits, d.DetailAuthor, d.WideLayout
 		s.DisableLiquidGlass, s.PredictiveBack, s.FloatingNavBar = d.DisableLiquidGlass, d.PredictiveBack, d.FloatingNavBar
-		s.FrostedGlass, s.FrostTransparency = d.FrostedGlass, d.FrostTransparency
+		s.DisableFrostedGlass, s.FrostTransparency = d.DisableFrostedGlass, d.FrostTransparency
 		s.DesktopListWidth, s.PostWidth = d.DesktopListWidth, d.PostWidth
 		s.ViewerMode = d.ViewerMode
 		s.HDRDisplay, s.LivePhotoAudio, s.ImageCacheLimitMB = d.HDRDisplay, d.LivePhotoAudio, d.ImageCacheLimitMB
