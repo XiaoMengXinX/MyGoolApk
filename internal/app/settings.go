@@ -138,9 +138,10 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 		// Android draws a backdrop blur from Android 12.
 		if env.OSVersion().AtLeast(31, 0) {
 			rows = append(rows, toggleOptionRow("毛玻璃效果", "顶栏和底栏模糊显示背后的内容。", a.frostedGlass.Get, nil, func(on bool) {
-				a.local.FrostedGlass = on
+				a.local.FrostedGlass, a.local.FrostTransparency = on, 0
 				a.saveLocalState()
 				diaglog.Infof("appearance: frosted_glass=%t", on)
+				a.frostTransparency.Set(0)
 				a.frostedGlass.Set(on)
 			}), core.Show{When: a.frostedGlass.Get, Then: a.frostTransparencySetting})
 		}
