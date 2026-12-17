@@ -700,6 +700,7 @@ func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]
 		spec.empty, spec.emptyHint = "暂无内容", "这里还没有可显示的内容。"
 	}
 	spec.bottom, spec.skeleton = 24, skeletonCard
+	spec.rowType = entryRowType
 	firstRank := core.NewMemo(cx, func() int {
 		return slices.IndexFunc(rows(l.p.items.Get()), func(e backend.PageEntry) bool { return e.Ranked })
 	})
@@ -784,6 +785,32 @@ func (a *App) entryRows(cx *core.Scope, l *pageList, spec listSpec, rows func([]
 		})
 	view.list.OnLoadMore = loadAfter("")
 	return view
+}
+
+// entryShape is what a server page's row builds its views from: the kind
+// of entry, and for a post its body and media.
+type entryShape struct {
+	kind            backend.EntryKind
+	rated, timeline bool
+	post            feedShape
+	media           mediaShape
+}
+
+// entryRowType sorts a server page's rows by the views they build, so a
+// reused row takes over one of the same shape. Bands go in a pool of their
+// own: they rebuild from their key whatever row they take.
+func entryRowType(item any) any {
+	e := item.(entryLine).entry
+	if e == nil {
+		return "band"
+	}
+	shape := entryShape{kind: e.Kind, rated: e.RatingRow, timeline: e.Timeline}
+	if f := e.Feed; e.Kind == backend.EntryFeed && f != nil {
+		shape.post = cardShape(*f)
+		shape.media = mediaShape{images: min(len(f.Images), 2), cover: f.Cover != nil, video: f.Video != nil,
+			link: f.Link != nil, vote: f.Vote != nil, fw: f.Forward != nil}
+	}
+	return shape
 }
 
 // entryView shows a row of a server page, rebuilt as it moves to a row of

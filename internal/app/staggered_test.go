@@ -384,7 +384,7 @@ func TestWideSwipePreparesNextChannelAfterSettling(t *testing.T) {
 	narrowX := app.Find("text:热榜动态200").WindowFrame().Origin.X
 	narrowW := app.Find(pages).Frame.Size.Width
 	app.ScrollTo(pages, core.Point{X: 3.25 * narrowW})
-	if x := app.FindMounted("text:热榜动态200").WindowFrame().Origin.X; x >= narrowX {
+	if x := app.Find("text:热榜动态200").WindowFrame().Origin.X; x >= narrowX {
 		t.Fatal("narrow tab did not follow the swipe")
 	}
 	app.Resize(1200, 760)
