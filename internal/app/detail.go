@@ -1426,19 +1426,22 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
 				StyleFunc: func() core.Style {
-					return core.Style{Animated: &core.AnimatedStyle{TranslateY: position()}}
+					p := position()
+					// A constant is no animated node, so an animated style
+					// would not move the header: it takes its place by layout.
+					if c, ok := p.(core.Constant); ok {
+						return core.Style{Top: core.Pt(core.Points(c))}
+					}
+					return core.Style{Animated: &core.AnimatedStyle{TranslateY: p}}
 				},
 				ScrollTarget: func() *core.Ref { return &d.replies.list },
 				Children:     []core.Node{d.commentsHeader(cx)},
 			}
 			if hosted := navBackdropHostedKey.Use(cx); frostedUI && hosted != nil {
 				// The pinned header and the bar share one frost, as a
-				// topic's tabs do. Android skipped drawing a frosted view
-				// that an animated translation held under the bar, so the
-				// header takes its place by layout.
+				// topic's tabs do.
 				hosted.Set(true)
 				cx.Cleanup(func() { hosted.Set(false) })
-				pinnedHeader.StyleFunc = func() core.Style { return core.Style{Top: core.Pt(d.commentsInset())} }
 				pinnedHeader.Children = append([]core.Node{glassBackdropThroughTitle(cx)}, pinnedHeader.Children...)
 			}
 			return pinnedHeader
