@@ -1267,6 +1267,17 @@ func (d *detail) replyItem(cx *core.Scope, get func() backend.Reply, _ core.List
 	})
 }
 
+// replyRowType sorts comment rows by the views they build: an answer's
+// card, or a comment with or without a thread and with none, one or
+// several pictures.
+func replyRowType(item any) any {
+	r := item.(backend.Reply)
+	return struct {
+		answer, thread bool
+		pictures       int
+	}{r.Answer != nil, len(r.Children) > 0, min(len(r.Images), 2)}
+}
+
 // repliesEmpty names an empty list of the post's comments or answers.
 func (d *detail) repliesEmpty() (string, string) {
 	if repliesOf(d.feed.GetUntracked()) == backend.RepliesOfQuestion {
@@ -1297,7 +1308,7 @@ func (d *detail) commentsSpec(cx *core.Scope) listSpec {
 		bottom += d.a.bottomBarHeight()
 	}
 	return listSpec{pushed: true, emptyFor: d.repliesEmpty, bottom: bottom, skeleton: skeletonCard,
-		onRefresh: d.refresh, manualStart: true}
+		onRefresh: d.refresh, manualStart: true, rowType: replyRowType}
 }
 
 func (d *detail) commentList(cx *core.Scope) core.Node {
@@ -1362,20 +1373,22 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	} else {
 		// The native scroller can stretch its content beyond the offset it
 		// reports. Only the inline bar should participate in that stretch.
-		scrollY := core.NewSignal(cx, core.Points(0))
+		// The scroll offset lives outside the graph: a scroll sets pinned
+		// only when it crosses the header, not at every point it moves.
+		var scrollY core.Points
+		pinned := core.NewSignal(cx, false)
+		pin := func(h core.Points) { pinned.Set(h > 0 && scrollY >= h-d.commentsInset()) }
+		cx.Effect(func() { pin(headerOffset.Get()) })
 		onScroll := list.OnScroll
 		list.OnScroll = func(e core.ScrollEvent) {
 			if !e.Stale {
-				scrollY.Set(min(e.Offset.Y, max(0, e.ContentSize.Height-e.Size.Height)))
+				scrollY = min(e.Offset.Y, max(0, e.ContentSize.Height-e.Size.Height))
+				pin(headerOffset.GetUntracked())
 			}
 			if onScroll != nil {
 				onScroll(e)
 			}
 		}
-		pinned := core.NewMemo(cx, func() bool {
-			h := headerOffset.Get()
-			return h > 0 && scrollY.Get() >= h-d.commentsInset()
-		})
 		inline = core.Show{When: func() bool { return !pinned.Get() }, Then: d.commentsHeader}
 		offset := core.NewMemoFunc(cx, func() core.AnimatedNode {
 			if pinned.Get() {
@@ -1458,19 +1471,17 @@ func (d *detail) commentsHeader(cx *core.Scope) core.Node {
 		}
 		return "评论"
 	}, Class: "text-on-surface", Style: textStyle(textBody, 600)}
-	count := core.Dynamic(func(cx *core.Scope) core.Node {
-		return core.Text{ContentFunc: func() string {
-			f := d.feed.Get()
-			n := f.Stats.Comments
-			if f.Kind == backend.PostQuestion {
-				n = f.Answers
-			}
-			if n > 0 {
-				return formatCount(n)
-			}
-			return ""
-		}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
-	})
+	count := core.Text{ContentFunc: func() string {
+		f := d.feed.Get()
+		n := f.Stats.Comments
+		if f.Kind == backend.PostQuestion {
+			n = f.Answers
+		}
+		if n > 0 {
+			return formatCount(n)
+		}
+		return ""
+	}, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)}
 	sortPicker := func(embedded bool) core.Node {
 		return dynamicShape(cx, func() backend.ReplyOf { return repliesOf(d.feed.Get()) }, func(cx *core.Scope, of backend.ReplyOf) core.Node {
 			// The values are backend.ReplySort's; only a post's replies can be its author's.

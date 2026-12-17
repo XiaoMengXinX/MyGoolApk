@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -162,6 +163,8 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 						if n >= len(emoji[sp.Name]) {
 							e := &inlineEmoji{image: core.Image{
 								Source: core.ImageSource{URI: "asset:emoji/" + sp.Name + ".png"},
+								// Bundled and small, it shows at once rather than fading in.
+								FadeDuration: time.Millisecond,
 								Style: core.Style{Width: core.Pt(size), Height: core.Pt(size),
 									Transform: core.Transform{TranslateY: -emojiLift(o.size), Scale: 1}},
 							}}

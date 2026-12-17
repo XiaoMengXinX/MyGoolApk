@@ -346,6 +346,9 @@ const (
 
 const pagerLoadThreshold = 1.5 // viewports before the end
 
+// itemRowType is the row type of an item row that listSpec.rowType sorted.
+type itemRowType struct{ shape any }
+
 // listSpec describes the rows around a pager's items.
 type listSpec struct {
 	// offscreen reports a neighboring desktop tab being prepared for a swipe.
@@ -378,6 +381,10 @@ type listSpec struct {
 	// refreshTop leaves room for a header over the list's viewport.
 	refreshTop    func() core.Points
 	hideIndicator bool
+	// rowType sorts the item rows by the views they need, so a reused row
+	// takes over one that already has them; nil keeps every item row in one
+	// pool. It is given the row's item.
+	rowType func(item any) any
 	// onScroll hears the list scroll.
 	onScroll func(core.ScrollEvent)
 	// offset follows the list's offset on the platform's main thread.
@@ -526,9 +533,21 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 			}
 			return k
 		},
-		RowType: func(index int) any { return kind(index) },
+		RowType: func(index int) any {
+			k := kind(index)
+			if k == rowItem && spec.rowType != nil {
+				if it, ok := at(index); ok {
+					return itemRowType{spec.rowType(it)}
+				}
+			}
+			return k
+		},
 		Row: func(cx *core.Scope, r core.ListRow) core.Node {
-			switch r.Type() {
+			t := r.Type()
+			if _, ok := t.(itemRowType); ok {
+				t = rowItem
+			}
+			switch t {
 			case rowItem:
 				get := func() R { it, _ := at(r.Index()); return it }
 				return inset(item(cx, get, r))

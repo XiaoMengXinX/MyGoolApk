@@ -67,7 +67,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string
 	a := d.a
 	author := func() backend.Author { return get().Author }
 	v := row(core.Style{Padding: core.Edges{Top: 12, Right: 16, Bottom: 8, Left: 16}, Gap: 12}, class,
-		link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.NoShrink, CornerRadius: 18, AlignSelf: core.AlignStart},
+		link("作者主页", func() { a.openUser(author()) }, core.Style{FlexShrink: core.NoShrink, AlignSelf: core.AlignStart},
 			a.avatar(cx, author, 36)),
 		column(fill.Merge(core.Style{Gap: 6}), "",
 			row(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
@@ -396,51 +396,94 @@ func threadReplyLead(rootID, postAuthorID string, reply backend.Reply) []backend
 	return append(spans, backend.RichSpan{Kind: backend.SpanText, Text: "："})
 }
 
+// threadShape is what decides the views of a thread preview: for each
+// reply whether it carries the post author's badge and how many pictures
+// it has, and whether a link leads to the rest. A reused row keeps its
+// views while the shape stays the same.
+type threadShape struct {
+	badges, pictures string
+	more             bool
+}
+
 // threadBox shows the nested replies a comment came with, and opens the
 // sheet of all of them.
 func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 	a := d.a
 	// The post's other changes, such as a like, leave the replies as they are.
 	postAuthor := core.NewMemo(cx, func() string { return d.feed.Get().Author.ID })
-	return core.Dynamic(func(cx *core.Scope) core.Node {
+	// lead is a reply's spans before its own text: its author, and the post
+	// author's badge or whom it answers.
+	lead := func(r backend.Reply, child backend.Reply) []backend.RichSpan {
+		return threadReplyLead(r.ID, postAuthor.Get(), child)
+	}
+	return dynamicShape(cx, func() threadShape {
 		r := get()
+		badges := make([]byte, len(r.Children))
+		pictures := make([]byte, len(r.Children))
+		for i, child := range r.Children {
+			badges[i] = '0'
+			if slices.ContainsFunc(lead(r, child), func(s backend.RichSpan) bool { return s.Kind == backend.SpanAuthor }) {
+				badges[i] = '1'
+			}
+			pictures[i] = byte(min(len(child.Images), 255))
+		}
+		return threadShape{badges: string(badges), pictures: string(pictures), more: r.ChildrenHasMore}
+	}, func(cx *core.Scope, shape threadShape) core.Node {
 		var kids []core.Node
-		for _, child := range r.Children {
-			child := child
-			spans := threadReplyLead(r.ID, postAuthor.Get(), child)
-			hasAuthorBadge := slices.ContainsFunc(spans, func(s backend.RichSpan) bool { return s.Kind == backend.SpanAuthor })
-			body := child.Rich
-			if len(body) == 0 && child.Content != "" {
-				body = []backend.RichSpan{{Kind: backend.SpanText, Text: child.Content}}
+		for i := range len(shape.badges) {
+			child := func() backend.Reply {
+				if r := get(); i < len(r.Children) {
+					return r.Children[i]
+				}
+				return backend.Reply{}
 			}
-			if len(child.Images) > 0 {
-				// The server writes "[图片]" where the pictures go; they show
-				// under the text.
-				body = withoutPicturePlaceholder(body)
+			spans := func() ([]backend.RichSpan, string) {
+				r, c := get(), child()
+				spans := lead(r, c)
+				body := c.Rich
+				if len(body) == 0 && c.Content != "" {
+					body = []backend.RichSpan{{Kind: backend.SpanText, Text: c.Content}}
+				}
+				if len(c.Images) > 0 {
+					// The server writes "[图片]" where the pictures go; they show
+					// under the text.
+					body = withoutPicturePlaceholder(body)
+				}
+				return append(spans, body...), ""
 			}
-			spans = append(spans, body...)
 			// A press on a reply answers it, and a long one opens its menu.
-			kids = append(kids, a.richText(cx, func() ([]backend.RichSpan, string) { return spans, "" },
-				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface", alignAuthorBadges: hasAuthorBadge,
+			kids = append(kids, a.richText(cx, spans,
+				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface", alignAuthorBadges: shape.badges[i] == '1',
 					openLink: func(span backend.RichSpan) bool {
+						r := get()
 						if !isThreadPreviewLink(span, r.ID) {
 							return false
 						}
-						d.openThreadAt(r, child.ID)
+						d.openThreadAt(r, child().ID)
 						return true
 					},
-					press: func() { d.openComposer(child.ID, displayName(child.Author.Name)) },
-					hold:  func() { d.menu.Set(&child) }}))
-			if len(child.Images) > 0 {
-				kids = append(kids, a.threadPictures(cx, child.Images))
+					press: func() {
+						c := child()
+						d.openComposer(c.ID, displayName(c.Author.Name))
+					},
+					hold: func() {
+						c := child()
+						d.menu.Set(&c)
+					}}))
+			if n := int(shape.pictures[i]); n > 0 {
+				kids = append(kids, a.threadPictures(cx, n, func() []backend.Image { return child().Images }))
 			}
 		}
-		if r.ChildrenHasMore {
-			text := "查看更多回复"
-			if r.ChildrenTotal > len(r.Children) {
-				text = "查看全部 " + formatCount(r.ChildrenTotal) + " 条回复"
+		if shape.more {
+			text := func() string {
+				if r := get(); r.ChildrenTotal > len(r.Children) {
+					return "查看全部 " + formatCount(r.ChildrenTotal) + " 条回复"
+				}
+				return "查看更多回复"
 			}
-			kids = append(kids, tap(text, func() { d.openThread(r) }, core.Style{}, "", label(text, textSecondary, 500, "text-primary")))
+			more := tap("", func() { d.openThread(get()) }, core.Style{}, "", labelFunc(text, textSecondary, 500, "text-primary"))
+			more.LabelFunc = text
+			kids = append(kids, more)
 		}
 		return column(core.Style{Padding: core.All(12), Gap: 7, CornerRadius: 8}, "bg-surface-container-low", kids...)
 	})
@@ -909,14 +952,20 @@ func withoutPicturePlaceholder(spans []backend.RichSpan) []backend.RichSpan {
 	return out
 }
 
-// threadPictures are a nested reply's pictures, small, each opening the
-// viewer over all of them.
-func (a *App) threadPictures(cx *core.Scope, images []backend.Image) core.Node {
-	cells := make([]core.Node, 0, len(images))
-	for i, im := range images {
-		cells = append(cells, thumbnailButton("查看图片", func() { a.openImages(images, i) },
+// threadPictures are the count pictures of a nested reply, small and square,
+// each opening the viewer over all of them.
+func (a *App) threadPictures(cx *core.Scope, count int, images func() []backend.Image) core.Node {
+	cells := make([]core.Node, 0, count)
+	for i := range count {
+		url := func() string {
+			if ims := images(); i < len(ims) {
+				return inlineImageURL(ims[i], thumbSquare)
+			}
+			return ""
+		}
+		cells = append(cells, thumbnailButton("查看图片", func() { a.openImages(images(), i) },
 			core.Style{Width: core.Pt(72), Height: core.Pt(72), CornerRadius: 8}, "bg-surface-container-highest",
-			a.picOf(cx, inlineImageURL(im, thumbSmall), core.Cover, "", fillAbs)))
+			a.pic(cx, url, core.Cover, "", fillAbs)))
 	}
 	return row(core.Style{Gap: 6, Wrap: core.Wrap}, "", cells...)
 }
