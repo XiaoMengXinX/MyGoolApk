@@ -1,0 +1,279 @@
+From 00f13a577737dfbdccd572ce342bed23023fd5a0 Mon Sep 17 00:00:00 2001
+From: Evan Hu <suzukaze.haduki@gmail.com>
+Date: Thu, 17 Dec 2026 10:58:54 +0900
+Subject: [PATCH] fix(android): clip backdrop children without clipping outer
+ decoration
+
+(cherry picked from commit 070c093299c91fd32221e444392b144263013039)
+---
+ changelog.d/android-backdrop-clip.md          |  3 ++
+ .../android/java/dev/oneo/nsgo/Backdrop.java  | 15 ++++++-
+ .../java/dev/oneo/nsgo/ScrollEdges.java       | 16 +++++---
+ .../dev/oneo/nsgo/BackdropCycleCheck.java     | 39 +++++++++++++++++++
+ .../testdata/backdrop/dev/oneo/nsgo/Box.java  | 19 +++++++++
+ .../testdata/capture/clipdecor_test.go        |  9 ++++-
+ 6 files changed, 92 insertions(+), 9 deletions(-)
+ create mode 100644 changelog.d/android-backdrop-clip.md
+
+diff --git a/changelog.d/android-backdrop-clip.md b/changelog.d/android-backdrop-clip.md
+new file mode 100644
+index 000000000..eec2df36c
+--- /dev/null
++++ b/changelog.d/android-backdrop-clip.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Clip Android backdrop containers' children inside their borders while keeping shadows and outlines visible (#4764 by @XiaoMengXinX).
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java b/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
+index 0a2265452..591e762d4 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
+@@ -294,6 +294,8 @@ final class Backdrop {
+             }
+             if (first > 0) state.cover = container.getChildAt(order[first]);
+ 
++            // This path bypasses both View.draw and dispatchDraw. Keep the outer decoration on the destination and clip each child recording inside the border.
++            int body = Box.begin(canvas, container);
+             state.drawing = true;
+             try {
+                 RectF accumBounds = new RectF(0, 0, w, h);
+@@ -316,7 +318,8 @@ final class Backdrop {
+                 RenderNode accumulated = null;
+                 RenderNode openSeg = State.newSegment(w, h);
+                 RecordingCanvas rc = openSeg.beginRecording();
+-                if (first == 0 || Box.bleeds(container)) drawBackground(container, rc);
++                if (first == 0 || body >= 0 || Box.bleeds(container)) drawBackground(container, rc);
++                int children = Box.children(rc, container);
+                 rc.enableZ();
+ 
+                 for (int oi = first; oi < count; oi++) {
+@@ -343,6 +346,7 @@ final class Backdrop {
+ 
+                     // Flush the open segment before this backdrop child or ancestor.
+                     rc.disableZ();
++                    if (children >= 0) rc.restoreToCount(children);
+                     openSeg.endRecording();
+                     canvas.drawRenderNode(openSeg);
+                     if (accumulated == null && inherited == null) {
+@@ -448,6 +452,7 @@ final class Backdrop {
+                     if (oi < lastNeed) {
+                         RenderNode childSeg = State.newSegment(w, h);
+                         RecordingCanvas cs = childSeg.beginRecording();
++                        int childClip = Box.children(cs, container);
+                         if (childBlur != null) {
+                             drawClippedBlur(cs, child, host.backdropBox(child),
+                                     childToParent, parentToChild, childBlur, blurLeft, blurTop,
+@@ -460,6 +465,7 @@ final class Backdrop {
+                             if (needsDesc) host.setInherited(child, null);
+                         }
+                         cs.disableZ();
++                        if (childClip >= 0) cs.restoreToCount(childClip);
+                         childSeg.endRecording();
+                         canvas.drawRenderNode(childSeg);
+ 
+@@ -472,8 +478,11 @@ final class Backdrop {
+ 
+                         openSeg = State.newSegment(w, h);
+                         rc = openSeg.beginRecording();
++                        children = Box.children(rc, container);
+                         rc.enableZ();
+                     } else {
++                        // The final backdrop and all remaining siblings draw directly to the destination.
++                        children = Box.children(canvas, container);
+                         if (childBlur != null) {
+                             drawClippedBlur(canvas, child, host.backdropBox(child),
+                                     childToParent, parentToChild, childBlur, blurLeft, blurTop,
+@@ -493,12 +502,16 @@ final class Backdrop {
+ 
+                 if (openSeg != null) {
+                     rc.disableZ();
++                    if (children >= 0) rc.restoreToCount(children);
+                     openSeg.endRecording();
+                     canvas.drawRenderNode(openSeg);
++                } else if (children >= 0) {
++                    canvas.restoreToCount(children);
+                 }
+                 cb.superOnDrawForeground(canvas);
+             } finally {
+                 state.drawing = false;
++                Box.end(canvas, container, body);
+             }
+         }
+ 
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java b/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java
+index 650017c8d..748ff361d 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java
+@@ -42,7 +42,7 @@ final class ScrollEdges extends FrameLayout {
+     Backdrop.Host backdropHost;
+     final Object backdropState = Backdrop.createState();
+     private final Backdrop.Callbacks backdropCallbacks = new Backdrop.Callbacks() {
+-        @Override public void superDraw(Canvas canvas) { ScrollEdges.super.draw(canvas); }
++        @Override public void superDraw(Canvas canvas) { drawDecorated(canvas); }
+         @Override public boolean drawChild(Canvas canvas, View child, long drawingTime) {
+             return ScrollEdges.this.drawChild(canvas, child, drawingTime);
+         }
+@@ -57,6 +57,14 @@ final class ScrollEdges extends FrameLayout {
+ 
+     @Override
+     public void draw(Canvas canvas) {
++        if (!hasEdges && backdropHost != null && backdropHost.hasBackdropDescendant(this)) {
++            Backdrop.drawContainer(this, canvas, backdropHost, backdropCallbacks, backdropState);
++            return;
++        }
++        drawDecorated(canvas);
++    }
++
++    private void drawDecorated(Canvas canvas) {
+         // Box keeps the outer shadows and outline outside the content clip.
+         int save = Box.begin(canvas, this);
+         drawContent(canvas);
+@@ -64,14 +72,10 @@ final class ScrollEdges extends FrameLayout {
+     }
+ 
+     private void drawContent(Canvas canvas) {
+-        if (backdropHost == null || !backdropHost.hasBackdropDescendant(this)) {
++        if (!hasEdges || backdropHost == null || !backdropHost.hasBackdropDescendant(this)) {
+             super.draw(canvas);
+             return;
+         }
+-        if (!hasEdges) {
+-            Backdrop.drawContainer(this, canvas, backdropHost, backdropCallbacks, backdropState);
+-            return;
+-        }
+         // The edges record the scroller in dispatchDraw, so it draws there, and a backdrop filter inside it blurs what this view and its ancestors drew.
+         View scroller = null;
+         for (int i = 0; i < getChildCount() && scroller == null; i++) {
+diff --git a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
+index 6de5dedf6..f073d12ee 100644
+--- a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
++++ b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
+@@ -69,11 +69,50 @@ public final class BackdropCycleCheck {
+         testMovedStaleStateAndNoLoop();
+         testCoverPreservesBleedingContainerBackground();
+         testUnclippedContainerDoesNotSkipEarlierSiblings();
++        testClippedBackdropChildren();
+         testCoverAccountsForScrollOffset();
+         testOffScreenUnclippedViewGroupChild();
+         System.out.println("ok");
+     }
+ 
++    private static void testClippedBackdropChildren() {
++        TestHost host = new TestHost();
++        Container group = new Container("group", 0, 0, 100, 100, host);
++        group.clipChildren = false;
++        View source = new View("source", 0, -30, 100, 80);
++        View blur = new View("blur", 0, 0, 100, 100);
++        View header = new View("header", 0, -20, 100, 40);
++        group.addView(source);
++        group.addView(blur);
++        group.addView(header);
++        host.specs.put(blur, new BackdropMath.Spec(null, 10f));
++        host.ancestors.add(group);
++        Box.clipping.add(group);
++        class Capture extends Canvas {
++            int depth;
++            boolean sawHeader, sawSource;
++            @Override public int save() { return depth++; }
++            @Override public void restoreToCount(int n) { depth = n; }
++            @Override public void drawRenderNode(RenderNode node) {
++                if (node.children.contains(source.displayList)) {
++                    sawSource = true;
++                    if (depth == 0) throw new AssertionError("recorded source outside the body clip");
++                }
++                if (node == header.displayList) {
++                    sawHeader = true;
++                    if (depth != 2) throw new AssertionError("overflowing header outside the padding clip");
++                }
++                super.drawRenderNode(node);
++            }
++        }
++        Capture canvas = new Capture();
++        group.draw(canvas);
++        if (!canvas.sawSource || !canvas.sawHeader || canvas.depth != 0) {
++            throw new AssertionError("the backdrop must draw both siblings and restore the ancestor clip");
++        }
++        Box.reset();
++    }
++
+     /**
+      * Frame 1 draws outer -> appRoot -> midContainer -> leafBlur so appRoot
+      * receives a non-null inherited source and midContainer caches a RenderNode
+diff --git a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/Box.java b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/Box.java
+index 68e78add3..247f839e1 100644
+--- a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/Box.java
++++ b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/Box.java
+@@ -1,5 +1,6 @@
+ package dev.oneo.nsgo;
+ 
++import android.graphics.Canvas;
+ import android.graphics.Path;
+ import android.graphics.Rect;
+ import android.view.View;
+@@ -24,5 +25,23 @@ final class Box {
+ 
+     static boolean clips(View view) { return clipping.contains(view); }
+ 
++    static int begin(Canvas canvas, View view) {
++        if (!clips(view)) return -1;
++        int save = canvas.save();
++        canvas.clipRect(0, 0, view.getWidth(), view.getHeight());
++        return save;
++    }
++
++    static int children(Canvas canvas, View view) {
++        if (!clips(view)) return -1;
++        int save = canvas.save();
++        canvas.clipRect(1, 1, view.getWidth() - 1, view.getHeight() - 1);
++        return save;
++    }
++
++    static void end(Canvas canvas, View view, int save) {
++        if (save >= 0) canvas.restoreToCount(save);
++    }
++
+     Path shape(Rect b, Path path) { return path; }
+ }
+diff --git a/internal/testhost/testdata/capture/clipdecor_test.go b/internal/testhost/testdata/capture/clipdecor_test.go
+index 2e147e6b8..8a560ad6c 100644
+--- a/internal/testhost/testdata/capture/clipdecor_test.go
++++ b/internal/testhost/testdata/capture/clipdecor_test.go
+@@ -16,13 +16,14 @@ func TestClipKeepsOuterDecoration(t *testing.T) {
+ 		t.Skip("checks Android's native view drawing")
+ 	}
+ 	type sample struct{ kind, corners string }
++	kinds := []string{"view", "view-backdrop", "view-ripple", "view-foreground-ripple", "canvas", "image", "text", "input", "web", "scroll"}
+ 	var selected *core.Signal[sample]
+ 	var ratio float32
+ 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+ 		ratio = cx.Env().PixelRatio()
+ 		selected = core.NewSignal(cx, sample{"view", "round"})
+ 		var children []core.Node
+-		for _, kind := range []string{"view", "view-ripple", "view-foreground-ripple", "canvas", "image", "text", "input", "web", "scroll"} {
++		for _, kind := range kinds {
+ 			children = append(children, clipDecorationNode(kind, func() core.Style {
+ 				current := selected.Get()
+ 				style := core.Style{Position: core.Absolute, Left: core.Pt(80), Top: core.Pt(80),
+@@ -44,7 +45,7 @@ func TestClipKeepsOuterDecoration(t *testing.T) {
+ 		}
+ 		return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(0xffffff)}, Children: children}
+ 	})
+-	for _, kind := range []string{"view", "view-ripple", "view-foreground-ripple", "canvas", "image", "text", "input", "web", "scroll"} {
++	for _, kind := range kinds {
+ 		for _, corners := range []string{"round", "shaped", "continuous"} {
+ 			t.Run(kind+"/"+corners, func(t *testing.T) {
+ 				app.Post(func() { selected.Set(sample{kind, corners}) })
+@@ -91,6 +92,10 @@ func TestClipKeepsOuterDecoration(t *testing.T) {
+ func clipDecorationNode(kind string, style func() core.Style) core.Node {
+ 	child := core.View{Style: core.Style{Width: core.Pt(180), Height: core.Pt(140), Background: core.RGB(0xffff00)}}
+ 	switch kind {
++	case "view-backdrop":
++		// A filtered child makes Android 12+ draw the overflowing sibling through the hardware backdrop path.
++		blur := core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(24), Top: core.Pt(24), Width: core.Pt(40), Height: core.Pt(40), BackdropFilters: []core.Filter{core.Blur(10)}}}
++		return core.View{TestID: "clipped-" + kind, StyleFunc: style, Children: []core.Node{child, blur}}
+ 	case "canvas":
+ 		return core.Canvas{TestID: "clipped-" + kind, StyleFunc: style, Draw: func(d *core.Drawing, _ core.Size) {
+ 			d.SetFillColor(core.RGB(0xffff00)).FillRect(-40, -40, 200, 160)
+-- 
+2.54.0 (Apple Git-157)
+
