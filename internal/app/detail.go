@@ -1422,20 +1422,26 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	return core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{
 		view,
 		core.Show{When: func() bool { return position() != nil }, Then: func(cx *core.Scope) core.Node {
-			return core.View{
+			pinnedHeader := core.View{
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
 				StyleFunc: func() core.Style {
-					var st core.Style
-					if frostedUI {
-						st = frostedSurface(cx, "background")
-					}
-					st.Animated = &core.AnimatedStyle{TranslateY: position()}
-					return st
+					return core.Style{Animated: &core.AnimatedStyle{TranslateY: position()}}
 				},
 				ScrollTarget: func() *core.Ref { return &d.replies.list },
 				Children:     []core.Node{d.commentsHeader(cx)},
 			}
+			if hosted := navBackdropHostedKey.Use(cx); frostedUI && hosted != nil {
+				// The pinned header and the bar share one frost, as a
+				// topic's tabs do. Android skipped drawing a frosted view
+				// that an animated translation held under the bar, so the
+				// header takes its place by layout.
+				hosted.Set(true)
+				cx.Cleanup(func() { hosted.Set(false) })
+				pinnedHeader.StyleFunc = func() core.Style { return core.Style{Top: core.Pt(d.commentsInset())} }
+				pinnedHeader.Children = append([]core.Node{glassBackdropThroughTitle(cx)}, pinnedHeader.Children...)
+			}
+			return pinnedHeader
 		}},
 		scrollbar,
 	}}
