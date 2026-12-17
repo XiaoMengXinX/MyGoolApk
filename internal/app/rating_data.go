@@ -11,12 +11,23 @@ import (
 	"app/internal/backend"
 )
 
+// ratingDataPage shows a topic's ratings, or a product's by its owners and,
+// in the other tab, by everyone.
 func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.Node {
+	ratings := []*backend.Rating{topic.Rating}
+	if e := topic.Rating.Everyone; e != nil && e.Stats != nil {
+		ratings = append(ratings, e)
+	}
+	audience := core.NewSignal(cx, 0)
+	scope := func() backend.RatingScope {
+		return backend.RatingScope{ID: topic.ID, Product: topic.Product, Owners: ratings[audience.GetUntracked()].Owner}
+	}
+
 	var cursor backend.ListCursor
 	var cursorFilter backend.NodeRatingFilter
 	filter := core.NewSignal(cx, backend.NodeRatingFilter{})
 	p := newBatchPager(cx, func(page int, _ backend.ListCursor) func(context.Context) (pageBatch[backend.NodeRating], error) {
-		q := backend.NodeRatingQuery{TopicID: topic.ID, Page: page, Filter: filter.GetUntracked()}
+		q := backend.NodeRatingQuery{Scope: scope(), Page: page, Filter: filter.GetUntracked()}
 		// A filter change sends the outgoing cursor, as in the official request.
 		if page > 1 || q.Filter != cursorFilter {
 			q.Cursor = cursor
@@ -27,6 +38,7 @@ func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.No
 				apply: func() { cursor, cursorFilter = rows.Cursor, q.Filter }}, err
 		}
 	}, func(r backend.NodeRating) string { return r.ID })
+	p.name = "ratings"
 	filters := ratingFilters(filter.Get, func(next backend.NodeRatingFilter) {
 		if filter.GetUntracked() == next {
 			return
@@ -39,17 +51,18 @@ func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.No
 
 	trends := core.NewSignalFunc(cx, backend.RatingTrends{Week: topic.Rating.Stats.Weekly}, nil)
 	trendError := core.NewSignal(cx, false)
-	loadingTrends := false
+	var trendRequest int
 	loadTrends := func() {
-		if loadingTrends {
-			return
-		}
-		loadingTrends = true
+		want := scope()
+		trendRequest++
+		request := trendRequest
 		trendError.Set(false)
-		background(a, func(ctx context.Context) (backend.RatingTrends, error) {
-			return a.backend.TopicRatingTrends(ctx, topic.ID)
+		backgroundOn(cx, func(ctx context.Context) (backend.RatingTrends, error) {
+			return a.backend.TopicRatingTrends(ctx, want)
 		}, func(data backend.RatingTrends, err error) {
-			loadingTrends = false
+			if request != trendRequest {
+				return
+			}
 			if err != nil {
 				trendError.Set(true)
 				return
@@ -58,39 +71,76 @@ func (a *App) ratingDataPage(cx *core.Scope, topic *backend.TopicDetail) core.No
 		})
 	}
 	loadTrends()
+	// The official product page opens the other tab on a list without a cursor.
+	switchAudience := func(i int) {
+		if i == audience.GetUntracked() {
+			return
+		}
+		audience.Set(i)
+		trends.Set(backend.RatingTrends{Week: ratings[i].Stats.Weekly})
+		loadTrends()
+		cursor, cursorFilter = backend.ListCursor{}, filter.GetUntracked()
+		p.reset()
+	}
+	var tabs core.Node
+	if len(ratings) > 1 {
+		// A row keeps the control at its own width rather than the column's.
+		tabs = row(core.Style{}, "", segmentedControl(cx, core.RoleTab, []string{"机主评分", "全部用户评分"}, audience.Get, switchAudience))
+	}
 
 	return a.glassScreen(cx, titled("评分详情"), nil, func(cx *core.Scope) core.Node {
 		return pagerList(cx, p, listSpec{
 			pushed: true, bottom: 16, empty: "暂无打分记录",
 			onRefresh: func() { p.reload(); loadTrends() },
-			header:    a.ratingDataHeader(cx, topic, trends.Get, trendError.Get, loadTrends, filters),
+			header: core.Dynamic(func(cx *core.Scope) core.Node {
+				return a.ratingDataHeader(cx, topic, ratings[audience.Get()], tabs, trends.Get, trendError.Get, loadTrends, filters)
+			}),
 		}, func(cx *core.Scope, get func() backend.NodeRating, _ core.ListRow) core.Node {
 			return a.nodeRatingRow(cx, get)
 		})
 	})
 }
 
-func (a *App) ratingDataHeader(cx *core.Scope, topic *backend.TopicDetail, trends func() backend.RatingTrends, failed func() bool, retry func(), filters core.Node) core.Node {
-	r := topic.Rating
+// raters names who gave a rating: a product's owners or everyone.
+func raters(r *backend.Rating) string {
+	if r.Owner {
+		return "机主"
+	}
+	return "全部用户"
+}
+
+// raterCount counts the people who gave a rating, as "1347名机主".
+func raterCount(r *backend.Rating, n int) string {
+	if r.Owner {
+		return fmt.Sprintf("%d名机主", n)
+	}
+	return fmt.Sprintf("%d名用户", n)
+}
+
+func (a *App) ratingDataHeader(cx *core.Scope, topic *backend.TopicDetail, r *backend.Rating, tabs core.Node, trends func() backend.RatingTrends, failed func() bool, retry func(), filters core.Node) core.Node {
 	stats := r.Stats
 	head := row(core.Style{Padding: core.Symmetric(10, 4), Gap: 12, AlignItems: core.AlignCenter}, "",
 		a.clippedPic(cx, topic.LogoURL, 48, 48, 12),
 		core.Text{Content: topic.Title, MaxLines: 2, Class: "text-on-surface", Style: fill.Merge(textStyle(textTitle, 600))})
-	parts := []core.Node{head, ratingDistribution(r)}
+	parts := []core.Node{head}
+	if tabs != nil {
+		parts = append(parts, tabs)
+	}
+	parts = append(parts, ratingDistribution(r))
 	if stats.RecentScore != "" {
-		recent := []core.Node{ratingValue(stats.RecentScore, stats.RecentCount)}
+		recent := []core.Node{ratingValue(r, stats.RecentScore, stats.RecentCount)}
 		if stats.RecentPositive != "" {
 			recent = append(recent, column(core.Style{AlignItems: core.AlignCenter, Gap: 4}, "",
 				ratingMetric(stats.RecentPositive+"%", "text-primary"),
 				label("30天好评率", textCaption, 400, "text-on-surface-variant")))
 		}
-		parts = append(parts, ratingSection("最近30天全部用户评分",
+		parts = append(parts, ratingSection("最近30天"+raters(r)+"评分",
 			row(core.Style{JustifyContent: core.JustifySpaceAround, AlignItems: core.AlignCenter, Gap: 8}, "", recent...)))
 	}
 	if len(r.Sides) > 0 {
 		parts = append(parts, ratingBreakdown(cx, r))
 	}
-	parts = append(parts, ratingHistory(cx, trends, failed, retry), label("全部用户打分", textBody, 600, "text-on-surface"), filters)
+	parts = append(parts, ratingHistory(cx, raters(r), trends, failed, retry), label(raters(r)+"打分", textBody, 600, "text-on-surface"), filters)
 	return column(core.Style{Padding: core.All(12), Gap: 12}, "bg-background", parts...)
 }
 
@@ -143,11 +193,11 @@ func ratingSection(title string, children ...core.Node) core.Node {
 		append([]core.Node{label(title, textBody, 600, "text-on-surface")}, children...)...)
 }
 
-func ratingValue(score string, count int) core.Node {
+func ratingValue(r *backend.Rating, score string, count int) core.Node {
 	n, _ := strconv.ParseFloat(score, 64)
 	return column(core.Style{Gap: 4, AlignItems: core.AlignCenter}, "",
 		ratingMetric(score, "text-on-surface"), stars(n/2, 12),
-		label(fmt.Sprintf("%d名用户评分", count), textCaption, 400, "text-on-surface-variant"))
+		label(raterCount(r, count)+"评分", textCaption, 400, "text-on-surface-variant"))
 }
 
 func ratingMetric(value, class string) core.Node {
@@ -155,8 +205,12 @@ func ratingMetric(value, class string) core.Node {
 }
 
 func ratingDistribution(r *backend.Rating) core.Node {
-	return ratingSection("全部用户评分", row(core.Style{AlignItems: core.AlignCenter, Gap: 16}, "",
-		ratingValue(r.Score, r.Users), ratingStarBars(r.Stats.Stars)))
+	count := r.Users
+	if r.Owner {
+		count = r.Owners
+	}
+	return ratingSection(raters(r)+"评分", row(core.Style{AlignItems: core.AlignCenter, Gap: 16}, "",
+		ratingValue(r, r.Score, count), ratingStarBars(r.Stats.Stars)))
 }
 
 func ratingStarBars(counts [5]int) core.Node {
@@ -196,9 +250,9 @@ func ratingBreakdown(cx *core.Scope, r *backend.Rating) core.Node {
 		}
 		rows = append(rows, row(core.Style{Gap: 16}, "", cells...))
 	}
-	return ratingSection("全部用户详细评分", ratingRadar(cx, r.Sides),
+	return ratingSection(raters(r)+"详细评分", ratingRadar(cx, r.Sides),
 		column(core.Style{Gap: 6}, "", rows...),
-		label(fmt.Sprintf("%d名用户详细点评", r.Detailed), textCaption, 400, "text-on-surface-variant"))
+		label(raterCount(r, r.Detailed)+"详细点评", textCaption, 400, "text-on-surface-variant"))
 }
 
 func ratingRadar(cx *core.Scope, sides []backend.RatingSide) core.Node {
@@ -233,7 +287,7 @@ func ratingRadar(cx *core.Scope, sides []backend.RatingSide) core.Node {
 		}}
 }
 
-func ratingHistory(cx *core.Scope, get func() backend.RatingTrends, failed func() bool, retry func()) core.Node {
+func ratingHistory(cx *core.Scope, raters string, get func() backend.RatingTrends, failed func() bool, retry func()) core.Node {
 	periods := [...]string{"日", "周", "月"}
 	selected, group := core.NewSignal(cx, 1), core.NewSignal(cx, 0)
 	return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -310,7 +364,7 @@ func ratingHistory(cx *core.Scope, get func() backend.RatingTrends, failed func(
 		} else if len(parts) == 0 {
 			parts = append(parts, label("暂无趋势", textCaption, 400, "text-on-surface-variant"))
 		}
-		return ratingSection("全部用户评分趋势", parts...)
+		return ratingSection(raters+"评分趋势", parts...)
 	})
 }
 
@@ -369,12 +423,12 @@ func ratingTrendChart(cx *core.Scope, t backend.RatingTrend, periods []backend.R
 
 func (a *App) nodeRatingRow(cx *core.Scope, get func() backend.NodeRating) core.Node {
 	type scoreState struct {
-		stars    int
-		detailed bool
+		stars           int
+		detailed, owner bool
 	}
 	return dynamicShape(cx, func() scoreState {
 		r := get()
-		return scoreState{r.Stars, r.Detailed}
+		return scoreState{r.Stars, r.Detailed, r.Owner}
 	}, func(cx *core.Scope, state scoreState) core.Node {
 		score := []core.Node{stars(float64(state.stars), 12)}
 		if state.detailed {
@@ -390,7 +444,11 @@ func (a *App) nodeRatingRow(cx *core.Scope, get func() backend.NodeRating) core.
 			}
 		}, core.Style{Direction: core.Row, Padding: core.Symmetric(8, 16), MinHeight: core.Pt(56), AlignItems: core.AlignCenter, Gap: 12}, "bg-background",
 			a.avatar(cx, author, 36),
-			core.Text{ContentFunc: func() string { return displayName(author().Name) }, MaxLines: 1, Class: "text-on-surface", Style: fill.Merge(textStyle(textBody, 400))},
+			row(fill.Merge(core.Style{MinWidth: core.Pt(0), Gap: 6, AlignItems: core.AlignCenter}), "",
+				core.Text{ContentFunc: func() string { return displayName(author().Name) }, MaxLines: 1, Class: "text-on-surface", Style: core.Style{FlexShrink: core.Shrink(1)}.Merge(textStyle(textBody, 400))},
+				core.Show{When: func() bool { return state.owner }, Then: func(*core.Scope) core.Node {
+					return label("机主", textCaption, 500, "text-primary")
+				}}),
 			column(core.Style{Gap: 2, AlignItems: core.AlignEnd}, "", score...))
 		view.LabelFunc = func() string { return displayName(author().Name) }
 		return view

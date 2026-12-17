@@ -711,6 +711,8 @@ type TopicDetail struct {
 	Followed  bool
 	Tabs      []TopicTab
 	Selected  int // the tab shown first
+	// Product is set for the page of a product, whose ID is the product's.
+	Product bool
 	// Rating is the aggregate score of the topic or product.
 	Rating      *Rating
 	RatingItems []string
@@ -718,6 +720,7 @@ type TopicDetail struct {
 }
 
 // Rating is the score out of 10, its breakdown, and how many rated it.
+// When a product has an owner score, Everyone carries the separate overall score.
 type Rating struct {
 	Score    string
 	Sides    []RatingSide
@@ -725,6 +728,8 @@ type Rating struct {
 	Users    int
 	Detailed int
 	Stats    *TopicRatingStats
+	Owner    bool
+	Everyone *Rating
 }
 
 // RatingSide is one side of a product, as its battery, and its score.
@@ -764,6 +769,8 @@ type NodeRating struct {
 	Author     Author
 	Stars      int
 	Detailed   bool
+	// Owner marks a rating by an owner of the product.
+	Owner bool
 }
 
 type NodeRatingPage struct {
@@ -772,11 +779,19 @@ type NodeRatingPage struct {
 	HasMore bool
 }
 
+// RatingScope names the ratings a list or a trend covers: a topic's, or a
+// product's by its owners or by everyone.
+type RatingScope struct {
+	ID      string
+	Product bool
+	Owners  bool
+}
+
 type NodeRatingQuery struct {
-	TopicID string
-	Page    int
-	Cursor  ListCursor
-	Filter  NodeRatingFilter
+	Scope  RatingScope
+	Page   int
+	Cursor ListCursor
+	Filter NodeRatingFilter
 }
 
 type NodeRatingFilter struct {

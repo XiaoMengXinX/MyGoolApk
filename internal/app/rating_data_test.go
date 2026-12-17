@@ -24,7 +24,7 @@ func (b topicRatingBackend) TopicNodeRatings(_ context.Context, q backend.NodeRa
 	return b.ratings(q), nil
 }
 
-func (topicRatingBackend) TopicRatingTrends(context.Context, string) (backend.RatingTrends, error) {
+func (topicRatingBackend) TopicRatingTrends(context.Context, backend.RatingScope) (backend.RatingTrends, error) {
 	return backend.RatingTrends{Day: backend.RatingTrend{
 		ScoreCeiling: 10, CountCeiling: 10,
 		Periods: []backend.RatingPeriod{{Date: "11-28", Score: 9.2, Count: 10}},
@@ -128,7 +128,7 @@ func TestTopicRatingFiltersReloadTheList(t *testing.T) {
 		t.Helper()
 		select {
 		case q := <-requests:
-			if q.TopicID != "125029" || q.Page != 1 || q.Filter != filter ||
+			if q.Scope != (backend.RatingScope{ID: "125029"}) || q.Page != 1 || q.Filter != filter ||
 				q.Cursor != (backend.ListCursor{FirstItem: from, LastItem: from}) {
 				t.Fatalf("unexpected ratings request: %+v", q)
 			}
@@ -164,4 +164,69 @@ func TestTopicRatingFiltersReloadTheList(t *testing.T) {
 	settle(app)
 	check(filter, "")
 	app.WaitFor("text:五星列表酷友", time.Second)
+}
+
+type productRatingBackend struct {
+	topicRatingBackend
+	scopes chan backend.RatingScope
+}
+
+func (b productRatingBackend) Topic(context.Context, string, string) (backend.TopicDetail, error) {
+	owners := &backend.Rating{
+		Score: "9.6", Owners: 1347, Detailed: 1329, Owner: true,
+		Sides: []backend.RatingSide{{Name: "续航", Score: 9.6}},
+		Stats: &backend.TopicRatingStats{Stars: [5]int{2, 1, 13, 177, 1154}, RecentScore: "9.6", RecentCount: 1347, RecentPositive: "98"},
+		Everyone: &backend.Rating{
+			Score: "9.5", Users: 1828, Detailed: 1772,
+			Stats: &backend.TopicRatingStats{Stars: [5]int{43, 5, 23, 205, 1552}, RecentScore: "9.5", RecentCount: 1828, RecentPositive: "96"},
+		},
+	}
+	return backend.TopicDetail{ID: "5754", Title: "小米18", Product: true, Rating: owners}, nil
+}
+
+func (b productRatingBackend) TopicRatingTrends(_ context.Context, scope backend.RatingScope) (backend.RatingTrends, error) {
+	b.scopes <- scope
+	return backend.RatingTrends{}, nil
+}
+
+func TestProductRatingDataSwitchesBetweenOwnersAndEveryone(t *testing.T) {
+	lists := make(chan backend.RatingScope, 8)
+	b := productRatingBackend{scopes: make(chan backend.RatingScope, 8), topicRatingBackend: topicRatingBackend{fakeBackend: newFakeBackend(),
+		ratings: func(q backend.NodeRatingQuery) backend.NodeRatingPage {
+			lists <- q.Scope
+			return backend.NodeRatingPage{Items: []backend.NodeRating{{ID: "7-5754-1", Author: backend.Author{Name: "机主酷友"}, Stars: 5, Owner: true}}}
+		}}}
+	app := start(t, b)
+	app.Press("role:button 一加15 >> nth=1")
+	settle(app)
+	app.Press("role:button 详细数据")
+	settle(app)
+	expect := func(owners bool) {
+		t.Helper()
+		want := backend.RatingScope{ID: "5754", Product: true, Owners: owners}
+		for name, ch := range map[string]chan backend.RatingScope{"list": lists, "trends": b.scopes} {
+			select {
+			case got := <-ch:
+				if got != want {
+					t.Errorf("%s scope = %+v, want %+v", name, got, want)
+				}
+			default:
+				t.Errorf("the %s of owners=%v did not load", name, owners)
+			}
+		}
+	}
+	expect(true)
+	for _, text := range []string{"机主评分", "1347名机主评分", "最近30天机主评分", "1154", "机主"} {
+		if !shows(app, "text:"+text) {
+			t.Errorf("missing %q in the owners' tab", text)
+		}
+	}
+	app.Press("role:tab 全部用户评分")
+	settle(app)
+	expect(false)
+	for _, text := range []string{"1828名用户评分", "最近30天全部用户评分", "1552", "全部用户评分趋势"} {
+		if !shows(app, "text:"+text) {
+			t.Errorf("missing %q in everyone's tab:\n%s", text, app.Dump())
+		}
+	}
 }
