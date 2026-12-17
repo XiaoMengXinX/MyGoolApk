@@ -1105,3 +1105,21 @@ func TestWideDetailRemembersPostWidth(t *testing.T) {
 	app.Pan(splitter, core.Point{X: -500})
 	check(360)
 }
+
+// An unfolded foldable leaves about 800pt beside the rail, room for both columns.
+func TestFoldableDetailSplitsPostAndComments(t *testing.T) {
+	b := newFakeBackend()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(880, 700), nsgotest.Environment(core.Environment{OS: core.OSAndroid, ReduceMotion: true}))
+	settle(app)
+	app.Press("role:button 查看帖子")
+	settle(app)
+	post := app.Find("id:post-column").WindowFrame()
+	if post.Size.Width < detailColumnWidth || 880-railWidth-post.Size.Width < detailColumnWidth {
+		t.Fatalf("post column %v, want both columns at least %v wide", post, detailColumnWidth)
+	}
+}

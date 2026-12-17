@@ -2,9 +2,14 @@ package app
 
 import "github.com/nsgo-dev/nsgo/core"
 
+// detailColumnWidth is the narrowest column of a post's split page.
+const detailColumnWidth core.Points = 360
+
 // detailSplitWidth is the narrowest page the wide layout splits into the
-// post and its comments side by side.
-const detailSplitWidth core.Points = 900
+// post and its comments side by side, as an unfolded foldable's is.
+const detailSplitWidth = 2*detailColumnWidth + detailDivider
+
+const detailDivider core.Points = 0.5
 
 func detailPageWidth(cx *core.Scope) core.Points {
 	return min(cx.Env().Window().Width-railWidth, wideDetailMaxWidth)
@@ -90,10 +95,9 @@ func (d *detail) splitView(cx *core.Scope) core.Node {
 		Children:     []core.Node{d.commentsHeader(cx)},
 	}
 	discussion := core.View{Style: fill, Children: []core.Node{comments, header}}
-	const divider core.Points = 0.5
-	available := func() core.Points { return detailPageWidth(cx) - divider }
+	available := func() core.Points { return detailPageWidth(cx) - detailDivider }
 	clamp := func(w core.Points) core.Points {
-		return min(max(w, 360), available()-360)
+		return min(max(w, detailColumnWidth), available()-detailColumnWidth)
 	}
 	width := core.NewMemo(cx, func() core.Points {
 		if w := d.a.postWidth.Get(); w > 0 {
@@ -108,7 +112,7 @@ func (d *detail) splitView(cx *core.Scope) core.Node {
 	return row(fill, "",
 		core.View{StyleFunc: func() core.Style { return core.Style{Width: core.Pt(width.Get()), FlexShrink: core.NoShrink} },
 			Children: []core.Node{post}},
-		core.View{Class: "bg-outline-variant", Style: core.Style{Width: core.Pt(divider)}},
+		core.View{Class: "bg-outline-variant", Style: core.Style{Width: core.Pt(detailDivider)}},
 		core.View{Style: fill, Children: []core.Node{d.withActionBar(cx, discussion)}},
 		split.handle(cx, "post-splitter", "调整正文栏宽度"),
 	)
