@@ -204,7 +204,7 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 	app := start(t, b)
 	openTestChat(app)
 	app.FastForward(30 * time.Second)
-	app.WaitUntil(time.Second, func() bool { return len(app.Query("text:新私信")) == 2 })
+	app.WaitFor("text:新私信", time.Second)
 	previous := app.Find("text:你好").Bounds().Origin.Y
 	if !slices.ContainsFunc(app.Query("text:新私信"), func(view *nsgotest.View) bool {
 		return view.Bounds().Origin.Y > previous
@@ -223,6 +223,8 @@ func TestChatPollsWithTheLatestMessageAndStopsWhenClosed(t *testing.T) {
 		}
 	}
 	app.Back()
+	// The conversation list under the chat shows the new message too.
+	app.WaitFor("text:新私信", time.Second)
 	app.FastForward(60 * time.Second)
 	settle(app)
 	select {
@@ -497,5 +499,7 @@ func TestOpenEmptyChatReceivesFirstMessage(t *testing.T) {
 	openTestChat(app)
 	app.WaitFor("text:暂无消息", time.Second)
 	app.FastForward(30 * time.Second)
-	app.WaitUntil(time.Second, func() bool { return len(app.Query("text:第一条私信")) == 2 })
+	app.WaitFor("text:第一条私信", time.Second)
+	app.Back()
+	app.WaitFor("text:第一条私信", time.Second)
 }
