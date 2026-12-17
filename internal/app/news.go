@@ -9,31 +9,33 @@ import (
 	"app/internal/backend"
 )
 
+// imageGridCard is the day's headlines, each title on its picture.
 func (a *App) imageGridCard(cx *core.Scope, c *backend.Card) core.Node {
 	cells := make([]core.Node, 0, len(c.Items))
-	// The title's two lines sit in the middle of the bar under the picture.
-	shift := inkShift(cx, textBody)
-	bar := core.Style{MinHeight: core.Pt(2*lineHeight(textBody) + 12), JustifyContent: core.JustifyCenter,
-		Padding: core.Edges{Top: 6 + shift, Right: 8, Bottom: 6 - shift, Left: 8}}
+	scrim := fillAbs.Merge(core.Style{JustifyContent: core.JustifyEnd, Padding: core.Edges{Top: 24, Right: 10, Bottom: 8, Left: 10},
+		Gradients: []core.Gradient{{Kind: core.GradientLinear, Stops: []core.ColorStop{
+			{Color: core.RGBA(0, 0.7), At: core.Pct(0)},
+			{Color: core.RGBA(0, 0.45), At: core.Pct(55)},
+			{Color: core.RGBA(0, 0), At: core.Pct(100)},
+		}}}})
 	for _, it := range c.Items {
 		cells = append(cells, core.View{
 			Style: core.Style{MinWidth: core.Pt(0), Padding: core.All(4)},
 			Children: []core.Node{tap(it.Title, func() { a.openCardItem(it) },
-				core.Style{CornerRadius: 12}, "bg-inverse-surface",
-				core.View{Style: core.Style{AspectRatio: 2.2}, Children: []core.Node{
-					a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
-				column(bar, "", core.Text{Content: it.Title, MaxLines: 2, Class: "text-inverse-on-surface",
-					Style: textStyle(textBody, 500)}))},
+				core.Style{CornerRadius: 12, AspectRatio: 4.0 / 3}, "bg-surface-container-high",
+				a.picOf(cx, it.Pic, core.Cover, "", fillAbs),
+				column(scrim, "", core.Text{Content: it.Title, MaxLines: 2, Class: "text-white",
+					Style: textStyle(textSecondary, 600)}))},
 		})
 	}
-	return cardGrid(cx, cells, core.All(4), 2, 248)
+	return cardGrid(cx, cells, core.All(4), 2, 180)
 }
 
 // Estimate the same three layouts used by newsRow until the virtual
 // column measures the headline and thumbnails.
 func newsHeight(e *backend.PageEntry, width core.Points) core.Points {
 	const padding, gap = 24, 12
-	count := min(len(e.Feed.Images), 3)
+	count := newsPictures(len(e.Feed.Images), 3)
 	inner := width - padding
 	titleWidth := inner
 	if count == 1 {
@@ -44,10 +46,19 @@ func newsHeight(e *backend.PageEntry, width core.Points) core.Points {
 	switch count {
 	case 1:
 		body = max(body, 84)
-	case 2, 3:
+	case 3:
 		body += gap + (inner/core.Points(count)-4)*3/4
 	}
 	return padding + body
+}
+
+// newsPictures is how many of a post's pictures its row shows: a row of
+// three, or one beside the headline, as the official app does.
+func newsPictures(n, limit int) int {
+	if n >= 3 && limit >= 3 {
+		return 3
+	}
+	return min(n, 1)
 }
 
 // newsCard keeps the server's editorial headline separate from the post's body.
@@ -62,7 +73,7 @@ func (a *App) newsRow(cx *core.Scope, get func() backend.PageEntry, compact bool
 	if compact {
 		limit = 1
 	}
-	return dynamicShape(cx, func() int { return min(len(feed().Images), limit) }, func(cx *core.Scope, count int) core.Node {
+	return dynamicShape(cx, func() int { return newsPictures(len(feed().Images), limit) }, func(cx *core.Scope, count int) core.Node {
 		headline := core.Text{ContentFunc: func() string { return get().Title }, MaxLines: 3, Class: "text-on-surface",
 			Style: textStyle(textBody, 400)}
 		meta := core.Text{ContentFunc: func() string {

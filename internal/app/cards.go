@@ -421,6 +421,11 @@ func (a *App) cardViewWithStyle(cx *core.Scope, get func() backend.PageEntry, l 
 		case backend.CardScroll, backend.CardEditorial:
 			body = a.recommendationStrip(cx, c, placement)
 		case backend.CardTitle:
+			if c.Hint {
+				return column(core.Style{AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 16)}, "",
+					column(core.Style{MaxWidth: core.Pct(100), Padding: core.Symmetric(6, 16), CornerRadius: 16}, "bg-primary/10",
+						core.Text{Content: c.Title, Class: "text-primary", Style: textStyle(textSecondary, 500)}))
+			}
 			if c.URL == "" {
 				return cardTitle(c.Title, core.Edges{Top: 16, Right: 16, Bottom: 4, Left: 16})
 			}

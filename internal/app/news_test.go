@@ -12,7 +12,8 @@ import (
 )
 
 func TestNewsPicturesHaveVisibleFrames(t *testing.T) {
-	for _, count := range []int{1, 2, 3} {
+	// Two pictures show as one beside the headline; a row needs three.
+	for count, want := range map[int]int{1: 1, 2: 1, 3: 3, 5: 3} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			entry := backend.PageEntry{Kind: backend.EntryNews, Title: "新闻标题", Feed: &backend.Feed{Images: make([]backend.Image, count)}}
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -30,8 +31,8 @@ func TestNewsPicturesHaveVisibleFrames(t *testing.T) {
 				}
 			}
 			visit(app.Find("news"))
-			if len(pictures) != count {
-				t.Fatalf("got %d pictures, want %d", len(pictures), count)
+			if len(pictures) != want {
+				t.Fatalf("got %d pictures, want %d", len(pictures), want)
 			}
 			for _, picture := range pictures {
 				if picture.Frame.Size.Width <= 0 || picture.Frame.Size.Height <= 0 {

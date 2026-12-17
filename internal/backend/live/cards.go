@@ -144,6 +144,7 @@ func cardFromObject(o map[string]any) *backend.Card {
 		if template == "refreshCard" && c.URL != "" && firstAPIString(o, "entityId") == "homeTabUserHotFeedMoreCard" {
 			c.Kind = backend.CardFooterLink
 		}
+		c.Hint = template == "refreshCard" && c.URL == ""
 		return c
 	}
 	if kind == backend.CardNote {

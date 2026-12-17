@@ -254,12 +254,15 @@ type Card struct {
 	Price        string
 	// URL, when set, is where the card's title leads, as ResolveLink reads
 	// it, and More what the title says of it.
-	URL        string
-	More       string
-	Items      []CardItem
-	Columns    int
-	Ranked     bool
-	Continues  bool
+	URL       string
+	More      string
+	Items     []CardItem
+	Columns   int
+	Ranked    bool
+	Continues bool
+	// Hint is a title that reads as a remark between sections, not as
+	// their heading (refreshCard).
+	Hint       bool
 	DefaultTab int
 	Inset      bool
 	// Results holds the typed rows of a combined search preview.
