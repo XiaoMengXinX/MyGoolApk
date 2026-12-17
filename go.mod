@@ -6,12 +6,14 @@ require (
 	github.com/XiaoMengXinX/CoolapkApi-Go v0.0.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/makiuchi-d/gozxing v0.1.1
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261217
 	github.com/sashabaranov/go-openai v1.44.0
 	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
 	github.com/worldiety/material-color-utilities v0.0.0-20250324124753-a84b74640c16
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/image v0.49.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
 )
@@ -30,7 +32,6 @@ require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/licenseclassifier/v2 v2.0.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
-	github.com/modelcontextprotocol/go-sdk v1.9.1 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect
@@ -38,7 +39,6 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
-	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
