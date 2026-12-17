@@ -6,7 +6,7 @@ require (
 	github.com/XiaoMengXinX/CoolapkApi-Go v0.0.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/makiuchi-d/gozxing v0.1.1
-	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261216.0.20261216132711-6c990f37731d
+	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261217
 	github.com/sashabaranov/go-openai v1.44.0
 	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
 	github.com/worldiety/material-color-utilities v0.0.0-20250324124753-a84b74640c16
