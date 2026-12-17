@@ -116,7 +116,12 @@ func transport(s Settings) *transports {
 	// the picture CDN answers 567 to a Go handshake that offers h2.
 	t.ForceAttemptHTTP2 = false
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
-	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}, InsecureSkipVerify: s.InsecureTLS}
+	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}, InsecureSkipVerify: s.InsecureTLS,
+		ClientSessionCache: tls.NewLRUClientSessionCache(64)}
+	// HTTP/1.1 carries one request per connection: keep one for each of the
+	// picture downloads that run at once and the API's, rather than shake
+	// hands again for most of them after every burst.
+	t.MaxIdleConnsPerHost = 16
 	fresh := t.Clone()
 	fresh.DisableKeepAlives = true
 	fresh.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
