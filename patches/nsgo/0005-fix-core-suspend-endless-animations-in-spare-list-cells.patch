@@ -1,0 +1,297 @@
+From 0ba72d26e9b6f2cab371234a05c2ef0fb3ef2a53 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Fri, 18 Dec 2026 04:53:57 +0800
+Subject: [PATCH 5/7] fix(core): suspend endless animations in spare list cells
+
+---
+ changelog.d/suspend-spare-cell-animations.md |  3 +
+ core/animated.go                             | 91 +++++++++++++++++++-
+ core/list.go                                 |  2 +
+ core/listspare_test.go                       | 65 ++++++++++++++
+ internal/driver/animator.go                  |  4 +-
+ 5 files changed, 161 insertions(+), 4 deletions(-)
+ create mode 100644 changelog.d/suspend-spare-cell-animations.md
+
+diff --git a/changelog.d/suspend-spare-cell-animations.md b/changelog.d/suspend-spare-cell-animations.md
+new file mode 100644
+index 000000000..b462cd55a
+--- /dev/null
++++ b/changelog.d/suspend-spare-cell-animations.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Stop endless animations in spare list cells, such as a loading row's spinner, until the cell shows a row again. (#4881 by @XiaoMengXinX)
+diff --git a/core/animated.go b/core/animated.go
+index b09fb2ef1..c19fa64ce 100644
+--- a/core/animated.go
++++ b/core/animated.go
+@@ -273,10 +273,17 @@ type AnimationRun struct {
+ 	halt, rewind func()
+ 	// release frees a hidden node (such as Tween's) once the run ends.
+ 	release func()
++	// An endless run keeps what restarts it: its animation and owner, and,
++	// while a list cell it runs in is spare, the answer it waits for.
++	anim      *Animation
++	owner     *Scope
++	suspended *animWait
+ }
+ 
+ // Stop ends the run where its values are, unfinished.
+ func (r *AnimationRun) Stop() {
++	w := r.unsuspend()
++	defer r.answer(w)
+ 	if !r.ended {
+ 		r.ended = true
+ 		if r.cleanup != nil {
+@@ -301,6 +308,8 @@ func (r *AnimationRun) Stop() {
+ 
+ // Reset ends the run, unfinished if it still runs, and puts the values it moves back where they were as it started.
+ func (r *AnimationRun) Reset() {
++	w := r.unsuspend()
++	defer r.answer(w)
+ 	r.ended = true
+ 	if r.cleanup != nil {
+ 		r.cleanup.remove()
+@@ -324,6 +333,26 @@ func (r *AnimationRun) Reset() {
+ 	}
+ }
+ 
++// unsuspend ends r's suspension, returning the answer it waited for when
++// it was suspended and has not ended: the platform no longer runs it and
++// will not answer the stop.
++func (r *AnimationRun) unsuspend() *animWait {
++	delete(r.t.anim.endless, r)
++	w := r.suspended
++	r.suspended = nil
++	if r.ended || r.noDone {
++		return nil
++	}
++	return w
++}
++
++// answer gives w, if not nil, the end of a run the platform stopped early.
++func (r *AnimationRun) answer(w *animWait) {
++	if w != nil && !w.owner.Disposed() {
++		r.t.within(w.owner, func() { w.fn(driver.Event{Kind: driver.EventAnimation, Count: r.id}) })
++	}
++}
++
+ func (r *AnimationRun) forget() {
+ 	if r.id == 0 || r.forgotten == nil {
+ 		return
+@@ -360,7 +389,9 @@ func forgetAnimRun(f animForget) {
+ // StartAnimation runs a on the platform and calls done, if not nil,
+ // under the current owner with whether it ran to its end, once. Stopping
+ // or resetting it, a value's Set or Stop, or another animation of one of
+-// its values ends it early. The owner going stops it.
++// its values ends it early. The owner going stops it. An animation that
++// repeats forever, started in a List row, stops while the row's cell is
++// spare and starts over when the cell shows a row again, without done.
+ func (cx *Scope) StartAnimation(a *Animation, done func(finished bool)) *AnimationRun {
+ 	return cx.startAnimation(a, done, false)
+ }
+@@ -422,6 +453,7 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless
+ 	r := &AnimationRun{t: t, noDone: done == nil, forgotten: forgotten}
+ 	reported := false
+ 	r.id = t.anim.wait(cx, func(e driver.Event) {
++		delete(t.anim.endless, r)
+ 		r.ended = true
+ 		if r.cleanup != nil {
+ 			r.cleanup.remove()
+@@ -437,6 +469,13 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless
+ 		}
+ 	})
+ 	t.anim.add(driver.AnimationOp{Kind: driver.AnimStart, ID: r.id, Animation: a, Endless: endless})
++	if endless || driver.Endless(a) {
++		r.anim, r.owner = a, cx.current()
++		if t.anim.endless == nil {
++			t.anim.endless = map[*AnimationRun]struct{}{}
++		}
++		t.anim.endless[r] = struct{}{}
++	}
+ 	r.gcCleanup = goruntime.AddCleanup(r, forgetAnimRun, animForget{t: t, id: r.id, done: forgotten})
+ 	r.cleanup = cx.current().addCleanup(func() {
+ 		r.cleanup = nil
+@@ -513,8 +552,11 @@ type animations struct {
+ 	nodes, requests uint32
+ 	ops             []driver.AnimationOp
+ 	waits           map[uint32]animWait
+-	forgetMu        sync.Mutex
+-	forgotten       []uint32
++	// endless are the runs that repeat forever, which a spare list cell
++	// they run in stops until it shows a row again (suspend).
++	endless   map[*AnimationRun]struct{}
++	forgetMu  sync.Mutex
++	forgotten []uint32
+ }
+ 
+ type animWait struct {
+@@ -564,6 +606,49 @@ func (a *animations) wait(cx *Scope, fn func(driver.Event)) uint32 {
+ 	return a.requests
+ }
+ 
++// suspend stops the endless runs owned within s, a list cell going spare:
++// nothing shows what they move, and they would keep the platform drawing
++// frames. Their answers wait for resume, so done sees no end.
++func (a *animations) suspend(s *Scope) {
++	for r := range a.endless {
++		if r.ended || r.suspended != nil || !within(r.owner, s) {
++			continue
++		}
++		w, ok := a.waits[r.id]
++		if !ok {
++			w = animWait{owner: r.owner, fn: func(driver.Event) {}}
++		}
++		delete(a.waits, r.id)
++		r.suspended = &w
++		a.add(driver.AnimationOp{Kind: driver.AnimStop, ID: r.id})
++	}
++}
++
++// resume starts again the runs suspend stopped within s, a list cell
++// showing a row again, from the start of their animations.
++func (a *animations) resume(s *Scope) {
++	for r := range a.endless {
++		if r.suspended == nil || !within(r.owner, s) {
++			continue
++		}
++		if !r.noDone {
++			a.waits[r.id] = *r.suspended
++		}
++		r.suspended = nil
++		a.add(driver.AnimationOp{Kind: driver.AnimStart, ID: r.id, Animation: r.anim, Endless: true})
++	}
++}
++
++// within reports whether owner is s or under it.
++func within(owner, s *Scope) bool {
++	for ; owner != nil; owner = owner.parent {
++		if owner == s {
++			return true
++		}
++	}
++	return false
++}
++
+ // animationEvent answers a request.
+ func (t *Tree) animationEvent(ev driver.Event) {
+ 	w, ok := t.anim.waits[ev.Count]
+diff --git a/core/list.go b/core/list.go
+index 0d8a7e0ca..cbdc9e699 100644
+--- a/core/list.go
++++ b/core/list.go
+@@ -570,6 +570,7 @@ func (ln *listNode) spare(c *listCell) {
+ 		c.scope.rt.park(c.scope.park)
+ 		c.scope.park.spare.Set(true)
+ 	})
++	c.scope.tree().anim.suspend(c.scope)
+ 	ln.free = append(ln.free, c)
+ }
+ 
+@@ -611,6 +612,7 @@ func (ln *listNode) reuse(c *listCell, i int) {
+ 		c.scope.park.spare.Set(false)
+ 		c.pos.index.Set(i)
+ 	})
++	c.scope.tree().anim.resume(c.scope)
+ }
+ 
+ // freeFrom frees the cells of rows count and after.
+diff --git a/core/listspare_test.go b/core/listspare_test.go
+index 831b26a69..37bd031ec 100644
+--- a/core/listspare_test.go
++++ b/core/listspare_test.go
+@@ -4,6 +4,9 @@ import (
+ 	"slices"
+ 	"strconv"
+ 	"testing"
++	"time"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
+ )
+ 
+ // A list's rows read a slice by index in their bindings, as the tutorials' do: rows that go must not run with an index past the slice's end.
+@@ -217,3 +220,65 @@ func TestListSpareCellsTellReadersOutsideThem(t *testing.T) {
+ 		t.Error("a scope outside any list is spare")
+ 	}
+ }
++
++// An endless animation in a spare cell stops until the cell shows a row again, without its run seeing an end.
++func TestListSpareCellsSuspendEndlessAnimations(t *testing.T) {
++	var items *Signal[[]string]
++	runs := map[string]*AnimationRun{}
++	dones := map[string]int{}
++	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
++		items = NewSignalFunc(cx, []string{"a", "b", "c"}, nil)
++		return List{Count: func() int { return len(items.Get()) }, Style: Style{FlexGrow: 1},
++			Row: func(cx *Scope, row ListRow) Node {
++				name := items.GetUntracked()[row.Index()]
++				turn := NewAnimatedValue(cx, 0)
++				runs[name] = cx.StartAnimation(ValueKeyframes(turn, KeyframeTiming{Duration: time.Second, Iterations: Forever}, Stops(0, 360)...),
++					func(bool) { dones[name]++ })
++				return View{Style: Style{Height: Pt(30)}, StyleFunc: func() Style { return Style{Animated: &AnimatedStyle{Rotate: turn}} }}
++			}}
++	})
++	ops := func(b *driver.MountBatch, kind driver.AnimationOpKind) []uint32 {
++		var ids []uint32
++		for _, it := range b.Items {
++			for _, op := range it.Animation() {
++				if op.Kind == kind {
++					ids = append(ids, op.ID)
++				}
++			}
++		}
++		slices.Sort(ids)
++		return ids
++	}
++	h.commit()
++	b, c := runs["b"], runs["c"]
++	items.Set([]string{"a"})
++	stopped := ops(h.commit(), driver.AnimStop)
++	if want := []uint32{b.id, c.id}; !slices.Equal(stopped, want) {
++		t.Fatalf("stopped runs %v, want %v", stopped, want)
++	}
++	// The platform answers the stops; the runs wait on.
++	for _, id := range stopped {
++		h.tree.Dispatch(driver.Event{Kind: driver.EventAnimation, Count: id})
++	}
++	h.commit()
++	if len(dones) != 0 {
++		t.Fatalf("suspended runs ended: %v", dones)
++	}
++	items.Set([]string{"a", "b"})
++	started := ops(h.commit(), driver.AnimStart)
++	// The cell shown again runs its animation again; the other stays stopped.
++	shown, spare, spareName := b, c, "c"
++	if slices.Contains(started, c.id) {
++		shown, spare, spareName = c, b, "b"
++	}
++	if !slices.Equal(started, []uint32{shown.id}) {
++		t.Fatalf("started runs %v, want [%d]", started, shown.id)
++	}
++	// Stopping a suspended run ends it once.
++	spare.Stop()
++	spare.Stop()
++	h.commit()
++	if dones[spareName] != 1 || len(dones) != 1 {
++		t.Fatalf("dones = %v", dones)
++	}
++}
+diff --git a/internal/driver/animator.go b/internal/driver/animator.go
+index 3b12ba26f..ae5d6e67b 100644
+--- a/internal/driver/animator.go
++++ b/internal/driver/animator.go
+@@ -1144,8 +1144,10 @@ type arun struct {
+ 	moved      bool
+ }
+ 
+-// endless reports whether an repeats forever: it holds a Loop of no
++// Endless reports whether an repeats forever: it holds a Loop of no
+ // count.
++func Endless(an *Animation) bool { return endless(an) }
++
+ func endless(an *Animation) bool {
+ 	if an.Kind == AnimationLoop && an.Iterations == 0 {
+ 		return true
+-- 
+2.54.0 (Apple Git-157)
+
