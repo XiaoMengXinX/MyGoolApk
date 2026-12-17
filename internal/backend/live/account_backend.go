@@ -797,30 +797,45 @@ func (b *coolapkBackend) Topic(ctx context.Context, name, productID string) (bac
 		b.configs[productID] = apiObjects(object, "configRows")
 		b.mu.Unlock()
 	}
-	d.Rating = aggregateRating(object, productID != "")
+	d.Product = productID != ""
+	d.Rating = aggregateRating(object, d.Product)
 	d.Tabs, d.Selected = topicTabsFromObject(object)
 	return d, nil
 }
 
+// aggregateRating reads the rating of a topic, or of a product: its owners'
+// with everyone's beside it. The product detail names the owners' fields
+// with an owner prefix or infix.
 func aggregateRating(o map[string]any, product bool) *backend.Rating {
+	everyone := audienceRating(o, false)
+	if !product {
+		return everyone
+	}
+	owners := audienceRating(o, true)
+	if owners == nil {
+		return everyone
+	}
+	owners.Everyone = everyone
+	return owners
+}
+
+func audienceRating(o map[string]any, owners bool) *backend.Rating {
 	r := backend.Rating{
 		Score: searchScore(o, "star_average_score", "rating_average_score"), Users: apiInt(o, "star_total_count"),
 		Detailed: apiInt(o, "v4_rating_total_count"),
 	}
 	sideField := "average_score"
-	if product {
+	if owners {
 		r = backend.Rating{
 			Score: searchScore(o, "owner_star_average_score"), Owners: apiInt(o, "owner_star_total_count"),
-			Detailed: apiInt(o, "v4_rating_owner_total_count"),
+			Detailed: apiInt(o, "v4_rating_owner_total_count"), Owner: true,
 		}
 		sideField = "owner_average_score"
 	}
 	if r.Score == "" {
 		return nil
 	}
-	if !product {
-		r.Stats = topicRatingStats(o)
-	}
+	r.Stats = ratingStats(o, owners)
 	for _, item := range apiObjects(o, "rating_item_info") {
 		name := firstAPIString(item, "name")
 		score, _ := strconv.ParseFloat(firstAPIString(item, sideField), 32)
@@ -831,20 +846,24 @@ func aggregateRating(o map[string]any, product bool) *backend.Rating {
 	return &r
 }
 
-func topicRatingStats(o map[string]any) *backend.TopicRatingStats {
-	// Star counts are the topic's data for the rating breakdown screen.
-	if firstAPIString(o, "star_5_count") == "" {
+func ratingStats(o map[string]any, owners bool) *backend.TopicRatingStats {
+	star, recent := "star_", "recent_30_days_"
+	if owners {
+		star, recent = "owner_star_", "recent_30_days_owner_"
+	}
+	// Star counts are the data of the rating breakdown screen.
+	if firstAPIString(o, star+"5_count") == "" {
 		return nil
 	}
 	stats := &backend.TopicRatingStats{
-		RecentScore:    searchScore(o, "recent_30_days_star_average_score"),
-		RecentCount:    apiInt(o, "recent_30_days_star_total_count"),
-		RecentPositive: firstAPIString(o, "recent_30_days_goods_percent"),
+		RecentScore:    searchScore(o, recent+"star_average_score"),
+		RecentCount:    apiInt(o, recent+"star_total_count"),
+		RecentPositive: firstAPIString(o, recent+"goods_percent"),
 	}
 	for i := range stats.Stars {
-		stats.Stars[i] = apiInt(o, "star_"+strconv.Itoa(i+1)+"_count")
+		stats.Stars[i] = apiInt(o, star+strconv.Itoa(i+1)+"_count")
 	}
-	stats.Weekly = ratingTrend(apiObject(o, "ratingChart"))
+	stats.Weekly = ratingTrend(apiObject(o, ratingChartKey(owners)))
 	return stats
 }
 

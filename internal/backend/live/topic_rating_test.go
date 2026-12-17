@@ -58,7 +58,7 @@ func TestTopicRatingsUseTheCapturedPaginationContract(t *testing.T) {
 	b := &coolapkBackend{client: client}
 	var cursor backend.ListCursor
 	for i, more := range []bool{true, true, false} {
-		r, err := b.TopicNodeRatings(t.Context(), backend.NodeRatingQuery{TopicID: "125029", Page: i + 1, Cursor: cursor})
+		r, err := b.TopicNodeRatings(t.Context(), backend.NodeRatingQuery{Scope: backend.RatingScope{ID: "125029"}, Page: i + 1, Cursor: cursor})
 		if err != nil || r.HasMore != more {
 			t.Fatalf("rating page %d = %+v, %v", i+1, r, err)
 		}
@@ -70,7 +70,7 @@ func TestTopicRatingsUseTheCapturedPaginationContract(t *testing.T) {
 		}
 		cursor = r.Cursor
 	}
-	trends, err := b.TopicRatingTrends(t.Context(), "125029")
+	trends, err := b.TopicRatingTrends(t.Context(), backend.RatingScope{ID: "125029"})
 	if err != nil || len(trends.Day.Periods) != 1 || len(trends.Week.Periods) != 1 || len(trends.Month.Periods) != 1 {
 		t.Fatalf("rating trends = %+v, %v", trends, err)
 	}
@@ -111,7 +111,7 @@ func TestTopicRatingFiltersUseTheCapturedParameters(t *testing.T) {
 		if step.page > 1 {
 			wantFirst = "3-125029-10"
 		}
-		resp, err := b.TopicNodeRatings(t.Context(), backend.NodeRatingQuery{TopicID: "125029", Page: step.page, Cursor: cursor, Filter: step.filter})
+		resp, err := b.TopicNodeRatings(t.Context(), backend.NodeRatingQuery{Scope: backend.RatingScope{ID: "125029"}, Page: step.page, Cursor: cursor, Filter: step.filter})
 		if err != nil || resp.Cursor != (backend.ListCursor{FirstItem: wantFirst, LastItem: "3-125029-20"}) {
 			t.Fatalf("filtered page %d = %+v, %v", step.page, resp, err)
 		}
@@ -119,5 +119,43 @@ func TestTopicRatingFiltersUseTheCapturedParameters(t *testing.T) {
 		if got := <-requests; got != want {
 			t.Errorf("filtered page %d query = %q, want %q", step.page, got, want)
 		}
+	}
+}
+
+func TestProductRatingsUseTheCapturedRequests(t *testing.T) {
+	var lists []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v6/page/dataList", func(w http.ResponseWriter, r *http.Request) {
+		lists = append(lists, r.URL.Query().Encode())
+		fmt.Fprint(w, `{"data":[{"entityType":"nodeRating","entityId":"7-5754-1","star":5,"is_owner":1}]}`)
+	})
+	mux.HandleFunc("GET /v6/product/ratingChart", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":{"week":{
+			"ratingChart":{"x":[{"datelineStr":"12.14","score":"9.6","count":869}]},
+			"ownerRatingChart":{"x":[{"datelineStr":"12.14","score":"9.6","count":648}]}}}}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client := coolapk.New()
+	client.APIEndpoint = server.URL + "/v6"
+	b := &coolapkBackend{client: client}
+	for _, owners := range []bool{true, false} {
+		scope := backend.RatingScope{ID: "5754", Product: true, Owners: owners}
+		page, err := b.TopicNodeRatings(t.Context(), backend.NodeRatingQuery{Scope: scope, Page: 1})
+		if err != nil || len(page.Items) != 1 || !page.Items[0].Owner {
+			t.Fatalf("product ratings = %+v, %v", page, err)
+		}
+		trends, err := b.TopicRatingTrends(t.Context(), scope)
+		want := map[bool]int{true: 648, false: 869}[owners]
+		if err != nil || len(trends.Week.Periods) != 1 || trends.Week.Periods[0].Count != want {
+			t.Fatalf("product trends (owners %v) = %+v, %v", owners, trends.Week, err)
+		}
+	}
+	want := []string{
+		"isOwner=1&page=1&targetId=5754&targetType=7&url=%2Ffeed%2FnodeRatingList",
+		"page=1&targetId=5754&targetType=7&url=%2Ffeed%2FnodeRatingList",
+	}
+	if fmt.Sprint(lists) != fmt.Sprint(want) {
+		t.Errorf("product rating lists = %q, want %q", lists, want)
 	}
 }

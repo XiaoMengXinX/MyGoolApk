@@ -494,6 +494,38 @@ func TestTopicRatingAggregates(t *testing.T) {
 	}
 }
 
+// The fields are those of /v6/product/detail for 小米18 (2026-12-17).
+func TestProductRatingKeepsOwnersAndEveryone(t *testing.T) {
+	object, err := decodeAPIObject([]byte(`{
+	    "owner_star_average_score":"9.6","owner_star_total_count":1347,"v4_rating_owner_total_count":1329,
+	    "owner_star_1_count":2,"owner_star_2_count":1,"owner_star_3_count":13,"owner_star_4_count":177,"owner_star_5_count":1154,
+	    "recent_30_days_owner_star_average_score":"9.6","recent_30_days_owner_star_total_count":1347,"recent_30_days_owner_goods_percent":"98",
+	    "ownerRatingChart":{"x":[{"datelineStr":"12.14","score":"9.6","count":648}]},
+	    "star_average_score":"9.5","star_total_count":1828,"v4_rating_total_count":1772,
+	    "star_1_count":43,"star_2_count":5,"star_3_count":23,"star_4_count":205,"star_5_count":1552,
+	    "recent_30_days_star_average_score":9.5,"recent_30_days_star_total_count":1828,"recent_30_days_goods_percent":"96",
+	    "ratingChart":{"x":[{"datelineStr":"12.14","score":"9.6","count":869}]},
+	    "rating_item_info":[{"name":"续航","average_score":"9.5","owner_average_score":"9.6"}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := aggregateRating(object, true)
+	if r == nil || !r.Owner || r.Score != "9.6" || r.Owners != 1347 || r.Detailed != 1329 || len(r.Sides) != 1 || r.Sides[0].Score != 9.6 ||
+		r.Stats == nil || r.Stats.Stars != [5]int{2, 1, 13, 177, 1154} || r.Stats.RecentPositive != "98" || len(r.Stats.Weekly.Periods) != 1 || r.Stats.Weekly.Periods[0].Count != 648 {
+		t.Fatalf("owners' rating = %+v", r)
+	}
+	e := r.Everyone
+	if e == nil || e.Owner || e.Score != "9.5" || e.Users != 1828 || e.Detailed != 1772 || len(e.Sides) != 1 || e.Sides[0].Score != 9.5 ||
+		e.Stats == nil || e.Stats.Stars[4] != 1552 || e.Stats.RecentScore != "9.5" || len(e.Stats.Weekly.Periods) != 1 || e.Stats.Weekly.Periods[0].Count != 869 {
+		t.Fatalf("everyone's rating = %+v", e)
+	}
+	delete(object, "owner_star_average_score")
+	if r := aggregateRating(object, true); r == nil || r.Owner || r.Users != 1828 {
+		t.Fatalf("only overall rating = %+v", r)
+	}
+}
+
 func TestReplyPreservesThreadTargetAndAuthorReplyFlag(t *testing.T) {
 	obj, err := decodeAPIObject(json.RawMessage(`{"id":10,"isFeedAuthorReply":1,"replyRows":[{"id":16,"rid":14,"rrid":10,"ruid":77,"rusername":"层主"}]}`))
 	if err != nil {

@@ -247,7 +247,7 @@ func (*fakeBackend) UploadCollectionCover(context.Context, backend.UploadImage) 
 	return "https://image.coolapk.com/feed/cover.jpg", nil
 }
 func (b *fakeBackend) SetBlockRule(context.Context, backend.BlockRule, bool) error { return nil }
-func (b *fakeBackend) TopicRatingTrends(context.Context, string) (backend.RatingTrends, error) {
+func (b *fakeBackend) TopicRatingTrends(context.Context, backend.RatingScope) (backend.RatingTrends, error) {
 	return backend.RatingTrends{}, nil
 }
 
