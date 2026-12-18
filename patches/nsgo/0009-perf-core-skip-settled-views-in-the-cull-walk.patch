@@ -1,0 +1,242 @@
+From 5b125c9e598fe6a0fc92ea106deb870472dd5fa4 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Fri, 18 Dec 2026 12:24:26 +0800
+Subject: [PATCH 9/9] perf(core): skip settled views in the cull walk
+
+---
+ changelog.d/cull-skip-settled.md |  3 ++
+ core/cull_test.go                | 21 +++++++++++
+ core/pace.go                     | 65 +++++++++++++++++++++++++++++++-
+ core/testdata/subsystem_refs.txt | 15 ++++++++
+ core/tree.go                     |  4 +-
+ 5 files changed, 105 insertions(+), 3 deletions(-)
+ create mode 100644 changelog.d/cull-skip-settled.md
+
+diff --git a/changelog.d/cull-skip-settled.md b/changelog.d/cull-skip-settled.md
+new file mode 100644
+index 000000000..e4ed6b916
+--- /dev/null
++++ b/changelog.d/cull-skip-settled.md
+@@ -0,0 +1,3 @@
++### Changed
++
++- Skip, in the culling walk after a scroll, views that hold nothing to make or release. (#4917 by @XiaoMengXinX)
+diff --git a/core/cull_test.go b/core/cull_test.go
+index 51fb12428..3c80f07a2 100644
+--- a/core/cull_test.go
++++ b/core/cull_test.go
+@@ -713,3 +713,24 @@ func TestScrollCullWalksOnlyTheScrollViewThatMoved(t *testing.T) {
+ 		t.Fatalf("a scroll of one of three scroll views visited %d views, a full walk %d", moved, full)
+ 	}
+ }
++
++// A scroll alone does not walk into the rows that stay wholly in the window:
++// the last walk made all they hold.
++func TestAScrollSkipsRowsThatStayInSight(t *testing.T) {
++	h := culledRows(t, 1000)
++	h.commit()
++	h.paced()
++	scroll := h.find("scroll")
++	scrollTo(t, h, scroll.id, 30)
++	h.tree.cull.visited = 0
++	scrollTo(t, h, scroll.id, 60)
++	made := rowCreated(h)
++	if got := h.tree.cull.visited; got >= 2*made {
++		t.Errorf("a scroll in sight visited %d children for %d made rows, want the rows and few of their children", got, made)
++	}
++	// Rows that come into the window are walked and keep their children.
++	scrollTo(t, h, scroll.id, 600)
++	if !h.find("row 25").created || !h.find("text 25").created || !h.find("cell 25").created {
++		t.Fatal("a row scrolled into sight is not made with its children")
++	}
++}
+diff --git a/core/pace.go b/core/pace.go
+index adceae92f..aaf085436 100644
+--- a/core/pace.go
++++ b/core/pace.go
+@@ -255,6 +255,41 @@ func sightWithin(n *node, over float32) float32 {
+ 	return float32(far)
+ }
+ 
++// withinSight reports whether n's frame lies wholly within the window of
++// every scroll view around it, each viewport enlarged by over of itself on
++// every side, as far as sightWithin looks.
++func withinSight(n *node, over float32) bool {
++	f := n.frame
++	if n.hidden || f.Size.Width <= 0 || f.Size.Height <= 0 {
++		return false
++	}
++	r := [4]Points{f.Origin.X, f.Origin.Y, f.Origin.X + f.Size.Width, f.Origin.Y + f.Size.Height}
++	for p := n.nativeParent(); p != nil; p = p.nativeParent() {
++		if !p.created || moves(p) {
++			// Past the viewports met so far, nothing moves it within them.
++			return true
++		}
++		var off Point
++		if sc := p.scroll; sc != nil {
++			w, h := p.frame.Size.Width, p.frame.Size.Height
++			if sc.config.Zooms() || w <= 0 || h <= 0 {
++				return true
++			}
++			off = sc.Offset
++			ox, oy := Points(over)*w, Points(over)*h
++			if r[0] < off.X-ox || r[1] < off.Y-oy || r[2] > off.X+w+ox || r[3] > off.Y+h+oy {
++				return false
++			}
++		}
++		dx, dy := p.frame.Origin.X-off.X, p.frame.Origin.Y-off.Y
++		r = [4]Points{r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy}
++		if p.isRoot {
++			return true
++		}
++	}
++	return true
++}
++
+ // gap is how far rect r is from rect v (left, top, right, bottom): 0 when
+ // they meet.
+ func gap(r, v [4]Points) Points {
+@@ -318,9 +353,18 @@ func (t *Tree) syncCulled() {
+ 		return
+ 	}
+ 	full, moved := t.cull.dirty, t.cull.scrolled
++	t.cull.full = full
+ 	t.cull.dirty = false
+ 	t.cull.scrolled = nil
+ 	t.settlePlaceholders()
++	// Mark the views holding a scroll view: past the views a scroll view
++	// culls, the walk looks only for the scroll views nested in them.
++	t.cull.stamp++
++	for _, s := range t.scrolls {
++		for p := s.nativeParent(); p != nil && p.cullStamp != t.cull.stamp; p = p.nativeParent() {
++			p.cullStamp = t.cull.stamp
++		}
++	}
+ 	var pinned map[*node]bool
+ 	pin := func(n *node) {
+ 		for ; n != nil; n = n.nativeParent() {
+@@ -376,9 +420,21 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
+ 				return
+ 			}
+ 		}
+-		if !c.created {
++		// A hidden view keeps what it holds as it is until it shows again.
++		if !c.created || c.hidden || scope == nil && c.scroll == nil && c.cullStamp != t.cull.stamp {
+ 			return
+ 		}
++		if scope != nil {
++			// A view wholly in the window that the last walk went through
++			// holds nothing more to make while only scrolls moved it. One
++			// wholly past the window yet within the reclaim margin holds
++			// nothing to make or release.
++			in, was := withinSight(c, cullOverscan), c.culledIn
++			c.culledIn = in
++			if in && was && !t.cull.full || !in && sightWithin(c, cullOverscan) > 0 && withinSight(c, cullReclaim) {
++				return
++			}
++		}
+ 		switch {
+ 		case c.scroll != nil:
+ 			if t.cullScope(c) == c {
+@@ -412,6 +468,11 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
+ // a walk is due, the columns it noted, and the counts tests read.
+ type cullState struct {
+ 	dirty bool
++	// full is whether the walk running looks at every view again: after
++	// a layout, a remount or pacing, rather than a scroll alone.
++	full bool
++	// stamp numbers the walks, for node.cullStamp.
++	stamp uint32
+ 	// scrolled are the scroll views that moved since the last walk: when
+ 	// nothing else is dirty, only they are walked again.
+ 	scrolled []*node
+@@ -669,7 +730,7 @@ func (t *Tree) releaseViews(root *node) {
+ // resetReleased clears what n's native view had, as Remount does for every
+ // view, keeping the state the app and the core hold.
+ func (t *Tree) resetReleased(n *node) {
+-	n.created, n.pace = false, 0
++	n.created, n.pace, n.culledIn = false, 0, false
+ 	n.sent = sent{viewStyle: &defaultViewStyle, props: &zeroViewProps}
+ 	n.flags &^= flagSentVSOwned
+ 	n.childrenDirty, n.dirty, n.dirtyKids = true, true, true
+diff --git a/core/testdata/subsystem_refs.txt b/core/testdata/subsystem_refs.txt
+index 11feb13e3..c85d9fa5c 100644
+--- a/core/testdata/subsystem_refs.txt
++++ b/core/testdata/subsystem_refs.txt
+@@ -96,6 +96,8 @@ runtime.wantFrame runtime.requestFrame
+ runtime.wantFrame runtime.requestSurfaceFrame
+ sightWithin Point
+ sightWithin Points
++withinSight Point
++withinSight Points
+ 
+ scheduler -> lifecycle
+ Scope.ObserveWork runtime.check
+@@ -173,8 +175,11 @@ Tree.cullWalk Tree
+ Tree.cullWalk Tree.cull
+ Tree.cullWalk node
+ Tree.cullWalk node.created
++Tree.cullWalk node.cullStamp
++Tree.cullWalk node.culledIn
+ Tree.cullWalk node.deleted
+ Tree.cullWalk node.frame
++Tree.cullWalk node.hidden
+ Tree.cullWalk node.isRoot
+ Tree.cullWalk node.kind
+ Tree.cullWalk node.nativeChildren
+@@ -273,6 +278,7 @@ Tree.resetReleased flagSentVSOwned
+ Tree.resetReleased node
+ Tree.resetReleased node.childrenDirty
+ Tree.resetReleased node.created
++Tree.resetReleased node.culledIn
+ Tree.resetReleased node.dirty
+ Tree.resetReleased node.dirtyKids
+ Tree.resetReleased node.flags
+@@ -303,6 +309,7 @@ Tree.syncCulled Tree.scrolls
+ Tree.syncCulled Tree.views
+ Tree.syncCulled node
+ Tree.syncCulled node.created
++Tree.syncCulled node.cullStamp
+ Tree.syncCulled node.deleted
+ Tree.syncCulled node.hidden
+ Tree.syncCulled node.nativeParent
+@@ -377,6 +384,14 @@ sightWithin node.isRoot
+ sightWithin node.nativeParent
+ sightWithin nodeExtra.scroll
+ sightWithin scrollNode.config
++withinSight node
++withinSight node.created
++withinSight node.frame
++withinSight node.hidden
++withinSight node.isRoot
++withinSight node.nativeParent
++withinSight nodeExtra.scroll
++withinSight scrollNode.config
+ 
+ reactive -> lifecycle
+ AsyncMemo.Err runtime.check
+diff --git a/core/tree.go b/core/tree.go
+index 29e9b74d9..6c79e2c4f 100644
+--- a/core/tree.go
++++ b/core/tree.go
+@@ -483,7 +483,8 @@ type node struct {
+ 	ownPointer PointerEvents
+ 	pace       uint8 // paceWaiting or paceNow, until its view is made
+ 	flags      nodeFlags
+-	scrollAxes uint8 // cached unconstrained scroll axes + container main axis (syncScrollAxes)
++	scrollAxes uint8  // cached unconstrained scroll axes + container main axis (syncScrollAxes)
++	cullStamp  uint32 // the cull walk that found a scroll view under it
+ 
+ 	showsExpanded              bool
+ 	pointerNone, pointerTarget bool
+@@ -506,6 +507,7 @@ type node struct {
+ 	rtl                        bool // laid out right to left
+ 	isRoot                     bool // a layout root: the root view, an overlay or a modal
+ 	created                    bool
++	culledIn                   bool // the last cull walk found it wholly within every viewport's overscan window
+ 	deleted                    bool
+ 	childrenDirty              bool
+ 	dirty, dirtyKids           bool
+-- 
+2.54.0 (Apple Git-157)
+
