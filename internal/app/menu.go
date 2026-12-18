@@ -64,9 +64,29 @@ func actionPopup(placement core.Placement, align core.Align, name string, source
 		menu.OnOpenChange = focusPopupOnOpen(cx)
 		if cx.Env().Desktop() {
 			menu.PopupClass, menu.PopupStyle = desktopMenuPanel(cx)
+		} else if frostedUI {
+			menu.PopupStyle.ShadowRadius = 0
+			menu.PopupClass, menu.PopupStyleFunc = "", frostedPopup(cx, "surface-container-high")
 		}
 		return withMenuMotion(menu)
 	})
+}
+
+// menuShadows is MD3's level 2 elevation, drawn as box shadows.
+var menuShadows = []core.BoxShadow{
+	{Offset: core.Point{Y: 1}, Blur: 2, Color: core.RGBA(0, 0.30)},
+	{Offset: core.Point{Y: 2}, Blur: 6, Spread: 2, Color: core.RGBA(0, 0.15)},
+}
+
+// frostedPopup gives a menu popup the frosted bars' material, following
+// their transparency setting. Android's elevation shadow does not show
+// under a translucent blurred popup, so it draws box shadows instead.
+func frostedPopup(cx *core.Scope, role string) func() core.Style {
+	return func() core.Style {
+		st := frostedSurface(cx, role)
+		st.Shadows = menuShadows
+		return st
+	}
 }
 
 func focusPopupOnOpen(cx *core.Scope) func(bool, base.Reason) {
@@ -479,17 +499,18 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 	}
 	open := core.NewSignal(cx, false)
 	popupClass := "bg-surface-container"
-	popup := core.Style{CornerRadius: 4, Padding: core.Symmetric(8, 0)}
+	popup := core.Style{CornerRadius: 12, Padding: core.Symmetric(8, 0)}
+	var popupStyleFunc func() core.Style
 	if desktop {
 		popupClass, popup = desktopMenuPanel(cx)
 	} else if cx.Env().OS() == core.OSAndroid {
-		// Android maps ShadowRadius to native elevation and composites it with the popup.
-		popup.ShadowRadius, popup.ShadowColor = 3, core.RGB(0)
-	} else {
-		popup.Shadows = []core.BoxShadow{
-			{Offset: core.Point{Y: 1}, Blur: 2, Color: core.RGBA(0, 0.30)},
-			{Offset: core.Point{Y: 2}, Blur: 6, Spread: 2, Color: core.RGBA(0, 0.15)},
+		if frostedUI {
+			popupClass, popupStyleFunc = "", frostedPopup(cx, "surface-container")
+		} else {
+			popup.ShadowRadius, popup.ShadowColor = 3, core.RGB(0)
 		}
+	} else {
+		popup.Shadows = menuShadows
 	}
 	pillStyle := core.Style{Height: core.Pt(button), Padding: core.Symmetric(0, 8), Gap: 4, AlignItems: core.AlignCenter, BorderWidth: 1, CornerRadius: 8}
 	pillClass := "border-outline-variant"
@@ -558,10 +579,11 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 			}
 			open.Set(v)
 		},
-		LabelFunc:  func() string { return name + "，" + value() },
-		Style:      triggerStyle,
-		PopupClass: popupClass,
-		PopupStyle: popup,
+		LabelFunc:      func() string { return name + "，" + value() },
+		Style:          triggerStyle,
+		PopupClass:     popupClass,
+		PopupStyle:     popup,
+		PopupStyleFunc: popupStyleFunc,
 		// Menu uses the bounds of its trigger content. Give the content the full touch height.
 		Trigger: core.View{Style: core.Style{Height: core.Pt(triggerH), JustifyContent: core.JustifyCenter},
 			Children: []core.Node{row(pillStyle, pillClass,

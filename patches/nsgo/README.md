@@ -12,6 +12,8 @@
 
 `0006` skips, in the culling walk, views that hold nothing to make or release ([PR #4917](https://github.com/nsgo-dev/nsgo/pull/4917)): hidden ones, those holding no scroll view outside the views a scroll view culls, those wholly between the overscan window and the reclaim margin, and after a scroll alone those already walked wholly in the window.
 
+`0007` keeps the box shadows a view draws around itself while it fades ([PR #4946](https://github.com/nsgo-dev/nsgo/pull/4946)). Android otherwise fades it through a layer of its own bounds, which cuts the shadows off for the whole fade, as on a menu popup opening and closing.
+
 When a fix cannot wait for upstream, export it here as `NNNN-<subject>.patch` with `git format-patch` from the NSGo version pinned in [`go.mod`](../../go.mod), and open the same change as an upstream PR. CI's [workspace setup](../../.github/actions/setup-workspace/action.yml) applies every `*.patch` in this folder in order with `git am`; for local work, apply them to the checkout that `go.work` selects. Drop a patch once the version `go.mod` pins contains it.
 
 A patch that changes the Android Java sources needs the Android runtime rebuilt, as described under [准备依赖目录](../../README.md#准备依赖目录). CI and Release already rebuild it.
