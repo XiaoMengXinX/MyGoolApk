@@ -881,6 +881,31 @@ func TestDeletingAnOwnCommentAsksFirst(t *testing.T) {
 	}
 }
 
+func TestReplyImageFollowsReusedRow(t *testing.T) {
+	var picture *core.Signal[backend.Image]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		picture = core.NewSignal(cx, backend.Image{})
+		a := &App{}
+		return column(fill, "", a.replyImage(cx, picture.Get, func() {}))
+	}, nsgotest.Size(330, 600))
+	for _, tc := range []struct {
+		width, height int
+		want          core.Size
+	}{
+		{400, 300, core.Size{Width: 220, Height: 165}},
+		{300, 600, core.Size{Width: 110, Height: 220}},
+		{300, 1200, core.Size{Width: 90, Height: 220}},
+		{1200, 300, core.Size{Width: 220, Height: 90}},
+	} {
+		picture.Set(backend.Image{Width: tc.width, Height: tc.height})
+		app.Settle()
+		if got := app.Find("role:button 查看图片").Bounds().Size; got != tc.want {
+			t.Errorf("%dx%d picture: got %v, want %v", tc.width, tc.height, got, tc.want)
+		}
+	}
+}
+
 func TestThreadPreviewNamesTheReplyTarget(t *testing.T) {
 	root := backend.Author{ID: "u1", Name: "层主"}
 	author := backend.Author{ID: "u2", Name: "发帖人"}

@@ -303,9 +303,19 @@ func dynamicShape[S comparable](cx *core.Scope, shape func() S, body func(cx *co
 // phone's comment column, so that a wide window keeps them small.
 const commentPicturesWidth core.Points = 360
 
+// replyImage shows a comment's one picture at its own ratio, its longer side
+// two thirds of the comment column, as the official client does: a wide
+// picture that wide, a tall one that tall.
+// Ratios past 9:22 either way are cropped, a tall one from its top.
 func (a *App) replyImage(cx *core.Scope, get func() backend.Image, open func()) core.Node {
-	return row(core.Style{}, "", thumbnailButton("查看图片", open, core.Style{Width: core.Pct(60), MaxWidth: core.Pt(commentPicturesWidth * 0.6), CornerRadius: 8}, "bg-surface-container-highest",
-		a.pic(cx, func() string { return inlineImageURL(get(), thumbSmall) }, core.Cover, "", core.Style{Width: core.Pct(100), AspectRatio: 4.0 / 3})))
+	const side = 2.0 / 3
+	return row(core.Style{}, "", core.View{PointerEvents: core.PointerEventsBoxNone,
+		StyleFunc: func() core.Style {
+			ratio := mediaRatio(get(), 4.0/3, longImageRatio, 1/longImageRatio)
+			scale := min(ratio, 1)
+			return core.Style{Width: core.Pct(100 * side * scale), MaxWidth: core.Pt(commentPicturesWidth * core.Points(side*scale)), AspectRatio: ratio}
+		},
+		Children: []core.Node{a.pictureButton(cx, get, thumbSmall, open)}})
 }
 
 // compactAction is a 32dp icon action with an optional count, for rows
@@ -376,33 +386,29 @@ func (d *detail) updateReply(id string, fn func(*backend.Reply)) {
 	}
 }
 
+func threadReplyTarget(rootID, postAuthorID string, reply backend.Reply) (show, author bool) {
+	show = reply.ParentReplyID != rootID && reply.ReplyToName != ""
+	return show, show && postAuthorID != "" && reply.ReplyToID == postAuthorID
+}
+
 func threadReplyLead(rootID, postAuthorID string, reply backend.Reply) []backend.RichSpan {
 	spans := []backend.RichSpan{mentionSpan(reply.Author)}
 	badge := backend.RichSpan{Kind: backend.SpanAuthor, Text: "楼主"}
 	if reply.IsAuthor {
 		spans = append(spans, badge)
 	}
-	if reply.ParentReplyID != rootID && reply.ReplyToName != "" {
+	if show, author := threadReplyTarget(rootID, postAuthorID, reply); show {
 		spans = append(spans, backend.RichSpan{Kind: backend.SpanText, Text: " 回复 "})
 		to := backend.RichSpan{Kind: backend.SpanText, Text: reply.ReplyToName}
 		if reply.ReplyToID != "" {
 			to.Kind, to.URL = backend.SpanUser, "/u/"+reply.ReplyToID
 		}
 		spans = append(spans, to)
-		if postAuthorID != "" && reply.ReplyToID == postAuthorID {
+		if author {
 			spans = append(spans, badge)
 		}
 	}
 	return append(spans, backend.RichSpan{Kind: backend.SpanText, Text: "："})
-}
-
-// threadShape is what decides the views of a thread preview: for each
-// reply whether it carries the post author's badge and how many pictures
-// it has, and whether a link leads to the rest. A reused row keeps its
-// views while the shape stays the same.
-type threadShape struct {
-	badges, pictures string
-	more             bool
 }
 
 // threadBox shows the nested replies a comment came with, and opens the
@@ -411,26 +417,24 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 	a := d.a
 	// The post's other changes, such as a like, leave the replies as they are.
 	postAuthor := core.NewMemo(cx, func() string { return d.feed.Get().Author.ID })
-	// lead is a reply's spans before its own text: its author, and the post
-	// author's badge or whom it answers.
-	lead := func(r backend.Reply, child backend.Reply) []backend.RichSpan {
-		return threadReplyLead(r.ID, postAuthor.Get(), child)
+	type replyShape struct {
+		badge    bool
+		pictures int
 	}
-	return dynamicShape(cx, func() threadShape {
+	children := core.NewMemoFunc(cx, func() []replyShape {
 		r := get()
-		badges := make([]byte, len(r.Children))
-		pictures := make([]byte, len(r.Children))
+		author := postAuthor.Get()
+		shapes := make([]replyShape, len(r.Children))
 		for i, child := range r.Children {
-			badges[i] = '0'
-			if slices.ContainsFunc(lead(r, child), func(s backend.RichSpan) bool { return s.Kind == backend.SpanAuthor }) {
-				badges[i] = '1'
-			}
-			pictures[i] = byte(min(len(child.Images), 255))
+			_, toAuthor := threadReplyTarget(r.ID, author, child)
+			shapes[i] = replyShape{badge: child.IsAuthor || toAuthor, pictures: len(child.Images)}
 		}
-		return threadShape{badges: string(badges), pictures: string(pictures), more: r.ChildrenHasMore}
-	}, func(cx *core.Scope, shape threadShape) core.Node {
+		return shapes
+	}, slices.Equal)
+	more := core.NewMemo(cx, func() bool { return get().ChildrenHasMore })
+	return core.Dynamic(func(cx *core.Scope) core.Node {
 		var kids []core.Node
-		for i := range len(shape.badges) {
+		for i, shape := range children.Get() {
 			child := func() backend.Reply {
 				if r := get(); i < len(r.Children) {
 					return r.Children[i]
@@ -439,7 +443,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 			}
 			spans := func() ([]backend.RichSpan, string) {
 				r, c := get(), child()
-				spans := lead(r, c)
+				spans := threadReplyLead(r.ID, postAuthor.Get(), c)
 				body := c.Rich
 				if len(body) == 0 && c.Content != "" {
 					body = []backend.RichSpan{{Kind: backend.SpanText, Text: c.Content}}
@@ -453,7 +457,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 			}
 			// A press on a reply answers it, and a long one opens its menu.
 			kids = append(kids, a.richText(cx, spans,
-				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface", alignAuthorBadges: shape.badges[i] == '1',
+				richOptions{size: textSecondary, lineHeight: threadLineHeight, class: "text-on-surface", alignAuthorBadges: shape.badge,
 					openLink: func(span backend.RichSpan) bool {
 						r := get()
 						if !isThreadPreviewLink(span, r.ID) {
@@ -470,11 +474,11 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 						c := child()
 						d.menu.Set(&c)
 					}}))
-			if n := int(shape.pictures[i]); n > 0 {
+			if n := shape.pictures; n > 0 {
 				kids = append(kids, a.threadPictures(cx, n, func() []backend.Image { return child().Images }))
 			}
 		}
-		if shape.more {
+		if more.Get() {
 			text := func() string {
 				if r := get(); r.ChildrenTotal > len(r.Children) {
 					return "查看全部 " + formatCount(r.ChildrenTotal) + " 条回复"
