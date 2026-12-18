@@ -820,17 +820,20 @@ func aggregateRating(o map[string]any, product bool) *backend.Rating {
 }
 
 func audienceRating(o map[string]any, owners bool) *backend.Rating {
-	r := backend.Rating{
-		Score: searchScore(o, "star_average_score", "rating_average_score"), Users: apiInt(o, "star_total_count"),
-		Detailed: apiInt(o, "v4_rating_total_count"),
-	}
-	sideField := "average_score"
+	var r backend.Rating
+	var sideField string
 	if owners {
 		r = backend.Rating{
 			Score: searchScore(o, "owner_star_average_score"), Owners: apiInt(o, "owner_star_total_count"),
 			Detailed: apiInt(o, "v4_rating_owner_total_count"), Owner: true,
 		}
 		sideField = "owner_average_score"
+	} else {
+		r = backend.Rating{
+			Score: searchScore(o, "star_average_score", "rating_average_score"), Users: apiInt(o, "star_total_count"),
+			Detailed: apiInt(o, "v4_rating_total_count"),
+		}
+		sideField = "average_score"
 	}
 	if r.Score == "" {
 		return nil
