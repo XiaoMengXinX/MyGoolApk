@@ -103,7 +103,7 @@ func (d *detail) splitView(cx *core.Scope) core.Node {
 		if w := d.a.postWidth.Get(); w > 0 {
 			return clamp(w)
 		}
-		return available() * 6 / 11
+		return clamp(available() * 6 / 11)
 	})
 	split := paneSplit{width: width, preferred: d.a.postWidth, clamp: clamp, save: func(w core.Points) {
 		d.a.local.PostWidth = w
