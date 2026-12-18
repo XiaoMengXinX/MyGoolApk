@@ -390,7 +390,12 @@ func TestFeedDetailNamesItsListAndLaterCommentPagesItsType(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"replies page=1 feedType=", "detail fromApi=/v6/main/indexV8?page=1", "replies page=2 feedType=feedArticle"}
+	resumed := &coolapkBackend{client: c, feedTypes: make(map[string]string)}
+	if _, err := resumed.Replies(t.Context(), backend.ReplyQuery{FeedID: "7", Page: 3}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"replies page=1 feedType=", "detail fromApi=/v6/main/indexV8?page=1", "replies page=2 feedType=feedArticle",
+		"detail fromApi=", "replies page=3 feedType=feedArticle"}
 	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("requests:\n%s", strings.Join(requests, "\n"))
 	}

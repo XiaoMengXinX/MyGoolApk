@@ -299,9 +299,20 @@ func (b *coolapkBackend) Replies(ctx context.Context, q backend.ReplyQuery) (bac
 		// before it knows the post's feedType.
 		var feedType string
 		if q.Page > 1 {
+			var ok bool
 			b.mu.Lock()
-			feedType = b.feedTypes[q.FeedID]
+			feedType, ok = b.feedTypes[id]
 			b.mu.Unlock()
+			if !ok {
+				// A client can resume a cursor in a new process.
+				feed, err := b.FeedDetail(ctx, backend.FeedDetailQuery{ID: id})
+				if err != nil {
+					return backend.ReplyPage{}, err
+				}
+				b.mu.Lock()
+				feedType = b.feedTypes[feed.ID]
+				b.mu.Unlock()
+			}
 		}
 		response, err = b.client.GetFeedRepliesWithCtx(ctx, numericID, feedType, list, listType, q.Sort == backend.RepliesAuthor)
 	}

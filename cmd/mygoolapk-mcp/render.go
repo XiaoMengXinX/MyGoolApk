@@ -354,6 +354,7 @@ func writeReply(d *doc, r backend.Reply) {
 			author += " [楼主]"
 		}
 		d.line("> 楼中楼 %s %s：%s", c.ID, author, oneLine(line))
+		writeImages(d, c.Images)
 	}
 	if r.ChildrenHasMore && r.ChildrenTotal <= len(r.Children) {
 		d.line("（用 get_reply_thread reply_id=%s 继续读取楼中楼）", r.ID)

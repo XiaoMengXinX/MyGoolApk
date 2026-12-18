@@ -35,7 +35,7 @@ func newServer(b backend.Backend, updates *updateChecker) *mcp.Server {
 	add(server, "hot_searches", "读取热门搜索词和各类热榜。", t.hotSearches)
 	add(server, "get_feed", "按 ID 读取一条动态、图文、问答或投票的完整内容，含图片、投票选项、点评和置顶评论。", t.getFeed)
 	add(server, "get_replies", "读取帖子下的内容。of：comments 评论（默认）、answers 问题的回答、opinions 投票的观点。"+
-		"sort：recent 最近回复（默认）、latest 最新发布、hot 热门、author 只看楼主、smart 合并楼主和热门各一页（后两种仅评论）。keyword 筛选本次读取的评论及随附楼中楼。", t.getReplies)
+		"sort：recent 最近回复（默认）、latest 最新发布、hot 热门、author 只看楼主、smart 合并楼主和热门各一页（后两种仅评论）。opinions 仅支持默认顺序。keyword 筛选本次读取的评论及随附楼中楼。", t.getReplies)
 	add(server, "get_reply_thread", "按评论 ID 分页读取楼中楼，keyword 筛选当前页。", t.getReplyThread)
 	add(server, "get_user", "按 UID 或用户名读取用户公开资料和主页卡片。", t.getUser)
 	add(server, "get_user_feeds", "读取用户发布的内容。kind：all 全部动态（默认）、articles 图文、qa 问答、pictures 酷图、ratings 点评、trades 二手。", t.getUserFeeds)
@@ -208,7 +208,7 @@ func (t tools) getFeed(ctx context.Context, in feedIn) (string, error) {
 type repliesIn struct {
 	ID      string `json:"id" jsonschema:"帖子 ID"`
 	Of      string `json:"of,omitempty" jsonschema:"comments、answers、opinions，默认 comments"`
-	Sort    string `json:"sort,omitempty" jsonschema:"recent、latest、hot、author、smart，默认 recent"`
+	Sort    string `json:"sort,omitempty" jsonschema:"recent、latest、hot、author、smart，默认 recent，opinions 仅支持 recent"`
 	Keyword string `json:"keyword,omitempty" jsonschema:"评论和随附楼中楼匹配任一词，空格分隔，仅用于 comments"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"上一页结果给出的 cursor"`
 }
@@ -232,6 +232,9 @@ func (t tools) getReplies(ctx context.Context, in repliesIn) (string, error) {
 	}
 	if of != backend.RepliesOfPost && (in.Sort == "smart" || in.Sort == "author" || strings.TrimSpace(in.Keyword) != "") {
 		return "", errors.New("smart、author 和 keyword 仅适用于 comments")
+	}
+	if of == backend.RepliesOfVote && in.Sort != "" && in.Sort != "recent" {
+		return "", errors.New("opinions 仅支持默认顺序 recent")
 	}
 	q := backend.ReplyQuery{FeedID: id, Of: of}
 	if in.Sort == "smart" {
@@ -411,7 +414,8 @@ func (t tools) page(ctx context.Context, link, title string, pos listPosition) (
 }
 
 type linkIn struct {
-	URL string `json:"url" jsonschema:"酷安链接"`
+	URL    string `json:"url" jsonschema:"酷安链接"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"搜索或列表上一页给出的 cursor"`
 }
 
 func (t tools) openLink(ctx context.Context, in linkIn) (string, error) {
@@ -426,11 +430,9 @@ func (t tools) openLink(ctx context.Context, in linkIn) (string, error) {
 	case backend.LinkProduct:
 		return t.getTopic(ctx, topicIn{ProductID: target.Param})
 	case backend.LinkSearch:
-		return t.search(ctx, searchIn{Query: target.Param, Type: "all"})
+		return t.search(ctx, searchIn{Query: target.Param, Type: "all", Cursor: in.Cursor})
 	case backend.LinkPage:
-		if serverList(target.Param) {
-			return t.page(ctx, target.Param, target.Title, listPosition{Page: 1})
-		}
+		return t.getPage(ctx, pageIn{URL: target.Param, Title: target.Title, Cursor: in.Cursor})
 	}
 	return "", fmt.Errorf("这个链接没有对应的酷安内容：%s", in.URL)
 }

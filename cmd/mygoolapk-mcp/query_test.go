@@ -10,8 +10,13 @@ import (
 
 type queryBackend struct {
 	backend.Backend
+	page    func(backend.PageQuery) backend.PageEntriesResult
 	search  func(backend.SearchQuery) backend.SearchPage
 	replies func(backend.ReplyQuery) backend.ReplyPage
+}
+
+func (b queryBackend) PageEntries(_ context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	return b.page(q), nil
 }
 
 func (b queryBackend) Search(_ context.Context, q backend.SearchQuery) (backend.SearchPage, error) {
@@ -103,14 +108,14 @@ func TestSmartReplies(t *testing.T) {
 			r.Children = []backend.Reply{{ID: "11", Content: "第一条"}}
 			return backend.ReplyPage{Replies: []backend.Reply{r}}
 		}
-		r.Children = []backend.Reply{{ID: "12", Content: "第二条"}}
+		r.Children = []backend.Reply{{ID: "12", Content: "第二条", Images: []backend.Image{{URL: "https://image.coolapk.com/test.jpg"}}}}
 		return backend.ReplyPage{Replies: []backend.Reply{r, {ID: "20", Content: "高赞评论"}},
 			HasMore: true, Cursor: backend.ListCursor{FirstItem: "a", LastItem: "b"}}
 	}}
 	in := repliesIn{ID: "42", Sort: "smart"}
 	got, err := (tools{b}).getReplies(t.Context(), in)
 	if err != nil || strings.Count(got, "更新说明") != 1 || !strings.Contains(got, "高赞评论") ||
-		!strings.Contains(got, "第一条") || !strings.Contains(got, "第二条") {
+		!strings.Contains(got, "第一条") || !strings.Contains(got, "第二条") || !strings.Contains(got, "https://image.coolapk.com/test.jpg") {
 		t.Fatalf("merged replies: %v, %s", err, got)
 	}
 	in.Cursor = nextCursor(t, got)
@@ -230,5 +235,38 @@ func TestRatingAudience(t *testing.T) {
 	in.Audience = "owners"
 	if _, err := client.getRatings(t.Context(), in); err == nil {
 		t.Fatal("returned overall rating for missing owners")
+	}
+}
+
+func TestOpenLinkContinuation(t *testing.T) {
+	cursor := encodeCursor(listPosition{Page: 2, Last: "last", Content: "/feed/list"})
+	b := queryBackend{
+		search: func(q backend.SearchQuery) backend.SearchPage {
+			if q.Page != 2 || q.Cursor.LastItem != "last" || q.Keyword != "酷安" {
+				t.Fatalf("search continuation: %+v", q)
+			}
+			return backend.SearchPage{}
+		},
+		page: func(q backend.PageQuery) backend.PageEntriesResult {
+			if q.Page != 2 || q.Cursor.LastItem != "last" || q.ContentURL != "/feed/list" {
+				t.Fatalf("list continuation: %+v", q)
+			}
+			return backend.PageEntriesResult{}
+		},
+	}
+	for _, url := range []string{"searchTab://all?keyword=酷安", "/page?url=V9_HOME_TAB_RANKING"} {
+		if _, err := (tools{b}).openLink(t.Context(), linkIn{URL: url, Cursor: cursor}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOpinionsUseDefaultOrder(t *testing.T) {
+	b := queryBackend{replies: func(q backend.ReplyQuery) backend.ReplyPage { return backend.ReplyPage{} }}
+	for _, sort := range []string{"", "recent", "hot", "latest"} {
+		_, err := (tools{b}).getReplies(t.Context(), repliesIn{ID: "42", Of: "opinions", Sort: sort})
+		if (err == nil) != (sort == "" || sort == "recent") {
+			t.Errorf("sort %q: %v", sort, err)
+		}
 	}
 }
