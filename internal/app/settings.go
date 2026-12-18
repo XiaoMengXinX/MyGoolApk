@@ -152,7 +152,7 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 			segmentedSetting(cx, "深色模式", []string{"系统", "浅色", "深色"}, mode.Get, setMode),
 			a.monetSetting(),
 			a.themeColorSetting(),
-			a.backgroundColorSetting(),
+			a.backgroundColorSetting(cx),
 			glassSetting,
 			navBarSetting,
 			settingsLabel("字体大小"),

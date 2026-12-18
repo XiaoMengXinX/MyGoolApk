@@ -48,7 +48,16 @@ func (local localState) backgroundChoice(os core.OS) backgroundMode {
 
 func colorTheme(os core.OS, local localState, system []schemeRole) *core.Theme {
 	if os == core.OSAndroid && local.Monet && len(system) != 0 {
-		return themeWith(system)
+		// The system's palette gives the accent; the background follows it
+		// unless the user chose white or a color of their own.
+		roles := slices.Clone(system)
+		switch local.backgroundChoice(os) {
+		case backgroundWhite:
+			roles = append(roles, schemeRole{"background", core.RGB(0xFFFFFF), core.RGB(0)}, schemeRole{"surface", core.RGB(0xFFFFFF), core.RGB(0)})
+		case backgroundCustom:
+			roles = append(roles, monetSurfaceRoles(local.BackgroundColor)...)
+		}
+		return themeWith(roles)
 	}
 	seed := local.ThemeColor
 	surfaces := schemeRoles
@@ -242,67 +251,65 @@ func colorSettingRow(title string, value func() string, swatch func() core.Color
 		icon(&symbols.ChevronRight, 24, "text-on-surface-variant")))
 }
 
-func (a *App) backgroundColorSetting() core.Node {
-	return core.Show{When: a.canChooseColors, Then: func(cx *core.Scope) core.Node {
-		mode := core.NewSignal(cx, a.local.backgroundChoice(cx.Env().OS()))
-		custom := core.NewSignal(cx, false)
-		save := func(choice backgroundMode) {
-			a.local.BackgroundMode = choice
-			mode.Set(choice)
-			a.saveLocalState()
-			a.applyColorTheme()
-			diaglog.Infof("appearance: background_mode=%s", choice)
+func (a *App) backgroundColorSetting(cx *core.Scope) core.Node {
+	mode := core.NewSignal(cx, a.local.backgroundChoice(cx.Env().OS()))
+	custom := core.NewSignal(cx, false)
+	save := func(choice backgroundMode) {
+		a.local.BackgroundMode = choice
+		mode.Set(choice)
+		a.saveLocalState()
+		a.applyColorTheme()
+		diaglog.Infof("appearance: background_mode=%s", choice)
+	}
+	selectMode := func(value string) {
+		choice := backgroundMode(value)
+		if choice == backgroundCustom {
+			diaglog.Infof("appearance: opened background color picker")
+			custom.Set(true)
+			return
 		}
-		selectMode := func(value string) {
-			choice := backgroundMode(value)
-			if choice == backgroundCustom {
-				diaglog.Infof("appearance: opened background color picker")
-				custom.Set(true)
-				return
-			}
-			save(choice)
+		save(choice)
+	}
+	var entry core.Node
+	if cx.Env().Desktop() {
+		menu := optionMenu(cx, "背景色", core.AlignEnd, backgroundChoices,
+			func() string { return string(mode.Get()) }, selectMode)
+		entry = listGroup(row(core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter, Gap: 8}, "",
+			label("背景色", textBody, 400, "text-on-surface"), spacer, menu))
+	} else {
+		open := core.NewSignal(cx, false)
+		close := func() { open.Set(false) }
+		rows := make([]core.Node, 0, len(backgroundChoices))
+		for _, choice := range backgroundChoices {
+			rows = append(rows, radioSetting(choice.label, func() bool { return string(mode.Get()) == choice.value }, func() {
+				close()
+				selectMode(choice.value)
+			}))
 		}
-		var entry core.Node
-		if cx.Env().Desktop() {
-			menu := optionMenu(cx, "背景色", core.AlignEnd, backgroundChoices,
-				func() string { return string(mode.Get()) }, selectMode)
-			entry = listGroup(row(core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(0, 16), AlignItems: core.AlignCenter, Gap: 8}, "",
-				label("背景色", textBody, 400, "text-on-surface"), spacer, menu))
-		} else {
-			open := core.NewSignal(cx, false)
-			close := func() { open.Set(false) }
-			rows := make([]core.Node, 0, len(backgroundChoices))
-			for _, choice := range backgroundChoices {
-				rows = append(rows, radioSetting(choice.label, func() bool { return string(mode.Get()) == choice.value }, func() {
-					close()
-					selectMode(choice.value)
-				}))
-			}
-			entry = core.Group{
-				colorSettingRow("背景色", func() string { return optionLabel(backgroundChoices, string(mode.Get())) },
-					func() core.Color { return 0 }, func() { open.Set(true) }),
-				a.bottomSheet(open.Get, close, label("背景色", textTitle, 500, "text-on-surface"),
-					core.View{Role: core.RoleRadioGroup, Label: "背景色", Children: []core.Node{listGroup(rows...)}}),
-			}
+		entry = core.Group{
+			colorSettingRow("背景色", func() string { return optionLabel(backgroundChoices, string(mode.Get())) },
+				func() core.Color { return 0 }, func() { open.Set(true) }),
+			a.bottomSheet(open.Get, close, label("背景色", textTitle, 500, "text-on-surface"),
+				core.View{Role: core.RoleRadioGroup, Label: "背景色", Children: []core.Node{listGroup(rows...)}}),
 		}
-		return core.Group{entry, sheetFor(custom.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
-			dismiss := func() {
-				cx.DismissKeyboard()
-				custom.Set(false)
-				diaglog.Infof("appearance: closed background color picker")
-			}
-			start := a.local.BackgroundColor
-			if start == 0 {
-				start = core.RGB(mintThemeRGB)
-			}
-			return a.bottomSheet(open, dismiss, appearanceColorPicker(cx, "自定义背景色", start,
-				textButton("取消", dismiss), func(color core.Color) {
-					a.local.BackgroundColor = color
-					save(backgroundCustom)
-					dismiss()
-				}))
-		})}
-	}}
+	}
+	return core.Group{entry, sheetFor(custom.Get, false, func(cx *core.Scope, _ bool, open func() bool) core.Node {
+		dismiss := func() {
+			cx.DismissKeyboard()
+			custom.Set(false)
+			diaglog.Infof("appearance: closed background color picker")
+		}
+		start := a.local.BackgroundColor
+		if start == 0 {
+			start = core.RGB(mintThemeRGB)
+		}
+		return a.bottomSheet(open, dismiss, appearanceColorPicker(cx, "自定义背景色", start,
+			textButton("取消", dismiss), func(color core.Color) {
+				a.local.BackgroundColor = color
+				save(backgroundCustom)
+				dismiss()
+			}))
+	})}
 }
 
 func (a *App) themeColorSheet(cx *core.Scope, open func() bool, close func()) core.Node {

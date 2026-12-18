@@ -186,3 +186,21 @@ func TestLiquidGlassSwitchKeepsAppearanceSettingsOpen(t *testing.T) {
 		t.Fatal("re-enabling Liquid Glass should restore the glass UI")
 	}
 }
+
+// With the system's colors, the accent stays the system's and the background
+// follows the choice: the system's, white, or a color of the user's own.
+func TestSystemColorsKeepTheBackgroundChoice(t *testing.T) {
+	system := []schemeRole{{"primary", core.RGB(0x175A85), core.RGB(0xA3CCED)}, {"surface", core.RGB(0xF3F7FB), core.RGB(0x101418)}}
+	follows := colorTheme(core.OSAndroid, localState{Monet: true}, system)
+	if follows.Light.Background != core.RGB(0xF3F7FB) {
+		t.Fatalf("followed background = %08X, want the system's", follows.Light.Background)
+	}
+	white := colorTheme(core.OSAndroid, localState{Monet: true, BackgroundMode: backgroundWhite}, system)
+	if white.Light.Background != core.RGB(0xFFFFFF) || white.Dark.Background != core.RGB(0) || white.Light.Accent != system[0].light {
+		t.Fatalf("white background with system colors = %08X/%08X, accent %08X", white.Light.Background, white.Dark.Background, white.Light.Accent)
+	}
+	custom := colorTheme(core.OSAndroid, localState{Monet: true, BackgroundMode: backgroundCustom, BackgroundColor: core.RGB(0xD71955)}, system)
+	if custom.Light.Background == follows.Light.Background || custom.Light.Accent != system[0].light {
+		t.Fatal("a custom background with system colors does not tint the surfaces or loses the system accent")
+	}
+}
