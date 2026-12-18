@@ -20,6 +20,8 @@
 
 `0010` batches only changed sizes for list rows, headers, footers and empty views ([PR #4960](https://github.com/nsgo-dev/nsgo/pull/4960)). A scroll that leaves the layout and bound rows in place can skip binding and placement while still checking row types, viewability and pagination thresholds.
 
+`0011` skips queued Android image decodes after a request changes or its view is deleted ([PR #4961](https://github.com/nsgo-dev/nsgo/pull/4961)). Static WebP goes directly to BitmapFactory. GIF and WebP with the animation flag keep the ImageDecoder path.
+
 When a fix cannot wait for upstream, export it here as `NNNN-<subject>.patch` with `git format-patch` from the NSGo version pinned in [`go.mod`](../../go.mod), and open the same change as an upstream PR. CI's [workspace setup](../../.github/actions/setup-workspace/action.yml) applies every `*.patch` in this folder in order with `git am`; for local work, apply them to the checkout that `go.work` selects. Drop a patch once the version `go.mod` pins contains it.
 
 A patch that changes the Android Java sources needs the Android runtime rebuilt, as described under [准备依赖目录](../../README.md#准备依赖目录). CI and Release already rebuild it.
