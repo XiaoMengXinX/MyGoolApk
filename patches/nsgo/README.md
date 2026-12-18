@@ -16,6 +16,8 @@
 
 `0008` ends the style transitions still moving the pages a back gesture takes ([PR #4947](https://github.com/nsgo-dev/nsgo/pull/4947)). Only started animators may write their final values. Going back soon after opening a page otherwise drew the page below at its covered offset for one frame as the gesture ended.
 
+`0009` keeps lists mounted while an outer list binds a row ([PR #4958](https://github.com/nsgo-dev/nsgo/pull/4958)). Multi-column feeds and horizontal recommendation strips mount their inner lists directly. The next layout pass fills their viewports.
+
 When a fix cannot wait for upstream, export it here as `NNNN-<subject>.patch` with `git format-patch` from the NSGo version pinned in [`go.mod`](../../go.mod), and open the same change as an upstream PR. CI's [workspace setup](../../.github/actions/setup-workspace/action.yml) applies every `*.patch` in this folder in order with `git am`; for local work, apply them to the checkout that `go.work` selects. Drop a patch once the version `go.mod` pins contains it.
 
 A patch that changes the Android Java sources needs the Android runtime rebuilt, as described under [准备依赖目录](../../README.md#准备依赖目录). CI and Release already rebuild it.

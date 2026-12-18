@@ -24,10 +24,8 @@ type entryLine struct {
 	topGap   core.Points
 	kind     backend.PostKind
 	columns  [][]bandTile
-	// Wide feeds virtualize each column. Reserve the full run's height
-	// until the lists mount, then use the mean for unmeasured cards.
-	virtual          bool
-	height, estimate core.Points
+	virtual  bool
+	estimate core.Points // mean height of the cards in a virtualized band
 }
 
 // A tile keeps its entry and the aspect ratio used to lay out its image.
@@ -526,7 +524,6 @@ func columnLines(entries []backend.PageEntry, width core.Points, cols int, kind 
 		}
 		run.columns[shortest] = append(run.columns[shortest], tile)
 		heights[shortest] += h + staggerGap
-		run.height = max(run.height, heights[shortest])
 		total += h
 		count++
 		run.estimate = total / core.Points(count)
@@ -695,19 +692,8 @@ func (a *App) cardBand(cx *core.Scope, line entryLine, getLine func() entryLine,
 			},
 		}
 	}
-	// NSGo collects the active lists while binding the outer row. Register
-	// the child lists after that pass so they participate in layout.
-	height := line.height + line.topGap
-	ready := core.NewSignal(cx, false)
-	cx.Post(func() {
-		if posts && offscreen != nil && offscreen() {
-			preload.start(cx, offscreen)
-		}
-		ready.Set(true)
-	})
-	return core.Show{When: ready.Get, Then: func(*core.Scope) core.Node {
-		return channelRow(getLine, core.Style{AlignItems: core.AlignStart, JustifyContent: core.JustifyCenter}, cols)
-	}, Else: func(*core.Scope) core.Node {
-		return core.View{Style: core.Style{Height: core.Pt(height)}}
-	}}
+	if posts && offscreen != nil && offscreen() {
+		preload.start(cx, offscreen)
+	}
+	return channelRow(getLine, core.Style{AlignItems: core.AlignStart, JustifyContent: core.JustifyCenter}, cols)
 }

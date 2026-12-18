@@ -1020,12 +1020,10 @@ func (a *App) recommendationStrip(cx *core.Scope, c *backend.Card, placement car
 			return card(cx, func() backend.CardItem { return c.Items[r.Index()] })
 		},
 	}
-	ready := core.NewSignal(cx, false)
-	cx.Post(func() { ready.Set(true) })
 	return sideScroll{
 		NativeWheel: true,
 		Style:       core.Style{Height: core.Pt(height + 24)},
-		Children:    []core.Node{core.Show{When: ready.Get, Then: func(*core.Scope) core.Node { return list }}},
+		Children:    []core.Node{list},
 	}
 }
 
