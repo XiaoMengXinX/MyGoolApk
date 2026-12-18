@@ -1,11 +1,12 @@
-From a86fcb924bc19fc487bcb93372bc22c709b5ffd1 Mon Sep 17 00:00:00 2001
+From bdd41f71a5f24da0ba2baf95ca4422539eb735a0 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 18 Dec 2026 15:50:28 +0800
-Subject: [PATCH 5/6] perf(android): blur only what lies near a backdrop
+Subject: [PATCH 5/8] perf(android): blur only what lies near a backdrop
 
 ---
  changelog.d/android-backdrop-near-rows.md     |   3 +
- .../android/java/dev/oneo/nsgo/Backdrop.java  | 507 ++++++++++++++----
+ changelog.d/android-backdrop-overflow.md      |   3 +
+ .../android/java/dev/oneo/nsgo/Backdrop.java  | 517 ++++++++++++++----
  .../android/java/dev/oneo/nsgo/NsgoView.java  |  24 +-
  .../java/dev/oneo/nsgo/ScrollEdges.java       |   5 +
  .../android/java/dev/oneo/nsgo/Scrolling.java |  32 ++
@@ -14,10 +15,11 @@ Subject: [PATCH 5/6] perf(android): blur only what lies near a backdrop
  .../testdata/backdrop/android/view/View.java  |   6 +
  .../backdrop/android/view/ViewGroup.java      |   2 +
  .../android/view/animation/Animation.java     |   3 +
- .../dev/oneo/nsgo/BackdropCycleCheck.java     | 184 ++++++-
+ .../dev/oneo/nsgo/BackdropCycleCheck.java     | 197 ++++++-
  .../zoomscroll/android/view/ViewGroup.java    |   4 +
- 12 files changed, 668 insertions(+), 120 deletions(-)
+ 13 files changed, 691 insertions(+), 123 deletions(-)
  create mode 100644 changelog.d/android-backdrop-near-rows.md
+ create mode 100644 changelog.d/android-backdrop-overflow.md
  create mode 100644 internal/platform/android/testdata/backdrop/android/view/animation/Animation.java
 
 diff --git a/changelog.d/android-backdrop-near-rows.md b/changelog.d/android-backdrop-near-rows.md
@@ -29,8 +31,17 @@ index 000000000..b8535004d
 +### Changed
 +
 +- Blur only what lies near each frosted view on Android, drawing less while lists scroll under it. (#4910 by @XiaoMengXinX)
+diff --git a/changelog.d/android-backdrop-overflow.md b/changelog.d/android-backdrop-overflow.md
+new file mode 100644
+index 000000000..9580e7823
+--- /dev/null
++++ b/changelog.d/android-backdrop-overflow.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Keep overflow and shadows in Android backdrop blurs when their views lie outside the sampled area. (#4956 by @XiaoMengXinX)
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java b/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
-index 902a80676..b61d57dbb 100644
+index 902a80676..6be6a21c4 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
 @@ -15,9 +15,11 @@ import android.graphics.drawable.Drawable;
@@ -466,7 +477,7 @@ index 902a80676..b61d57dbb 100644
  
                          openSeg = State.newSegment(w, h);
                          rc = openSeg.beginRecording();
-@@ -526,32 +624,229 @@ final class Backdrop {
+@@ -526,32 +624,230 @@ final class Backdrop {
              }
          }
  
@@ -557,7 +568,8 @@ index 902a80676..b61d57dbb 100644
 +                b = mapped.bottom;
 +            }
 +            boolean sized = w > 0 && h > 0;
-+            if (sized && (r <= region.left || l >= region.right || b <= region.top || t >= region.bottom)) {
++            if (sized && (r <= region.left || l >= region.right || b <= region.top || t >= region.bottom)
++                    && drawsWithinBounds(child)) {
 +                notes.add(OUT);
 +                return;
 +            }
@@ -688,20 +700,20 @@ index 902a80676..b61d57dbb 100644
                      state.clearCulled();
 -                    return true;
 +                    return REDRAW_ABOVE;
-+                }
+                 }
 +                for (int i = 0, n = state.offScreen.size(); i < n; i++) {
 +                    View child = state.offScreen.get(i);
 +                    if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
 +                        state.clearCulled();
 +                        return REDRAW_ABOVE;
 +                    }
-                 }
-             }
--            return false;
++                }
++            }
 +            int stale = STILL;
 +            for (int i = 0, n = state.culls.size(); i < n && stale != REDRAW_ABOVE; i++) {
 +                stale = Math.max(stale, state.culls.get(i).stale());
-+            }
+             }
+-            return false;
 +            if (stale != STILL) {
 +                state.clearCulled();
 +                state.alone = stale == REDRAW;
@@ -710,8 +722,26 @@ index 902a80676..b61d57dbb 100644
          }
  
          /**
+@@ -575,11 +871,14 @@ final class Backdrop {
+             return true;
+         }
+ 
++        private static boolean drawsWithinBounds(View child) {
++            if (Box.bleeds(child) || child.getZ() > 0) return false;
++            return !(child instanceof ViewGroup) || ((ViewGroup) child).getClipChildren() || Box.clips(child);
++        }
++
+         /** Whether child, drawing nothing outside its bounds, lies wholly outside state.window. */
+         private static boolean offScreen(View child, State state) {
+-            // What draws outside its bounds may still show.
+-            if (Box.bleeds(child) || child.getZ() > 0) return false;
+-            if (child instanceof ViewGroup && !((ViewGroup) child).getClipChildren() && !Box.clips(child)) return false;
++            if (!drawsWithinBounds(child)) return false;
+             RectF b = state.childBounds;
+             b.set(0, 0, child.getWidth(), child.getHeight());
+             state.childMatrix.set(child.getMatrix());
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index 2d006496c..60c6023f7 100644
+index 2d54fb844..05f3a4821 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 @@ -214,6 +214,25 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
@@ -910,7 +940,7 @@ index 000000000..94c11f69b
 +
 +public class Animation {}
 diff --git a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
-index 9c534769a..7ee4abd69 100644
+index 9c534769a..b45f8e164 100644
 --- a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
 +++ b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
 @@ -50,6 +50,9 @@ public final class BackdropCycleCheck {
@@ -1034,7 +1064,7 @@ index 9c534769a..7ee4abd69 100644
                      throw new AssertionError("scroll cover: scroll exposing edge did not trigger redraw");
                  }
              }
-@@ -747,6 +756,155 @@ public final class BackdropCycleCheck {
+@@ -747,6 +756,168 @@ public final class BackdropCycleCheck {
          Box.reset();
      }
  
@@ -1071,6 +1101,14 @@ index 9c534769a..7ee4abd69 100644
 +            rows[i] = new View("row-" + i, 0, i * 200, 1000, 200);
 +            list.addView(rows[i]);
 +        }
++        ViewGroup overflow = new ViewGroup("overflow", 0, 200, 1000, 100);
++        overflow.clipChildren = false;
++        View raised = new View("raised", 0, -100, 100, 50);
++        overflow.addView(raised);
++        list.addView(overflow);
++        View shadow = new View("shadow", 0, 181, 100, 50);
++        Box.bleeding.add(shadow);
++        list.addView(shadow);
 +        Container header = new Container("header", 0, 0, 1000, 150, host);
 +        View bar = new View("bar", 0, 0, 1000, 150);
 +        header.addView(bar);
@@ -1086,6 +1124,11 @@ index 9c534769a..7ee4abd69 100644
 +        RenderNode blur = find(root, "nsgo-backdrop-blur", new IdentityHashMap<>());
 +        if (blur == null) throw new AssertionError("near rows: no blur recorded");
 +        // The bar spans 0-150 and its blur reads 30 pixels past it.
++        for (View ink : new View[]{raised, shadow}) {
++            if (!reaches(blur, ink.displayList, new IdentityHashMap<>())) {
++                throw new AssertionError("near rows: the blur lost " + ink.tag + " outside its box");
++            }
++        }
 +        if (!reaches(blur, rows[0].displayList, new IdentityHashMap<>())) {
 +            throw new AssertionError("near rows: the row under the bar is missing from its blur");
 +        }
