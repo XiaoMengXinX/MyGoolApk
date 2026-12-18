@@ -44,6 +44,15 @@ func listPaneWidth(width core.Points) core.Points {
 	return min(max((width-railWidth)*0.4, 360), 480)
 }
 
+// The glass rail includes its safe area in its fixed width. The MD3 rail
+// adds the inset outside its full-width items.
+func railSpace(cx *core.Scope) core.Points {
+	if isGlassUI(cx) {
+		return railWidth
+	}
+	return railWidth + cx.Env().SafeArea().Left
+}
+
 func absPoints(x core.Points) core.Points {
 	if x < 0 {
 		return -x

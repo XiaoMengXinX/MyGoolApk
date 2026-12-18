@@ -26,11 +26,17 @@ type homeChannelPicker struct {
 }
 
 func newHomeChannelPicker(cx *core.Scope, a *App) *homeChannelPicker {
-	return &homeChannelPicker{
+	p := &homeChannelPicker{
 		a: a, config: defaultHomeChannelConfig(), open: core.NewSignal(cx, false), editing: core.NewSignal(cx, false),
 		draft:    core.NewSignalFunc(cx, []pageTab(nil), slices.Equal),
 		gridTabs: core.NewSignalFunc(cx, []pageTab(nil), slices.Equal),
 	}
+	cx.Effect(func() {
+		if a.tab.Get() != 0 && p.open.GetUntracked() {
+			p.close()
+		}
+	})
+	return p
 }
 
 func (p *homeChannelPicker) setDraft(tabs []pageTab) {
@@ -121,12 +127,14 @@ func (p *homeChannelPicker) view() core.Node {
 	panelMotion := core.Transition{Duration: 230 * time.Millisecond, Easing: emphasized, Properties: core.TransitionLayout}
 	collapsed := core.Style{MaxHeight: core.Pt(0)}
 	headerPad := core.Edges{Left: 16, Right: 4}
-	headerGap := core.Points(0)
+	headerGap, headerTop := core.Points(0), core.Points(4)
 	if glass {
 		headerPad = core.Edges{Left: 16, Right: 16, Top: 4, Bottom: 8}
-		headerGap = 8
+		headerGap, headerTop = 8, 8
 	}
-	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink, Padding: headerPad, Gap: headerGap}, "",
+	// Keep the spacing on the children so the panel can collapse to zero.
+	header := row(core.Style{AlignItems: core.AlignCenter, FlexShrink: core.NoShrink,
+		Padding: headerPad, Margin: core.Edges{Top: headerTop}, Gap: headerGap}, "",
 		core.Text{Content: "我的频道", Style: fill.Merge(textStyle(textTitle, 500)), Class: "text-on-surface"},
 		textButtonFunc(func() string {
 			if p.editing.Get() {
@@ -143,13 +151,12 @@ func (p *homeChannelPicker) view() core.Node {
 		}),
 		iconAction(&symbols.Close, "关闭全部频道", p.close))
 	panelClass := "bg-surface-container-low"
-	panelStyle := core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, CornerRadii: core.Corners{BottomLeft: 24, BottomRight: 24},
-		Padding: core.Edges{Top: 4, Bottom: 16}}
+	panelStyle := core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, CornerRadii: core.Corners{BottomLeft: 24, BottomRight: 24}}
 	backdrop := core.RGBA(0, 0.32)
 	if glass {
 		panelClass = ""
 		panelStyle = glassRegular(28, false).Merge(core.Style{
-			FlexShrink: core.NoShrink, Overflow: core.Hidden, Padding: core.Edges{Top: 8, Bottom: 16},
+			FlexShrink: core.NoShrink, Overflow: core.Hidden,
 		})
 		backdrop = core.RGBA(0, 0.22)
 	}
@@ -172,7 +179,7 @@ func (p *homeChannelPicker) view() core.Node {
 				}
 				return st
 			},
-			Children: []core.Node{header, core.Scroll{Style: core.Style{FlexShrink: core.Shrink(1)}, Children: []core.Node{
+			Children: []core.Node{header, core.Scroll{Style: core.Style{FlexShrink: core.Shrink(1), Margin: core.Edges{Bottom: 16}}, Children: []core.Node{
 				column(core.Style{Padding: core.Edges{Left: 16, Right: 16}, Gap: 8}, "",
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						tabs, editing := p.gridTabs.Get(), p.editing.Get()
@@ -197,7 +204,7 @@ func (p *homeChannelPicker) view() core.Node {
 			if glass {
 				gutter = glassBarGutter
 			}
-			return core.Presence{When: func() bool { return p.open.Get() && p.a.tab.Get() == 0 }, Wait: true, Then: func(cx *core.Scope) core.Node {
+			return core.Presence{When: p.open.Get, Wait: true, Then: func(cx *core.Scope) core.Node {
 				reduced := core.Untracked(cx, cx.Env().ReduceMotion)
 				entered := core.NewSignal(cx, reduced)
 				if !reduced {
@@ -220,18 +227,27 @@ func (p *homeChannelPicker) view() core.Node {
 					OnPress: func(core.PressEvent) { p.close() },
 				}
 				if frosted {
+					// The input surface opts into touches even under PointerEventsNone.
+					shield := core.Show{When: cx.Present, Then: func(*core.Scope) core.Node { return pageInputSurface() }}
 					// The blur sees the page only from a panel straight in
 					// the overlay, so the panel opens by its own height.
 					return core.Overlay{Label: "全部频道", Role: core.RoleDialog, OnCancel: p.close,
 						StyleFunc: func() core.Style {
-							st := core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100)}
+							var left core.Points
+							if p.a.wide() {
+								left = railSpace(cx)
+							}
+							width := env.Window().Width - left
 							if split {
-								st.Left = core.Pt(railWidth + env.SafeArea().Left)
-								st.Width = core.Pt(listPaneWidth(env.Window().Width))
+								width = listPaneWidth(env.Window().Width)
+							}
+							st := core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(left), Width: core.Pt(width), Height: core.Pct(100)}
+							if !cx.Present() {
+								st.PointerEvents = core.PointerEventsNone
 							}
 							return st
 						},
-						Children: []core.Node{pageInputSurface(), scrim, panel(func() core.Style {
+						Children: []core.Node{shield, scrim, panel(func() core.Style {
 							st := core.Style{Position: core.Absolute, Top: core.Pt(top()), Left: core.Pt(0), Right: core.Pt(0), Transition: panelMotion}
 							if !visible() {
 								st.MaxHeight = core.Pt(0)

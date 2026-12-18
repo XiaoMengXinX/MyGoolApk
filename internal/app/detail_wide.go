@@ -12,7 +12,7 @@ const detailSplitWidth = 2*detailColumnWidth + detailDivider
 const detailDivider core.Points = 0.5
 
 func detailPageWidth(cx *core.Scope) core.Points {
-	return min(cx.Env().Window().Width-railWidth, wideDetailMaxWidth)
+	return min(cx.Env().Window().Width-railSpace(cx), wideDetailMaxWidth)
 }
 
 // The combined list has the whole post above its first comment. Anchor

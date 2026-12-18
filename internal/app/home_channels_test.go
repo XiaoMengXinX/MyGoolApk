@@ -137,9 +137,10 @@ func TestFrostedChannelsCoverHomeOnly(t *testing.T) {
 	const width = 1200
 	app := nsgotest.Start(t, Root(func(_, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
 		return newFakeBackend(), nil
-	}), nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}, ReduceMotion: true}), nsgotest.Size(width, 800))
+	}), nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}}), nsgotest.Size(width, 800))
 	settle(app)
 	app.Press("role:button 全部频道")
+	app.FastForward(time.Second)
 	scrim := app.Find("id:home-channels-backdrop").WindowFrame()
 	if scrim.Origin.X != railWidth || scrim.Size.Width != listPaneWidth(width) {
 		t.Fatalf("backdrop outside Home: %+v", scrim)
@@ -149,4 +150,53 @@ func TestFrostedChannelsCoverHomeOnly(t *testing.T) {
 		t.Fatal("press reached the account button under the channel picker")
 	}
 	app.Press("role:button 关闭全部频道")
+	app.PressAt("role:button 账号", core.Point{X: 20, Y: 20})
+	settle(app)
+	app.Find("role:button 设置")
+}
+
+func TestFrostedChannelsLeaveRailUsable(t *testing.T) {
+	const inset = 24
+	for _, tc := range []struct {
+		name  string
+		width core.Points
+		wide  bool
+	}{
+		{"tablet", 720, false},
+		{"multi-column", 1200, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dir string
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				dir = cx.DataDir()
+				if err := writeLocalState(dir, localState{WideLayout: tc.wide}); err != nil {
+					t.Fatal(err)
+				}
+				return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+					return newFakeBackend(), nil
+				})(cx)
+			}, nsgotest.Size(tc.width, 800), nsgotest.Environment(core.Environment{
+				OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}, SafeArea: core.Edges{Left: inset}, ReduceMotion: true,
+			}))
+			settle(app)
+			app.Press("role:button 全部频道")
+			frame := app.Find("id:home-channels-backdrop").WindowFrame()
+			if frame.Origin.X != railWidth+inset || frame.Origin.X+frame.Size.Width != tc.width {
+				t.Fatalf("backdrop outside Home: %+v", frame)
+			}
+			app.Press("role:button 编辑")
+			app.Press("role:button 隐藏话题")
+			app.PressAt("role:tab 我的", core.Point{X: 32, Y: 18})
+			settle(app)
+			app.Find("role:button 设置")
+			if saved := loadLocalState(dir).HomeChannelOrder; len(saved) == 0 || slices.Contains(saved, "topics") {
+				t.Fatalf("channel changes lost on tab switch: %v", saved)
+			}
+			app.Press("role:tab 首页")
+			settle(app)
+			if app.Exists("id:home-channels-backdrop") {
+				t.Fatal("channel picker reopened on return to Home")
+			}
+		})
+	}
 }

@@ -1134,19 +1134,31 @@ func TestWideDetailRemembersPostWidth(t *testing.T) {
 
 func TestFoldableDetailSplitsPostAndComments(t *testing.T) {
 	const width = 840
+	env := core.Environment{OS: core.OSAndroid, ReduceMotion: true}
 	b := newFakeBackend()
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
 			t.Fatal(err)
 		}
 		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
-	}, nsgotest.Size(width, 700), nsgotest.Environment(core.Environment{OS: core.OSAndroid, ReduceMotion: true}))
+	}, nsgotest.Size(width, 700), nsgotest.Environment(env))
 	settle(app)
 	app.Press("role:button 查看帖子")
 	settle(app)
-	post := app.Find("id:post-column").WindowFrame()
-	comments := app.Find("id:post-bar").WindowFrame()
-	if post.Size.Width < detailColumnWidth || comments.Size.Width < detailColumnWidth {
-		t.Fatalf("post %v, comments %v, want both columns at least %v wide", post, comments, detailColumnWidth)
+	for _, left := range []core.Points{0, 24, 48, 0} {
+		env.SafeArea.Left = left
+		app.SetEnvironment(env)
+		settle(app)
+		if left == 48 {
+			if shows(app, "id:post-column") || !shows(app, "id:comments-start") {
+				t.Fatal("expected a single list when only 712dp remain beside the rail")
+			}
+			continue
+		}
+		post := app.Find("id:post-column").WindowFrame()
+		comments := app.Find("id:post-bar").WindowFrame()
+		if post.Size.Width < detailColumnWidth || comments.Size.Width < detailColumnWidth {
+			t.Fatalf("left inset %v: post %v, comments %v, want both columns at least %v wide", left, post, comments, detailColumnWidth)
+		}
 	}
 }
