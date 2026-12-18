@@ -116,7 +116,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 		// the tabs of a later one (the discovery's over the home's).
 		away := core.NewSignal(cx, a.tab.GetUntracked() != i)
 		sections[i] = core.View{
-			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Transition: fadeThrough},
+			Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0)},
 			StyleFunc: func() core.Style {
 				var s core.Style
 				if on() {
@@ -130,6 +130,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 					s.Left, s.Right, s.Visibility = core.Pct(100), core.Pct(-100), core.VisibilityHidden
 				} else {
 					s.Left, s.Right = core.Pt(0), core.Pt(0)
+					s.Transition = fadeThrough
 				}
 				return s
 			},
