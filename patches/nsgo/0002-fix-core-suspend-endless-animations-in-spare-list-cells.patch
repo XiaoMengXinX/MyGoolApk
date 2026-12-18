@@ -1,18 +1,29 @@
-From a885186486648d1d0ebf122659f3467679ae2b05 Mon Sep 17 00:00:00 2001
+From d21cd71c1542361e17d97ddcc79c9c4cef29b009 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 18 Dec 2026 15:50:27 +0800
-Subject: [PATCH 2/8] fix(core): suspend endless animations in spare list cells
+Date: Fri, 18 Dec 2026 23:15:52 +0800
+Subject: [PATCH] fix(core): suspend endless animations in spare list cells
 
 ---
+ changelog.d/interrupt-before-cell-reuse.md   |   3 +
  changelog.d/suspend-spare-cell-animations.md |   3 +
- core/animated.go                             | 140 +++++++++-
+ core/animated.go                             | 159 ++++++++++-
  core/list.go                                 |   2 +
- core/listspare_test.go                       | 262 +++++++++++++++++++
+ core/listspare_test.go                       | 277 +++++++++++++++++++
  docs/architecture/scrolling.md               |   2 +-
  internal/driver/animator.go                  |   4 +-
- 6 files changed, 406 insertions(+), 7 deletions(-)
+ 7 files changed, 443 insertions(+), 7 deletions(-)
+ create mode 100644 changelog.d/interrupt-before-cell-reuse.md
  create mode 100644 changelog.d/suspend-spare-cell-animations.md
 
+diff --git a/changelog.d/interrupt-before-cell-reuse.md b/changelog.d/interrupt-before-cell-reuse.md
+new file mode 100644
+index 000000000..7d139e819
+--- /dev/null
++++ b/changelog.d/interrupt-before-cell-reuse.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Keep interrupted loops stopped when a list reuses their cells. (#4881 by @XiaoMengXinX)
 diff --git a/changelog.d/suspend-spare-cell-animations.md b/changelog.d/suspend-spare-cell-animations.md
 new file mode 100644
 index 000000000..b462cd55a
@@ -23,7 +34,7 @@ index 000000000..b462cd55a
 +
 +- Stop endless animations in spare list cells, such as a loading row's spinner, until the cell shows a row again. (#4881 by @XiaoMengXinX)
 diff --git a/core/animated.go b/core/animated.go
-index dcbee3ce2..99b8c6483 100644
+index dcbee3ce2..9309aa245 100644
 --- a/core/animated.go
 +++ b/core/animated.go
 @@ -80,6 +80,10 @@ func (v *AnimatedValue) Read(cx *Scope, fn func(float64)) {
@@ -32,7 +43,7 @@ index dcbee3ce2..99b8c6483 100644
  	v.t.anim.add(o)
 +	switch o.Kind {
 +	case driver.AnimSet, driver.AnimStopValue, driver.AnimFlattenOffset, driver.AnimExtractOffset:
-+		v.t.anim.interruptSuspended(v.id)
++		v.t.anim.interruptLoop(v.id)
 +	}
  }
  
@@ -92,7 +103,7 @@ index dcbee3ce2..99b8c6483 100644
 +// it was suspended and has not ended: the platform no longer runs it and
 +// will not answer the stop.
 +func (r *AnimationRun) unsuspend() *animWait {
-+	delete(r.t.anim.endless, r)
++	r.untrackLoop()
 +	w := r.takeSuspension()
 +	if r.ended || r.noDone {
 +		return nil
@@ -129,26 +140,35 @@ index dcbee3ce2..99b8c6483 100644
  func (cx *Scope) StartAnimation(a *Animation, done func(finished bool)) *AnimationRun {
  	return cx.startAnimation(a, done, false)
  }
-@@ -422,6 +460,7 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless
+@@ -418,10 +456,14 @@ func (cx *Scope) Tween(from, to float64, c TimingConfig, update func(float64), d
+ // again, which tests need not wait for.
+ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless bool) *AnimationRun {
+ 	t := cx.tree()
++	if len(t.anim.loopByValue) != 0 {
++		animationValues(a, t.anim.interruptLoop)
++	}
+ 	forgotten := &atomic.Bool{}
  	r := &AnimationRun{t: t, noDone: done == nil, forgotten: forgotten}
  	reported := false
  	r.id = t.anim.wait(cx, func(e driver.Event) {
-+		delete(t.anim.endless, r)
++		r.untrackLoop()
  		r.ended = true
  		if r.cleanup != nil {
  			r.cleanup.remove()
-@@ -436,14 +475,27 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless
+@@ -436,11 +478,23 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless
  			done(e.Finished)
  		}
  	})
 +	r.resetID = r.id
  	t.anim.add(driver.AnimationOp{Kind: driver.AnimStart, ID: r.id, Animation: a, Endless: endless})
 +	if endless || driver.Endless(a) {
-+		r.anim, r.owner = a, cx.current()
-+		if t.anim.endless == nil {
-+			t.anim.endless = map[*AnimationRun]struct{}{}
++		for owner := cx.current(); owner != nil; owner = owner.parent {
++			if owner.park != nil {
++				r.anim, r.owner = a, cx.current()
++				t.anim.trackLoop(r)
++				break
++			}
 +		}
-+		t.anim.endless[r] = struct{}{}
 +	}
  	r.gcCleanup = goruntime.AddCleanup(r, forgetAnimRun, animForget{t: t, id: r.id, done: forgotten})
  	r.cleanup = cx.current().addCleanup(func() {
@@ -159,13 +179,7 @@ index dcbee3ce2..99b8c6483 100644
  		r.Stop()
  		r.forget()
  	})
-+	if len(t.anim.suspended) != 0 {
-+		animationValues(a, t.anim.interruptSuspended)
-+	}
- 	return r
- }
- 
-@@ -513,8 +565,12 @@ type animations struct {
+@@ -513,8 +567,12 @@ type animations struct {
  	nodes, requests uint32
  	ops             []driver.AnimationOp
  	waits           map[uint32]animWait
@@ -173,14 +187,14 @@ index dcbee3ce2..99b8c6483 100644
 -	forgotten       []uint32
 +	// endless are the runs that repeat forever, which a spare list cell
 +	// they run in stops until it shows a row again (suspend).
-+	endless   map[*AnimationRun]struct{}
-+	suspended map[uint32]*AnimationRun // by value, while the platform has no driver to interrupt
-+	forgetMu  sync.Mutex
-+	forgotten []uint32
++	endless     map[*AnimationRun]struct{}
++	loopByValue map[uint32]*AnimationRun
++	forgetMu    sync.Mutex
++	forgotten   []uint32
  }
  
  type animWait struct {
-@@ -564,6 +620,80 @@ func (a *animations) wait(cx *Scope, fn func(driver.Event)) uint32 {
+@@ -564,6 +622,97 @@ func (a *animations) wait(cx *Scope, fn func(driver.Event)) uint32 {
  	return a.requests
  }
  
@@ -193,18 +207,39 @@ index dcbee3ce2..99b8c6483 100644
 +	}
 +}
 +
-+func (a *animations) interruptSuspended(value uint32) {
-+	if r := a.suspended[value]; r != nil {
++func (a *animations) trackLoop(r *AnimationRun) {
++	if a.endless == nil {
++		a.endless = map[*AnimationRun]struct{}{}
++		a.loopByValue = map[uint32]*AnimationRun{}
++	}
++	a.endless[r] = struct{}{}
++	animationValues(r.anim, func(id uint32) { a.loopByValue[id] = r })
++}
++
++// A cell can go spare before the platform reports the interruption.
++// Stop tracking the loop now so suspend cannot save it for reuse.
++func (a *animations) interruptLoop(value uint32) {
++	if r := a.loopByValue[value]; r != nil {
 +		r.Stop()
 +	}
 +}
 +
++func (r *AnimationRun) untrackLoop() {
++	if r.anim == nil {
++		return
++	}
++	a := &r.t.anim
++	delete(a.endless, r)
++	animationValues(r.anim, func(id uint32) {
++		if a.loopByValue[id] == r {
++			delete(a.loopByValue, id)
++		}
++	})
++}
++
 +func (r *AnimationRun) takeSuspension() *animWait {
 +	w := r.suspended
-+	if w != nil {
-+		r.suspended = nil
-+		animationValues(r.anim, func(id uint32) { delete(r.t.anim.suspended, id) })
-+	}
++	r.suspended = nil
 +	return w
 +}
 +
@@ -219,10 +254,6 @@ index dcbee3ce2..99b8c6483 100644
 +		w := a.waits[r.id]
 +		delete(a.waits, r.id)
 +		r.suspended = &w
-+		if a.suspended == nil {
-+			a.suspended = make(map[uint32]*AnimationRun)
-+		}
-+		animationValues(r.anim, func(id uint32) { a.suspended[id] = r })
 +		a.add(driver.AnimationOp{Kind: driver.AnimStop, ID: r.id})
 +	}
 +}
@@ -282,7 +313,7 @@ index 0d8a7e0ca..cbdc9e699 100644
  
  // freeFrom frees the cells of rows count and after.
 diff --git a/core/listspare_test.go b/core/listspare_test.go
-index 831b26a69..e8632c08c 100644
+index 831b26a69..7d5a19449 100644
 --- a/core/listspare_test.go
 +++ b/core/listspare_test.go
 @@ -4,6 +4,9 @@ import (
@@ -295,7 +326,7 @@ index 831b26a69..e8632c08c 100644
  )
  
  // A list's rows read a slice by index in their bindings, as the tutorials' do: rows that go must not run with an index past the slice's end.
-@@ -217,3 +220,262 @@ func TestListSpareCellsTellReadersOutsideThem(t *testing.T) {
+@@ -217,3 +220,277 @@ func TestListSpareCellsTellReadersOutsideThem(t *testing.T) {
  		t.Error("a scope outside any list is spare")
  	}
  }
@@ -419,10 +450,20 @@ index 831b26a69..e8632c08c 100644
 +	}
 +}
 +
-+// A value can interrupt a suspended loop, or one that has already resumed.
++// An interruption can reach the platform in the very batch that parks the cell.
 +func TestListSpareCellsInterruptLoop(t *testing.T) {
-+	for _, op := range []string{"set", "stop", "replace", "resumed without callback"} {
-+		t.Run(op, func(t *testing.T) {
++	for _, tc := range []struct {
++		op     string
++		before bool
++	}{
++		{"set", false}, {"stop", false}, {"replace", false}, {"resumed without callback", false},
++		{"set", true}, {"stop", true}, {"replace", true},
++	} {
++		op, name := tc.op, tc.op
++		if tc.before {
++			name += " before parking"
++		}
++		t.Run(name, func(t *testing.T) {
 +			var count *Signal[int]
 +			var v *AnimatedValue
 +			var answers []bool
@@ -444,7 +485,9 @@ index 831b26a69..e8632c08c 100644
 +				commitAnimations(h, anim)
 +			}
 +			show(1)
-+			show(0)
++			if !tc.before {
++				show(0)
++			}
 +			switch op {
 +			case "set":
 +				v.Set(0.5)
@@ -456,6 +499,9 @@ index 831b26a69..e8632c08c 100644
 +				show(1)
 +				v.Stop()
 +				show(1)
++				show(0)
++			}
++			if tc.before {
 +				show(0)
 +			}
 +			show(1)

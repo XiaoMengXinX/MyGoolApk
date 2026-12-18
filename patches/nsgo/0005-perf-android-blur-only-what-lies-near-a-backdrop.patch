@@ -1,13 +1,14 @@
-From bdd41f71a5f24da0ba2baf95ca4422539eb735a0 Mon Sep 17 00:00:00 2001
+From bf5db6fb7dbd2bf4a304bb32bfb8d59d593be87b Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 18 Dec 2026 15:50:28 +0800
-Subject: [PATCH 5/8] perf(android): blur only what lies near a backdrop
+Date: Fri, 18 Dec 2026 23:15:53 +0800
+Subject: [PATCH] perf(android): blur only what lies near a backdrop
 
 ---
  changelog.d/android-backdrop-near-rows.md     |   3 +
  changelog.d/android-backdrop-overflow.md      |   3 +
- .../android/java/dev/oneo/nsgo/Backdrop.java  | 517 ++++++++++++++----
- .../android/java/dev/oneo/nsgo/NsgoView.java  |  24 +-
+ changelog.d/android-nested-blur-redraw.md     |   3 +
+ .../android/java/dev/oneo/nsgo/Backdrop.java  | 539 ++++++++++++++----
+ .../android/java/dev/oneo/nsgo/NsgoView.java  |  41 +-
  .../java/dev/oneo/nsgo/ScrollEdges.java       |   5 +
  .../android/java/dev/oneo/nsgo/Scrolling.java |  32 ++
  .../backdrop/android/graphics/Matrix.java     |   6 +
@@ -15,11 +16,12 @@ Subject: [PATCH 5/8] perf(android): blur only what lies near a backdrop
  .../testdata/backdrop/android/view/View.java  |   6 +
  .../backdrop/android/view/ViewGroup.java      |   2 +
  .../android/view/animation/Animation.java     |   3 +
- .../dev/oneo/nsgo/BackdropCycleCheck.java     | 197 ++++++-
+ .../dev/oneo/nsgo/BackdropCycleCheck.java     | 247 +++++++-
  .../zoomscroll/android/view/ViewGroup.java    |   4 +
- 13 files changed, 691 insertions(+), 123 deletions(-)
+ 14 files changed, 763 insertions(+), 143 deletions(-)
  create mode 100644 changelog.d/android-backdrop-near-rows.md
  create mode 100644 changelog.d/android-backdrop-overflow.md
+ create mode 100644 changelog.d/android-nested-blur-redraw.md
  create mode 100644 internal/platform/android/testdata/backdrop/android/view/animation/Animation.java
 
 diff --git a/changelog.d/android-backdrop-near-rows.md b/changelog.d/android-backdrop-near-rows.md
@@ -40,8 +42,17 @@ index 000000000..9580e7823
 +### Fixed
 +
 +- Keep overflow and shadows in Android backdrop blurs when their views lie outside the sampled area. (#4956 by @XiaoMengXinX)
+diff --git a/changelog.d/android-nested-blur-redraw.md b/changelog.d/android-nested-blur-redraw.md
+new file mode 100644
+index 000000000..275eb567c
+--- /dev/null
++++ b/changelog.d/android-nested-blur-redraw.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Refresh nested Android blurs when the frosted surface behind them changes. (#4910 by @XiaoMengXinX)
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java b/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
-index 902a80676..6be6a21c4 100644
+index 902a80676..9786b864d 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Backdrop.java
 @@ -15,9 +15,11 @@ import android.graphics.drawable.Drawable;
@@ -72,7 +83,7 @@ index 902a80676..6be6a21c4 100644
      }
  
      /** Hooks back into the ViewGroup's own super drawing methods. */
-@@ -80,14 +90,19 @@ final class Backdrop {
+@@ -80,14 +90,37 @@ final class Backdrop {
          }
      }
  
@@ -95,10 +106,28 @@ index 902a80676..6be6a21c4 100644
 -        return Build.VERSION.SDK_INT >= 31 && state != null && Api31.moved(container, (Api31.State) state);
 +    static int moved(ViewGroup container, Object state) {
 +        return Build.VERSION.SDK_INT >= 31 && state != null ? Api31.moved(container, (Api31.State) state) : STILL;
++    }
++
++    /** A nested blur can sample a bar's old RenderNode even when nothing
++     * crossed its own sampling bounds. Refresh it with the bar. */
++    static int redrawMoved(ViewGroup g, Object state, Iterable<ViewGroup> containers) {
++        int change = moved(g, state);
++        if (change == REDRAW_ABOVE || (change == REDRAW && ((Api31.State) state).nested)) {
++            for (ViewGroup child : containers) {
++                for (View v = child; v.getParent() instanceof ViewGroup; v = (ViewGroup) v.getParent()) {
++                    if (v.getParent() == g) {
++                        child.invalidate();
++                        break;
++                    }
++                }
++            }
++        }
++        if (change == REDRAW) g.invalidate();
++        return change;
      }
  
      /** Draws container with its children's backdrop filters on hardware canvases from API 31; before it, on software canvases and when no child or descendant has a backdrop filter, it is cb.superDraw. */
-@@ -108,31 +123,138 @@ final class Backdrop {
+@@ -108,31 +141,140 @@ final class Backdrop {
      private static final class Api31 {
          private Api31() {}
  
@@ -231,6 +260,8 @@ index 902a80676..6be6a21c4 100644
 +            /** The source the containers above last handed down, which the container draws from when moved has it draw again alone. */
 +            Source retained;
 +            boolean alone;
++            /** A descendant received a source containing one of this container's blurs. */
++            boolean nested;
              final Path tempPath = new Path();
              final Rect tempBounds = new Rect();
              final RectF tempRect = new RectF();
@@ -244,7 +275,7 @@ index 902a80676..6be6a21c4 100644
              /** The window's area in the container's child coordinates, and what finding it and a child's bounds there take. */
              final RectF window = new RectF();
              final RectF childBounds = new RectF();
-@@ -142,13 +264,9 @@ final class Backdrop {
+@@ -142,13 +284,9 @@ final class Backdrop {
  
              // Each draw pass records into fresh RenderNodes rather than pooling
              // across frames: an un-invalidated descendant keeps a cached
@@ -261,7 +292,7 @@ index 902a80676..6be6a21c4 100644
              static RenderNode newSegment(int w, int h) {
                  RenderNode n = new RenderNode("nsgo-backdrop-seg");
                  n.setPosition(0, 0, w, h);
-@@ -166,10 +284,12 @@ final class Backdrop {
+@@ -166,10 +304,12 @@ final class Backdrop {
              void clearCulled() {
                  cover = null;
                  offScreen.clear();
@@ -274,7 +305,7 @@ index 902a80676..6be6a21c4 100644
                  clearCulled();
              }
          }
-@@ -192,7 +312,7 @@ final class Backdrop {
+@@ -192,7 +332,7 @@ final class Backdrop {
              if ((sx | sy) != 0) parentToChild.postTranslate(sx, sy);
              Matrix nextToLocal = new Matrix(source.toLocal);
              nextToLocal.postConcat(parentToChild);
@@ -283,7 +314,7 @@ index 902a80676..6be6a21c4 100644
          }
  
          static Object forwardContainerBackground(ViewGroup container, State state, View child) {
-@@ -207,27 +327,25 @@ final class Backdrop {
+@@ -207,27 +347,25 @@ final class Backdrop {
                  return inherited != null ? forward(inherited, child) : null;
              }
              RectF accumBounds = new RectF(0, 0, w, h);
@@ -327,7 +358,7 @@ index 902a80676..6be6a21c4 100644
          }
  
          static void release(Object state) {
-@@ -252,6 +370,13 @@ final class Backdrop {
+@@ -252,6 +390,14 @@ final class Backdrop {
  
          static void drawContainer(ViewGroup container, Canvas canvas, Host host, Callbacks cb, State state) {
              state.clearCulled();
@@ -338,10 +369,11 @@ index 902a80676..6be6a21c4 100644
 +                passed = state.retained;
 +            }
 +            state.alone = false;
++            state.nested = false;
              if (state.drawing) {
                  // Re-entrancy guard: prevent any infinite recursion.
                  cb.superDraw(canvas);
-@@ -298,27 +423,24 @@ final class Backdrop {
+@@ -298,27 +444,24 @@ final class Backdrop {
              int body = Box.begin(canvas, container);
              state.drawing = true;
              try {
@@ -378,7 +410,7 @@ index 902a80676..6be6a21c4 100644
                  int children = Box.children(rc, container);
                  rc.enableZ();
  
-@@ -336,6 +458,7 @@ final class Backdrop {
+@@ -336,6 +479,7 @@ final class Backdrop {
                      if (!needsBlur && !needsDesc) {
                          if (oi < lastNeed) {
                              cb.drawChild(rc, child, drawingTime);
@@ -386,7 +418,7 @@ index 902a80676..6be6a21c4 100644
                          } else {
                              canvas.enableZ();
                              cb.drawChild(canvas, child, drawingTime);
-@@ -349,26 +472,9 @@ final class Backdrop {
+@@ -349,26 +493,9 @@ final class Backdrop {
                      if (children >= 0) rc.restoreToCount(children);
                      openSeg.endRecording();
                      canvas.drawRenderNode(openSeg);
@@ -415,7 +447,7 @@ index 902a80676..6be6a21c4 100644
                      RenderNode childBlur = null;
                      Matrix childToParent = null;
                      Matrix parentToChild = null;
-@@ -407,7 +513,11 @@ final class Backdrop {
+@@ -407,7 +534,11 @@ final class Backdrop {
                                      RecordingCanvas bc = blurred.beginRecording();
                                      if (scaled) bc.scale(sx, sy);
                                      bc.translate(-blurLeft, -blurTop);
@@ -428,7 +460,7 @@ index 902a80676..6be6a21c4 100644
                                      blurred.endRecording();
                                      if (scaled) {
                                          RecordingCanvas oc = childBlur.beginRecording();
-@@ -432,7 +542,12 @@ final class Backdrop {
+@@ -432,7 +563,12 @@ final class Backdrop {
                      }
  
                      Matrix sampleTransform = childBlur != null && spec.glass == 0 ? parentToChild : null;
@@ -442,7 +474,7 @@ index 902a80676..6be6a21c4 100644
                      if (needsDesc) {
                          if (childToParent == null) {
                              childToParent = new Matrix(child.getMatrix());
-@@ -444,18 +559,7 @@ final class Backdrop {
+@@ -444,18 +580,8 @@ final class Backdrop {
                              Matrix toChildContent = new Matrix(parentToChild);
                              int csx = child.getScrollX(), csy = child.getScrollY();
                              if ((csx | csy) != 0) toChildContent.postTranslate(csx, csy);
@@ -458,11 +490,12 @@ index 902a80676..6be6a21c4 100644
 -                                forChild = withBlur;
 -                            }
 -                            host.setInherited(child, new Source(forChild, toChildContent, new RectF(accumBounds)));
++                            if (!state.culls.isEmpty()) state.nested = true;
 +                            host.setInherited(child, new Source(drawn, drawn.steps.size(), toChildContent, new RectF(accumBounds)));
                          }
                      }
  
-@@ -479,13 +583,7 @@ final class Backdrop {
+@@ -479,13 +605,7 @@ final class Backdrop {
                          if (childClip >= 0) cs.restoreToCount(childClip);
                          childSeg.endRecording();
                          canvas.drawRenderNode(childSeg);
@@ -477,7 +510,7 @@ index 902a80676..6be6a21c4 100644
  
                          openSeg = State.newSegment(w, h);
                          rc = openSeg.beginRecording();
-@@ -526,32 +624,230 @@ final class Backdrop {
+@@ -526,32 +646,230 @@ final class Backdrop {
              }
          }
  
@@ -685,13 +718,13 @@ index 902a80676..6be6a21c4 100644
                      || !hides(cover, container, w, h))) {
                  state.clearCulled();
 -                return true;
--            }
++                return REDRAW_ABOVE;
+             }
 -            if (state.offScreen.isEmpty()) return false;
 -            if (!window(container, state)) {
 -                state.clearCulled();
 -                return true;
-+                return REDRAW_ABOVE;
-             }
+-            }
 -            for (int i = 0, n = state.offScreen.size(); i < n; i++) {
 -                View child = state.offScreen.get(i);
 -                if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
@@ -700,20 +733,20 @@ index 902a80676..6be6a21c4 100644
                      state.clearCulled();
 -                    return true;
 +                    return REDRAW_ABOVE;
-                 }
++                }
 +                for (int i = 0, n = state.offScreen.size(); i < n; i++) {
 +                    View child = state.offScreen.get(i);
 +                    if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
 +                        state.clearCulled();
 +                        return REDRAW_ABOVE;
 +                    }
-+                }
-+            }
+                 }
+             }
+-            return false;
 +            int stale = STILL;
 +            for (int i = 0, n = state.culls.size(); i < n && stale != REDRAW_ABOVE; i++) {
 +                stale = Math.max(stale, state.culls.get(i).stale());
-             }
--            return false;
++            }
 +            if (stale != STILL) {
 +                state.clearCulled();
 +                state.alone = stale == REDRAW;
@@ -722,7 +755,7 @@ index 902a80676..6be6a21c4 100644
          }
  
          /**
-@@ -575,11 +871,14 @@ final class Backdrop {
+@@ -575,11 +893,14 @@ final class Backdrop {
              return true;
          }
  
@@ -741,7 +774,7 @@ index 902a80676..6be6a21c4 100644
              b.set(0, 0, child.getWidth(), child.getHeight());
              state.childMatrix.set(child.getMatrix());
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index 2d54fb844..05f3a4821 100644
+index 2d54fb844..7b3d4df02 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 @@ -214,6 +214,25 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
@@ -770,20 +803,42 @@ index 2d54fb844..05f3a4821 100644
          @Override
          public void setInherited(View child, Object source) {
              Object state = backdropStateOf(child);
-@@ -455,9 +474,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -455,8 +474,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
       */
      private final ViewTreeObserver.OnPreDrawListener backdropMoves = () -> {
          for (ViewGroup g : backdropAncestors) {
 -            if (Backdrop.moved(g, backdropStateOf(g))) {
-+            int moved = Backdrop.moved(g, backdropStateOf(g));
-+            if (moved == Backdrop.REDRAW_ABOVE) {
-                 redrawBackdropsWithin(g);
+-                redrawBackdropsWithin(g);
++            if (Backdrop.redrawMoved(g, backdropStateOf(g), backdropAncestors) == Backdrop.REDRAW_ABOVE) {
                  redrawBackdrops(g);
-+            } else if (moved == Backdrop.REDRAW) {
-+                g.invalidate();
              }
          }
-         return true;
+@@ -706,25 +724,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+         }
+     }
+ 
+-    /**
+-     * Redraws the backdrop containers inside g. A container that brings back
+-     * children it had culled, or that a cover stopped hiding, draws a new
+-     * source, but the containers inside it keep blurring the one they
+-     * recorded until they draw again.
+-     */
+-    private void redrawBackdropsWithin(ViewGroup g) {
+-        for (ViewGroup d : backdropAncestors) {
+-            if (d == g) continue;
+-            for (ViewParent p = d.getParent(); p instanceof View; p = p.getParent()) {
+-                if (p == g) {
+-                    d.invalidate();
+-                    break;
+-                }
+-                if (p == this) break;
+-            }
+-        }
+-    }
+-
+     /** Rebuilds the set of containers holding a backdrop-filtered descendant, letting the new ones draw and releasing what those that no longer hold one kept. */
+     private void updateBackdropAncestors() {
+         boolean wasEmpty = backdropAncestors.isEmpty();
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java b/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java
 index 748ff361d..9629f971d 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/ScrollEdges.java
@@ -940,7 +995,7 @@ index 000000000..94c11f69b
 +
 +public class Animation {}
 diff --git a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
-index 9c534769a..b45f8e164 100644
+index 9c534769a..e000f5883 100644
 --- a/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
 +++ b/internal/platform/android/testdata/backdrop/dev/oneo/nsgo/BackdropCycleCheck.java
 @@ -50,6 +50,9 @@ public final class BackdropCycleCheck {
@@ -964,16 +1019,17 @@ index 9c534769a..b45f8e164 100644
      public static void main(String[] args) {
          testInheritedDropOnDirectInvalidation();
          testSiblingVisibilityShiftWithCachedDescendant();
-@@ -73,6 +80,8 @@ public final class BackdropCycleCheck {
+@@ -73,6 +80,9 @@ public final class BackdropCycleCheck {
          testGlassInChildCoordinates();
          testCoverAccountsForScrollOffset();
          testOffScreenUnclippedViewGroupChild();
 +        testBlurDrawsOnlyRowsNearIt();
++        testNestedBlurFollowsBar();
 +        testBlurFollowsWhatItWalkedInto();
          System.out.println("ok");
      }
  
-@@ -359,9 +368,9 @@ public final class BackdropCycleCheck {
+@@ -359,9 +369,9 @@ public final class BackdropCycleCheck {
              if (!reaches(root, list.displayList, new IdentityHashMap<>())) {
                  throw new AssertionError(name + ": the shown page lost its list");
              }
@@ -985,7 +1041,7 @@ index 9c534769a..b45f8e164 100644
                  throw new AssertionError(name + ": the row moved the left page on screen and keeps it left out");
              }
          }
-@@ -386,9 +395,9 @@ public final class BackdropCycleCheck {
+@@ -386,9 +396,9 @@ public final class BackdropCycleCheck {
          Box.covering.add(page);
  
          stack.updateDisplayListIfDirty();
@@ -997,7 +1053,7 @@ index 9c534769a..b45f8e164 100644
              throw new AssertionError("cover: the top page moved and the page under it stays undrawn");
          }
          Box.reset();
-@@ -480,13 +489,13 @@ public final class BackdropCycleCheck {
+@@ -480,13 +490,13 @@ public final class BackdropCycleCheck {
              else if (mode == 1) stack.visibility = View.INVISIBLE;
              else window.visibility = View.GONE;
              page.matrix.postTranslate(40, 0);
@@ -1013,7 +1069,7 @@ index 9c534769a..b45f8e164 100644
                  throw new AssertionError("hidden mode " + mode + ": stale cover was not cleared");
              }
              Box.reset();
-@@ -510,11 +519,11 @@ public final class BackdropCycleCheck {
+@@ -510,11 +520,11 @@ public final class BackdropCycleCheck {
              stack.updateDisplayListIfDirty();
              stack.width = 0;
              page.matrix.postTranslate(40, 0);
@@ -1027,7 +1083,7 @@ index 9c534769a..b45f8e164 100644
                  throw new AssertionError("zero-size: stale cover was not cleared");
              }
              Box.reset();
-@@ -558,7 +567,7 @@ public final class BackdropCycleCheck {
+@@ -558,7 +568,7 @@ public final class BackdropCycleCheck {
                  host.ancestors.add(stack);
              }
              page.matrix.postTranslate(40, 0);
@@ -1036,7 +1092,7 @@ index 9c534769a..b45f8e164 100644
                  throw new AssertionError("early return " + kind + ": stale cover survived drawContainer");
              }
              Box.reset();
-@@ -582,11 +591,11 @@ public final class BackdropCycleCheck {
+@@ -582,11 +592,11 @@ public final class BackdropCycleCheck {
  
              row.updateDisplayListIfDirty();
              window.matrix.setScale(0f, 1f);
@@ -1050,7 +1106,7 @@ index 9c534769a..b45f8e164 100644
                  throw new AssertionError("singular matrix: repeated moved() would loop invalidate() every frame");
              }
              Box.reset();
-@@ -695,11 +704,11 @@ public final class BackdropCycleCheck {
+@@ -695,11 +705,11 @@ public final class BackdropCycleCheck {
                          + (underDrawn ? "drawn while covered" : "dropped while exposed by scroll"));
              }
              if (aligned) {
@@ -1064,7 +1120,7 @@ index 9c534769a..b45f8e164 100644
                      throw new AssertionError("scroll cover: scroll exposing edge did not trigger redraw");
                  }
              }
-@@ -747,6 +756,168 @@ public final class BackdropCycleCheck {
+@@ -747,6 +757,217 @@ public final class BackdropCycleCheck {
          Box.reset();
      }
  
@@ -1226,6 +1282,55 @@ index 9c534769a..b45f8e164 100644
 +            header.invalidate();
 +            page.updateDisplayListIfDirty();
 +            if (moved(header, header.state)) throw new AssertionError(name + ": a redrawn bar must draw again");
++        }
++        Box.reset();
++    }
++
++    // A row leaves the bar's blur without crossing the smaller blur's own
++    // sampling bounds. The smaller blur still samples the bar's recording.
++    private static void testNestedBlurFollowsBar() {
++        Box.reset();
++        TestHost host = new TestHost();
++        ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
++        Container page = new Container("page", 0, 0, 1000, 2000, host);
++        Rows list = new Rows("list", 0, 0, 1000, 2000);
++        View row = new View("row", 0, 0, 1000, 60);
++        Container header = new Container("header", 0, 0, 1000, 160, host);
++        View bar = new View("bar", 0, 0, 1000, 160);
++        Container inner = new Container("inner", 0, 80, 1000, 60, host);
++        View button = new View("button", 0, 0, 1000, 60);
++        window.addView(page);
++        page.addView(list);
++        list.addView(row);
++        page.addView(header);
++        header.addView(bar);
++        header.addView(inner);
++        inner.addView(button);
++        host.specs.put(bar, new BackdropMath.Spec(null, 10f));
++        host.specs.put(button, new BackdropMath.Spec(null, 4f));
++        host.ancestors.add(page);
++        host.ancestors.add(header);
++        host.ancestors.add(inner);
++        page.updateDisplayListIfDirty();
++        RenderNode old = find(header.displayList, "nsgo-backdrop-blur", new IdentityHashMap<>());
++        if (!reaches(inner.displayList, old, new IdentityHashMap<>())
++                || !reaches(old, row.displayList, new IdentityHashMap<>())) {
++            throw new AssertionError("nested blur did not start with the row under the bar");
++        }
++
++        row.matrix.postTranslate(0, -200);
++        if (Backdrop.redrawMoved(header, header.state, java.util.Arrays.asList(page, header, inner)) != Backdrop.REDRAW
++                || page.isDirty()) {
++            throw new AssertionError("the bar should refresh without redrawing the page");
++        }
++        header.updateDisplayListIfDirty();
++        RenderNode current = find(header.displayList, "nsgo-backdrop-blur", new IdentityHashMap<>());
++        if (current == old || reaches(current, row.displayList, new IdentityHashMap<>())) {
++            throw new AssertionError("bar still draws the row that moved away");
++        }
++        if (!reaches(inner.displayList, current, new IdentityHashMap<>())
++                || reaches(inner.displayList, old, new IdentityHashMap<>())) {
++            throw new AssertionError("nested blur kept the previous bar recording");
 +        }
 +        Box.reset();
 +    }
