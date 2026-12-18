@@ -169,6 +169,15 @@ func (a *App) preferencesPage(cx *core.Scope) core.Node {
 	mode := core.NewSignal(cx, a.local.ViewerMode.effective())
 	modes := []viewerMode{viewerStandard, viewerFull, viewerAdaptive}
 	clipboardLink := core.NewSignal(cx, a.local.OpenClipboardLink)
+	// Only where the platform can show HDR photos does the choice exist.
+	var hdrSetting core.Node = core.Group{}
+	if a.nativeHDR {
+		hdrSetting = toggleOptionRow("HDR显示", "关闭后以普通亮度显示，隐藏HDR标识。", a.hdrDisplay.Get, nil, func(on bool) {
+			a.hdrDisplay.Set(on)
+			a.local.HDRDisplay = on
+			a.saveLocalState()
+		})
+	}
 	return a.screen(titled("偏好设置"), nil,
 		core.Scroll{Style: fill, Children: []core.Node{column(core.Style{Padding: core.Edges{Top: 8, Right: 16, Left: 16}, Gap: 8}, "",
 			settingsLabel("内容显示"),
@@ -200,11 +209,7 @@ func (a *App) preferencesPage(cx *core.Scope) core.Node {
 					a.saveLocalState()
 				}),
 			listGroup(
-				toggleOptionRow("HDR显示", "关闭后以普通亮度显示，隐藏HDR标识。", a.hdrDisplay.Get, nil, func(on bool) {
-					a.hdrDisplay.Set(on)
-					a.local.HDRDisplay = on
-					a.saveLocalState()
-				}),
+				hdrSetting,
 				toggleRow(nil, "实况音频", audio.Get, func(on bool) {
 					audio.Set(on)
 					a.local.LivePhotoAudio = on

@@ -322,7 +322,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				selected := func() bool { return current.Get() == i }
 				if isHDRPhoto(im.URL) {
 					ahead := 0
-					if a.hdrDisplay.GetUntracked() && a.nativeHDR {
+					if core.Untracked(a.cx, a.showsHDR) {
 						ahead = hdrAhead
 					}
 					selected = func() bool {
@@ -759,7 +759,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		}
 		return []core.Node{picture}, nil
 	}
-	if isHDRPhoto(im.URL) && a.hdrDisplay.GetUntracked() && a.nativeHDR {
+	if isHDRPhoto(im.URL) && core.Untracked(a.cx, a.showsHDR) {
 		return a.viewerHDRPicture(cx, im, current, zoomed)
 	}
 	// A long picture cannot use the CDN's previews, which crop to the top.

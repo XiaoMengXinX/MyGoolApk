@@ -72,7 +72,7 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 		local:         local,
 		toasts:        newNotices(cx),
 		toastLayers:   newToastLayers(cx),
-		nativeHDR:     supportsNativeHDR(cx),
+		nativeHDR:     nativeHDRSupport(cx),
 		usesRealModel: usesRealModel,
 		monetPalette:  monetPalette,
 	}

@@ -49,3 +49,7 @@ func nativeHDRPhoto(file func() string, zoomed func() bool, done func(bool)) cor
 		},
 	}
 }
+
+// nativeHDRSupport is supportsNativeHDR, which tests replace to see the
+// settings and badges of a platform that shows HDR photos.
+var nativeHDRSupport = supportsNativeHDR

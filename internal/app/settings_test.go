@@ -75,6 +75,8 @@ func TestPredictiveBackSettingsKeepOrdinaryBack(t *testing.T) {
 }
 
 func TestPreferencesPersist(t *testing.T) {
+	defer func(support func(*core.Scope) bool) { nativeHDRSupport = support }(nativeHDRSupport)
+	nativeHDRSupport = func(*core.Scope) bool { return true }
 	var dir string
 	app := nsgotest.Start(t, Root(func(dataDir, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
 		dir = dataDir
@@ -480,5 +482,23 @@ func TestTextSizeSliderScalesTextAndPersists(t *testing.T) {
 	settle(app)
 	if got := app.Find("text:深色模式").TextStyle.Font.Size; got != before || loadLocalState(dir).TextScale != 0 {
 		t.Fatalf("font size after following the system = %v, want %v", got, before)
+	}
+}
+
+// Where the platform cannot show HDR photos, the preferences offer no choice
+// about it.
+func TestPreferencesOfferHDROnlyWhereItShows(t *testing.T) {
+	defer func(support func(*core.Scope) bool) { nativeHDRSupport = support }(nativeHDRSupport)
+	nativeHDRSupport = func(*core.Scope) bool { return false }
+	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+		return newFakeBackend(), nil
+	}))
+	settle(app)
+	app.Press("role:tab 我的")
+	app.Press("role:button 设置")
+	app.Press("role:button 偏好设置")
+	app.WaitFor("role:switch 实况音频", time.Second)
+	if shows(app, "role:switch HDR显示") {
+		t.Fatal("the HDR switch shows where HDR photos cannot")
 	}
 }

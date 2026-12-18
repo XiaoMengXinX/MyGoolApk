@@ -28,7 +28,7 @@ func photoBadge(name string, leading, trailing core.Node) core.View {
 func (a *App) photoBadges(get func() backend.Image, live core.Node) []core.Node {
 	return []core.Node{
 		core.Show{When: func() bool { return isLivePhoto(get().URL) }, Then: func(*core.Scope) core.Node { return live }},
-		core.Show{When: func() bool { return isHDRPhoto(get().URL) && a.hdrDisplay.Get() }, Then: func(*core.Scope) core.Node {
+		core.Show{When: func() bool { return isHDRPhoto(get().URL) && a.showsHDR() }, Then: func(*core.Scope) core.Node {
 			return photoBadge("HDR", nil, nil)
 		}},
 	}
@@ -38,7 +38,7 @@ func (a *App) photoBadges(get func() backend.Image, live core.Node) []core.Node 
 func (a *App) thumbnailBadges(get func() backend.Image) core.Node {
 	return core.Show{When: func() bool {
 		im := get()
-		return isLongPhoto(im) || isLivePhoto(im.URL) || isHDRPhoto(im.URL) && a.hdrDisplay.Get()
+		return isLongPhoto(im) || isLivePhoto(im.URL) || isHDRPhoto(im.URL) && a.showsHDR()
 	}, Then: func(*core.Scope) core.Node { return a.inlinePhotoBadges(get) }}
 }
 
@@ -59,4 +59,10 @@ func badgeRow(badges []core.Node) core.View {
 			Direction: core.Row, Gap: 4, Wrap: core.Wrap, AlignItems: core.AlignStart},
 		Children: badges,
 	}
+}
+
+// showsHDR reports whether HDR photos show in HDR, and so carry the badge:
+// the platform can show them and the user has not turned it off.
+func (a *App) showsHDR() bool {
+	return a.nativeHDR && a.hdrDisplay.Get()
 }

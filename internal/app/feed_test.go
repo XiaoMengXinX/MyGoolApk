@@ -63,7 +63,7 @@ func TestThumbnailBadgesFollowTheReusedPicture(t *testing.T) {
 		cx.SetTheme(newTheme())
 		picture = core.NewSignal(cx, backend.Image{})
 		hdr = core.NewSignal(cx, true)
-		a := &App{hdrDisplay: hdr}
+		a := &App{hdrDisplay: hdr, nativeHDR: true}
 		return core.View{Children: []core.Node{a.thumbnailBadges(picture.Get)}}
 	})
 	for _, tc := range []struct {
@@ -213,5 +213,21 @@ func TestFeedCountsFollowAppearance(t *testing.T) {
 	app.Settle()
 	if dark := app.Find(button).Style.Background; dark == 0 || light == 0 || dark == light {
 		t.Fatalf("count hover in light and dark themes: %x, %x", light, dark)
+	}
+}
+
+// Where the platform shows HDR photos in standard range, they carry no HDR badge.
+func TestHDRBadgeOnlyWhereHDRShows(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{hdrDisplay: core.NewSignal(cx, true)}
+		picture := func() backend.Image {
+			return backend.Image{URL: "https://image.coolapk.com/a-livepic-uhdr.jpg", Width: 100, Height: 100}
+		}
+		return core.View{Children: []core.Node{a.thumbnailBadges(picture)}}
+	})
+	app.Settle()
+	if !shows(app, "text:实况") || shows(app, "text:HDR") {
+		t.Fatalf("an HDR live photo where HDR cannot show: want only 实况\n%s", app.Dump())
 	}
 }
