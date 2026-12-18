@@ -101,13 +101,17 @@ func New(dir, cacheDir string, profile backend.DeviceProfile) (backend.Backend, 
 	if err != nil {
 		return nil, fmt.Errorf("初始化设备身份失败: %w", err)
 	}
+	return backendWithIdentity(dir, cacheDir, identity), nil
+}
+
+func backendWithIdentity(dir, cacheDir string, identity coolapkIdentity) *coolapkBackend {
 	client := coolapk.New()
 	// Spaced like a person's taps; see MinRequestInterval.
 	client.MinRequestInterval = 80 * time.Millisecond
 	client.OnResponse = logResponse
 	client.Device = identity.Device
 	client.SetSession(identity.Session)
-	return newCoolapkBackend(client, dir, &summaryCache{dir: filepath.Join(cacheDir, "ai-summaries")}, identity), nil
+	return newCoolapkBackend(client, dir, &summaryCache{dir: filepath.Join(cacheDir, "ai-summaries")}, identity)
 }
 
 func newCoolapkBackend(client *coolapk.Coolapk, dir string, summaries *summaryCache, identity coolapkIdentity) *coolapkBackend {

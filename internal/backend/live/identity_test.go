@@ -1,6 +1,7 @@
 package live
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -131,5 +132,34 @@ func TestRestoredAccountsJoinTheDevicesAccounts(t *testing.T) {
 	guest, rest := mergeAccounts(coolapk.Session{CDID: "here"}, saved, coolapk.Session{UID: "3", Token: "three"}, nil)
 	if guest.UID != "3" || len(rest) != 1 || rest[0].UID != "2" {
 		t.Errorf("guest took %+v, saved %+v", guest, rest)
+	}
+}
+
+func TestGuestLeavesSignedInIdentityAlone(t *testing.T) {
+	dir := t.TempDir()
+	saved := coolapkIdentity{
+		Device: token.NewMockDevice(), InstallTime: 12345, SystemProfile: true,
+		Session:  coolapk.Session{UID: "42", Token: "private"},
+		Accounts: []coolapk.Session{{UID: "43", Token: "other"}},
+	}
+	if err := saveCoolapkIdentity(dir, saved); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "identity.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := NewGuest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := guest.(*coolapkBackend)
+	if b.SessionUID() != "" || b.client.Session().Token != "" || len(b.accounts) != 0 {
+		t.Fatal("guest restored an account")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("account identity changed: %v", err)
 	}
 }

@@ -26,6 +26,32 @@ type coolapkIdentity struct {
 	SystemProfile bool              `json:"systemProfile,omitempty"`
 }
 
+// NewGuest reads only the device fields, even when dir belongs to a signed-in app.
+func NewGuest(dir string) (backend.Backend, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	type guestDevice struct {
+		Device      token.Device `json:"device"`
+		InstallTime int64        `json:"installTime"`
+	}
+	data, err := statefile.LoadOrCreate(filepath.Join(dir, "identity.json"), func() ([]byte, error) {
+		return json.Marshal(guestDevice{Device: token.NewMockDevice(), InstallTime: time.Now().UnixMilli()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	var device guestDevice
+	if err := json.Unmarshal(data, &device); err != nil {
+		return nil, fmt.Errorf("读取游客设备身份失败: %w", err)
+	}
+	identity := coolapkIdentity{Device: device.Device, InstallTime: device.InstallTime}
+	if !validIdentity(identity) {
+		return nil, errors.New("游客设备身份缺少必要字段")
+	}
+	return backendWithIdentity(dir, filepath.Join(dir, "cache"), identity), nil
+}
+
 func loadCoolapkIdentity(dir string, profile backend.DeviceProfile) (coolapkIdentity, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return coolapkIdentity{}, err

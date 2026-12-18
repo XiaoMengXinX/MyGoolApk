@@ -22,10 +22,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"app/internal/backend"
 	"app/internal/backend/live"
 	"app/internal/diaglog"
 	"app/internal/netconf"
+	"app/internal/statefile"
 )
 
 // version is set at release builds with -ldflags "-X main.version=<version>".
@@ -72,7 +72,7 @@ func run(ctx context.Context, httpAddr, dataDir string, updates *updateChecker, 
 		}
 		dataDir = filepath.Join(dir, "mygoolapk-mcp")
 	}
-	b, err := live.New(dataDir, filepath.Join(dataDir, "cache"), backend.DeviceProfile{})
+	b, err := live.NewGuest(dataDir)
 	if err != nil {
 		return err
 	}
@@ -116,16 +116,20 @@ func serveHTTP(ctx context.Context, server *mcp.Server, addr, dataDir string) er
 	}
 	diaglog.Infof("mcp: serving http://%s/mcp", listener.Addr())
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
+	return runHTTP(ctx, srv, listener)
+}
+
+func runHTTP(ctx context.Context, srv *http.Server, listener net.Listener) error {
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(listener) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdown)
-	}()
-	if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-		return err
+		return srv.Shutdown(shutdown)
 	}
-	return nil
 }
 
 func httpToken(dataDir string) (string, error) {
@@ -133,19 +137,17 @@ func httpToken(dataDir string) (string, error) {
 		return token, nil
 	}
 	path := filepath.Join(dataDir, "http-token")
-	if data, err := os.ReadFile(path); err == nil {
-		if token := strings.TrimSpace(string(data)); token != "" {
-			return token, nil
-		}
-	} else if !os.IsNotExist(err) {
+	data, err := statefile.LoadOrCreate(path, func() ([]byte, error) {
+		raw := make([]byte, 32)
+		rand.Read(raw)
+		return []byte(base64.RawURLEncoding.EncodeToString(raw) + "\n"), nil
+	})
+	if err != nil {
 		return "", err
 	}
-	raw := make([]byte, 32)
-	rand.Read(raw)
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
-		return "", err
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", errors.New("http-token 文件为空")
 	}
-	diaglog.Infof("mcp: generated the HTTP access key in %s", path)
 	return token, nil
 }
