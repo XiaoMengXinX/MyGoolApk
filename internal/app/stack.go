@@ -182,9 +182,12 @@ func (s *pageStack) Push(r route) {
 		s.nextID++
 		reduceMotion := s.cx.Env().ReduceMotion()
 		l := &pageLayer{id: s.nextID, route: r, shown: core.NewSignal(s.cx, reduceMotion), leaving: core.NewSignal(s.cx, false)}
+		if !reduceMotion {
+			// Before the layer, so the layers it covers move with the page.
+			s.blockInput(pageEntryDelay + pageMotion)
+		}
 		s.layers.Set(append(slices.Clone(s.layers.GetUntracked()), l))
 		if !reduceMotion {
-			s.blockInput(pageEntryDelay + pageMotion)
 			// Begin the slide after the page has been laid out offscreen.
 			s.cx.AfterFunc(pageEntryDelay, func() { l.shown.Set(true) })
 		}
@@ -292,6 +295,17 @@ func (s *pageStack) motion() core.Transition {
 	return pageTransition
 }
 
+// moving is motion while pages move. A restyle at other times, such as
+// hiding a covered layer once its page is in or showing it for a back
+// gesture, would otherwise run the transition again and keep the layer's
+// look animating under a back gesture.
+func (s *pageStack) moving() core.Transition {
+	if !s.transitioning.Get() {
+		return core.Transition{}
+	}
+	return s.motion()
+}
+
 // Clear takes every page away.
 func (s *pageStack) Clear() {
 	if s.native() {
@@ -318,8 +332,8 @@ func (s *pageStack) leave(l *pageLayer) {
 		remove()
 		return
 	}
-	l.leaving.Set(true)
 	s.blockInput(pageExitDelay)
+	l.leaving.Set(true)
 	s.cx.Run(func() {
 		s.cx.AfterFunc(pageExitDelay, remove)
 	})
@@ -525,7 +539,7 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 			} else if place != nil {
 				st = place()
 			}
-			st.Transition = s.motion()
+			st.Transition = s.moving()
 			return st
 		},
 		Children: []core.Node{
@@ -539,7 +553,7 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 				Style: fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsNone}),
 				StyleFunc: func() core.Style {
 					dimmed := covered()
-					style := core.Style{Opacity: core.Alpha(shown(dimmed)), Transition: s.motion()}
+					style := core.Style{Opacity: core.Alpha(shown(dimmed)), Transition: s.moving()}
 					// Android's text-selection hit test still sees fully transparent views.
 					if android && !dimmed && !s.transitioning.Get() {
 						style.Display = core.DisplayNone
