@@ -739,14 +739,15 @@ func TestAISummarySettingsMasterRawModeAndBigCoverOrder(t *testing.T) {
 			t.Fatal("short-post summaries should stay off while the master switch is off")
 		}
 
-		// Opening a long post with master switch off neither requests nor shows summary.
+		// The outgoing settings pages also contain “AI 总结”.
 		app.Back()
 		settle(app)
 		app.Back()
-		settle(app)
+		app.WaitForGone("text:AI 总结", time.Second)
 		app.Press("role:tab 首页")
 		settle(app)
 		openCard(app)
+		app.WaitFor("id:post-body", time.Second)
 		if len(b.reqs) != 0 {
 			t.Fatalf("master switch off should not request summary, got %+v", b.reqs)
 		}
