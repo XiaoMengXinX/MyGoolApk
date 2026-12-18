@@ -1,7 +1,7 @@
-From 0ba72d26e9b6f2cab371234a05c2ef0fb3ef2a53 Mon Sep 17 00:00:00 2001
+From 50231bb2b856682a9fc7e8b8016dda083c549d07 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 18 Dec 2026 04:53:57 +0800
-Subject: [PATCH 5/7] fix(core): suspend endless animations in spare list cells
+Subject: [PATCH 2/6] fix(core): suspend endless animations in spare list cells
 
 ---
  changelog.d/suspend-spare-cell-animations.md |  3 +
@@ -22,7 +22,7 @@ index 000000000..b462cd55a
 +
 +- Stop endless animations in spare list cells, such as a loading row's spinner, until the cell shows a row again. (#4881 by @XiaoMengXinX)
 diff --git a/core/animated.go b/core/animated.go
-index b09fb2ef1..c19fa64ce 100644
+index dcbee3ce2..899334c22 100644
 --- a/core/animated.go
 +++ b/core/animated.go
 @@ -273,10 +273,17 @@ type AnimationRun struct {

@@ -1,7 +1,7 @@
-From dc1651ce75f6d4c5930a8ae39cb4fe9ca989ee5d Mon Sep 17 00:00:00 2001
+From 01bf9778ca4ee091033e9e0514fd457ca0eb7d55 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 18 Dec 2026 06:46:42 +0800
-Subject: [PATCH 7/7] perf(core): cull only the scroll view that moved
+Subject: [PATCH 4/6] perf(core): cull only the scroll view that moved
 
 ---
  changelog.d/cull-only-scrolled.md |  3 +++
@@ -22,7 +22,7 @@ index 000000000..22c58afd8
 +
 +- Redo the culling of views out of sight only in the scroll view that moved when nothing else changed. (#4888 by @XiaoMengXinX)
 diff --git a/core/commit.go b/core/commit.go
-index 1ac575e73..e0d49c4f9 100644
+index 8d4ced7f2..bc716a5d9 100644
 --- a/core/commit.go
 +++ b/core/commit.go
 @@ -387,7 +387,7 @@ func (t *Tree) commitRound() {
