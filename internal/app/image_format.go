@@ -1,13 +1,14 @@
 package app
 
 import (
-	"encoding/binary"
 	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path"
 	"strings"
+
+	"app/internal/imageformat"
 )
 
 func imageURLPath(url string) string {
@@ -86,7 +87,7 @@ func imageSaveInfo(name string, header []byte) (string, string) {
 	case "image/webp":
 		ext = ".webp"
 	default:
-		if kind, suffix := imageContainerType(header); kind != "" {
+		if kind, suffix := imageformat.ContainerType(header); kind != "" {
 			media, ext = kind, suffix
 		} else if media == "application/octet-stream" {
 			if declared := mime.TypeByExtension(ext); strings.HasPrefix(declared, "image/") {
@@ -98,33 +99,4 @@ func imageSaveInfo(name string, header []byte) (string, string) {
 		name = strings.TrimSuffix(name, oldExt) + ext
 	}
 	return name, media
-}
-
-// HEIF and AVIF identify their format in the ISO base media file type box.
-func imageContainerType(header []byte) (string, string) {
-	if len(header) < 16 || string(header[4:8]) != "ftyp" {
-		return "", ""
-	}
-	end := min(uint64(binary.BigEndian.Uint32(header[:4])), uint64(len(header)))
-	var heif, heic bool
-	for i := uint64(8); i+4 <= end; i += 4 {
-		if i == 12 {
-			continue // minor version
-		}
-		switch string(header[i : i+4]) {
-		case "avif", "avis":
-			return "image/avif", ".avif"
-		case "heic", "heix", "hevc", "hevx":
-			heic = true
-		case "mif1", "msf1":
-			heif = true
-		}
-	}
-	if heic {
-		return "image/heic", ".heic"
-	}
-	if heif {
-		return "image/heif", ".heif"
-	}
-	return "", ""
 }

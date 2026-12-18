@@ -15,10 +15,11 @@ import (
 
 	"app/internal/backend"
 	"app/internal/diaglog"
+	"app/internal/imageformat"
 )
 
 // maxImageBytes is the largest picture the tool returns, the size the Claude
-// API takes for one image. A larger original asks for the medium variant.
+// API takes for one image.
 const maxImageBytes = 5 << 20
 
 type imageIn struct {
@@ -114,13 +115,28 @@ func (t tools) download(ctx context.Context, link string) ([]byte, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	if len(data) > maxImageBytes {
-		return nil, "", fmt.Errorf("图片超过 %d MB，请改用 size=medium", maxImageBytes>>20)
-	}
-	mime := http.DetectContentType(data)
-	if !strings.HasPrefix(mime, "image/") {
-		return nil, "", fmt.Errorf("无法识别的图片格式（%s），可改用 size=medium", mime)
+	mime, err := imageType(data, link)
+	if err != nil {
+		return nil, "", err
 	}
 	diaglog.Debugf("image: %s %d bytes in %v", diaglog.URL(link), len(data), time.Since(start).Round(time.Millisecond))
 	return data, mime, nil
+}
+
+func imageType(data []byte, link string) (string, error) {
+	hint := ""
+	if imageVariant(link, "medium") != link {
+		hint = "，可改用 size=medium"
+	}
+	if len(data) > maxImageBytes {
+		return "", fmt.Errorf("图片超过 %d MB%s", maxImageBytes>>20, hint)
+	}
+	if media, _ := imageformat.ContainerType(data); media != "" {
+		return media, nil
+	}
+	media := http.DetectContentType(data)
+	if !strings.HasPrefix(media, "image/") {
+		return "", fmt.Errorf("无法识别的图片格式（%s）%s", media, hint)
+	}
+	return media, nil
 }
