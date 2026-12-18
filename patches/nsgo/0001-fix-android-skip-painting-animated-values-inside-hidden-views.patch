@@ -1,13 +1,13 @@
-From 9b4e1811f8ef60c11fc5ee8bc5b6a949b9b073c0 Mon Sep 17 00:00:00 2001
+From 1543c2e15fb879bf751373f474cea3d12bfca760 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 18 Dec 2026 03:48:21 +0800
+Date: Fri, 18 Dec 2026 15:50:27 +0800
 Subject: [PATCH 1/6] fix(android): skip painting animated values inside hidden
  views
 
 ---
  changelog.d/android-hidden-animated-values.md |  3 ++
- .../android/java/dev/oneo/nsgo/NsgoView.java  | 34 ++++++++++++++++++-
- 2 files changed, 36 insertions(+), 1 deletion(-)
+ .../android/java/dev/oneo/nsgo/NsgoView.java  | 34 +++++++++++++++++++
+ 2 files changed, 37 insertions(+)
  create mode 100644 changelog.d/android-hidden-animated-values.md
 
 diff --git a/changelog.d/android-hidden-animated-values.md b/changelog.d/android-hidden-animated-values.md
@@ -20,7 +20,7 @@ index 000000000..d684bd2b3
 +
 +- Stop Android views inside hidden subtrees, such as pooled list rows, from redrawing the window on every animation frame. (#4878 by @XiaoMengXinX)
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index b813f7e18..6a265d951 100644
+index b813f7e18..8dd08b3f8 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 @@ -111,6 +111,7 @@ import java.util.Arrays;
@@ -78,13 +78,28 @@ index b813f7e18..6a265d951 100644
          for (ShaderEffect effect : effects) effect.detach();
          if (displayManager != null) {
              displayManager.unregisterDisplayListener(displayListener);
-@@ -5777,7 +5804,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -1805,6 +1832,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+         byView.clear();
+         outside.clear();
+         moving.clear();
++        unpainted.clear();
+         stickyBoundNodes.clear();
+         headerNodes.clear();
+     }
+@@ -4839,6 +4867,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+                 engine.text.hide(surface, n.laid);
+                 outside.remove(n);
+                 moving.remove(n);
++                unpainted.remove(n);
+                 if (n.stickyBound) stickyBoundNodes.remove(n);
+                 if (n.header != null) headerNodes.remove(n);
+                 mouse.forget(n.id);
+@@ -5777,7 +5806,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              if (n.view instanceof TextNode) {
                  ((TextNode) n.view).setTint(values.has(Animator.PROP_TEXT_COLOR) ? Text.argb(values.textColor) : 0);
              }
--            paint(n);
 +            if (n.view.isShown()) {
-+                paint(n);
+             paint(n);
 +            } else if (unpainted.add(n) && unpainted.size() == 1 && isAttachedToWindow()) {
 +                // Detached, onAttachedToWindow adds it.
 +                getViewTreeObserver().addOnPreDrawListener(paintShown);

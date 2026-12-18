@@ -1,15 +1,15 @@
-From 01bf9778ca4ee091033e9e0514fd457ca0eb7d55 Mon Sep 17 00:00:00 2001
+From 7c5dd66891d6914ad2c1ceee73e1e22e94e1e329 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
-Date: Fri, 18 Dec 2026 06:46:42 +0800
+Date: Fri, 18 Dec 2026 15:50:27 +0800
 Subject: [PATCH 4/6] perf(core): cull only the scroll view that moved
 
 ---
- changelog.d/cull-only-scrolled.md |  3 +++
- core/commit.go                    |  2 +-
- core/cull_test.go                 | 26 ++++++++++++++++++++++++++
- core/list.go                      | 14 +++++++++++---
- core/pace.go                      | 31 +++++++++++++++++++++++--------
- 5 files changed, 64 insertions(+), 12 deletions(-)
+ changelog.d/cull-only-scrolled.md |   3 +
+ core/commit.go                    |   2 +-
+ core/cull_test.go                 | 108 ++++++++++++++++++++++++++++++
+ core/list.go                      |  30 ++++++++-
+ core/pace.go                      |  31 ++++++---
+ 5 files changed, 162 insertions(+), 12 deletions(-)
  create mode 100644 changelog.d/cull-only-scrolled.md
 
 diff --git a/changelog.d/cull-only-scrolled.md b/changelog.d/cull-only-scrolled.md
@@ -35,10 +35,10 @@ index 8d4ced7f2..bc716a5d9 100644
  		len(t.deleted) == 0 && len(t.commands) == 0 && len(t.classParents) == 0 &&
  		len(t.peerParents) == 0 && len(t.anchoredScrolls) == 0 &&
 diff --git a/core/cull_test.go b/core/cull_test.go
-index a25a7779c..51fb12428 100644
+index a25a7779c..055d38d33 100644
 --- a/core/cull_test.go
 +++ b/core/cull_test.go
-@@ -687,3 +687,29 @@ func TestCullColumnFallsBackForZeroSizedScroll(t *testing.T) {
+@@ -687,3 +687,111 @@ func TestCullColumnFallsBackForZeroSizedScroll(t *testing.T) {
  		}
  	}
  }
@@ -68,8 +68,90 @@ index a25a7779c..51fb12428 100644
 +		t.Fatalf("a scroll of one of three scroll views visited %d views, a full walk %d", moved, full)
 +	}
 +}
++
++// A list's own scroll view is not culled against: scrolling it walks only the scroll views the full walk does, none here.
++func TestAListScrollDoesNotCullItsRows(t *testing.T) {
++	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
++		return List{Count: func() int { return 1000 }, Style: Style{FlexGrow: 1}, TestID: "list",
++			Row: func(cx *Scope, row ListRow) Node {
++				return View{Style: Style{Height: Pt(30)}}
++			}}
++	})
++	h.commit()
++	h.paced()
++	list := h.find("list")
++	for y := Points(3); y <= 30; y += 3 {
++		h.tree.cull.visited = 0
++		h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: y}})
++		h.commit()
++		if v := h.tree.cull.visited; v != 0 {
++			t.Fatalf("a list scroll to %v walked %d views, want none", y, v)
++		}
++	}
++}
++
++// Scrolling only an outer scroll view still makes the items of a scroll view nested in it that come into sight.
++func TestAnOuterScrollMakesTheNestedScrollItemsItBringsIntoSight(t *testing.T) {
++	h := newHost(t, Size{Width: 300, Height: 300}, func(cx *Scope) Node {
++		rows := make([]Node, 100)
++		for i := range rows {
++			rows[i] = View{Style: Style{Height: Pt(30), FlexShrink: NoShrink}}
++		}
++		items := make([]Node, 20)
++		for i := range items {
++			items[i] = View{TestID: "item " + strconv.Itoa(i), Style: Style{Width: Pt(100), Height: Pt(100), FlexShrink: NoShrink}}
++		}
++		rows[60] = Scroll{Horizontal: true, Style: Style{Height: Pt(100), FlexShrink: NoShrink}, Children: items}
++		return Scroll{TestID: "outer", Style: Style{Height: Pt(300)}, Children: rows}
++	})
++	h.commit()
++	h.paced()
++	if h.find("item 0").created {
++		t.Fatal("an item far below the outer viewport was made")
++	}
++	scrollTo(t, h, h.find("outer").id, 1700)
++	if !h.find("item 0").created || !h.find("item 1").created {
++		t.Fatal("scrolling the outer view did not make the nested items it brought into sight")
++	}
++}
++
++// Scrolling a list walks the scroll views nested in its rows and no other:
++// not the list's own rows, which it makes and releases itself, nor a scroll
++// view beside it, which did not move.
++func TestAListScrollWalksOnlyTheScrollViewsInItsRows(t *testing.T) {
++	h := newHost(t, Size{Width: 300, Height: 300}, func(cx *Scope) Node {
++		aside := make([]Node, 30)
++		for i := range aside {
++			aside[i] = View{Style: Style{Width: Pt(60), Height: Pt(40), FlexShrink: NoShrink}}
++		}
++		return View{Style: Style{FlexGrow: 1, Direction: Column}, Children: []Node{
++			Scroll{TestID: "aside", Horizontal: true, Style: Style{Height: Pt(40), FlexShrink: NoShrink}, Children: aside},
++			List{Count: func() int { return 100 }, Style: Style{FlexGrow: 1}, TestID: "list", EstimatedSize: 100,
++				Row: func(cx *Scope, row ListRow) Node {
++					items := make([]Node, 8)
++					for i := range items {
++						items[i] = View{Style: Style{Width: Pt(100), Height: Pt(100), FlexShrink: NoShrink}}
++					}
++					return Scroll{Horizontal: true, Style: Style{Height: Pt(100), FlexShrink: NoShrink}, Children: items}
++				}},
++		}}
++	})
++	h.commit()
++	h.paced()
++	h.tree.cull.visited = 0
++	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: h.find("list").id, Point: Point{Y: 3}})
++	h.commit()
++	moved := h.tree.cull.visited
++	h.tree.cull.visited = 0
++	h.tree.cull.dirty = true
++	h.tree.syncCulled()
++	full := h.tree.cull.visited
++	if moved == 0 || moved >= full {
++		t.Fatalf("a list scroll visited %d views, a full walk %d: want the rows' scroll views alone", moved, full)
++	}
++}
 diff --git a/core/list.go b/core/list.go
-index cbdc9e699..11d90b6f2 100644
+index cbdc9e699..0b34e830f 100644
 --- a/core/list.go
 +++ b/core/list.go
 @@ -1485,7 +1485,7 @@ func (t *Tree) listCommand(ln *listNode, c listCommand) {
@@ -81,22 +163,38 @@ index cbdc9e699..11d90b6f2 100644
  	if devtools.Available && t.devDrawn != nil {
  		t.devDrawnScroll(n, p)
  	}
-@@ -1499,6 +1499,14 @@ func (t *Tree) scrollTo(n *node, p Point, animated bool) {
+@@ -1499,6 +1499,30 @@ func (t *Tree) scrollTo(n *node, p Point, animated bool) {
  	}
  }
  
-+// cullScrolled notes that scroll view n moved, for the next walk.
++// cullScrolled notes that scroll view n moved, for the next walk. A list's own scroll view is not one the walk culls, as frames alone do not say what of a list shows, so it walks every scroll view as before: those in its rows move with it.
 +func (t *Tree) cullScrolled(n *node) {
-+	if t.cull.dirty || slices.Contains(t.cull.scrolled, n) {
++	if t.cull.dirty {
 +		return
 +	}
++	if n.list == nil {
++		t.cullMoved(n)
++		return
++	}
++	// A list's rows are its own to make and release; what its scroll moves
++	// within reach of the cull is the scroll views nested in its rows.
++	for _, s := range t.scrolls {
++		if s != n && !s.deleted && s.within(n) {
++			t.cullMoved(s)
++		}
++	}
++}
++
++func (t *Tree) cullMoved(n *node) {
++	if !slices.Contains(t.cull.scrolled, n) {
 +	t.cull.scrolled = append(t.cull.scrolled, n)
++	}
 +}
 +
  // scrolled records where the platform reports scroll view n is, for the
  // lists that scroll with it.
  func (t *Tree) scrolled(n *node, ev driver.Event) {
-@@ -1506,7 +1514,7 @@ func (t *Tree) scrolled(n *node, ev driver.Event) {
+@@ -1506,7 +1530,7 @@ func (t *Tree) scrolled(n *node, ev driver.Event) {
  	if !sc.Report(ev.Point, ev.Count) {
  		return
  	}
@@ -105,7 +203,7 @@ index cbdc9e699..11d90b6f2 100644
  	if !t.views.off && t.cullScope(n) == n {
  		// A native scroll moves the content without changing the tree; ask
  		// for the commit that redoes the cull window at the new offset.
-@@ -1553,7 +1561,7 @@ func (t *Tree) emitScrollBy(n *node, before bool) {
+@@ -1553,7 +1577,7 @@ func (t *Tree) emitScrollBy(n *node, before bool) {
  		}
  	}
  	sc.Issue(false, false, d)
