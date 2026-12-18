@@ -240,16 +240,16 @@ func (a *App) targetChip(cx *core.Scope, get func() *backend.Target) core.Node {
 }
 
 func (a *App) feedChip(cx *core.Scope, title, logo func() string, open func(), background, foreground string) core.Node {
-	chip := tap("", open, core.Style{Direction: core.Row, Height: core.Pt(32), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
-		Padding: core.Edges{Left: 6, Right: 8}, Gap: 4, AlignItems: core.AlignCenter, CornerRadius: 8}, background,
+	chip := tap("", open, core.Style{Direction: core.Row, Height: core.Pt(zoomed(28)), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
+		Padding: core.Edges{Left: 6, Right: 8}, Gap: 4, AlignItems: core.AlignCenter, CornerRadius: 6}, background,
 		dynamicShape(cx, func() bool { return logo() != "" }, func(cx *core.Scope, has bool) core.Node {
 			if has {
-				return a.clippedPicFrom(cx, logo, 18, 18, 5)
+				return a.clippedPicFrom(cx, logo, 16, 16, 4)
 			}
-			return icon(&symbols.Tag, 18, foreground)
+			return icon(&symbols.Tag, 16, foreground)
 		}),
 		core.Text{ContentFunc: title, MaxLines: 1, Class: foreground,
-			Style: textStyle(textSecondary, 500).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})})
+			Style: textStyle(textCaption, 500).Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})})
 	chip.LabelFunc = title
 	return chip
 }

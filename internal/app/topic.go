@@ -588,12 +588,15 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 			}
 			return row(fill, "", sidebar, grid)
 		}
+		// The rail is a card beside the grid, clear of the bars floating
+		// over the page.
 		return row(fill, "",
-			core.Scroll{HideIndicator: true, Style: core.Style{Width: core.Pt(88), FlexShrink: core.NoShrink}, Class: "bg-surface-container-low",
-				Children: []core.Node{core.View{Style: core.Style{Padding: core.Symmetric(8, 8), Gap: 4},
-					StyleFunc: func() core.Style {
-						return core.Style{Padding: core.Edges{Top: 8 + floatingTopInset(cx), Bottom: 8 + floatingTabInset(cx), Left: 8, Right: 8}}
-					}, Children: rail}}},
+			core.Scroll{HideIndicator: true, Class: "bg-surface-container-low",
+				Style: core.Style{Width: core.Pt(80), FlexShrink: core.NoShrink, CornerRadius: 18, Overflow: core.Hidden},
+				StyleFunc: func() core.Style {
+					return core.Style{Margin: core.Edges{Left: 8, Top: 8 + floatingTopInset(cx), Bottom: 8 + floatingTabInset(cx)}}
+				},
+				Children: []core.Node{core.View{Style: core.Style{Padding: core.All(6), Gap: 4}, Children: rail}}},
 			grid,
 		)
 	})
@@ -675,7 +678,8 @@ func categoryTab(title string, selected func() bool, pick func()) core.Node {
 			}
 			return ""
 		},
-		Style: core.Style{Height: core.Pt(48), CornerRadius: 24, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
+		// The topic rail card's corners less its padding, so the two stay concentric.
+		Style: core.Style{Height: core.Pt(48), CornerRadius: 12, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden},
 		Children: []core.Node{core.Text{Content: title, MaxLines: 1, Style: textStyle(textSecondary, 500), ClassFunc: func() string {
 			if selected() {
 				return "text-on-primary-container"
