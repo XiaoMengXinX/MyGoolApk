@@ -132,3 +132,21 @@ func TestHomeChannelsStayInTheWindowsListPane(t *testing.T) {
 		t.Fatal("Escape did not close the channel picker")
 	}
 }
+
+func TestFrostedChannelsCoverHomeOnly(t *testing.T) {
+	const width = 1200
+	app := nsgotest.Start(t, Root(func(_, _ string, _ backend.DeviceProfile) (backend.Backend, error) {
+		return newFakeBackend(), nil
+	}), nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 34}, ReduceMotion: true}), nsgotest.Size(width, 800))
+	settle(app)
+	app.Press("role:button 全部频道")
+	scrim := app.Find("id:home-channels-backdrop").WindowFrame()
+	if scrim.Origin.X != railWidth || scrim.Size.Width != listPaneWidth(width) {
+		t.Fatalf("backdrop outside Home: %+v", scrim)
+	}
+	app.PressAt("role:button 账号", core.Point{X: 20, Y: 20})
+	if !app.Exists("id:home-channels-backdrop") || !app.Exists("role:button 全部频道") {
+		t.Fatal("press reached the account button under the channel picker")
+	}
+	app.Press("role:button 关闭全部频道")
+}

@@ -153,12 +153,24 @@ func (p *homeChannelPicker) view() core.Node {
 		})
 		backdrop = core.RGBA(0, 0.22)
 	}
-	panel := func() core.Node {
+	if frostedUI {
+		panelClass = ""
+	}
+	// place, when set, adds where the panel lies and how far it has opened.
+	panel := func(place func() core.Style) core.Node {
 		return core.View{
 			Class: panelClass,
 			Style: panelStyle,
 			StyleFunc: func() core.Style {
-				return core.Style{MaxHeight: core.Pt(max(0, env.Window().Height-top()-env.SafeArea().Bottom-12))}
+				st := core.Style{MaxHeight: core.Pt(max(0, env.Window().Height-top()-env.SafeArea().Bottom-12))}
+				if frostedUI {
+					// The same material as the bar the panel hangs from.
+					st = st.Merge(frostedSurface(p.a.cx, "surface-container"))
+				}
+				if place != nil {
+					st = st.Merge(place())
+				}
+				return st
 			},
 			Children: []core.Node{header, core.Scroll{Style: core.Style{FlexShrink: core.Shrink(1)}, Children: []core.Node{
 				column(core.Style{Padding: core.Edges{Left: 16, Right: 16}, Gap: 8}, "",
@@ -177,13 +189,15 @@ func (p *homeChannelPicker) view() core.Node {
 	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		split := p.a.size.Get() == expanded
-		if (split && env.Desktop()) || (glass && p.a.wide()) {
-			// Keep the picker and its backdrop inside Home's pane.
+		inPane := (split && env.Desktop()) || (glass && p.a.wide())
+		frosted := !inPane && frostedUI
+		if inPane || frosted {
+			// In a pane, the picker and its backdrop stay inside Home's.
 			gutter := core.Points(0)
 			if glass {
 				gutter = glassBarGutter
 			}
-			return core.Presence{When: p.open.Get, Wait: true, Then: func(cx *core.Scope) core.Node {
+			return core.Presence{When: func() bool { return p.open.Get() && p.a.tab.Get() == 0 }, Wait: true, Then: func(cx *core.Scope) core.Node {
 				reduced := core.Untracked(cx, cx.Env().ReduceMotion)
 				entered := core.NewSignal(cx, reduced)
 				if !reduced {
@@ -191,6 +205,40 @@ func (p *homeChannelPicker) view() core.Node {
 					cx.OnExit(func(done func()) { cx.AfterFunc(panelMotion.Duration, done) })
 				}
 				visible := func() bool { return entered.Get() && cx.Present() }
+				scrim := core.View{
+					TestID: "home-channels-backdrop",
+					Style: fillAbs.Merge(core.Style{Background: backdrop, Transition: core.Transition{
+						Duration: panelMotion.Duration, Easing: emphasized, Properties: core.TransitionOpacity,
+					}}),
+					StyleFunc: func() core.Style {
+						style := core.Style{Opacity: core.Alpha(shown(visible()))}
+						if !glass {
+							style.Top = core.Pt(top())
+						}
+						return style
+					},
+					OnPress: func(core.PressEvent) { p.close() },
+				}
+				if frosted {
+					// The blur sees the page only from a panel straight in
+					// the overlay, so the panel opens by its own height.
+					return core.Overlay{Label: "全部频道", Role: core.RoleDialog, OnCancel: p.close,
+						StyleFunc: func() core.Style {
+							st := core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(100), Height: core.Pct(100)}
+							if split {
+								st.Left = core.Pt(railWidth + env.SafeArea().Left)
+								st.Width = core.Pt(listPaneWidth(env.Window().Width))
+							}
+							return st
+						},
+						Children: []core.Node{pageInputSurface(), scrim, panel(func() core.Style {
+							st := core.Style{Position: core.Absolute, Top: core.Pt(top()), Left: core.Pt(0), Right: core.Pt(0), Transition: panelMotion}
+							if !visible() {
+								st.MaxHeight = core.Pt(0)
+							}
+							return st
+						})}}
+				}
 				return core.View{
 					Label: "全部频道", PointerEvents: core.PointerEventsBoxNone,
 					Style: fillAbs.Merge(core.Style{Overflow: core.Hidden}),
@@ -201,20 +249,7 @@ func (p *homeChannelPicker) view() core.Node {
 						return core.Style{}
 					},
 					Children: []core.Node{
-						core.View{
-							TestID: "home-channels-backdrop",
-							Style: fillAbs.Merge(core.Style{Background: backdrop, Transition: core.Transition{
-								Duration: panelMotion.Duration, Easing: emphasized, Properties: core.TransitionOpacity,
-							}}),
-							StyleFunc: func() core.Style {
-								style := core.Style{Opacity: core.Alpha(shown(visible()))}
-								if !glass {
-									style.Top = core.Pt(top())
-								}
-								return style
-							},
-							OnPress: func(core.PressEvent) { p.close() },
-						},
+						scrim,
 						core.View{
 							PointerEvents: core.PointerEventsBoxNone,
 							Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)},
@@ -230,7 +265,7 @@ func (p *homeChannelPicker) view() core.Node {
 									}
 									return collapsed
 								},
-								Children: []core.Node{panel()},
+								Children: []core.Node{panel(nil)},
 							}},
 						},
 					},
@@ -262,7 +297,7 @@ func (p *homeChannelPicker) view() core.Node {
 				}
 				return style
 			},
-			Children: []core.Node{panel()},
+			Children: []core.Node{panel(nil)},
 		}
 	})
 }
