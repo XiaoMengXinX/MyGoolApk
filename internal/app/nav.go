@@ -277,17 +277,7 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 				}
 				failed.Set(err.Error())
 			}},
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if failed.Get() == "" {
-				return core.Group{}
-			}
-			return core.View{Class: "bg-background", Style: fillAbs, Children: []core.Node{
-				statusBlock("加载失败", failed.Get(), "重试", func() {
-					failed.Set("")
-					web.Load(core.WebSource{Src: src})
-				}),
-			}}
-		}),
+		webRetry(failed, &web, src),
 		// A page still on its way says so over its top edge.
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if !loading.Get() {
@@ -296,6 +286,20 @@ func (a *App) siteContent(cx *core.Scope, src string, onNavigate func(core.WebNa
 			return core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(16), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter},
 				PointerEvents: core.PointerEventsNone, Children: []core.Node{spinner()}}
 		})), back
+}
+
+func webRetry(failed *core.Signal[string], web *core.Ref, src string) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if failed.Get() == "" {
+			return core.Group{}
+		}
+		return core.View{Class: "bg-background", Style: fillAbs, Children: []core.Node{
+			statusBlock("加载失败", failed.Get(), "重试", func() {
+				failed.Set("")
+				web.Load(core.WebSource{Src: src})
+			}),
+		}}
+	})
 }
 
 // The site's open-in-app buttons may use an iframe or a cross-host redirect.

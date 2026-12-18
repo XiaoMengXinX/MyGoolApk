@@ -158,22 +158,27 @@ func (a *App) loginPage(cx *core.Scope) core.Node {
 		// Laid over the page: a row of its own would resize the web view.
 		return core.View{Class: "bg-primary", Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Height: core.Pt(3)}}
 	})
+	var web core.Ref
+	loadError := core.NewSignal(cx, "")
 	ua, suffix := loginWebViewAgent(cx.Env().Desktop(), a.backend.UserAgent())
 	return a.screen(titled("登录酷安"), nil,
 		column(fill, "", banner, core.WebView{
+			Ref: &web, TestID: "login-web",
 			Source:          core.WebSource{Src: coolapk.LoginURL},
 			UserAgent:       ua,
 			UserAgentSuffix: suffix,
+			// Android can finish loading its own error page after a failed navigation.
+			OnLoadStart: func(core.WebNavigation) { loadError.Set("") },
 			OnLoad: func(n core.WebNavigation) {
 				diaglog.Debugf("login: loaded %s", diaglog.URL(n.URL))
 				check()
 			},
 			OnError: func(err error) {
 				diaglog.Warnf("login: web view: %v", err)
-				a.notice("登录页加载失败：" + err.Error())
+				loadError.Set("登录页无法打开，请重试。")
 			},
 			Style: fill,
-		}, progress))
+		}, webRetry(loadError, &web, coolapk.LoginURL), progress))
 }
 
 // loginWebViewAgent chooses the login WebView's user agent. Desktop keeps the

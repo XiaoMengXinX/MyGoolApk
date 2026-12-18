@@ -3,6 +3,9 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
+
+	coolapk "github.com/XiaoMengXinX/CoolapkApi-Go"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -48,5 +51,28 @@ func TestWindowsAccountWebDataRemovesCoolapkCookies(t *testing.T) {
 	}
 	if len(app.WebCookies) != 1 || app.WebCookies[0].Domain != "example.com" {
 		t.Fatal("expected to retain only the non-Coolapk cookie")
+	}
+}
+
+func TestLoginRetriesFailedNavigation(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.Press("role:tab 我的")
+	app.Press("role:button 登录")
+	const selector = "id:login-web"
+	app.WaitFor(selector, time.Second)
+	app.EndWebProcess(selector)
+	app.Navigate(selector, core.WebNavigation{URL: coolapk.LoginURL})
+	if shows(app, "text:加载失败") {
+		t.Fatal("automatic recovery left the login page covered")
+	}
+	app.EndWebProcess(selector)
+	app.EndWebProcess(selector)
+	app.Press("role:button 重试")
+	commands := app.Find(selector).WebCommands
+	if len(commands) != 1 || commands[0].Command != nsgotest.WebLoad || commands[0].Data.(*core.WebSource).Src != coolapk.LoginURL {
+		t.Fatalf("retry did not reload the login page: %+v", commands)
+	}
+	if shows(app, "text:加载失败") {
+		t.Fatal("retry left the login page covered")
 	}
 }
