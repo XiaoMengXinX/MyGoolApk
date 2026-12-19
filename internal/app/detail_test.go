@@ -1037,6 +1037,34 @@ func TestPinnedCommentSortMenuAnchorsBelowCommentsBar(t *testing.T) {
 	}
 }
 
+func TestCommentSortClosesOnDeepLink(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return newFakeBackend(), nil })(cx)
+	}, nsgotest.Size(1280, 800), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomTablet}))
+	settle(app)
+	app.OpenLinks("mygoolapk://feed/1")
+	app.WaitFor("text:帖子 1", time.Second)
+	app.FastForward(time.Second)
+	app.Press("label:评论排序，默认")
+	app.WaitFor("role:menuitemradio 最新", time.Second)
+	app.OpenLinks("mygoolapk://feed/2")
+	app.FastForward(time.Second)
+	settle(app)
+	app.Find("text:帖子 2")
+	if shows(app, "role:menu") {
+		t.Fatal("the first post's sort menu covered the linked post")
+	}
+	app.Back()
+	app.FastForward(time.Second)
+	app.Find("text:帖子 1")
+	if shows(app, "role:menu") {
+		t.Fatal("the sort menu reopened on return")
+	}
+}
+
 func TestWideDetailKeepsPostAndCommentsIndependent(t *testing.T) {
 	b := newFakeBackend()
 	b.feed.Markup = strings.Repeat("**正文**\n\n", 50)

@@ -498,6 +498,12 @@ func optionMenuStyled(cx *core.Scope, name string, align core.Align, options []o
 			}}
 	}
 	open := core.NewSignal(cx, false)
+	visible := pageVisible.Use(cx)
+	cx.Effect(func() {
+		if open.Get() && !visible() {
+			open.Set(false)
+		}
+	})
 	popupClass := "bg-surface-container"
 	popup := core.Style{CornerRadius: 12, Padding: core.Symmetric(8, 0)}
 	var popupStyleFunc func() core.Style
