@@ -231,6 +231,34 @@ func TestCardColumnsScrollAndPageTogether(t *testing.T) {
 	}
 }
 
+func TestCardColumnsKeepGridSlotsAcrossTextPosts(t *testing.T) {
+	grid := backend.Feed{ID: "grid", Content: "多图动态", Images: make([]backend.Image, 4)}
+	b := &columnPages{fakeBackend: newFakeBackend(), headers: []backend.PageEntry{
+		{Kind: backend.EntryFeed, ID: grid.ID, Feed: &grid},
+	}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(1000, 640), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomTablet}))
+	settle(app)
+	list := detailList(t, app.WaitFor("text:多图动态", time.Second))
+	selector := "view:" + strconv.Itoa(int(list.ID))
+	const image = "role:button 查看第 4 张图片"
+	first := app.Find(image).ID
+	app.Scroll(selector, 2500)
+	settle(app)
+	if shows(app, image) {
+		t.Fatal("the grid is still visible among the text posts")
+	}
+	app.ScrollTo(selector, core.Point{})
+	settle(app)
+	if app.Find(image).ID != first {
+		t.Fatal("scrolling through text posts rebuilt the grid")
+	}
+}
+
 func TestCardColumnsResizeBelowWrappingSections(t *testing.T) {
 	b := &columnPages{fakeBackend: newFakeBackend()}
 	// At two columns the shortcuts wrap and push the first posts out of the list's active rows.

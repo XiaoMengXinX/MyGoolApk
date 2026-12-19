@@ -569,7 +569,7 @@ func (a *App) imageSet(cx *core.Scope, get func() []backend.Image, n int, detail
 	if n == 1 {
 		return a.singleImage(cx, func() backend.Image { return get()[0] }, detail, func() { a.openImages(get(), 0) })
 	}
-	grid := a.imageGrid(cx, get, 0, 3)
+	grid := a.imageGrid(cx, get, 0, postGridColumns)
 	if !detail {
 		return grid
 	}
@@ -578,6 +578,8 @@ func (a *App) imageSet(cx *core.Scope, get func() []backend.Image, n int, detail
 	return core.View{PointerEvents: core.PointerEventsBoxNone,
 		Style: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(postPicturesWidth), AlignSelf: core.AlignCenter}, Children: []core.Node{grid}}
 }
+
+const postGridColumns = 3
 
 // postPicturesWidth is the widest a post's grid of pictures grows.
 const postPicturesWidth core.Points = 540

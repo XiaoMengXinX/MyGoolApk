@@ -576,7 +576,7 @@ func cardHeight(f *backend.Feed, wide core.Points) core.Points {
 		frame := singleImageFrame(f.Images[0])
 		h += frame.Width.Resolve(inner)/core.Points(frame.AspectRatio) + 12
 	case n > 1:
-		h += core.Points((n+2)/3)*inner/3 + 12
+		h += core.Points((n+postGridColumns-1)/postGridColumns)*inner/postGridColumns + 12
 	}
 	if f.PurchasePrice != nil {
 		h += zoomed(lineHeight(textSecondary)) + 12
@@ -668,9 +668,18 @@ func (a *App) cardBand(cx *core.Scope, line entryLine, getLine func() entryLine,
 				}
 				return core.Style{}
 			},
-			Count:   func() int { return len(tiles()) },
-			Key:     func(i int) any { return entryKey(*tiles()[i].entry) },
-			RowType: func(i int) any { return tiles()[i].entry.Kind },
+			Count: func() int { return len(tiles()) },
+			Key:   func(i int) any { return entryKey(*tiles()[i].entry) },
+			RowType: func(i int) any {
+				e := tiles()[i].entry
+				if posts && e.Kind == backend.EntryFeed {
+					// Only grids taller than one row justify a separate pool per column.
+					f := e.Feed
+					return len(f.Images) > postGridColumns && f.Kind != backend.PostArticle &&
+						f.Kind != backend.PostQuestion && f.Video == nil && f.Cover == nil
+				}
+				return e.Kind
+			},
 			Row: func(cx *core.Scope, r core.ListRow) core.Node {
 				if !posts {
 					tile := core.NewMemo(cx, func() bandTile { return tiles()[r.Index()] })
