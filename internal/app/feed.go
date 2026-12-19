@@ -552,7 +552,7 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s mediaShape, d
 		kids = append(kids, a.linkCard(cx, func() *backend.Link { return get().Link }, detail, open))
 	}
 	if s.vote {
-		kids = append(kids, voteCard(cx, func() *backend.Vote { return get().Vote }, open, nil))
+		kids = append(kids, votePreview(cx, func() *backend.Vote { return get().Vote }, open))
 	}
 	if s.fw {
 		kids = append(kids, a.forwardCard(cx, func() *backend.Forward { return get().Forward }))

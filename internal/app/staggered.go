@@ -531,26 +531,27 @@ func columnLines(entries []backend.PageEntry, width core.Points, cols int, kind 
 	return lines
 }
 
+func estimatedTextHeight(text string, width, size, line core.Points, most int) core.Points {
+	if text == "" {
+		return 0
+	}
+	n := 0
+	for part := range strings.SplitSeq(text, "\n") {
+		n += max(1, int(math.Ceil(float64(textWidth(part, zoomed(size))/width))))
+		if n >= most {
+			return core.Points(most) * zoomed(line)
+		}
+	}
+	return core.Points(n) * zoomed(line)
+}
+
 // cardHeight is about how tall a post's card is at width wide, by the parts
 // feedCard shows. The column lists measure their own rows at layout.
 func cardHeight(f *backend.Feed, wide core.Points) core.Points {
 	inner := wide - 32
 	h := core.Points(16 + 40 + 12 + 56) // padding, author, gap, footer
-	lines := func(text string, width, size, line core.Points, most int) core.Points {
-		if text == "" {
-			return 0
-		}
-		n := 0
-		for part := range strings.SplitSeq(text, "\n") {
-			n += max(1, int(math.Ceil(float64(textWidth(part, zoomed(size))/width))))
-			if n >= most {
-				return core.Points(most) * zoomed(line)
-			}
-		}
-		return core.Points(n) * zoomed(line)
-	}
 	if f.Title != "" {
-		h += lines(f.Title, inner, textBody, lineHeight(textBody), 2) + 12
+		h += estimatedTextHeight(f.Title, inner, textBody, lineHeight(textBody), 2) + 12
 	}
 	limit := 6
 	switch f.Kind {
@@ -560,7 +561,7 @@ func cardHeight(f *backend.Feed, wide core.Points) core.Points {
 		limit = 5
 	}
 	if f.Content != "" {
-		h += lines(f.Content, inner, textBody, feedLineHeight, limit) + 12
+		h += estimatedTextHeight(f.Content, inner, textBody, feedLineHeight, limit) + 12
 	}
 	switch n := len(f.Images); {
 	case f.Kind == backend.PostQuestion:
@@ -596,14 +597,14 @@ func cardHeight(f *backend.Feed, wide core.Points) core.Points {
 			}
 		}
 		if fw := f.Forward; fw != nil {
-			h += 12 + 24 + zoomed(lineHeight(textSecondary)) + 8 + lines(fw.Content, inner-24, textSecondary, lineHeight(textSecondary), 4)
+			h += 12 + 24 + zoomed(lineHeight(textSecondary)) + 8 + estimatedTextHeight(fw.Content, inner-24, textSecondary, lineHeight(textSecondary), 4)
 			if n := len(fw.Images); n > 0 {
 				h += 8 + core.Points((n+2)/3)*(inner-24)/3
 			}
 		}
 	}
 	if r := f.HotReply; r != nil {
-		h += lines(r.Author.Name+"："+r.Content, inner, textSecondary, threadLineHeight, 3) + 20 + 12
+		h += estimatedTextHeight(r.Author.Name+"："+r.Content, inner, textSecondary, threadLineHeight, 3) + 20 + 12
 	}
 	return h
 }

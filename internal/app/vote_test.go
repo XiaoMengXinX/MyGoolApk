@@ -56,6 +56,55 @@ func voteFixture(versus bool, maxSelect int) votePageBackend {
 		opinions: []backend.Reply{{ID: opinion.ID, Opinion: &opinion}}}
 }
 
+func TestVotePreviewRebindsOptions(t *testing.T) {
+	first := &backend.Vote{Options: []backend.VoteOption{{ID: "1", Text: "甲"}, {ID: "2", Text: "乙"}, {ID: "3", Text: "丙"}}}
+	var poll *core.Signal[*backend.Vote]
+	var opened *backend.Vote
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		poll = core.NewSignal(cx, first)
+		return votePreview(cx, poll.Get, func() { opened = poll.Get() })
+	})
+	show := func(v *backend.Vote) {
+		app.Post(func() { poll.Set(v) })
+		app.Settle()
+	}
+	id := app.Find("role:button 甲").ID
+	next := &backend.Vote{Options: []backend.VoteOption{{ID: "4", Text: "丁"}, {ID: "5", Text: "戊"}}, Voters: 8, Opinions: 3}
+	show(next)
+	if app.Find("role:button 丁").ID != id || shows(app, "role:button 丙") {
+		t.Fatal("changing polls replaced a shared option row or left an extra row")
+	}
+	app.Find("text:丁")
+	app.Find("text:8人投票  3个观点")
+	app.Press("role:button 丁")
+	if opened != next {
+		t.Fatal("the preview opened the previous poll")
+	}
+
+	results := &backend.Vote{Counted: true, Options: []backend.VoteOption{
+		{Text: "己", Votes: 3, Chosen: true}, {Text: "庚", Votes: 1},
+	}}
+	show(results)
+	chosen := app.Find("role:button 己").Style.BorderColor
+	app.Find("text:75%")
+	show(&backend.Vote{Counted: true, Options: []backend.VoteOption{
+		{Text: "辛", Votes: 2}, {Text: "壬", Votes: 8, Chosen: true},
+	}})
+	app.Find("text:20%")
+	app.Find("text:8票")
+	if app.Find("role:button 辛").Style.BorderColor == chosen || app.Find("role:button 壬").Style.BorderColor != chosen {
+		t.Fatal("selection did not follow the current poll")
+	}
+	show(&backend.Vote{Versus: true, Options: next.Options})
+	app.Find("text:VS")
+	show(first)
+	app.Find("role:button 丙")
+	if shows(app, "text:VS") || shows(app, "text:8票") {
+		t.Fatal("a previous poll's results survived the layout change")
+	}
+}
+
 func TestOrdinaryVoteWaitsForSubmit(t *testing.T) {
 	for _, multi := range []bool{false, true} {
 		b := voteFixture(false, 1)
@@ -88,12 +137,129 @@ func TestOrdinaryVoteWaitsForSubmit(t *testing.T) {
 	}
 }
 
+func TestVoteOpinionsFillShorterColumn(t *testing.T) {
+	b := voteFixture(false, 1)
+	b.opinions[0].Opinion.Images = []backend.Image{{URL: "https://example.com/photo.jpg", Width: 720, Height: 720}}
+	for i, name := range []string{"右上作者", "右下作者", "左下作者"} {
+		f := backend.Feed{ID: fmt.Sprint(i + 8), Author: backend.Author{Name: name}, Content: "短观点", VoteChoiceIDs: []string{"42"}}
+		b.opinions = append(b.opinions, backend.Reply{ID: f.ID, Opinion: &f})
+	}
+	app := start(t, b)
+	app.OpenLinks("coolmarket://feed/1")
+	settle(app)
+	left := app.FindMounted("text:观点作者").WindowFrame().Origin
+	right := app.FindMounted("text:右上作者").WindowFrame().Origin
+	next := app.FindMounted("text:右下作者").WindowFrame().Origin
+	last := app.FindMounted("text:左下作者").WindowFrame().Origin
+	if left.X >= right.X || next.X != right.X || last.X != left.X || next.Y <= right.Y || next.Y >= last.Y {
+		t.Fatalf("expected the next opinion below the short card: %v %v %v %v", left, right, next, last)
+	}
+}
+
+type pagedOpinions struct {
+	votePageBackend
+	pages         atomic.Int32
+	shortSidePage bool
+}
+
+func (b *pagedOpinions) Replies(ctx context.Context, q backend.ReplyQuery) (backend.ReplyPage, error) {
+	if q.Of != backend.RepliesOfVote {
+		return b.votePageBackend.Replies(ctx, q)
+	}
+	b.pages.Add(1)
+	page := backend.ReplyPage{HasMore: q.Page == 1}
+	size, choice := 40, "41"
+	if b.shortSidePage && q.Page == 2 {
+		size, choice, page.HasMore = 10, "42", true
+	}
+	for i := range size {
+		id := fmt.Sprint(q.Page*100 + i)
+		f := backend.Feed{ID: id, Content: "观点" + id, VoteChoiceIDs: []string{choice}}
+		page.Replies = append(page.Replies, backend.Reply{ID: id, Opinion: &f})
+	}
+	return page, nil
+}
+
+func TestVoteWindowResize(t *testing.T) {
+	b := &pagedOpinions{votePageBackend: voteFixture(false, 1)}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(1423, 760), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, ReduceMotion: true}))
+	settle(app)
+	app.OpenLinks("coolmarket://feed/1")
+	settle(app)
+	title := app.Find("text:测试投票").WindowFrame()
+	list := detailList(t, app.Find("text:观点100"))
+	frame := list.WindowFrame()
+	left := title.Origin.X - frame.Origin.X
+	right := frame.Size.Width - left - title.Size.Width
+	if title.Size.Width > desktopPageMaxWidth || absPoints(left-right) > 1 {
+		t.Errorf("vote title %v should be centered within the reading width of %v", title, frame)
+	}
+	if app.Find("text:观点100").WindowFrame().Origin.X >= title.Origin.X {
+		t.Error("opinions should use the space outside the vote header")
+	}
+	app.Scroll(fmt.Sprintf("view:%d", list.ID), 700)
+	settle(app)
+	for _, width := range []core.Points{720, 543, 360, 1423} {
+		app.Resize(width, 760)
+		settle(app)
+		if offset := app.Find("id:list").Offset.Y; offset != 700 {
+			t.Fatalf("resizing to %v moved the vote list to %v, want 700", width, offset)
+		}
+	}
+}
+
+func TestVoteOpinionsPageWithTheList(t *testing.T) {
+	for _, versus := range []bool{false, true} {
+		b := &pagedOpinions{votePageBackend: voteFixture(versus, 1)}
+		app := start(t, b)
+		app.OpenLinks("coolmarket://feed/1")
+		settle(app)
+		list := detailList(t, app.Find("text:观点100"))
+		if b.pages.Load() != 1 || len(app.QueryMounted("text:观点139")) > 0 {
+			t.Fatalf("loaded beyond the first screen of opinions, versus=%t", versus)
+		}
+		selector := fmt.Sprintf("view:%d", list.ID)
+		app.Scroll(selector, list.Content.Height)
+		settle(app)
+		if b.pages.Load() != 2 {
+			t.Fatalf("reached the end with %d page requests, versus=%t", b.pages.Load(), versus)
+		}
+		app.Scroll(selector, app.Find(selector).Content.Height)
+		settle(app)
+		app.Find("text:观点239")
+	}
+}
+
+func TestVotePagesWhenOnlyTheShortColumnGrows(t *testing.T) {
+	b := &pagedOpinions{votePageBackend: voteFixture(true, 1), shortSidePage: true}
+	app := start(t, b)
+	app.OpenLinks("coolmarket://feed/1")
+	settle(app)
+	list := detailList(t, app.Find("text:观点100"))
+	selector := fmt.Sprintf("view:%d", list.ID)
+	app.Scroll(selector, list.Content.Height)
+	settle(app)
+	if got := b.pages.Load(); got != 3 {
+		t.Fatalf("after a page of only opposing opinions, requested %d pages, want 3", got)
+	}
+}
+
 func TestVersusOpinionHasItsOwnPost(t *testing.T) {
 	app := start(t, voteFixture(true, 1))
 	app.OpenLinks("coolmarket://feed/1")
 	settle(app)
 	if !shows(app, "text:正方观点") || !shows(app, "text:暂无反方观点") {
 		t.Fatal("the vote did not distinguish a populated side from an empty side")
+	}
+	card := app.Find("role:button 查看观点").WindowFrame()
+	empty := app.Find("text:暂无反方观点").Parent.WindowFrame()
+	if card.Origin.Y != empty.Origin.Y || card.Size != empty.Size {
+		t.Fatalf("opinion and empty state do not align: %v %v", card, empty)
 	}
 	app.Press("role:button 查看观点回复")
 	settle(app)
