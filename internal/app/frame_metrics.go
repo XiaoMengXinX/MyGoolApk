@@ -47,7 +47,14 @@ func (a *App) frameMetricsView() core.Node {
 		Then: func(*core.Scope) core.Node {
 			return core.Native{
 				Component: frameMetricsComponent,
-				Style:     core.Style{Position: core.Absolute, Width: core.Pt(0), Height: core.Pt(0)},
+				PropsFunc: func() map[string]any {
+					page := a.framePage()
+					if a.frostedBars() {
+						page += "_frost"
+					}
+					return map[string]any{"page": page}
+				},
+				Style: core.Style{Position: core.Absolute, Width: core.Pt(0), Height: core.Pt(0)},
 				OnEvent: func(name string, payload any) {
 					if name != "onFrames" {
 						return
@@ -69,57 +76,86 @@ func (a *App) frameMetricsView() core.Node {
 	}
 }
 
-// parseAndroidFrameBatch parses the compact payload emitted by
-// FrameMetricsView.flushOnMetricsThread:
-// count,jank,lost,hitchUs,activeSpanUs,activeIntervals,maxTotalUs,maxUiUs,maxSyncUs,maxGpuUs|totalTenths...|uiTenths...
+type feedFramePhase struct {
+	id, phase string
+}
+
+// Only stable route names go to the native observer, never a link or post ID.
+func (a *App) framePage() string {
+	if a.viewing.Get() != nil {
+		return "viewer"
+	}
+	_, top := a.nav.top(a.nav.layers.Get(), func(l *pageLayer) bool { return l.leaving.Get() })
+	if top == nil {
+		return pick(a.tab.Get(), "home", "digital", "discovery", "account")
+	}
+	if top.route.kind == routeFeed {
+		if f := a.diagnostics.feedPhase.Get(); f.id == top.route.id {
+			return f.phase
+		}
+	}
+	return top.route.kind
+}
+
+// The metrics thread splits batches on page changes. Times in the header
+// and stage summaries are microseconds, individual samples are tenths of a ms.
 func parseAndroidFrameBatch(raw string) (diaglog.FrameBatch, bool) {
 	sections := strings.Split(raw, "|")
-	if len(sections) != 3 {
+	if len(sections) < 4 || sections[0] == "" {
 		return diaglog.FrameBatch{}, false
 	}
-	head := strings.Split(sections[0], ",")
-	if len(head) != 10 {
+	var h [8]int64
+	if !parseFrameValues(sections[1], h[:]) || h[0] == 0 || h[1] > h[0] {
 		return diaglog.FrameBatch{}, false
 	}
-	vals := make([]int64, 10)
-	for i, part := range head {
-		v, err := strconv.ParseInt(part, 10, 64)
-		if err != nil || v < 0 {
+	batch := diaglog.FrameBatch{
+		Page:  sections[0],
+		Count: int(h[0]), Jank: int(h[1]), Lost: int(h[2]),
+		Hitch:           time.Duration(h[3]) * time.Microsecond,
+		ActiveSpan:      time.Duration(h[4]) * time.Microsecond,
+		ActiveIntervals: int(h[5]),
+		MaxDuration:     time.Duration(h[6]) * time.Microsecond,
+		MaxUI:           time.Duration(h[7]) * time.Microsecond,
+		Stages:          make(map[string]diaglog.FrameStage, len(sections)-4),
+	}
+	for i, out := range []*[]time.Duration{&batch.Durations, &batch.UIs} {
+		if strings.Count(sections[i+2], ",")+1 != batch.Count {
 			return diaglog.FrameBatch{}, false
 		}
-		vals[i] = v
-	}
-	if vals[0] == 0 {
-		return diaglog.FrameBatch{}, false
-	}
-	parseTenths := func(s string) []time.Duration {
-		if s == "" {
-			return nil
-		}
-		parts := strings.Split(s, ",")
-		out := make([]time.Duration, 0, len(parts))
-		for _, p := range parts {
-			v, err := strconv.ParseInt(p, 10, 64)
-			if err == nil && v > 0 {
-				out = append(out, time.Duration(v)*100*time.Microsecond)
+		*out = make([]time.Duration, 0, batch.Count)
+		for part := range strings.SplitSeq(sections[i+2], ",") {
+			v, err := strconv.ParseInt(part, 10, 32)
+			if err != nil || v < 0 {
+				return diaglog.FrameBatch{}, false
 			}
+			*out = append(*out, time.Duration(v)*100*time.Microsecond)
 		}
-		return out
 	}
-	return diaglog.FrameBatch{
-		Count:           int(vals[0]),
-		Jank:            int(vals[1]),
-		Lost:            int(vals[2]),
-		Hitch:           time.Duration(vals[3]) * time.Microsecond,
-		ActiveSpan:      time.Duration(vals[4]) * time.Microsecond,
-		ActiveIntervals: int(vals[5]),
-		MaxDuration:     time.Duration(vals[6]) * time.Microsecond,
-		MaxUI:           time.Duration(vals[7]) * time.Microsecond,
-		MaxSync:         time.Duration(vals[8]) * time.Microsecond,
-		MaxGPU:          time.Duration(vals[9]) * time.Microsecond,
-		Durations:       parseTenths(sections[1]),
-		UIs:             parseTenths(sections[2]),
-	}, true
+	for _, section := range sections[4:] {
+		name, values, _ := strings.Cut(section, ",")
+		var stage [3]int64
+		if name == "" || !parseFrameValues(values, stage[:]) || stage[0] == 0 || stage[0] > h[0] {
+			return diaglog.FrameBatch{}, false
+		}
+		batch.Stages[name] = diaglog.FrameStage{Count: int(stage[0]),
+			Total: time.Duration(stage[1]) * time.Microsecond, Max: time.Duration(stage[2]) * time.Microsecond}
+	}
+	return batch, true
+}
+
+func parseFrameValues(s string, dst []int64) bool {
+	parts := strings.Split(s, ",")
+	if len(parts) != len(dst) {
+		return false
+	}
+	for i, part := range parts {
+		value, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || value < 0 {
+			return false
+		}
+		dst[i] = value
+	}
+	return true
 }
 
 // displayFrameBudget returns one display frame's target duration based on the

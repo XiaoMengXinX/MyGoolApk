@@ -34,6 +34,7 @@ type detail struct {
 	sort            *core.Signal[int] // a backend.ReplySort
 	replies         *pager[backend.Reply]
 	commentsInset   func() core.Points
+	commentsPinned  *core.Signal[bool]
 	postY           core.Points
 	commentPosition core.ListPosition
 	readingComments bool
@@ -546,6 +547,31 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 	split := core.NewMemo(cx, func() bool {
 		return multiColumn.Use(cx)() && detailPageWidth(cx) >= detailSplitWidth
 	})
+	d.commentsPinned = core.NewSignal(cx, false)
+	if cx.Env().OS() == core.OSAndroid {
+		visible := pageVisible.Use(cx)
+		cx.Effect(func() {
+			if !a.diagnostics.perfActive.Get() || !visible() {
+				return
+			}
+			var phase string
+			switch {
+			case d.deleted.Get() || !d.has.Get():
+				phase = routeFeed
+			case d.thread.Get() != nil:
+				phase = "thread"
+			case isVote.Get():
+				phase = "vote"
+			case split.Get():
+				phase = "feed_split"
+			case d.commentsPinned.Get():
+				phase = "comments"
+			default:
+				phase = routeFeed
+			}
+			a.diagnostics.feedPhase.Set(feedFramePhase{id, phase})
+		})
+	}
 	content := func(cx *core.Scope) core.Node {
 		d.commentsInset = func() core.Points { return floatingTopInset(cx) }
 		return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -1377,7 +1403,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 		// The scroll offset lives outside the graph: a scroll sets pinned
 		// only when it crosses the header, not at every point it moves.
 		var scrollY core.Points
-		pinned := core.NewSignal(cx, false)
+		pinned := d.commentsPinned
 		pin := func(h core.Points) { pinned.Set(h > 0 && scrollY >= h-d.commentsInset()) }
 		cx.Effect(func() { pin(headerOffset.Get()) })
 		onScroll := list.OnScroll

@@ -438,6 +438,34 @@ func TestTimings(t *testing.T) {
 	}
 }
 
+func TestFrameStagesAcrossPages(t *testing.T) {
+	SetPerf(true)
+	t.Cleanup(func() { SetPerf(false) })
+	ObserveFrameBatch(FrameBatch{Page: "comments", Count: 3, Stages: map[string]FrameStage{
+		"gpu": {Count: 3, Total: 6 * time.Millisecond, Max: 4 * time.Millisecond},
+	}})
+	ObserveFrameBatch(FrameBatch{Page: "feed", Count: 2, Stages: map[string]FrameStage{
+		"draw": {Count: 2, Total: 2 * time.Millisecond, Max: time.Millisecond},
+	}})
+	ObserveFrameBatch(FrameBatch{Page: "comments", Count: 1, Jank: 1, Stages: map[string]FrameStage{
+		"gpu": {Count: 1, Total: 10 * time.Millisecond, Max: 10 * time.Millisecond},
+	}})
+	got := TakeTimings()
+	for _, want := range []string{
+		"frames[n=6 jank=1(16.7%)",
+		"gpu_avg=4.0ms gpu_max=10.0ms gpu_n=4]",
+		"page_comments[n=4 jank=1(25.0%) max=0.0ms gpu_avg=4.0ms gpu_max=10.0ms]",
+		"page_feed[n=2 jank=0(0.0%) max=0.0ms draw_avg=1.0ms draw_max=1.0ms]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+	if next := TakeTimings(); next != "" {
+		t.Fatalf("page data carried into the next window: %s", next)
+	}
+}
+
 func TestFrameStats(t *testing.T) {
 	SetPerf(false)
 	ObserveFrame(FrameSample{Duration: 10 * time.Millisecond, Jank: true, Hitch: 2 * time.Millisecond})
@@ -458,8 +486,9 @@ func TestFrameStats(t *testing.T) {
 		ActiveIntervals: 10,
 		MaxDuration:     24 * time.Millisecond,
 		MaxUI:           9 * time.Millisecond,
-		MaxSync:         12 * time.Millisecond,
-		MaxGPU:          4 * time.Millisecond,
+		Stages: map[string]FrameStage{
+			"sync": {Count: 10, Total: 20 * time.Millisecond, Max: 12 * time.Millisecond},
+		},
 		Durations: []time.Duration{
 			4 * time.Millisecond, 5 * time.Millisecond, 6 * time.Millisecond,
 			7 * time.Millisecond, 8 * time.Millisecond, 24 * time.Millisecond,
@@ -476,7 +505,7 @@ func TestFrameStats(t *testing.T) {
 	for _, want := range []string{
 		"frames[n=10 fps=100 jank=2(20.0%) unreported=1 hitch=15.0ms",
 		"max=24.0ms",
-		"ui_p95=9.0ms ui_max=9.0ms sync_max=12.0ms gpu_max=4.0ms]",
+		"ui_p95=9.0ms ui_max=9.0ms sync_avg=2.0ms sync_max=12.0ms]",
 		"main_loop[n=2 jank=1(50.0%) hitch=6.7ms",
 		"max=15.0ms]",
 		"dwm_desktop[hz=120 displayed=300 dropped=2 missed=1 late=0]",

@@ -126,10 +126,8 @@ func (d *diagnostics) preparePerfFlush(reason string) func() {
 		if samplePlatform != nil {
 			samplePlatform()
 		}
-		if timings := diaglog.TakeTimings(); timings != "" {
-			diaglog.Infof("perf: sample=%s %s thermal=%s low_power=%t battery=%s display=%s %s",
-				reason, diaglog.RuntimeStats(), thermal, lowPower, battery, display, timings)
-		}
+		diaglog.LogPerformance(reason, fmt.Sprintf("thermal=%s low_power=%t battery=%s display=%s",
+			thermal, lowPower, battery, display))
 	}
 }
 

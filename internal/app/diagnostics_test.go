@@ -184,6 +184,14 @@ func TestPerformanceLogKeepsItsWindowAndFlushesOnBackgroundAndExport(t *testing.
 	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
 	waitForPerfLog("background_tail")
 	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	// A busy window can exceed the log's single-line limit.
+	stages := make(map[string]diaglog.FrameStage)
+	for _, name := range []string{"delay", "input", "anim", "layout", "draw", "sync", "issue", "swap", "gpu"} {
+		stages[name] = diaglog.FrameStage{Count: 1, Total: time.Millisecond, Max: time.Millisecond}
+	}
+	for i := range 16 {
+		diaglog.ObserveFrameBatch(diaglog.FrameBatch{Page: fmt.Sprintf("test%d", i), Count: 1, Stages: stages})
+	}
 	diaglog.Observe("export_tail", time.Millisecond, true)
 	app.Press("role:button 导出日志")
 	for deadline := time.Now().Add(2 * time.Second); len(app.Saves) == 0 && time.Now().Before(deadline); {
@@ -205,7 +213,7 @@ func TestPerformanceLogKeepsItsWindowAndFlushesOnBackgroundAndExport(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{"periodic_tail", "background_tail", "export_tail"} {
+	for _, mark := range []string{"periodic_tail", "background_tail", "page_test0", "page_test9", "export_tail"} {
 		if n := strings.Count(string(log), mark+"[n=1"); n != 1 {
 			t.Errorf("sample %s appears %d times in the export, want once", mark, n)
 		}

@@ -36,15 +36,15 @@ type slow struct {
 const slowestKept = 3
 
 var perf struct {
-	on       atomic.Bool
-	mu       sync.Mutex
-	timings  map[string]*timing
-	counters map[string]int64
-	frames   *frameBucket
-	scrolls  map[string]*frameBucket
-	mainLoop *mainLoopBucket
-	dwm      *DWMDelta
-	gcCount  uint32
+	on          atomic.Bool
+	mu          sync.Mutex
+	timings     map[string]*timing
+	counters    map[string]int64
+	frames      *frameBucket
+	frameGroups map[string]*frameBucket
+	mainLoop    *mainLoopBucket
+	dwm         *DWMDelta
+	gcCount     uint32
 }
 
 // SetPerf starts or stops collecting timings. Stopping drops those kept.
@@ -53,7 +53,7 @@ func SetPerf(on bool) {
 	perf.mu.Lock()
 	defer perf.mu.Unlock()
 	perf.timings, perf.counters = nil, nil
-	perf.frames, perf.scrolls, perf.mainLoop, perf.dwm = nil, nil, nil, nil
+	perf.frames, perf.frameGroups, perf.mainLoop, perf.dwm = nil, nil, nil, nil
 }
 
 func PerfEnabled() bool { return perf.on.Load() }
@@ -110,40 +110,53 @@ func Count(kind string, n int64) {
 // TakeTimings summarizes the timings and totals since the last call, by
 // kind, and starts over.
 func TakeTimings() string {
+	return strings.Join(takeTimingParts(), " ")
+}
+
+// LogPerformance keeps each page's metrics together when a sample spans lines.
+func LogPerformance(reason, environment string) {
+	parts := takeTimingParts()
+	if len(parts) == 0 {
+		return
+	}
+	var line strings.Builder
+	fmt.Fprintf(&line, "perf: sample=%s %s %s", reason, RuntimeStats(), environment)
+	for _, part := range parts {
+		if line.Len()+1+len(part) > lineLimit {
+			Infof("%s", line.String())
+			line.Reset()
+			fmt.Fprintf(&line, "perf: continued=%s", reason)
+		}
+		line.WriteByte(' ')
+		line.WriteString(part)
+	}
+	Infof("%s", line.String())
+}
+
+func takeTimingParts() []string {
 	perf.mu.Lock()
 	timings, counters := perf.timings, perf.counters
-	frames, scrolls, mainLoop, dwm := perf.frames, perf.scrolls, perf.mainLoop, perf.dwm
+	frames, frameGroups, mainLoop, dwm := perf.frames, perf.frameGroups, perf.mainLoop, perf.dwm
 	perf.timings, perf.counters = nil, nil
-	perf.frames, perf.scrolls, perf.mainLoop, perf.dwm = nil, nil, nil, nil
+	perf.frames, perf.frameGroups, perf.mainLoop, perf.dwm = nil, nil, nil, nil
 	perf.mu.Unlock()
-	kinds := make([]string, 0, len(timings))
-	for kind := range timings {
-		kinds = append(kinds, kind)
-	}
-	slices.Sort(kinds)
-	var s strings.Builder
+	var parts []string
 	writePart := func(part string) {
-		if part == "" {
-			return
+		if part != "" {
+			parts = append(parts, part)
 		}
-		if s.Len() > 0 {
-			s.WriteString(" ")
-		}
-		s.WriteString(part)
 	}
 	writePart(formatFrames("frames", frames))
 	writePart(formatMainLoop(mainLoop))
 	writePart(formatDWM(dwm))
-	for _, page := range slices.Sorted(maps.Keys(scrolls)) {
-		writePart(formatFrames("scroll_"+page, scrolls[page]))
+	for _, page := range slices.Sorted(maps.Keys(frameGroups)) {
+		writePart(formatFrames(page, frameGroups[page]))
 	}
-	for _, kind := range kinds {
+	for _, kind := range slices.Sorted(maps.Keys(timings)) {
 		t := timings[kind]
 		d := t.durations
 		slices.Sort(d)
-		if s.Len() > 0 {
-			s.WriteString(" ")
-		}
+		var s strings.Builder
 		fmt.Fprintf(&s, "%s[n=%d fail=%d p50=%s p95=%s max=%s", kind, len(d), t.failed,
 			ms(quantile(d, 0.5)), ms(quantile(d, 0.95)), ms(d[len(d)-1]))
 		if len(t.slowest) > 0 {
@@ -156,19 +169,12 @@ func TakeTimings() string {
 			}
 		}
 		s.WriteString("]")
+		writePart(s.String())
 	}
-	names := make([]string, 0, len(counters))
-	for name := range counters {
-		names = append(names, name)
+	for _, name := range slices.Sorted(maps.Keys(counters)) {
+		writePart(name + "=" + mb(uint64(counters[name])))
 	}
-	slices.Sort(names)
-	for _, name := range names {
-		if s.Len() > 0 {
-			s.WriteString(" ")
-		}
-		fmt.Fprintf(&s, "%s=%s", name, mb(uint64(counters[name])))
-	}
-	return s.String()
+	return parts
 }
 
 // quantile reads q of sorted, which is not empty.

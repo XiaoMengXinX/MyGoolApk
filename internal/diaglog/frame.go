@@ -2,6 +2,7 @@ package diaglog
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type FrameSample struct {
 // FrameBatch merges a pre-aggregated slice of frames (for example from a
 // platform callback running off the Go graph).
 type FrameBatch struct {
+	Page            string
 	Count           int
 	Jank            int
 	Lost            int // frames the system rendered without reporting their metrics
@@ -30,10 +32,15 @@ type FrameBatch struct {
 	ActiveIntervals int
 	MaxDuration     time.Duration
 	MaxUI           time.Duration
-	MaxSync         time.Duration
-	MaxGPU          time.Duration
+	Stages          map[string]FrameStage
 	Durations       []time.Duration
 	UIs             []time.Duration
+}
+
+// FrameStage counts only frames for which Android supplied this metric.
+type FrameStage struct {
+	Count      int
+	Total, Max time.Duration
 }
 
 // DWMDelta records Windows DWM compositor counters accumulated since the
@@ -56,8 +63,7 @@ type frameBucket struct {
 	activeIntervals int
 	maxDuration     time.Duration
 	maxUI           time.Duration
-	maxSync         time.Duration
-	maxGPU          time.Duration
+	stages          map[string]FrameStage
 	durations       []time.Duration
 	uis             []time.Duration
 }
@@ -90,16 +96,16 @@ func ObserveFrame(f FrameSample) {
 	if f.Interval > 0 {
 		batch.ActiveSpan, batch.ActiveIntervals = f.Interval, 1
 	}
-	observeFrames(batch, f.ScrollPage)
+	observeFrames(batch, "scroll_", f.ScrollPage)
 }
 
 // ObserveFrameBatch merges a batch of frames into the current performance
 // window while the performance log is on.
 func ObserveFrameBatch(batch FrameBatch) {
-	observeFrames(batch, "")
+	observeFrames(batch, "page_", batch.Page)
 }
 
-func observeFrames(batch FrameBatch, page string) {
+func observeFrames(batch FrameBatch, prefix, page string) {
 	if !perf.on.Load() || batch.Count <= 0 {
 		return
 	}
@@ -110,13 +116,14 @@ func observeFrames(batch FrameBatch, page string) {
 	}
 	perf.frames.add(batch)
 	if page != "" {
-		if perf.scrolls == nil {
-			perf.scrolls = make(map[string]*frameBucket)
+		page = prefix + page
+		if perf.frameGroups == nil {
+			perf.frameGroups = make(map[string]*frameBucket)
 		}
-		if perf.scrolls[page] == nil {
-			perf.scrolls[page] = &frameBucket{}
+		if perf.frameGroups[page] == nil {
+			perf.frameGroups[page] = &frameBucket{}
 		}
-		perf.scrolls[page].add(batch)
+		perf.frameGroups[page].add(batch)
 	}
 }
 
@@ -130,8 +137,16 @@ func (b *frameBucket) add(batch FrameBatch) {
 	b.activeIntervals += batch.ActiveIntervals
 	b.maxDuration = max(b.maxDuration, batch.MaxDuration)
 	b.maxUI = max(b.maxUI, batch.MaxUI)
-	b.maxSync = max(b.maxSync, batch.MaxSync)
-	b.maxGPU = max(b.maxGPU, batch.MaxGPU)
+	if len(batch.Stages) > 0 && b.stages == nil {
+		b.stages = make(map[string]FrameStage, len(batch.Stages))
+	}
+	for name, sample := range batch.Stages {
+		stage := b.stages[name]
+		stage.Count += sample.Count
+		stage.Total += sample.Total
+		stage.Max = max(stage.Max, sample.Max)
+		b.stages[name] = stage
+	}
 	for i, d := range batch.Durations {
 		b.durations = appendBounded(b.durations, seen+i, d)
 	}
@@ -215,11 +230,12 @@ func formatFrames(name string, b *frameBucket) string {
 	if b.maxUI > 0 {
 		fmt.Fprintf(&s, " ui_max=%s", msPrecise(b.maxUI))
 	}
-	if b.maxSync > 0 {
-		fmt.Fprintf(&s, " sync_max=%s", msPrecise(b.maxSync))
-	}
-	if b.maxGPU > 0 {
-		fmt.Fprintf(&s, " gpu_max=%s", msPrecise(b.maxGPU))
+	for _, name := range slices.Sorted(maps.Keys(b.stages)) {
+		stage := b.stages[name]
+		fmt.Fprintf(&s, " %s_avg=%s %s_max=%s", name, msPrecise(stage.Total/time.Duration(stage.Count)), name, msPrecise(stage.Max))
+		if stage.Count != b.count {
+			fmt.Fprintf(&s, " %s_n=%d", name, stage.Count)
+		}
 	}
 	s.WriteByte(']')
 	return s.String()

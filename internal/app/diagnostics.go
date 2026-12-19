@@ -211,6 +211,7 @@ type diagnostics struct {
 	debugUntil     *core.Signal[time.Time]
 	perfUntil      *core.Signal[time.Time]
 	perfActive     *core.Signal[bool]
+	feedPhase      *core.Signal[feedFramePhase]
 	logSize        *core.Signal[int64]
 	crashes        *core.Signal[int]
 	fileAction     *core.Signal[diagnosticFileAction]
@@ -229,6 +230,7 @@ func (a *App) newDiagnostics(cx *core.Scope) *diagnostics {
 		debugUntil: core.NewSignal(cx, diaglog.Default().DebugUntil()),
 		perfUntil:  core.NewSignal(cx, perfUntil),
 		perfActive: core.NewSignal(cx, false),
+		feedPhase:  core.NewSignal(cx, feedFramePhase{}),
 		logSize:    core.NewSignal(cx, int64(0)),
 		crashes:    core.NewSignal(cx, 0),
 		fileAction: core.NewSignal(cx, diagnosticFilesIdle),

@@ -14,16 +14,16 @@ import (
 )
 
 func TestParseAndroidFrameBatch(t *testing.T) {
-	raw := "12,2,1,14500,100000,12,22400,9100,11200,3200|41,50,82,224|20,25,40,91"
+	raw := "comments_frost|4,2,1,14500,25000,3,22400,9100|41,50,82,224|0,25,40,91|sync,4,11600,11200|gpu,3,4800,3200|draw,4,8000,4000"
 	batch, ok := parseAndroidFrameBatch(raw)
 	if !ok {
 		t.Fatalf("parseAndroidFrameBatch(%q) failed", raw)
 	}
-	if batch.Count != 12 || batch.Jank != 2 || batch.Lost != 1 || batch.ActiveIntervals != 12 {
+	if batch.Page != "comments_frost" || batch.Count != 4 || batch.Jank != 2 || batch.Lost != 1 || batch.ActiveIntervals != 3 {
 		t.Fatalf("unexpected header: %+v", batch)
 	}
 	if batch.Hitch != 14500*time.Microsecond || batch.MaxDuration != 22400*time.Microsecond ||
-		batch.MaxUI != 9100*time.Microsecond || batch.MaxSync != 11200*time.Microsecond || batch.MaxGPU != 3200*time.Microsecond {
+		batch.MaxUI != 9100*time.Microsecond || batch.Stages["sync"].Max != 11200*time.Microsecond || batch.Stages["gpu"].Max != 3200*time.Microsecond {
 		t.Fatalf("unexpected durations: %+v", batch)
 	}
 	if len(batch.Durations) != 4 || batch.Durations[0] != 4100*time.Microsecond || batch.Durations[3] != 22400*time.Microsecond {
@@ -38,16 +38,22 @@ func TestParseAndroidFrameBatch(t *testing.T) {
 	diaglog.ObserveFrameBatch(batch)
 	got := diaglog.TakeTimings()
 	for _, want := range []string{
-		"frames[n=12 fps=120 jank=2(16.7%) unreported=1 hitch=14.5ms",
+		"frames[n=4 fps=120 jank=2(50.0%) unreported=1 hitch=14.5ms",
 		"max=22.4ms",
-		"ui_p95=9.1ms ui_max=9.1ms sync_max=11.2ms gpu_max=3.2ms]",
+		"ui_p95=9.1ms ui_max=9.1ms draw_avg=2.0ms draw_max=4.0ms",
+		"gpu_avg=1.6ms gpu_max=3.2ms gpu_n=3 sync_avg=2.9ms sync_max=11.2ms]",
+		"page_comments_frost[n=4 fps=120 jank=2(50.0%)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("TakeTimings = %q, missing %q", got, want)
 		}
 	}
 
-	for _, bad := range []string{"", "1,2,3", "0,0,0,0,0,0,0,0,0,0||", "-1,0,0,0,0,0,0,0,0,0||", "a,0,0,0,0,0,0,0,0,0||"} {
+	if b, ok := parseAndroidFrameBatch("feed|1,1,0,1000,0,0,18000,0|180|0"); !ok || b.Jank != 1 || len(b.Stages) != 0 {
+		t.Fatal("missing stage metrics discarded the frame totals")
+	}
+	for _, bad := range []string{"", "1,2,3", "feed|1,0,0,0,0,0,1,0|1|0|gpu,0,0,0",
+		"feed|2,0,0,0,0,0,1,0|1|0|draw,2,0,0", "feed|a,0,0,0,0,0,1,0|1|0|draw,1,0,0"} {
 		if _, ok := parseAndroidFrameBatch(bad); ok {
 			t.Fatalf("parseAndroidFrameBatch(%q) unexpectedly succeeded", bad)
 		}
