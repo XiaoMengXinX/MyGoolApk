@@ -386,7 +386,8 @@ type listSpec struct {
 	// pool. It is given the row's item.
 	rowType func(item any) any
 	// onScroll hears the list scroll.
-	onScroll func(core.ScrollEvent)
+	onScroll    func(core.ScrollEvent)
+	navBarReady func(hide bool) bool
 	// offset follows the list's offset on the platform's main thread.
 	offset core.AnimatedXY
 	// pull, when set, follows how far a refreshable list is pulled past its top.
@@ -592,6 +593,9 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	}
 	view := pagerListView{list: list, refreshTop: spec.refreshTop, pull: spec.pull}
 	if !spec.inSheet && !spec.inverted {
+		if !spec.pushed {
+			view.list.OnScrollDragStart, view.list.OnScroll, view.list.OnScrollEnd = navBarScroll(cx, list.OnScroll, spec.navBarReady)
+		}
 		view.scrollPage = scrollPage.Use(cx)
 	}
 	return view

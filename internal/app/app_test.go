@@ -409,6 +409,43 @@ func TestPhoneHomeSearchFoldsAboveTabs(t *testing.T) {
 	}
 }
 
+func TestAndroidAutoHideNavBar(t *testing.T) {
+	for _, floating := range []bool{false, true} {
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			state := localState{HomeChannelOrder: []string{"headline", "follow"}, FloatingNavBar: floating, AutoHideNavBar: true}
+			if err := writeLocalState(cx.DataDir(), state); err != nil {
+				t.Fatal(err)
+			}
+			return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+				return &columnPages{fakeBackend: newFakeBackend()}, nil
+			})(cx)
+		}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{
+			OS: core.OSAndroid, Idiom: core.IdiomPhone, SafeArea: core.Edges{Bottom: 24}, ReduceMotion: true,
+		}))
+		settle(app)
+		list := fmt.Sprintf("view:%d", detailList(t, app.WaitFor("text:动态100", time.Second)).ID)
+		barY := func() core.Points { return app.QueryMounted("role:tab 首页")[0].WindowFrame().Origin.Y }
+		shown := barY()
+		app.Scroll(list, 24)
+		if barY() != shown {
+			t.Errorf("floating %v: bar moved before the search row collapsed", floating)
+		}
+		app.Scroll(list, 220)
+		frame := app.Find(list).WindowFrame()
+		if barY() < 800 || frame.Origin.Y+frame.Size.Height != 800 {
+			t.Errorf("floating %v: hidden bar at %v, list at %v", floating, barY(), frame)
+		}
+		app.Scroll(list, -24)
+		if barY() < 800 {
+			t.Errorf("floating %v: bar returned before the search row expanded", floating)
+		}
+		app.Scroll(list, -64)
+		if barY() != shown {
+			t.Errorf("floating %v: bar returned to %v, want %v", floating, barY(), shown)
+		}
+	}
+}
+
 func TestPhoneCatalogHeaderTracksSelectedCategory(t *testing.T) {
 	app := nsgotest.Start(t, Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
 		return catalogBackend{newFakeBackend()}, nil

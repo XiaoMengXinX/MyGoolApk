@@ -123,7 +123,7 @@ func (a *App) productCatalog(cx *core.Scope, root *pageList, bind func(*core.Sco
 		if over != nil && over.folds != nil {
 			sidebar.StyleFunc = func() core.Style { return core.Style{Margin: core.Edges{Top: over.visibleHeight(index)}} }
 		}
-		return row(fill, "", sidebar, column(fill, "bg-surface-container-low", content))
+		return row(fill, "", navBarScroller(body, sidebar), column(fill, "bg-surface-container-low", content))
 	})
 }
 

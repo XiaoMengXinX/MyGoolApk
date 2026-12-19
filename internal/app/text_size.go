@@ -32,6 +32,7 @@ func (a *App) textScaled(cx *core.Scope, view func(*core.Scope) core.Node) core.
 		textZoom = zoom.Get()
 		a.liquidGlass.Get()
 		a.floatingNavBar.Get()
+		a.autoHideNavBar.Get()
 		a.frostedGlass.Get()
 		cx.Untrack(func() {
 			iosGlassUI = isIOSGlass(cx)

@@ -258,6 +258,18 @@ func (h *headed) under(cx *core.Scope, i int, spec listSpec, rows func()) listSp
 		},
 	}
 	spec.onScroll = h.scrolled(i)
+	if h.folds != nil && setNavBarHidden.Use(cx) != nil {
+		spec.navBarReady = func(hide bool) bool {
+			if h.shown.GetUntracked() != i {
+				return false
+			}
+			fold := h.folds[i].GetUntracked()
+			if hide {
+				return fold == h.head.GetUntracked()
+			}
+			return fold == 0
+		}
+	}
 	spec.offset = core.AnimatedXY{Y: h.ys[i]}
 	spec.pull = h.pulls[i]
 	cx.Effect(func() {

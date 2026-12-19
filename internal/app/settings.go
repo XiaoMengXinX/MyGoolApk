@@ -129,12 +129,19 @@ func (a *App) appearanceSettingsPage(cx *core.Scope) core.Node {
 	}
 	var navBarSetting core.Node
 	if env := cx.Env(); env.OS() == core.OSAndroid {
-		rows := []core.Node{toggleOptionRow("悬浮底栏", "底栏浮在内容上方，列表可以滚动到它下面。", a.floatingNavBar.Get, nil, func(on bool) {
-			a.local.FloatingNavBar = on
-			a.saveLocalState()
-			diaglog.Infof("appearance: floating_nav_bar=%t", on)
-			a.floatingNavBar.Set(on)
-		})}
+		rows := []core.Node{
+			toggleOptionRow("悬浮底栏", "底栏浮在内容上方，列表可以滚动到它下面。", a.floatingNavBar.Get, nil, func(on bool) {
+				a.local.FloatingNavBar = on
+				a.saveLocalState()
+				diaglog.Infof("appearance: floating_nav_bar=%t", on)
+				a.floatingNavBar.Set(on)
+			}),
+			toggleOptionRow("自动隐藏底栏", "上滑时隐藏底部导航栏，下滑时显示。", a.autoHideNavBar.Get, nil, func(on bool) {
+				a.local.AutoHideNavBar = on
+				a.saveLocalState()
+				a.autoHideNavBar.Set(on)
+			}),
+		}
 		// Android draws a backdrop blur from Android 12.
 		if env.OSVersion().AtLeast(31, 0) {
 			rows = append(rows, toggleOptionRow("毛玻璃效果", "顶栏和底栏模糊显示背后的内容。", a.frostedGlass.Get, nil, func(on bool) {

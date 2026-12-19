@@ -49,6 +49,67 @@ type destination struct {
 	eager bool
 }
 
+var setNavBarHidden = core.NewKey[func(bool)]("set-nav-bar-hidden", nil)
+
+func navBarScroll(cx *core.Scope, report func(core.ScrollEvent), ready func(bool) bool) (start, move, end func(core.ScrollEvent)) {
+	hide := setNavBarHidden.Use(cx)
+	if hide == nil {
+		return nil, report, nil
+	}
+	var previous core.Points
+	var active bool
+	start = func(event core.ScrollEvent) {
+		previous, active = max(0, event.Offset.Y), true
+	}
+	move = func(event core.ScrollEvent) {
+		if report != nil {
+			report(event)
+		}
+		if !active || event.Stale {
+			return
+		}
+		offset := max(0, event.Offset.Y)
+		up := offset > previous
+		if offset != previous && (ready == nil || ready(up)) {
+			hide(up)
+		}
+		previous = offset
+	}
+	end = func(core.ScrollEvent) { active = false }
+	return
+}
+
+func navBarScroller(cx *core.Scope, scroll core.Scroll) core.Scroll {
+	scroll.OnScrollDragStart, scroll.OnScroll, scroll.OnScrollEnd = navBarScroll(cx, scroll.OnScroll, nil)
+	return scroll
+}
+
+func slidingNavBar(cx *core.Scope, bar core.View, hidden *core.Signal[bool]) core.View {
+	if hidden == nil {
+		return bar
+	}
+	surface := bar.StyleFunc
+	bar.AccessibilityElementsHidden = hidden.Get
+	bar.StyleFunc = func() core.Style {
+		var style core.Style
+		if surface != nil {
+			style = surface()
+		}
+		if !cx.Env().ReduceMotion() {
+			style.Transition = core.Transition{Duration: 200 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionTransform}
+		}
+		if hidden.Get() {
+			style.Transform.TranslateYPercent = 100
+			if floatingUI {
+				style.Transform.TranslateY = floatingBarMargin
+			}
+			style.PointerEvents = core.PointerEventsNone
+		}
+		return style
+	}
+	return bar
+}
+
 // shell is the app's four top-level destinations over a navigation bar.
 // A destination is built when first selected, or at launch when eager, and
 // kept while others show.
@@ -66,8 +127,18 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	}
 	// Frosted, the docked bar lies over the destinations too.
 	frostedBar := !useGlassShell && dockLook == nil && a.frostedBars()
+	var hidden *core.Signal[bool]
+	if env.OS() == core.OSAndroid && a.autoHideNavBar.GetUntracked() {
+		hidden = core.NewSignal(cx, false)
+		cx.Effect(func() {
+			a.tab.Get()
+			a.wide()
+			hidden.Set(false)
+		})
+	}
+	overlayBar := frostedBar || hidden != nil
 	tabBarHeight := core.NewSignal(cx, core.Points(83))
-	if useIOSBar || dockLook != nil || frostedBar {
+	if useIOSBar || dockLook != nil || overlayBar {
 		floatingTabInsetKey.Provide(cx, func() core.Points {
 			if a.wide() || env.KeyboardHeight() > 0 {
 				return 0
@@ -75,7 +146,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 			switch {
 			case dockLook != nil:
 				return dockLook.inset()
-			case frostedBar:
+			case overlayBar:
 				return a.bottomBarHeight() + env.SafeArea().Bottom
 			}
 			return tabBarHeight.Get()
@@ -86,6 +157,13 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 		i, d := i, d
 		content := func(cx *core.Scope) core.Node {
 			scrollPage.Provide(cx, pick(i, "home", "digital", "discovery", "account"))
+			if hidden != nil {
+				setNavBarHidden.Provide(cx, func(hide bool) {
+					if a.tab.GetUntracked() == i && a.size.GetUntracked() == compact {
+						hidden.Set(hide)
+					}
+				})
+			}
 			return d.content(cx)
 		}
 		seen := d.eager
@@ -197,7 +275,7 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 	if dockLook != nil {
 		dock := core.Show{
 			When: func() bool { return !a.wide() && env.KeyboardHeight() == 0 },
-			Then: func(cx *core.Scope) core.Node { return a.floatingDock(cx, dests, dockLook) },
+			Then: func(cx *core.Scope) core.Node { return slidingNavBar(cx, a.floatingDock(cx, dests, dockLook), hidden) },
 		}
 		return core.View{Class: "bg-background", Style: fill, Children: []core.Node{
 			core.View{Style: fill, Children: sections},
@@ -214,19 +292,24 @@ func (a *App) shell(cx *core.Scope, dests []destination) core.Node {
 				Role: core.RoleTabList, Label: "酷安", Children: items}).(core.View)
 		if frostedBar {
 			v.Class = ""
+		}
+		if overlayBar {
 			v.Style.Position, v.Style.Left, v.Style.Right, v.Style.Bottom = core.Absolute, core.Pt(0), core.Pt(0), core.Pt(0)
 			v.StyleFunc = func() core.Style {
-				st := frostedSurface(cx, "surface-container")
+				var st core.Style
+				if frostedBar {
+					st = frostedSurface(cx, "surface-container")
+				}
 				if env.KeyboardHeight() > 0 {
 					st.Display = core.DisplayNone
 				}
 				return st
 			}
 		}
-		return v
+		return slidingNavBar(cx, v, hidden)
 	}
 	shown := core.Show{When: func() bool { return !a.wide() }, Then: bar}
-	if frostedBar {
+	if overlayBar {
 		return core.View{Class: "bg-background", Style: fill, Children: []core.Node{core.View{Style: fill, Children: sections}, shown}}
 	}
 	return column(fill, "bg-background", core.View{Style: fill, Children: sections}, shown)
@@ -386,7 +469,7 @@ func (a *App) androidFloatingDock(cx *core.Scope) *dockLook {
 
 // floatingDock is a centered capsule over the bottom of the destinations
 // in a compact window.
-func (a *App) floatingDock(cx *core.Scope, dests []destination, look *dockLook) core.Node {
+func (a *App) floatingDock(cx *core.Scope, dests []destination, look *dockLook) core.View {
 	const pad core.Points = 4
 	n := len(dests)
 	// A window narrower than the dock and its margins narrows it, so the

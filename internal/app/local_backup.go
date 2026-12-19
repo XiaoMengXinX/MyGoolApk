@@ -146,6 +146,7 @@ type backupSettings struct {
 	BackgroundColor     core.Color     `json:"backgroundColor"`
 	DisableLiquidGlass  bool           `json:"disableLiquidGlass"`
 	FloatingNavBar      bool           `json:"floatingNavBar,omitempty"`
+	AutoHideNavBar      bool           `json:"autoHideNavBar,omitempty"`
 	DisableFrostedGlass bool           `json:"disableFrostedGlass"`
 	FrostTransparency   float32        `json:"frostTransparency,omitempty"`
 	HideHotSearches     bool           `json:"hideHotSearches,omitempty"`
@@ -218,7 +219,8 @@ func backupOf(s localState, parts partSet, identity []byte, version string, now 
 			ThemeMode: s.ThemeMode, TextScale: s.TextScale, Monet: s.Monet, ThemeColor: s.ThemeColor,
 			CustomThemeColor: s.CustomThemeColor, BackgroundMode: s.BackgroundMode, BackgroundColor: s.BackgroundColor,
 			HideHotSearches: s.HideHotSearches, HideNews: s.HideNews, HideRecentVisits: s.HideRecentVisits, DetailAuthor: s.DetailAuthor, WideLayout: s.WideLayout, DisableLiquidGlass: s.DisableLiquidGlass,
-			FloatingNavBar: s.FloatingNavBar, DisableFrostedGlass: s.DisableFrostedGlass, FrostTransparency: s.FrostTransparency,
+			FloatingNavBar: s.FloatingNavBar, AutoHideNavBar: s.AutoHideNavBar,
+			DisableFrostedGlass: s.DisableFrostedGlass, FrostTransparency: s.FrostTransparency,
 			PredictiveBack: s.PredictiveBack, DesktopListWidth: s.DesktopListWidth, PostWidth: s.PostWidth,
 			ViewerMode: s.ViewerMode, HDRDisplay: s.HDRDisplay, LivePhotoAudio: s.LivePhotoAudio, ImageCacheLimitMB: s.ImageCacheLimitMB,
 			LocalOff:       append([]localFeature{}, s.LocalOff...),
@@ -302,7 +304,8 @@ func (f backupFile) restoreInto(s localState, parts partSet) localState {
 		s.HideHotSearches = d.HideHotSearches || d.HideTrending
 		s.HideNews = d.HideNews || d.HideTrending
 		s.HideRecentVisits, s.DetailAuthor, s.WideLayout = d.HideRecentVisits, d.DetailAuthor, d.WideLayout
-		s.DisableLiquidGlass, s.PredictiveBack, s.FloatingNavBar = d.DisableLiquidGlass, d.PredictiveBack, d.FloatingNavBar
+		s.DisableLiquidGlass, s.PredictiveBack = d.DisableLiquidGlass, d.PredictiveBack
+		s.FloatingNavBar, s.AutoHideNavBar = d.FloatingNavBar, d.AutoHideNavBar
 		s.DisableFrostedGlass, s.FrostTransparency = d.DisableFrostedGlass, d.FrostTransparency
 		s.DesktopListWidth, s.PostWidth = d.DesktopListWidth, d.PostWidth
 		s.ViewerMode = d.ViewerMode

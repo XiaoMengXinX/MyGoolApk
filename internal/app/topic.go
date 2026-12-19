@@ -591,12 +591,12 @@ func (t *topicHome) view(cx *core.Scope) core.Node {
 		// The rail is a card beside the grid, clear of the bars floating
 		// over the page.
 		return row(fill, "",
-			core.Scroll{HideIndicator: true, Class: "bg-surface-container-low",
+			navBarScroller(cx, core.Scroll{HideIndicator: true, Class: "bg-surface-container-low",
 				Style: core.Style{Width: core.Pt(80), FlexShrink: core.NoShrink, CornerRadius: 18, Overflow: core.Hidden},
 				StyleFunc: func() core.Style {
 					return core.Style{Margin: core.Edges{Left: 8, Top: 8 + floatingTopInset(cx), Bottom: 8 + floatingTabInset(cx)}}
 				},
-				Children: []core.Node{core.View{Style: core.Style{Padding: core.All(6), Gap: 4}, Children: rail}}},
+				Children: []core.Node{core.View{Style: core.Style{Padding: core.All(6), Gap: 4}, Children: rail}}}),
 			grid,
 		)
 	})

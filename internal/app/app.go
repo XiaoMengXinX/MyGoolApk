@@ -120,6 +120,7 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.liquidGlass = core.NewSignal(cx, !a.local.DisableLiquidGlass)
 	liquidGlassKey.Provide(cx, a.liquidGlass)
 	a.floatingNavBar = core.NewSignal(cx, a.local.FloatingNavBar)
+	a.autoHideNavBar = core.NewSignal(cx, a.local.AutoHideNavBar)
 	a.frostedGlass = core.NewSignal(cx, !a.local.DisableFrostedGlass)
 	a.frostTransparency = core.NewSignal(cx, a.local.FrostTransparency)
 	frostTransparencyKey.Provide(cx, a.frostTransparency.Get)
@@ -221,6 +222,7 @@ type App struct {
 	themeColor        *core.Signal[core.Color]
 	liquidGlass       *core.Signal[bool]
 	floatingNavBar    *core.Signal[bool]
+	autoHideNavBar    *core.Signal[bool]
 	frostedGlass      *core.Signal[bool]
 	frostTransparency *core.Signal[float32]
 	textScale         *core.Signal[float32]
