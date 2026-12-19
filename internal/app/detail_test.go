@@ -907,6 +907,34 @@ func TestReplyImageFollowsReusedRow(t *testing.T) {
 	}
 }
 
+func TestCommentListKeepsThreadPicturesAcrossScroll(t *testing.T) {
+	items := make([]backend.Reply, 12)
+	items[0].Children = []backend.Reply{{Author: backend.Author{Name: "甲"}, Images: []backend.Image{{}}}}
+	items[len(items)-1].Children = []backend.Reply{{Author: backend.Author{Name: "乙"}, Content: "纯文字"}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		d := &detail{a: &App{}, feed: core.NewSignalFunc(cx, backend.Feed{}, nil)}
+		return core.List{
+			TestID: "comments", Style: fill, EstimatedSize: 150,
+			Count:   func() int { return len(items) },
+			RowType: func(i int) any { return replyRowType(items[i]) },
+			Row: func(cx *core.Scope, row core.ListRow) core.Node {
+				get := func() backend.Reply { return items[row.Index()] }
+				return column(core.Style{Height: core.Pt(150)}, "", d.threadBox(cx, get))
+			},
+		}
+	}, nsgotest.Size(360, 300))
+	picture := app.Find("role:button 查看图片").ID
+	app.Scroll("id:comments", 1800)
+	app.Settle()
+	app.Find("text:乙：纯文字")
+	app.Scroll("id:comments", -1800)
+	app.Settle()
+	if app.Find("role:button 查看图片").ID != picture {
+		t.Error("scrolling past a text thread rebuilt the picture preview")
+	}
+}
+
 func TestThreadPreviewNamesTheReplyTarget(t *testing.T) {
 	root := backend.Author{ID: "u1", Name: "层主"}
 	author := backend.Author{ID: "u2", Name: "发帖人"}

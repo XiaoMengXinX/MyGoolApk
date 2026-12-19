@@ -1268,14 +1268,14 @@ func (d *detail) replyItem(cx *core.Scope, get func() backend.Reply, _ core.List
 }
 
 // replyRowType sorts comment rows by the views they build: an answer's
-// card, or a comment with or without a thread and with none, one or
-// several pictures.
+// card, the comment's picture layout and the nested preview's media.
 func replyRowType(item any) any {
 	r := item.(backend.Reply)
+	threadPictures := slices.ContainsFunc(r.Children, func(c backend.Reply) bool { return len(c.Images) > 0 })
 	return struct {
-		answer, thread bool
-		pictures       int
-	}{r.Answer != nil, len(r.Children) > 0, min(len(r.Images), 2)}
+		answer, thread, threadPictures bool
+		pictures                       int
+	}{r.Answer != nil, len(r.Children) > 0, threadPictures, min(len(r.Images), 2)}
 }
 
 // repliesEmpty names an empty list of the post's comments or answers.
@@ -1326,6 +1326,7 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 	view := pagerList(cx, d.replies, spec, d.replyItem)
 	list := &view.list
 	list.HideIndicator = true
+	list.RetainNearbyRows = cx.Env().OS() == core.OSAndroid
 	if d.readingComments {
 		d.restoreComments(cx)
 	} else {

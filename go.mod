@@ -7,7 +7,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/nsgo-dev/nsgo v0.7.1-nightly.20261217
+	github.com/nsgo-dev/nsgo v0.7.1-nightly.20261218
 	github.com/sashabaranov/go-openai v1.44.0
 	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
 	github.com/worldiety/material-color-utilities v0.0.0-20250324124753-a84b74640c16
