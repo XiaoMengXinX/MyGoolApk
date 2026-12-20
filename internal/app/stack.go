@@ -12,13 +12,12 @@ import (
 )
 
 // Pages pushed over the shell are NSGo's native screen stack on an iPhone,
-// where UINavigationController slides them and its edge swipe pops them.
+// which slides them as UIKit does and pops them on its edge swipe.
 //
 // Elsewhere the pages are layers of the app's own. Android's native stack
-// shows a pushed screen at once and hides the one it covers, and a wide
-// window shows the pages beside the destinations rather than over them. Each
-// layer slides in from the right and out again, and what it covers, the shell
-// or a page, shifts a little. A covered page stays laid out, which keeps its
+// shows a pushed screen at once and hides the one it covers. Each layer
+// slides in from the right and out again, and what it covers, the shell or a
+// page, shifts a little. A covered page stays laid out, which keeps its
 // lists' places, and is hidden once the slide ends, so it stops drawing and
 // its animated images stop asking for frames.
 const (
@@ -166,12 +165,16 @@ func (s *pageStack) Push(r route) {
 	// How long until the frame after the push: the page's build and layout.
 	pushed := time.Now()
 	s.cx.RequestAnimationFrame(func(time.Time) { diaglog.ObserveNamed("page_open", r.kind, time.Since(pushed), true) })
+	replaces := s.fromList && s.a.size.GetUntracked() == expanded
 	if s.native() {
 		s.blockInput(nativePageMotion)
+		if replaces {
+			s.nav.Pop(s.nav.Depth())
+		}
 		s.nav.Push(r)
 		return
 	}
-	if s.fromList && s.a.size.GetUntracked() == expanded {
+	if replaces {
 		s.Clear()
 	}
 	// The stack owns the layer and its timer: a push from a sheet that
@@ -381,53 +384,49 @@ func (s *pageStack) covers(i int) bool {
 	if i < 0 && s.a.size.Get() == expanded {
 		return false
 	}
+	if s.native() {
+		return s.nav.Depth() > 0
+	}
 	top, _ := s.top(s.layers.Get(), func(l *pageLayer) bool { return l.leaving.Get() })
 	return top > i
 }
 
-// view is the stack, the shell at its bottom. The app's own stack keeps one
-// tree whatever the window's size, so a resize keeps every page as it was:
-// the shell's pane and the pages' pane are side by side in an expanded
-// window, and the pages' pane lies over the shell's in a narrower one.
+// view is the stack, the shell at its bottom. It keeps one tree whatever the
+// window's size, so a resize keeps every page as it was: the shell's pane and
+// the pages' pane are side by side in an expanded window, and the pages' pane
+// lies over the shell's in a narrower one.
 func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, page func(cx *core.Scope, r route) core.Node) core.Node {
-	if !s.native() {
-		env := cx.Env()
-		size := s.a.size
-		desktop := env.Desktop()
-		listWidth := core.NewSignal(cx, s.a.local.DesktopListWidth)
-		clampWidth := func(width core.Points) core.Points {
-			available := env.Window().Width - railWidth - env.SafeArea().Horizontal()
-			return min(max(width, 280), available-360)
+	env := cx.Env()
+	size := s.a.size
+	desktop := env.Desktop()
+	listWidth := core.NewSignal(cx, s.a.local.DesktopListWidth)
+	clampWidth := func(width core.Points) core.Points {
+		available := env.Window().Width - railWidth - env.SafeArea().Horizontal()
+		return min(max(width, 280), available-360)
+	}
+	paneW := core.NewMemo(cx, func() core.Points {
+		if size.Get() != expanded {
+			return 0
 		}
-		paneW := core.NewMemo(cx, func() core.Points {
-			if size.Get() != expanded {
-				return 0
+		w := env.Window().Width
+		if desktop {
+			width := listWidth.Get()
+			if width == 0 {
+				width = desktopListWidth
 			}
-			w := env.Window().Width
-			if desktop {
-				width := listWidth.Get()
-				if width == 0 {
-					width = desktopListWidth
-				}
-				return clampWidth(width)
-			}
-			return listPaneWidth(w)
+			return clampWidth(width)
+		}
+		return listPaneWidth(w)
+	})
+	var under, pages core.Node
+	if s.native() {
+		under, pages = s.nativeShell(shell), s.nativePages(page)
+	} else {
+		under = paneContent(func(cx *core.Scope) core.Node {
+			covered := func() bool { return s.covers(-1) }
+			pageVisible.Provide(cx, func() bool { return !covered() })
+			return s.under(&s.shell, &s.shellScrim, covered, shell(cx), "", nil)
 		})
-		listPane := core.View{
-			StyleFunc: func() core.Style {
-				if w := paneW.Get(); w > 0 {
-					return core.Style{Width: core.Pt(w), FlexShrink: core.NoShrink}
-				}
-				return fill
-			},
-			OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = true },
-			OnTouchCapture: func(e core.TouchEvent) { s.fromList = true; s.touched(e) },
-			Children: []core.Node{paneContent(func(cx *core.Scope) core.Node {
-				covered := func() bool { return s.covers(-1) }
-				pageVisible.Provide(cx, func() bool { return !covered() })
-				return s.under(&s.shell, &s.shellScrim, covered, shell(cx), "", nil)
-			})},
-		}
 		layers := core.Each(s.layers.Get, func(l *pageLayer) int { return l.id }, func(cx *core.Scope, item func() *pageLayer, _ func() int) core.Node {
 			l := core.Untracked(cx, item)
 			index := func() int { return slices.Index(s.layers.Get(), l) }
@@ -439,69 +438,95 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 				return core.Style{}
 			})
 		})
-		pagePane := core.View{
-			Ref: &s.detailPane,
-			StyleFunc: func() core.Style {
-				if size.Get() == expanded {
-					return fill.Merge(core.Style{Overflow: core.Hidden, Borders: core.Edges{Left: 1}})
-				}
-				return fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone})
-			},
-			Class:          "border-outline-variant",
-			OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = false },
-			OnTouchCapture: func(e core.TouchEvent) { s.fromList = false; s.touched(e) },
-			Children: []core.Node{
-				core.Show{When: func() bool { return size.Get() == expanded && s.Depth() == 0 }, Then: func(*core.Scope) core.Node { return emptyPane() }},
-				paneContent(func(*core.Scope) core.Node { return layers }),
-				s.inputShield(),
-			},
-		}
-		if !desktop {
-			return row(fill, "", listPane, pagePane)
-		}
-		return row(fill, "", listPane, pagePane,
-			core.Show{When: func() bool { return size.Get() == expanded }, Then: func(cx *core.Scope) core.Node {
-				split := paneSplit{width: paneW, preferred: listWidth, clamp: clampWidth, save: func(width core.Points) {
-					s.a.local.DesktopListWidth = width
-					s.a.saveLocalState()
-					diaglog.Infof("nav: saved desktop list width %.0f", width)
-				}}
-				return split.handle(cx, "desktop-splitter", "调整列表栏宽度")
-			}})
+		pages = paneContent(func(*core.Scope) core.Node { return layers })
 	}
-	stack := s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, depth func() int) base.NavPage {
+	listPane := core.View{
+		StyleFunc: func() core.Style {
+			if w := paneW.Get(); w > 0 {
+				return core.Style{Width: core.Pt(w), FlexShrink: core.NoShrink}
+			}
+			return fill
+		},
+		OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = true },
+		OnTouchCapture: func(e core.TouchEvent) { s.fromList = true; s.touched(e) },
+		Children:       []core.Node{under},
+	}
+	pagePane := core.View{
+		Ref: &s.detailPane,
+		StyleFunc: func() core.Style {
+			if size.Get() == expanded {
+				return fill.Merge(core.Style{Overflow: core.Hidden, Borders: core.Edges{Left: 1}})
+			}
+			return fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone})
+		},
+		Class:          "border-outline-variant",
+		OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = false },
+		OnTouchCapture: func(e core.TouchEvent) { s.fromList = false; s.touched(e) },
+		Children: []core.Node{
+			core.Show{When: func() bool { return size.Get() == expanded && s.Depth() == 0 }, Then: func(*core.Scope) core.Node { return emptyPane() }},
+			pages,
+			s.inputShield(),
+		},
+	}
+	if !desktop {
+		return row(fill, "", listPane, pagePane)
+	}
+	return row(fill, "", listPane, pagePane,
+		core.Show{When: func() bool { return size.Get() == expanded }, Then: func(cx *core.Scope) core.Node {
+			split := paneSplit{width: paneW, preferred: listWidth, clamp: clampWidth, save: func(width core.Points) {
+				s.a.local.DesktopListWidth = width
+				s.a.saveLocalState()
+				diaglog.Infof("nav: saved desktop list width %.0f", width)
+			}}
+			return split.handle(cx, "desktop-splitter", "调整列表栏宽度")
+		}})
+}
+
+// nativeShell is the shell under an iPhone's stack, which slides its pages
+// over it.
+func (s *pageStack) nativeShell(shell func(cx *core.Scope) core.Node) core.Node {
+	covered := func() bool { return s.covers(-1) }
+	return core.View{
+		Class: "bg-background", Style: fillAbs,
+		AccessibilityElementsHidden: covered,
+		StyleFunc: func() core.Style {
+			if covered() || s.transitioning.Get() {
+				return core.Style{PointerEvents: core.PointerEventsNone}
+			}
+			return core.Style{}
+		},
+		Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
+			pageVisible.Provide(cx, func() bool { return !covered() })
+			return shell(cx)
+		})},
+	}
+}
+
+// nativePages is an iPhone's stack. Its first screen is empty, so the shell,
+// or the empty pane of an expanded window, shows through it: a screen another
+// covers is hidden and laid out empty, which would scroll the shell's lists
+// back to the top and show it blank as a page slides in over it.
+func (s *pageStack) nativePages(page func(cx *core.Scope, r route) core.Node) core.Node {
+	return s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, depth func() int) base.NavPage {
 		if r.kind == "" {
-			// The shell is under the stack: a screen another covers is hidden and
-			// laid out empty, which would scroll its lists back to the top and
-			// show it blank as a page slides in over it.
 			return base.NavPage{HeaderHidden: true, Style: core.Style{PointerEvents: core.PointerEventsBoxNone}}
 		}
 		// The image viewer covers the page: iOS's edge swipe, which goes to the
 		// stack before any handler, must not pop the page under it.
 		viewing := func() bool { return s.a.viewing.Get() != nil }
 		pageVisible.Provide(cx, func() bool { return depth() == s.nav.Depth() })
-		screen := base.NavPage{HeaderHidden: true, Class: "bg-background", NoPopOnSwipeFunc: viewing, Children: []core.Node{pageInputSurface(), page(cx, r)}}
+		// Pages are centered in a wide pane.
+		content := core.View{Style: fill.Merge(core.Style{Width: core.Pct(100)}), StyleFunc: func() core.Style {
+			return core.Style{MaxWidth: core.Pt(layerMaxWidth(s.cx, r.kind))}
+		}, Children: []core.Node{page(cx, r)}}
+		screen := base.NavPage{HeaderHidden: true, Class: "bg-background", NoPopOnSwipeFunc: viewing,
+			Style: core.Style{AlignItems: core.AlignCenter}, Children: []core.Node{pageInputSurface(), content}}
 		if r.kind == routeQRScanner {
 			screen.Class = "bg-black"
 			screen.StatusBar.Foreground = core.StatusBarLight
 		}
 		return screen
 	})
-	// iOS's navigation controller slides the pages over it.
-	return core.Group{core.View{
-		Class: "bg-background", Style: fillAbs,
-		AccessibilityElementsHidden: func() bool { return s.nav.Depth() != 0 },
-		StyleFunc: func() core.Style {
-			if s.nav.Depth() != 0 || s.transitioning.Get() {
-				return core.Style{PointerEvents: core.PointerEventsNone}
-			}
-			return core.Style{}
-		},
-		Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
-			pageVisible.Provide(cx, func() bool { return s.nav.Depth() == 0 })
-			return shell(cx)
-		})},
-	}, stack, s.inputShield()}
 }
 
 // emptyPane is the pages' pane of an expanded window while no page is open.

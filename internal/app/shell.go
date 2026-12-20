@@ -410,12 +410,12 @@ func (a *App) glassRail(cx *core.Scope, dests []destination) core.Node {
 	return core.View{
 		Class: "bg-background",
 		Style: core.Style{
-			Width: core.Pt(railWidth), FlexShrink: core.NoShrink,
-			JustifyContent: core.JustifyStart,
-			Padding:        core.Edges{Top: 10, Left: 10, Bottom: 10, Right: 2},
-			PaddingEnv:     core.EnvEdges{Top: core.EnvSafeArea, Left: core.EnvSafeArea, Bottom: core.EnvSafeArea},
+			FlexShrink: core.NoShrink, JustifyContent: core.JustifyStart,
+			Padding:    core.Edges{Top: 10, Left: 10, Bottom: 10, Right: 2},
+			PaddingEnv: core.EnvEdges{Top: core.EnvSafeArea, Left: core.EnvSafeArea, Bottom: core.EnvSafeArea},
 		},
-		Children: []core.Node{capsule},
+		StyleFunc: func() core.Style { return core.Style{Width: core.Pt(railSpace(cx))} },
+		Children:  []core.Node{capsule},
 	}
 }
 

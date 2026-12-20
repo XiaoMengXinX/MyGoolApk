@@ -44,12 +44,9 @@ func listPaneWidth(width core.Points) core.Points {
 	return min(max((width-railWidth)*0.4, 360), 480)
 }
 
-// The glass rail includes its safe area in its fixed width. The MD3 rail
-// adds the inset outside its full-width items.
+// railSpace is the room the rail takes at the window's left: its items are
+// railWidth wide, beside the safe area at that side.
 func railSpace(cx *core.Scope) core.Points {
-	if isGlassUI(cx) {
-		return railWidth
-	}
 	return railWidth + cx.Env().SafeArea().Left
 }
 
@@ -62,19 +59,15 @@ func absPoints(x core.Points) core.Points {
 
 var multiColumn = core.NewKey[func() bool]("multi-column", func() bool { return false })
 
-// newSize follows the window's size class. iPhone's native page stack lays
-// its pages over the whole window, so the app stays compact there. The wide
-// layout keeps an expanded window to one pane, its content in columns.
+// newSize follows the window's size class. The wide layout keeps an expanded
+// window to one pane, its content in columns.
 func (a *App) newSize(cx *core.Scope) *core.Memo[sizeClass] {
 	env := cx.Env()
 	columns := core.NewMemo(cx, func() bool {
-		return !a.nav.native() && a.wideLayout.Get() && classOf(env.Window().Width) == expanded
+		return a.wideLayout.Get() && classOf(env.Window().Width) == expanded
 	})
 	multiColumn.Provide(cx, columns.Get)
 	return core.NewMemo(cx, func() sizeClass {
-		if a.nav.native() {
-			return compact
-		}
 		if columns.Get() {
 			return medium
 		}

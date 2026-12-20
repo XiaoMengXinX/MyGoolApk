@@ -298,19 +298,24 @@ func TestCardColumnsAllowForForwardedPictures(t *testing.T) {
 	}
 }
 
-func TestRestoredWideLayoutKeepsIPhoneInOneColumn(t *testing.T) {
+func TestWideLayoutFillsColumnsOnWideIPhoneWindow(t *testing.T) {
 	b := &columnPages{fakeBackend: newFakeBackend()}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true}); err != nil {
+		if err := writeLocalState(cx.DataDir(), localState{WideLayout: true, HomeChannelOrder: []string{"headline", "follow"}}); err != nil {
 			t.Fatal(err)
 		}
 		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
-	}, nsgotest.Size(932, 430), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, ReduceMotion: true}))
-	app.WaitUntil(time.Second, func() bool { return len(app.QueryMounted("text:动态101")) == 1 })
-	first := app.QueryMounted("text:动态100")[0].WindowFrame()
-	next := app.QueryMounted("text:动态101")[0].WindowFrame()
+	}, nsgotest.Size(932, 800), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, ReduceMotion: true}))
+	first := app.WaitFor("text:动态100", time.Second).WindowFrame()
+	next := app.WaitFor("text:动态101", time.Second).WindowFrame()
+	if first.Origin.Y != next.Origin.Y || next.Origin.X <= first.Origin.X {
+		t.Fatalf("posts are not side by side: %v, %v", first, next)
+	}
+	app.Resize(390, 800)
+	first = app.WaitFor("text:动态100", time.Second).WindowFrame()
+	next = app.WaitFor("text:动态101", time.Second).WindowFrame()
 	if first.Origin.X != next.Origin.X || next.Origin.Y <= first.Origin.Y {
-		t.Fatalf("landscape phone posts are not stacked: %v, %v", first, next)
+		t.Fatalf("a narrow window's posts are not stacked: %v, %v", first, next)
 	}
 }
 
