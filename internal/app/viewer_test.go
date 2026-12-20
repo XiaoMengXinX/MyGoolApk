@@ -318,6 +318,43 @@ func TestViewerShowsAdjacentWebPWithoutASeparateThumbnail(t *testing.T) {
 	t.Fatalf("adjacent WebP has no image source:\n%s", app.Dump())
 }
 
+func TestViewerSharesSelectedOriginal(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	images := []viewerImage{
+		{Image: backend.Image{Width: 200, Height: 200}, data: []byte("\x89PNG\r\n\x1a\n"), name: "私信图片"},
+		{Image: backend.Image{URL: "https://image.coolapk.com/feed/animation.jpg", Width: 200, Height: 200}},
+	}
+	original := store.pathOf(images[1].URL)
+	if err := os.WriteFile(original, []byte("GIF89a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for index := range images {
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			cx.SetTheme(newTheme())
+			client := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
+				toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
+			return client.viewerPage(cx, &viewer{images: images, index: index})
+		}, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}), nsgotest.Size(360, 540))
+		app.FastForward(time.Second)
+		app.LongPressAt("id:image-pager", core.Point{X: 180, Y: 270})
+		app.FastForward(time.Second)
+		app.Find("role:button 保存图片")
+		app.Press("role:button 分享图片")
+		app.WaitUntil(time.Second, func() bool { return len(app.Shares) > 0 })
+		if len(app.Shares) != 1 || len(app.Shares[0].Files) != 1 {
+			t.Fatalf("expected one shared file, got %+v", app.Shares)
+		}
+		file := app.Shares[0].Files[0]
+		if index == 0 {
+			if file.Name != "私信图片.png" || file.MIME != "image/png" || string(file.Data) != string(images[0].data) {
+				t.Errorf("shared private picture: %+v", file)
+			}
+		} else if file.Name != "animation.gif" || file.MIME != "image/gif" || file.Path != original {
+			t.Errorf("shared cached picture: %+v", file)
+		}
+	}
+}
+
 func TestImageSaveUsesEncodedFormat(t *testing.T) {
 	for _, test := range []struct{ name, content, wantName, wantMIME string }{
 		{"animation.jpg", "GIF89a", "animation.gif", "image/gif"},

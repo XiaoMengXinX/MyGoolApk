@@ -139,13 +139,17 @@ var viewerPageSpring = core.SpringConfig{Stiffness: 520, Damping: 46}
 
 // viewerPage is the full-screen picture viewer: black, a page per picture
 // that pinches and double taps to zoom, a tap to close, a drag up or down to close
-// and a long press that offers to save.
+// and a long press for picture actions.
 func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	width := core.NewSignal(cx, core.Points(0))
 	height := core.NewSignal(cx, core.Points(0))
 	pos := core.NewSignal(cx, float32(v.index))
-	saving := core.NewSignal(cx, false)
-	held := core.NewSignal(cx, 0)
+	menuOpen := core.NewSignal(cx, false)
+	var held viewerImage
+	showMenu := func(item viewerImage) {
+		held = item
+		menuOpen.Set(true)
+	}
 	// zoomed says a picture is magnified, whose drags pan it instead.
 	zoomed := core.NewSignal(cx, false)
 	dragY := core.NewSignal(cx, core.Points(0))
@@ -183,7 +187,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	if cx.Env().OS() == core.OSAndroid {
 		hdrAhead = 1 // Android decodes off the UI thread at the fitted size.
 	}
-	liveVideo, liveControl := a.viewerLivePhoto(cx, v, current.Get, zoomed.Get, saving.Get)
+	liveVideo, liveControl := a.viewerLivePhoto(cx, v, current.Get, zoomed.Get, menuOpen.Get)
 	reportPage := func(e core.ScrollEvent, atRest bool) {
 		if e.Stale || e.Size.Width <= 0 || e.Size.Width != laidOut {
 			return
@@ -219,15 +223,11 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			pager.ScrollTo(target, true)
 		}
 	}
-	// A hold offers to save the picture, on a touch screen.
-	holdToSave := func(i int) func(core.PressEvent) {
+	holdForMenu := func(item viewerImage) func(core.PressEvent) {
 		if hoverable {
 			return nil
 		}
-		return func(core.PressEvent) {
-			held.Set(i)
-			saving.Set(true)
-		}
+		return func(core.PressEvent) { showMenu(item) }
 	}
 	// The keyboard's arrows go between the pictures, as a desktop's viewers do.
 	turn := func(d int) {
@@ -356,16 +356,17 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 							return core.Style{Width: core.Pt(size.Width), Height: core.Pt(size.Height), FlexShrink: core.NoShrink, Overflow: core.Hidden}
 						},
 						OnPress:     press,
-						OnLongPress: holdToSave(i),
+						OnLongPress: holdForMenu(item),
 						OnWheel:     wheel,
-						// A desktop's secondary click offers to save as its own menu.
 						OnContextMenu: func(e core.ContextMenuEvent) {
 							if !hoverable {
-								held.Set(i)
-								saving.Set(true)
+								showMenu(item)
 								return
 							}
-							desktop.PopupMenu(cx, []desktop.MenuItem{{Label: "保存图片", OnSelect: func() { a.saveImage(v.images[i]) }}}, e.PagePosition, nil)
+							desktop.PopupMenu(cx, []desktop.MenuItem{
+								{Label: "保存图片", OnSelect: func() { a.saveImage(item) }},
+								{Label: "分享图片", OnSelect: func() { a.shareImage(cx, item) }},
+							}, e.PagePosition, nil)
 						},
 						Children: append(pictures, liveVideo(i)),
 					}},
@@ -707,13 +708,19 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			Children: []core.Node{counterNode},
 		}
 	})
-	save := a.bottomSheet(saving.Get, func() { saving.Set(false) },
+	closeMenu := func() { menuOpen.Set(false) }
+	menu := a.bottomSheet(menuOpen.Get, closeMenu, sheetRows(
 		listItem(&symbols.Download, "保存图片", nil, func() {
-			saving.Set(false)
-			a.saveImage(v.images[held.GetUntracked()])
-		}))
+			closeMenu()
+			a.saveImage(held)
+		}),
+		listItem(&symbols.Share, "分享图片", nil, func() {
+			closeMenu()
+			a.shareImage(cx, held)
+		}),
+	))
 	badges := core.Show{
-		When: func() bool { return width.Get() > 0 && !zoomed.Get() && !dragging.Get() && !saving.Get() },
+		When: func() bool { return width.Get() > 0 && !zoomed.Get() && !dragging.Get() && !menuOpen.Get() },
 		Then: func(*core.Scope) core.Node {
 			get := func() backend.Image { return v.images[current.Get()].Image }
 			return core.View{PointerEvents: core.PointerEventsBoxNone,
@@ -733,7 +740,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	loadOriginal := core.Dynamic(func(cx *core.Scope) core.Node {
 		o := activeOriginal.Get()
 		if o == nil || o.request == nil || o.request.Get() || o.file() != (imageFileResult{}) ||
-			!cx.Env().Network().Online || dragging.Get() || saving.Get() {
+			!cx.Env().Network().Online || dragging.Get() || menuOpen.Get() {
 			return core.Group{}
 		}
 		return core.View{PointerEvents: core.PointerEventsBoxNone,
@@ -744,7 +751,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				label("查看原图", textSecondary, 500, "text-white"))},
 		}
 	})
-	return column(fill, "", black, content, counter, badges, loadOriginal, save)
+	return column(fill, "", black, content, counter, badges, loadOriginal, menu)
 }
 
 func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed func() bool, fitted func() core.Size) ([]core.Node, *viewerOriginal) {
@@ -887,32 +894,40 @@ func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current fu
 	}, original
 }
 
-// saveImage keeps the original in the mobile photo library or a desktop file.
-func (a *App) saveImage(im viewerImage) {
+func (a *App) withViewerFile(cx *core.Scope, im viewerImage, use func(core.SharedFile)) {
 	if im.data != nil {
 		name, media := imageSaveInfo(im.name, im.data)
-		a.saveViewerFile(core.SaveOptions{Name: name, Data: im.data, MIME: media})
+		use(core.SharedFile{Name: name, Data: im.data, MIME: media})
 		return
 	}
-	go func() {
-		p, err := a.images.fetch(context.Background(), im.URL)
-		var options core.SaveOptions
-		if err == nil {
-			name, media, readErr := imageFileSaveInfo(p, path.Base(imageURLPath(im.URL)))
-			options = core.SaveOptions{Name: name, Path: p, MIME: media}
-			err = readErr
+	backgroundOn(cx, func(ctx context.Context) (core.SharedFile, error) {
+		file, err := a.images.fetch(ctx, im.URL)
+		if err != nil {
+			return core.SharedFile{}, err
 		}
-		a.cx.Post(func() {
-			if err != nil {
-				a.notice("保存失败：" + err.Error())
-				return
-			}
-			a.saveViewerFile(options)
-		})
-	}()
+		name, media, err := imageFileSaveInfo(file, path.Base(imageURLPath(im.URL)))
+		return core.SharedFile{Name: name, Path: file, MIME: media}, err
+	}, func(file core.SharedFile, err error) {
+		if err != nil {
+			a.notice("读取原图失败：" + err.Error())
+			return
+		}
+		use(file)
+	})
 }
 
-func (a *App) saveViewerFile(options core.SaveOptions) {
+func (a *App) shareImage(cx *core.Scope, im viewerImage) {
+	diaglog.Infof("viewer: share picture %s", imageLabel(im.URL))
+	a.withViewerFile(cx, im, func(file core.SharedFile) {
+		cx.Share(core.ShareOptions{Files: []core.SharedFile{file}}, func(_ bool, err error) {
+			if err != nil {
+				a.notice("分享失败：" + err.Error())
+			}
+		})
+	})
+}
+
+func (a *App) saveImage(im viewerImage) {
 	done := func(saved bool, _ string, err error) {
 		switch {
 		case err != nil:
@@ -921,11 +936,13 @@ func (a *App) saveViewerFile(options core.SaveOptions) {
 			a.notice("已保存")
 		}
 	}
-	if os := a.cx.Env().OS(); os == core.OSAndroid || os == core.OSIOS {
-		mobile.SavePhoto(a.cx, mobile.PhotoSaveOptions{Name: options.Name, Path: options.Path, MIME: options.MIME, Data: options.Data}, done)
-	} else {
-		a.cx.SaveFile(options, done)
-	}
+	a.withViewerFile(a.cx, im, func(file core.SharedFile) {
+		if os := a.cx.Env().OS(); os == core.OSAndroid || os == core.OSIOS {
+			mobile.SavePhoto(a.cx, mobile.PhotoSaveOptions{Name: file.Name, Path: file.Path, MIME: file.MIME, Data: file.Data}, done)
+		} else {
+			a.cx.SaveFile(core.SaveOptions{Name: file.Name, Path: file.Path, MIME: file.MIME, Data: file.Data}, done)
+		}
+	})
 }
 
 func viewerImageSize(im backend.Image, viewport core.Size) core.Size {

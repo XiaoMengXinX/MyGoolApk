@@ -603,6 +603,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		return a.detailAuthor.Get()
 	})
 	hasMarkdown := core.NewMemo(cx, func() bool { return !isVote.Get() && d.documents.Get().hasMarkdown })
+	linkPicker := core.NewSignal[*postDocuments](cx, nil)
 	inMenu := func() bool {
 		mode := byAuthor.Get()
 		return mode == authorInBar || mode == authorScrollsToBar && d.authorUnder.Get()
@@ -649,6 +650,15 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 			}))
 		}
 		feed := d.feed.Get()
+		if docs := d.documents.Get(); len(docs.links) > 0 {
+			items = append(items, popupAction(&symbols.Copy, "复制正文链接", func() {
+				if len(docs.links) == 1 {
+					a.copyLink(docs.links[0].URL)
+					return
+				}
+				linkPicker.Set(docs)
+			}))
+		}
 		if feed.Video != nil {
 			items = append(items, a.videoActions(cx, feed.ID, *feed.Video)...)
 		}
@@ -701,7 +711,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return a.titleText(title)
 	})
-	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet()}
+	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet(), a.postLinkSheet(linkPicker)}
 	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", action, trailing), func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
 	})

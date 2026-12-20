@@ -87,38 +87,58 @@ type postDocument struct {
 type postDocuments struct {
 	body        postDocument
 	parts       map[int]postDocument
+	links       []backend.Link
 	hasMarkdown bool
 }
 
 func preparePostDocuments(f backend.Feed) postDocuments {
 	var docs postDocuments
-	read := func(raw string) postDocument {
-		doc := parsePostDocument(raw)
+	seen := make(map[string]bool)
+	addLink := func(title, address string) {
+		address = backend.CoolapkWebURL(strings.TrimSpace(address))
+		if address == "" || seen[address] {
+			return
+		}
+		seen[address] = true
+		docs.links = append(docs.links, backend.Link{Title: title, URL: address})
+	}
+	read := func(raw string, rich []backend.RichSpan) postDocument {
+		doc, spans := readPostDocument(raw, rich)
 		docs.hasMarkdown = docs.hasMarkdown || len(doc.markdown.Blocks) != 0
+		for _, span := range spans {
+			if span.Kind == backend.SpanLink {
+				addLink(span.Text, span.URL)
+			}
+		}
 		return doc
 	}
 	switch {
 	case f.Rating != nil:
 		docs.parts = make(map[int]postDocument, len(f.Rating.Sections))
 		for i, section := range f.Rating.Sections {
-			docs.parts[i] = read(section.Markup)
+			docs.parts[i] = read(section.Markup, section.Rich)
 		}
 	case len(f.Blocks) > 0:
 		docs.parts = make(map[int]postDocument, len(f.Blocks))
 		for i, block := range f.Blocks {
 			if block.Kind == backend.BlockText {
-				docs.parts[i] = read(block.Markup)
+				docs.parts[i] = read(block.Markup, block.Rich)
+			} else if block.Kind == backend.BlockLink && block.Link != nil {
+				addLink(block.Link.Title, block.Link.URL)
 			}
 		}
 	default:
-		docs.body = read(f.Markup)
+		docs.body = read(f.Markup, f.Rich)
+	}
+	if f.Link != nil {
+		addLink(f.Link.Title, f.Link.URL)
 	}
 	return docs
 }
 
-func parsePostDocument(raw string) postDocument {
+func readPostDocument(raw string, rich []backend.RichSpan) (postDocument, []backend.RichSpan) {
 	if raw == "" {
-		return postDocument{}
+		return postDocument{}, rich
 	}
 	native, markdown := backend.PostMarkupSources(raw)
 	doc := postDocument{native: textview.ParseHTML(native, postEmoji)}
@@ -132,11 +152,16 @@ func parsePostDocument(raw string) postDocument {
 	if hasMarkdownSyntax(root, source) {
 		var rendered bytes.Buffer
 		if err := postMarkdown.Renderer().Render(&rendered, source, root); err == nil {
-			doc.markdown = textview.ParseHTML(rendered.String(), postEmoji)
+			raw = rendered.String()
+			rich = nil
+			doc.markdown = textview.ParseHTML(raw, postEmoji)
 			keepPostImagesInFlow(&doc.markdown)
 		}
 	}
-	return doc
+	if len(rich) == 0 && strings.Contains(raw, "<a") {
+		_, rich = backend.RichTextFromAPI(raw)
+	}
+	return doc, rich
 }
 
 // parseMarkdownDocument parses plain Markdown (such as Coolapk's AI assistant

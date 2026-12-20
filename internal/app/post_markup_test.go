@@ -13,6 +13,11 @@ import (
 	"app/internal/backend"
 )
 
+func parsePostDocument(raw string) postDocument {
+	doc, _ := readPostDocument(raw, nil)
+	return doc
+}
+
 func TestPostMarkdownDetection(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
@@ -162,6 +167,49 @@ func TestPostMarkdownRestoresCoolapkDestinations(t *testing.T) {
 	}
 	if got := doc.native.PlainText(); !strings.Contains(got, "查看链接") {
 		t.Errorf("native view lost its link labels: %q", got)
+	}
+}
+
+func TestCopyPostLink(t *testing.T) {
+	for _, markup := range []string{
+		`衣服加两件<a class="feed-link-url" href="https://example.com/?a=1&amp;b=2">查看链接</a>`,
+		`__[商品](<a class="feed-link-url" href="https://example.com/?a=1&amp;b=2)__">查看链接</a>`,
+	} {
+		backendStub := newFakeBackend()
+		backendStub.feed.Markup = markup + ` <a class="feed-link-tag" href="/t/折扣">#折扣#</a>`
+		_, backendStub.feed.Rich = backend.RichTextFromAPI(backendStub.feed.Markup)
+		app := start(t, backendStub)
+		openCard(app)
+		app.FastForward(time.Second)
+		app.Press("label:帖子操作")
+		app.Press("role:menuitem 复制正文链接")
+		if app.Clipboard != "https://example.com/?a=1&b=2" {
+			t.Errorf("copied %q from %q", app.Clipboard, markup)
+		}
+	}
+}
+
+func TestChoosePostLink(t *testing.T) {
+	backendStub := newFakeBackend()
+	backendStub.feed.Kind = backend.PostArticle
+	backendStub.feed.Blocks = []backend.Block{
+		{Kind: backend.BlockText, Markup: "[文档](https://example.org) `[代码](https://example.net)` ![插图](https://example.org/p.png)"},
+		{Kind: backend.BlockLink, Link: &backend.Link{Title: "文档", URL: "https://example.org"}},
+		{Kind: backend.BlockText, Markup: `[上一帖](/feed/42)`},
+	}
+	app := start(t, backendStub)
+	openCard(app)
+	app.FastForward(time.Second)
+	app.Press("label:帖子操作")
+	app.Press("role:menuitem 复制正文链接")
+	app.FastForward(time.Second)
+	const address = "https://www.coolapk.com/feed/42"
+	if len(app.Query("role:button https://example.org")) != 1 || shows(app, "role:button https://example.net") || shows(app, "role:button https://example.org/p.png") {
+		t.Fatalf("unexpected link choices:\n%s", app.Dump())
+	}
+	app.Press("role:button " + address)
+	if app.Clipboard != address {
+		t.Errorf("copied %q, want %q", app.Clipboard, address)
 	}
 }
 

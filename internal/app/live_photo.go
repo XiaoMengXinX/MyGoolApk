@@ -17,7 +17,7 @@ const (
 	livePhotoFailed
 )
 
-func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoomed, saving func() bool) (func(int) core.Node, core.Node) {
+func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoomed, menuOpen func() bool) (func(int) core.Node, core.Node) {
 	stage := core.NewSignal(cx, livePhotoIdle)
 	enabled := core.NewSignal(cx, true)
 	start := func() { stage.Set(livePhotoLoading) }
@@ -35,7 +35,7 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 		}
 	})
 	cx.Effect(func() {
-		if zoomed() || saving() || cx.Env().Lifecycle() == core.LifecycleBackground {
+		if zoomed() || menuOpen() || cx.Env().Lifecycle() == core.LifecycleBackground {
 			stop()
 		}
 	})
@@ -46,7 +46,7 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 		}
 		return core.Show{
 			When: func() bool {
-				return current() == index && a.viewerShown.Get() && !zoomed() && !saving() &&
+				return current() == index && a.viewerShown.Get() && !zoomed() && !menuOpen() &&
 					cx.Env().Lifecycle() != core.LifecycleBackground && active()
 			},
 			Then: func(cx *core.Scope) core.Node {

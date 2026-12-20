@@ -50,14 +50,44 @@ func (s *shareSheet) view() core.Node {
 	return core.Group{s.actions(), s.recipients()}
 }
 
+func (a *App) copyLink(address string) {
+	a.cx.SetClipboard(address)
+	a.notice("链接已复制")
+}
+
+func (a *App) postLinkSheet(picker *core.Signal[*postDocuments]) core.Node {
+	return sheetFor(picker.Get, nil, func(cx *core.Scope, docs *postDocuments, open func() bool) core.Node {
+		diaglog.Infof("post: opened link picker with %d links", len(docs.links))
+		close := func() {
+			diaglog.Infof("post: closed link picker")
+			picker.Set(nil)
+		}
+		rows := make([]core.Node, 0, len(docs.links))
+		for _, link := range docs.links {
+			var lines []core.Node
+			if link.Title != "" && link.Title != link.URL && link.Title != "查看链接" {
+				lines = append(lines, core.Text{Content: link.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)})
+			}
+			lines = append(lines, core.Text{Content: link.URL, MaxLines: 3, Class: "text-primary", Style: textStyle(textSecondary, 400)})
+			rows = append(rows, tap(link.URL, func() {
+				close()
+				a.copyLink(link.URL)
+			}, core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(12, 16), JustifyContent: core.JustifyCenter, Gap: 4}, "", lines...))
+		}
+		return a.bottomSheetWithHeader(open, close, label("复制正文链接", textTitle, 500, "text-on-surface"),
+			sheetScroll(core.Scroll{StyleFunc: func() core.Style {
+				return core.Style{MaxHeight: core.Pt(cx.Env().Window().Height / 2)}
+			}, Children: []core.Node{sheetRows(rows...)}}))
+	})
+}
+
 func (s *shareSheet) actions() core.Node {
 	return s.a.bottomSheetWithHeader(func() bool { return s.stage.Get() == shareActions }, s.close,
 		label("分享", textBody, 500, "text-on-surface"),
 		sheetRows(
 			listItem(&symbols.Link, "复制链接", nil, func() {
 				s.close()
-				s.a.cx.SetClipboard(s.link)
-				s.a.notice("链接已复制")
+				s.a.copyLink(s.link)
 			}),
 			listItem(&symbols.Mail, "私信分享", nil, func() {
 				s.close()

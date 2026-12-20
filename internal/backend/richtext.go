@@ -240,7 +240,7 @@ func ResolveLink(raw string) LinkTarget {
 	if web != "" {
 		return LinkTarget{URL: web}
 	}
-	return LinkTarget{URL: coolapkWebURL(s)}
+	return LinkTarget{URL: CoolapkWebURL(s)}
 }
 
 func showsCoolapkWebsite(raw string) bool {
@@ -279,8 +279,8 @@ func trimPathID(path, prefix string) string {
 	return ""
 }
 
-// coolapkWebURL makes a Coolapk path openable by the system browser.
-func coolapkWebURL(s string) string {
+// CoolapkWebURL makes a Coolapk path openable by the system browser.
+func CoolapkWebURL(s string) string {
 	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
 		return s
 	}
