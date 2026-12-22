@@ -113,17 +113,21 @@ func openLandscapePost(t *testing.T, width core.Points) (*nsgotest.App, core.Env
 
 // A landscape iPhone's keyboard leaves less than half of the window.
 func TestLandscapeCommentStaysOverKeyboard(t *testing.T) {
-	for _, width := range []core.Points{874, 667} {
-		app, env := openLandscapePost(t, width)
-		app.Press("role:button 写评论")
-		settle(app)
-		env.KeyboardHeight = 220
-		app.SetEnvironment(env)
-		settle(app)
-		for _, sel := range []string{"id:comment-editor", "role:button 发送"} {
-			f := app.Find(sel).WindowFrame()
-			if f.Origin.Y < 0 || f.Origin.Y+f.Size.Height > 402-220 {
-				t.Errorf("width %v: %s at %v is not between the window's top and the keyboard", width, sel, f)
+	// The system's keyboard, and a taller one from another maker.
+	for _, keyboard := range []core.Points{220, 242} {
+		for _, width := range []core.Points{874, 667} {
+			app, env := openLandscapePost(t, width)
+			app.Press("role:button 写评论")
+			settle(app)
+			env.KeyboardHeight = keyboard
+			app.SetEnvironment(env)
+			settle(app)
+			bottom := 402 - keyboard - 2*shortDialogPadding // the dialog's margin and padding
+			for _, sel := range []string{"id:comment-editor", "role:button 发送"} {
+				f := app.Find(sel).WindowFrame()
+				if f.Origin.Y < 2*shortDialogPadding || f.Origin.Y+f.Size.Height > bottom {
+					t.Errorf("keyboard %v, width %v: %s at %v ends past %v", keyboard, width, sel, f, bottom)
+				}
 			}
 		}
 	}

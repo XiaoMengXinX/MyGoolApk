@@ -15,6 +15,7 @@ const (
 	sheetGap           = 12
 	sheetGripHeight    = 4
 	dialogPadding      = 24
+	dialogGap          = 12
 )
 
 // sheetRows offsets the rows' 16dp padding to align their content with the header.
@@ -112,7 +113,7 @@ func (a *App) sheetDialog(cx *core.Scope, open func() bool, onClose func(), onBa
 	glass := a.glass()
 	popupClass := class
 	popupStyle := core.Style{Width: core.Pt(dialogWidth), MaxWidth: core.Pct(90), MaxHeight: core.Pct(85), CornerRadius: 28, Overflow: core.Hidden,
-		Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: 12}
+		Padding: core.Edges{Top: dialogPadding, Right: side, Bottom: dialogPadding, Left: side}, Gap: dialogGap}
 	if glass {
 		popupStyle.CornerRadius = 24
 		popupStyle.BorderCurve = cornerCurve

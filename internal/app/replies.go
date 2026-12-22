@@ -692,6 +692,8 @@ func (d *detail) openComposer(parentID, replyTo string) {
 	c.isOpen.Set(true)
 }
 
+const composerToolHeight core.Points = 44
+
 func (c *composer) sheet(d *detail) core.Node {
 	var focus composerFocus
 	picker := newComposerPicker(d.cx, d.a, func() *richeditor.Session { return c.editor }, &focus)
@@ -727,7 +729,13 @@ func (c *composer) sheet(d *detail) core.Node {
 		env := cx.Env()
 		limit := core.NewMemo(cx, func() core.Points {
 			available := env.Window().Height - max(env.KeyboardHeight(), env.SafeArea().Bottom)
-			return max(minimum, min(maximum, available/3))
+			room := max(minimum, min(maximum, available/3))
+			if shortOverKeyboard(cx) {
+				// The tools under the field and the dialog's margins and
+				// padding take the rest.
+				room = max(48, min(room, available-4*shortDialogPadding-dialogGap-composerToolHeight))
+			}
+			return room
 		})
 		height := core.NewMemo(cx, func() core.Points { return min(contentHeight(), limit.Get()) })
 		// Keep the scroll viewport at the height the editor can grow to, so
@@ -754,7 +762,7 @@ func (c *composer) sheet(d *detail) core.Node {
 			Children:  []core.Node{view},
 		}
 	})
-	toolStyle := core.Style{Width: core.Pt(40), Height: core.Pt(44), CornerRadius: 20, FlexShrink: core.NoShrink,
+	toolStyle := core.Style{Width: core.Pt(40), Height: core.Pt(composerToolHeight), CornerRadius: 20, FlexShrink: core.NoShrink,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Overflow: core.Hidden}
 	toolIcon := func(glyph *symbol, name string, action func()) core.View {
 		v := tap(name, action, toolStyle, "", icon(glyph, 24, "text-on-surface-variant"))
@@ -824,11 +832,11 @@ func (c *composer) sheet(d *detail) core.Node {
 		}
 	}
 	sheet := d.a.sheetWithBack(c.isOpen.Get, closeSheet, onBack, "bg-surface-container-low", sheetSidePadding, sheetDragHandle,
-		core.Show{When: func() bool { return !acceptsPictures() }, Then: func(*core.Scope) core.Node {
+		core.Show{When: func() bool { return !acceptsPictures() && !shortOverKeyboard(d.cx) }, Then: func(*core.Scope) core.Node {
 			return label("发表观点", textBody, 500, "text-on-surface")
 		}},
 		field,
-		core.Show{When: acceptsPictures, Then: func(*core.Scope) core.Node { return c.pictures.view(nil, false) }},
+		core.Show{When: func() bool { return acceptsPictures() && !shortOverKeyboard(d.cx) }, Then: func(*core.Scope) core.Node { return c.pictures.view(nil, false) }},
 		column(core.Style{}, "",
 			core.Show{When: func() bool { return c.err.Get() != "" }, Then: func(*core.Scope) core.Node {
 				return core.Text{ContentFunc: c.err.Get, MaxLines: 2, Class: "text-error", Style: textStyle(textCaption, 400)}
