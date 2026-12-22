@@ -213,10 +213,10 @@ func (a *App) collectionPage(cx *core.Scope, title, id string) core.Node {
 				return
 			}
 			busy.Set(true)
-			backgroundOn(cx, func(ctx context.Context) (struct{}, error) {
-				return struct{}{}, a.backend.RemoveUnusableCollectionItems(ctx, id)
-			}, func(_ struct{}, err error) {
-				busy.Set(false)
+			backgroundErr(a, func(ctx context.Context) error { return a.backend.RemoveUnusableCollectionItems(ctx, id) }, func(err error) {
+				if !cx.Disposed() {
+					busy.Set(false)
+				}
 				if err != nil {
 					diaglog.Warnf("collections: account cleanup failed: %v", err)
 					a.notice("清除失败：" + err.Error())

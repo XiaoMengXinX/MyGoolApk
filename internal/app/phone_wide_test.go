@@ -88,3 +88,54 @@ func TestGlassRailClearsLeftSafeArea(t *testing.T) {
 		t.Fatalf("the rail is at %v", rail)
 	}
 }
+
+// openLandscapePost opens a post on an iPhone, then turns it on its side.
+func openLandscapePost(t *testing.T, width core.Points) (*nsgotest.App, core.Environment) {
+	b := &columnPages{fakeBackend: newFakeBackend()}
+	b.uid = "1"
+	env := core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 27}, ReduceMotion: true}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "follow"}}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(402, 874), nsgotest.Environment(env))
+	settle(app)
+	app.WaitFor("text:动态100", time.Second)
+	app.Press("role:button 查看帖子 >> nth=0")
+	settle(app)
+	env.SafeArea = core.Edges{Left: 62, Right: 62, Bottom: 20}
+	app.SetEnvironment(env)
+	app.Resize(width, 402)
+	settle(app)
+	return app, env
+}
+
+// A landscape iPhone's keyboard leaves less than half of the window.
+func TestLandscapeCommentStaysOverKeyboard(t *testing.T) {
+	for _, width := range []core.Points{874, 667} {
+		app, env := openLandscapePost(t, width)
+		app.Press("role:button 写评论")
+		settle(app)
+		env.KeyboardHeight = 220
+		app.SetEnvironment(env)
+		settle(app)
+		for _, sel := range []string{"id:comment-editor", "role:button 发送"} {
+			f := app.Find(sel).WindowFrame()
+			if f.Origin.Y < 0 || f.Origin.Y+f.Size.Height > 402-220 {
+				t.Errorf("width %v: %s at %v is not between the window's top and the keyboard", width, sel, f)
+			}
+		}
+	}
+}
+
+func TestLandscapePageClearsRightSafeArea(t *testing.T) {
+	app, _ := openLandscapePost(t, 874)
+	if x := app.Find("role:button 返回").WindowFrame().Origin.X; x < 62+railWidth+300 {
+		t.Errorf("the page starts at %v, over the list", x)
+	}
+	more := app.Find("role:button 更多").WindowFrame()
+	if edge := more.Origin.X + more.Size.Width; edge > 874-62 {
+		t.Errorf("the page's last button ends at %v, in the right safe area", edge)
+	}
+}

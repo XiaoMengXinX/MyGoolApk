@@ -845,7 +845,7 @@ func (c *composer) sheet(d *detail) core.Node {
 					return !c.submitting.Get() && (strings.TrimSpace(c.text.Get()) != "" ||
 						(acceptsPictures() && len(c.pictures.items.Get()) > 0))
 				}, d.submitComment)),
-			core.Show{When: func() bool { return acceptsPictures() && !emojiPanel.open.Get() }, Then: func(*core.Scope) core.Node {
+			core.Show{When: func() bool { return acceptsPictures() && !emojiPanel.open.Get() && !shortOverKeyboard(d.cx) }, Then: func(*core.Scope) core.Node {
 				return c.quickEmojis(d.a)
 			}},
 			panel),

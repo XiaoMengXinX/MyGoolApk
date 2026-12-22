@@ -155,30 +155,31 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 		} else if draft.SharedFeed == nil {
 			draft.Text = strings.TrimSpace(text.GetUntracked())
 		}
-		go func() {
-			err := a.backend.SendMessage(ctx, uid, draft)
-			cx.Post(func() {
-				sending.Set(false)
-				editor.SetEditable(true)
-				if a.account.gen != gen {
-					return
-				}
-				if err != nil {
-					a.notice("发送失败：" + err.Error())
-					return
-				}
-				if draft.Image != nil {
-					photo.Set(nil)
-				} else if draft.SharedFeed != nil {
-					shared.Set(nil)
-				} else {
-					editor.SetContent(chatEditorSchema.TopNode.CreateAndFill(nil, nil, nil))
-				}
-				chat.list.ScrollToIndex(0, false)
-				syncNow()
+		// The message goes out even if the reader leaves the conversation.
+		backgroundErr(a, func(ctx context.Context) error { return a.backend.SendMessage(ctx, uid, draft) }, func(err error) {
+			if err != nil {
+				a.notice("发送失败：" + err.Error())
+			} else {
 				a.messages.conversations.reload()
-			})
-		}()
+			}
+			if cx.Disposed() {
+				return
+			}
+			sending.Set(false)
+			editor.SetEditable(true)
+			if err != nil {
+				return
+			}
+			if draft.Image != nil {
+				photo.Set(nil)
+			} else if draft.SharedFeed != nil {
+				shared.Set(nil)
+			} else {
+				editor.SetContent(chatEditorSchema.TopNode.CreateAndFill(nil, nil, nil))
+			}
+			chat.list.ScrollToIndex(0, false)
+			syncNow()
+		})
 	}
 	pick := chatAttachmentAction(&symbols.Photo, "图片", "选图片", func() {
 		setPanel(chatPanelClosed)

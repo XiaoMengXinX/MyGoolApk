@@ -443,6 +443,27 @@ func TestAndroidAutoHideNavBar(t *testing.T) {
 		if barY() != shown {
 			t.Errorf("floating %v: bar returned to %v, want %v", floating, barY(), shown)
 		}
+		hide := func() {
+			t.Helper()
+			app.Scroll(list, 300)
+			settle(app)
+			if barY() < 800 {
+				t.Fatalf("floating %v: bar did not hide", floating)
+			}
+		}
+		hide()
+		app.Press("role:tab 头条")
+		settle(app)
+		if barY() != shown {
+			t.Errorf("floating %v: bar at %v after returning to the top, want %v", floating, barY(), shown)
+		}
+		hide()
+		// A guest's follow tab is a short list with nothing to drag down.
+		app.Press("role:tab 关注")
+		settle(app)
+		if barY() != shown {
+			t.Errorf("floating %v: bar at %v over a list that fits, want %v", floating, barY(), shown)
+		}
 	}
 }
 

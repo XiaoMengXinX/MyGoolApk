@@ -401,14 +401,12 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 	desktop := env.Desktop()
 	listWidth := core.NewSignal(cx, s.a.local.DesktopListWidth)
 	clampWidth := func(width core.Points) core.Points {
-		available := env.Window().Width - railWidth - env.SafeArea().Horizontal()
-		return min(max(width, 280), available-360)
+		return min(max(width, 280), contentRoom(cx)-360)
 	}
 	paneW := core.NewMemo(cx, func() core.Points {
 		if size.Get() != expanded {
 			return 0
 		}
-		w := env.Window().Width
 		if desktop {
 			width := listWidth.Get()
 			if width == 0 {
@@ -416,7 +414,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 			}
 			return clampWidth(width)
 		}
-		return listPaneWidth(w)
+		return listPaneWidth(contentRoom(cx))
 	})
 	var under, pages core.Node
 	if s.native() {

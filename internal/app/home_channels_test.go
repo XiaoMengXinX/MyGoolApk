@@ -142,7 +142,7 @@ func TestFrostedChannelsCoverHomeOnly(t *testing.T) {
 	app.Press("role:button 全部频道")
 	app.FastForward(time.Second)
 	scrim := app.Find("id:home-channels-backdrop").WindowFrame()
-	if scrim.Origin.X != railWidth || scrim.Size.Width != listPaneWidth(width) {
+	if scrim.Origin.X != railWidth || scrim.Size.Width != listPaneWidth(width-railWidth) {
 		t.Fatalf("backdrop outside Home: %+v", scrim)
 	}
 	app.PressAt("role:button 账号", core.Point{X: 20, Y: 20})

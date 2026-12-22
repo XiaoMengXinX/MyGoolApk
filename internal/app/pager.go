@@ -594,7 +594,7 @@ func pagerRows[T, R any](cx *core.Scope, p *pager[T], rows func([]T) []R, key fu
 	view := pagerListView{list: list, refreshTop: spec.refreshTop, pull: spec.pull}
 	if !spec.inSheet && !spec.inverted {
 		if !spec.pushed {
-			view.list.OnScrollDragStart, view.list.OnScroll, view.list.OnScrollEnd = navBarScroll(cx, list.OnScroll, spec.navBarReady)
+			view.list.OnScrollDragStart, view.list.OnScroll, view.list.OnScrollEnd = navBarScroll(cx, list.Ref, list.OnScroll, spec.navBarReady)
 		}
 		view.scrollPage = scrollPage.Use(cx)
 	}

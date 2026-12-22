@@ -364,7 +364,12 @@ func writeBackup(w io.Writer, f backupFile, draftRoot string) error {
 // addDrafts stores the files of every draft folder, <account>/<draft>/<file>,
 // as they are: the pictures are compressed already.
 func addDrafts(z *zip.Writer, root string) error {
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		// There is no folder before the first draft, and a draft published or
+		// deleted meanwhile leaves the others to store.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -372,22 +377,21 @@ func addDrafts(z *zip.Writer, root string) error {
 		if err != nil || !d.Type().IsRegular() || !validDraftPath(filepath.ToSlash(rel)) {
 			return err
 		}
-		w, err := z.CreateHeader(&zip.FileHeader{Name: backupDrafts + filepath.ToSlash(rel), Method: zip.Store})
-		if err != nil {
-			return err
-		}
 		in, err := os.Open(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		defer in.Close()
+		w, err := z.CreateHeader(&zip.FileHeader{Name: backupDrafts + filepath.ToSlash(rel), Method: zip.Store})
+		if err != nil {
+			return err
+		}
 		_, err = io.Copy(w, in)
 		return err
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
 }
 
 // validDraftPath reports whether p names a file in a draft folder: an
@@ -419,6 +423,7 @@ func readBackup(r io.ReaderAt, size int64) (backupFile, error) {
 	}
 	var manifest *zip.File
 	var drafts []*zip.File
+	draftRoom := uint64(draftArchiveLimit)
 	for _, e := range z.File {
 		switch {
 		case e.Name == backupManifest:
@@ -427,6 +432,10 @@ func readBackup(r io.ReaderAt, size int64) (backupFile, error) {
 			if !validDraftPath(strings.TrimPrefix(e.Name, backupDrafts)) {
 				return backupFile{}, errors.New("备份内容有误：草稿文件的位置无效")
 			}
+			if e.UncompressedSize64 > draftRoom {
+				return backupFile{}, errors.New("备份中的草稿超过1GB")
+			}
+			draftRoom -= e.UncompressedSize64
 			drafts = append(drafts, e)
 		}
 	}
@@ -697,7 +706,7 @@ func (a *App) importBackup(cx *core.Scope) {
 			return
 		}
 		file := files[0]
-		backgroundOn(cx, func(context.Context) (*backupFlow, error) {
+		background(a, func(context.Context) (*backupFlow, error) {
 			if file.Temporary {
 				defer os.Remove(file.Path)
 			}
@@ -707,6 +716,12 @@ func (a *App) importBackup(cx *core.Scope) {
 			}
 			return flow, nil
 		}, func(flow *backupFlow, err error) {
+			if cx.Disposed() {
+				if flow != nil {
+					flow.close()
+				}
+				return
+			}
 			if err != nil {
 				diaglog.Warnf("backup: rejected a file: %v", err)
 				cx.ShowAlert(core.AlertConfig{Title: "无法恢复备份", Message: err.Error() + "。本地数据没有变化。",
@@ -717,6 +732,19 @@ func (a *App) importBackup(cx *core.Scope) {
 			a.backupFlow.Set(flow)
 		})
 	})
+}
+
+// removeBackupTemps deletes the archives a process killed during an export or
+// a restore left in the cache: they can hold account tokens.
+func removeBackupTemps(cache string) {
+	for _, pattern := range []string{"backup-*.zip", "restore-*.zip"} {
+		files, _ := filepath.Glob(filepath.Join(cache, pattern))
+		for _, file := range files {
+			if err := os.Remove(file); err != nil {
+				diaglog.Warnf("backup: leftover archive: %v", err)
+			}
+		}
+	}
 }
 
 // openBackup copies the picked file into the cache, where the drafts can

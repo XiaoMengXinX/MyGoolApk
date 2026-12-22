@@ -503,3 +503,38 @@ func TestOpenEmptyChatReceivesFirstMessage(t *testing.T) {
 	app.Back()
 	app.WaitFor("text:第一条私信", time.Second)
 }
+
+type slowSendBackend struct {
+	*chatTestBackend
+	started, finish chan struct{}
+	result          chan error
+}
+
+func (b *slowSendBackend) SendMessage(ctx context.Context, _ string, _ backend.MessageDraft) error {
+	close(b.started)
+	select {
+	case <-b.finish:
+	case <-ctx.Done():
+	}
+	b.result <- ctx.Err()
+	return ctx.Err()
+}
+
+func TestChatSendOutlivesTheConversationPage(t *testing.T) {
+	b := &slowSendBackend{chatTestBackend: &chatTestBackend{fakeBackend: newFakeBackend()}, started: make(chan struct{}), finish: make(chan struct{}), result: make(chan error, 1)}
+	b.uid = "10"
+	app := start(t, b)
+	openTestChat(app)
+	app.Press("id:rich-editor-content")
+	app.Type("role:textbox", "你好")
+	app.Press("role:button 发送")
+	<-b.started
+	app.Press("role:button 返回 >> nth=2")
+	app.FastForward(time.Second)
+	app.WaitForGone("role:textbox 私信", time.Second)
+	close(b.finish)
+	if err := <-b.result; err != nil {
+		t.Fatalf("leaving the conversation ended the send: %v", err)
+	}
+	settle(app)
+}

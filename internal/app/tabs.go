@@ -334,6 +334,7 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					return built
 				},
 				Then: func(cx *core.Scope) core.Node {
+					navBarPageShown.Provide(cx, func() bool { return g.selected.Get() == i })
 					switch g.tabs[i].Kind {
 					case tabHeadline:
 						scrollPage.Provide(cx, "headline")

@@ -237,9 +237,9 @@ func (p *homeChannelPicker) view() core.Node {
 							if p.a.wide() {
 								left = railSpace(cx)
 							}
-							width := env.Window().Width - left
+							width := env.Window().Width - left - env.SafeArea().Right
 							if split {
-								width = listPaneWidth(env.Window().Width)
+								width = listPaneWidth(contentRoom(cx))
 							}
 							st := core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(left), Width: core.Pt(width), Height: core.Pct(100)}
 							if !cx.Present() {

@@ -39,9 +39,14 @@ const (
 )
 
 // listPaneWidth is the width of the destinations beside the pages in an
-// expanded window of width.
-func listPaneWidth(width core.Points) core.Points {
-	return min(max((width-railWidth)*0.4, 360), 480)
+// expanded window, at most half of the room the two share (contentRoom).
+func listPaneWidth(room core.Points) core.Points {
+	return min(max(room*0.4, 360), 480, room/2)
+}
+
+// contentRoom is the width beside the rail, inside the window's safe area.
+func contentRoom(cx *core.Scope) core.Points {
+	return cx.Env().Window().Width - railWidth - cx.Env().SafeArea().Horizontal()
 }
 
 // railSpace is the room the rail takes at the window's left: its items are

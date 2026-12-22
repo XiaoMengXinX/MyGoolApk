@@ -143,11 +143,32 @@ func (a *App) sheetDialog(cx *core.Scope, open func() bool, onClose func(), onBa
 		// A dialog fades in where it is, scrim and all, as Material 3's do.
 		Animation:     core.ModalFade,
 		BackdropStyle: backdrop,
-		PopupClass:    popupClass,
-		PopupStyle:    popupStyle,
-		Children:      children,
-		After:         []core.Node{a.modalToasts(open)},
+		// The popup keeps to the room over the keyboard, which a phone on its
+		// side has little of.
+		LayerStyle: core.Style{PaddingEnv: core.EnvEdges{Bottom: core.EnvKeyboard}},
+		PopupClass: popupClass,
+		PopupStyle: popupStyle,
+		PopupStyleFunc: func() core.Style {
+			if !shortOverKeyboard(cx) {
+				return core.Style{}
+			}
+			return core.Style{MaxHeight: core.Pt(cx.Env().Window().Height - cx.Env().KeyboardHeight() - 2*shortDialogPadding),
+				Padding: core.Edges{Top: shortDialogPadding, Right: side, Bottom: shortDialogPadding, Left: side}}
+		},
+		Children: children,
+		After:    []core.Node{a.modalToasts(open)},
 	}
+}
+
+// shortDialogPadding is a dialog's padding, and its distance from the
+// window's top and the keyboard, where shortOverKeyboard.
+const shortDialogPadding core.Points = 8
+
+// shortOverKeyboard reports whether the keyboard leaves less room than a
+// dialog needs for a field with its tools, as on a phone on its side.
+func shortOverKeyboard(cx *core.Scope) bool {
+	kb := cx.Env().KeyboardHeight()
+	return kb > 0 && cx.Env().Window().Height-kb < 280
 }
 
 func paneDialog(open func() bool, close func(), backdrop core.Style, class string, style core.Style, children []core.Node) core.Node {

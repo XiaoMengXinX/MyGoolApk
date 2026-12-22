@@ -51,10 +51,38 @@ type destination struct {
 
 var setNavBarHidden = core.NewKey[func(bool)]("set-nav-bar-hidden", nil)
 
-func navBarScroll(cx *core.Scope, report func(core.ScrollEvent), ready func(bool) bool) (start, move, end func(core.ScrollEvent)) {
+// navBarPageShown says whether the page around is the one in sight among
+// pages that swipe sideways.
+var navBarPageShown = core.NewKey[func() bool]("nav-bar-page-shown", func() bool { return true })
+
+// navBarScroll hides the navigation bar as the reader drags a list up and
+// shows it as they drag it down. ready holds a move back until the head over
+// the list has folded or unfolded. With list, the bar also returns where no
+// drag down is left to bring it back: at the list's top, or in one that fits.
+func navBarScroll(cx *core.Scope, list *core.Ref, report func(core.ScrollEvent), ready func(bool) bool) (start, move, end func(core.ScrollEvent)) {
 	hide := setNavBarHidden.Use(cx)
 	if hide == nil {
 		return nil, report, nil
+	}
+	if list != nil {
+		shown := navBarPageShown.Use(cx)
+		var at core.ScrollEvent
+		settle := func() {
+			fits := at.ContentSize.Height <= at.Size.Height+0.5
+			atTop := at.Offset.Y <= 0 && (ready == nil || ready(false))
+			if at.Size.Height > 0 && (fits || atTop) && core.Untracked(cx, shown) {
+				hide(false)
+			}
+		}
+		cx.WatchScroll(func() *core.Ref { return list }, func(event core.ScrollEvent) {
+			at = event
+			settle()
+		})
+		cx.Effect(func() {
+			if shown() {
+				cx.Post(settle)
+			}
+		})
 	}
 	var previous core.Points
 	var active bool
@@ -80,7 +108,7 @@ func navBarScroll(cx *core.Scope, report func(core.ScrollEvent), ready func(bool
 }
 
 func navBarScroller(cx *core.Scope, scroll core.Scroll) core.Scroll {
-	scroll.OnScrollDragStart, scroll.OnScroll, scroll.OnScrollEnd = navBarScroll(cx, scroll.OnScroll, nil)
+	scroll.OnScrollDragStart, scroll.OnScroll, scroll.OnScrollEnd = navBarScroll(cx, scroll.Ref, scroll.OnScroll, nil)
 	return scroll
 }
 

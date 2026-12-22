@@ -88,16 +88,21 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 		}
 		saving.Set(true)
 		editError.Set("")
-		backgroundOn(cx, func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, a.backend.UpdateProfileDetails(ctx, current, details)
-		}, func(_ struct{}, err error) {
-			saving.Set(false)
+		// The change is saved even if the reader leaves the page.
+		backgroundErr(a, func(ctx context.Context) error { return a.backend.UpdateProfileDetails(ctx, current, details) }, func(err error) {
+			gone := cx.Disposed()
+			if !gone {
+				saving.Set(false)
+			}
 			if err != nil {
 				diaglog.Warnf("profile: update field=%d failed: %v", current, err)
-				editError.Set("无法保存资料，请重试")
+				if gone {
+					a.notice("无法保存资料，请重试")
+				} else {
+					editError.Set("无法保存资料，请重试")
+				}
 				return
 			}
-			profile.Set(details)
 			a.applyProfileEdit(func(public *backend.UserProfile) {
 				switch current {
 				case backend.ProfileBio:
@@ -114,8 +119,11 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 				}
 			})
 			diaglog.Infof("profile: updated field=%d", current)
-			cx.DismissKeyboard()
-			dismiss()
+			if !gone {
+				profile.Set(details)
+				cx.DismissKeyboard()
+				dismiss()
+			}
 			a.notice("资料已保存")
 		})
 	}
@@ -172,13 +180,16 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 				}
 				crop.Set(nil)
 				saving.Set(true)
-				backgroundOn(cx, func(ctx context.Context) (string, error) {
+				background(a, func(ctx context.Context) (string, error) {
 					start := time.Now()
 					url, err := a.backend.UpdateProfileImage(ctx, source.kind, image)
 					diaglog.Observe("profile-image-upload", time.Since(start), err == nil)
 					return url, err
 				}, func(imageURL string, err error) {
-					saving.Set(false)
+					gone := cx.Disposed()
+					if !gone {
+						saving.Set(false)
+					}
 					if err != nil {
 						diaglog.Warnf("profile: update image kind=%d: %v", source.kind, err)
 						if errors.Is(err, backend.ErrProfileCoverLevel) {
@@ -188,7 +199,10 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 						}
 						return
 					}
-					p := profile.GetUntracked()
+					var p backend.ProfileDetails
+					if !gone {
+						p = profile.GetUntracked()
+					}
 					if source.kind == backend.ProfileAvatar {
 						p.AvatarURL = imageURL
 						a.applyProfileEdit(func(public *backend.UserProfile) { public.Author.AvatarURL = imageURL })
@@ -196,7 +210,9 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 						p.CoverURL = imageURL
 						a.applyProfileEdit(func(public *backend.UserProfile) { public.CoverURL = imageURL })
 					}
-					profile.Set(p)
+					if !gone {
+						profile.Set(p)
+					}
 					diaglog.Infof("profile: updated image kind=%d", source.kind)
 					a.notice("图片已更新")
 				})

@@ -128,20 +128,18 @@ func (a *App) replySubscription(cx *core.Scope) core.Node {
 				return
 			}
 			busy.Set(true)
-			go func() {
-				err := a.backend.SetReplyNotificationSubscription(ctx, on)
-				cx.Post(func() {
-					if a.account.gen != gen {
-						return
-					}
-					busy.Set(false)
-					if err != nil {
-						a.notice("设置回复提醒失败：" + err.Error())
-						return
-					}
+			backgroundErr(a, func(ctx context.Context) error { return a.backend.SetReplyNotificationSubscription(ctx, on) }, func(err error) {
+				if err != nil {
+					a.notice("设置回复提醒失败：" + err.Error())
+				}
+				if cx.Disposed() {
+					return
+				}
+				busy.Set(false)
+				if err == nil {
 					active.Set(on)
-				})
-			}()
+				}
+			})
 		}, "订阅回复提醒")
 		return row(core.Style{Padding: core.Symmetric(8, 16), AlignItems: core.AlignCenter, Gap: 12}, "bg-surface-container-low",
 			core.Text{Content: "订阅回复提醒", Class: "text-on-surface", Style: fill.Merge(textStyle(textSecondary, 500))},

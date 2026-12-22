@@ -491,3 +491,63 @@ func TestHiddenDiscoveryPreferencesMigrateAndRestore(t *testing.T) {
 		t.Fatal("the updated choices should survive restoring a backup")
 	}
 }
+
+// deletingWriter deletes a draft once the export has begun to store another.
+type deletingWriter struct {
+	bytes.Buffer
+	dir string
+}
+
+func (w *deletingWriter) Write(p []byte) (int, error) {
+	if w.dir != "" && bytes.Contains(p, []byte("draft-a")) {
+		os.RemoveAll(w.dir)
+		w.dir = ""
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestBackupKeepsDraftsAfterOneIsDeleted(t *testing.T) {
+	root := t.TempDir()
+	// A picture past the archive's buffer reaches the writer before draft-b.
+	if err := os.WriteFile(filepath.Join(sampleDraft(t, root, "draft-a", "甲"), "photo.jpg"), make([]byte, 1<<16), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gone := sampleDraft(t, root, "draft-b", "乙")
+	sampleDraft(t, root, "draft-c", "丙")
+	w := &deletingWriter{dir: gone}
+	z := zip.NewWriter(w)
+	if err := addDrafts(z, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(w.Bytes()), int64(w.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]int{}
+	for _, f := range archive.File {
+		stored[filepath.Base(filepath.Dir(f.Name))]++
+	}
+	if stored["draft-a"] != 2 || stored["draft-c"] != 2 {
+		t.Errorf("stored files = %v, want both of drafts a and c", stored)
+	}
+}
+
+func TestBackupRejectsDraftsThatUnpackPastTheLimit(t *testing.T) {
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	for _, name := range []string{"a.jpg", "b.jpg"} {
+		if _, err := z.CreateRaw(&zip.FileHeader{Name: backupDrafts + strings.Repeat("ab", 32) + "/draft/" + name,
+			Method: zip.Deflate, UncompressedSize64: draftArchiveLimit/2 + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readZip(buf.Bytes()); err == nil || !strings.Contains(err.Error(), "1GB") {
+		t.Errorf("err = %v, want the size limit", err)
+	}
+}

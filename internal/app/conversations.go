@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -13,7 +14,7 @@ func (a *App) conversationsPage(cx *core.Scope) core.Node {
 	p := a.messages.conversations
 	editing, deleting := core.NewSignal(cx, false), core.NewSignal(cx, false)
 	selected := core.NewSignalFunc[[]string](cx, nil, nil)
-	ctx, gen := cx.Context(), a.account.gen
+	gen := a.account.gen
 	cancel := func() {
 		selected.Set(nil)
 		editing.Set(false)
@@ -28,35 +29,29 @@ func (a *App) conversationsPage(cx *core.Scope) core.Node {
 				return
 			}
 			deleting.Set(true)
-			go func() {
-				deleted, err := a.backend.DeleteConversations(ctx, keys)
-				a.cx.Post(func() {
-					if a.account.gen != gen {
-						return
-					}
-					if len(deleted) > 0 {
-						p.setItems(slices.DeleteFunc(slices.Clone(p.sourceItems()), func(c backend.Conversation) bool {
-							return slices.Contains(deleted, c.Ukey)
-						}))
-						p.restart()
-						a.refreshUnread()
-					}
-				})
-				cx.Post(func() {
-					if a.account.gen != gen {
-						return
-					}
-					deleting.Set(false)
-					selected.Set(slices.DeleteFunc(slices.Clone(selected.GetUntracked()), func(key string) bool {
-						return slices.Contains(deleted, key)
+			// The rest is deleted even if the reader leaves the page.
+			background(a, func(ctx context.Context) ([]string, error) { return a.backend.DeleteConversations(ctx, keys) }, func(deleted []string, err error) {
+				if len(deleted) > 0 {
+					p.setItems(slices.DeleteFunc(slices.Clone(p.sourceItems()), func(c backend.Conversation) bool {
+						return slices.Contains(deleted, c.Ukey)
 					}))
-					if err != nil {
-						a.notice("删除会话失败：" + err.Error())
-					} else {
-						cancel()
-					}
-				})
-			}()
+					p.restart()
+					a.refreshUnread()
+				}
+				if err != nil {
+					a.notice("删除会话失败：" + err.Error())
+				}
+				if cx.Disposed() {
+					return
+				}
+				deleting.Set(false)
+				selected.Set(slices.DeleteFunc(slices.Clone(selected.GetUntracked()), func(key string) bool {
+					return slices.Contains(deleted, key)
+				}))
+				if err == nil {
+					cancel()
+				}
+			})
 		})
 	}
 

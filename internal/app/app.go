@@ -36,6 +36,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 				diaglog.Warnf("summary cache: %v", err)
 			}
 		}
+		removeBackupTemps(cx.CacheDir())
 		images := newImageStore(filepath.Join(cx.CacheDir(), "img"), b.UserAgent())
 		images.cacheLimitMB.Store(local.ImageCacheLimitMB)
 		go func() {
@@ -290,7 +291,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 	}
 	stack := a.nav.view(cx, func(cx *core.Scope) core.Node { return a.shell(cx, dests) }, a.page)
 	// A window wider than a phone's has the destinations on a rail at its left.
-	body := row(fill, "bg-background",
+	body := row(fill.Merge(core.Style{PaddingEnv: core.EnvEdges{Right: core.EnvSafeArea}}), "bg-background",
 		core.Show{When: a.wide, Then: func(cx *core.Scope) core.Node { return a.rail(dests) }},
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
