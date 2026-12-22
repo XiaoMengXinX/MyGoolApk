@@ -33,7 +33,7 @@ func TestViewerOriginalProgressWaitsForHDRDecode(t *testing.T) {
 	})
 	go func() { _, _ = writer.Write(make([]byte, 128)) }()
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
+		a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
 			hdrDisplay: core.NewSignal(cx, true), nativeHDR: true}
 		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
 	})
@@ -78,7 +78,7 @@ func TestViewerOriginalFailureClearsProgress(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 	})
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
+		a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
 			hdrDisplay: core.NewSignal(cx, true), nativeHDR: true}
 		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
 	})
@@ -105,7 +105,7 @@ func findViewerNode(view *nsgotest.View, match func(*nsgotest.View) bool) *nsgot
 
 func TestViewerIOSDragMovesThePageBeforeRelease(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact })}
+		a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), size: core.NewMemo(cx, func() sizeClass { return compact })}
 		im := viewerImage{Image: backend.Image{Width: 900, Height: 600}}
 		return a.viewerPage(cx, &viewer{images: []viewerImage{im, im, im}, index: 1})
 	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}), nsgotest.ManualFrames())
@@ -202,7 +202,7 @@ func TestViewerKeepsHDRViewWhilePaging(t *testing.T) {
 		}
 	}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }),
+		a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), images: store, size: core.NewMemo(cx, func() sizeClass { return compact }),
 			hdrDisplay: core.NewSignal(cx, true), nativeHDR: true}
 		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: hdr[0]}, {Image: hdr[1]}}})
 	})
@@ -369,7 +369,7 @@ func TestViewerSharesSelectedOriginal(t *testing.T) {
 	for index := range images {
 		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 			cx.SetTheme(newTheme())
-			client := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
+			client := &App{cx: cx, viewerShown: core.NewSignal(cx, true), size: core.NewMemo(cx, func() sizeClass { return compact }), images: store,
 				toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
 			return client.viewerPage(cx, &viewer{images: images, index: index})
 		}, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}), nsgotest.Size(360, 540))
@@ -424,7 +424,7 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 			var density core.Points
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				density = core.Points(max(cx.Env().PixelRatio(), 1))
-				a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact })}
+				a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), images: store, size: core.NewMemo(cx, func() sizeClass { return compact })}
 				return core.View{TestID: "viewer", Style: fill, Children: []core.Node{
 					a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})}}
 			})
@@ -518,7 +518,7 @@ func TestViewerQuality(t *testing.T) {
 				env.Idiom = core.IdiomDesktop
 			}
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-				a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }), local: localState{ViewerMode: tc.mode}}
+				a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), images: store, size: core.NewMemo(cx, func() sizeClass { return compact }), local: localState{ViewerMode: tc.mode}}
 				return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
 			}, nsgotest.Environment(env))
 			shown := func(url string) bool {
@@ -562,7 +562,7 @@ func TestViewerStopsAutomaticDownloadOnMeteredNetwork(t *testing.T) {
 		return nil, req.Context().Err()
 	})
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := &App{cx: cx, images: store, size: core.NewMemo(cx, func() sizeClass { return compact }), local: localState{ViewerMode: viewerAdaptive}}
+		a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), images: store, size: core.NewMemo(cx, func() sizeClass { return compact }), local: localState{ViewerMode: viewerAdaptive}}
 		return a.viewerPage(cx, &viewer{images: []viewerImage{{Image: im}}})
 	}, nsgotest.Environment(core.Environment{Network: &core.Network{Online: true}}))
 	select {
@@ -576,5 +576,32 @@ func TestViewerStopsAutomaticDownloadOnMeteredNetwork(t *testing.T) {
 	case <-stopped:
 	case <-time.After(time.Second):
 		t.Fatal("automatic download continued on a metered connection")
+	}
+}
+
+// Liquid Glass draws nothing under an ancestor that has faded.
+func TestViewerKeepsGlassOutOfItsFade(t *testing.T) {
+	im := viewerImage{Image: backend.Image{URL: "https://image.coolapk.com/feed/photo-livepic.jpg", Width: 200, Height: 200}}
+	var a *App
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		liquidGlassKey.Provide(cx, core.NewSignal(cx, true))
+		a = &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }), images: newImageStore(t.TempDir(), ""), backend: newFakeBackend(),
+			toasts: newNotices(cx), toastLayers: newToastLayers(cx),
+			viewing: core.NewSignal(cx, &viewer{images: []viewerImage{im, im}}), viewerShown: core.NewSignal(cx, true)}
+		return a.viewerLayer()
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 27}}), nsgotest.Size(360, 540))
+	app.FastForward(time.Second)
+	for _, sel := range []string{"text:1 / 2", "text:实况"} {
+		for v := app.Find(sel); v != nil; v = v.Parent {
+			if v.Style.Transition.Properties&core.TransitionOpacity != 0 {
+				t.Errorf("%s is under a view that fades", sel)
+			}
+		}
+	}
+	app.Post(func() { a.viewerShown.Set(false) })
+	app.Settle()
+	if shows(app, "text:1 / 2") {
+		t.Error("the counter stays over the closing viewer")
 	}
 }

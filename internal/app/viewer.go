@@ -106,16 +106,7 @@ func (a *App) viewerLayer() core.Node {
 			Android:        core.AndroidModalProps{StatusBarTranslucent: true},
 			OnRequestClose: func(string) { a.closeViewer() },
 			StatusBar:      core.StatusBarSetting{Foreground: core.StatusBarLight},
-			Children: []core.Node{core.View{
-				Style: fillAbs.Merge(core.Style{Transition: core.Transition{Duration: viewerMotion, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}}),
-				StyleFunc: func() core.Style {
-					if a.viewerShown.Get() {
-						return core.Style{Opacity: core.Alpha(1)}
-					}
-					return core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}}
-				},
-				Children: []core.Node{a.viewerPage(cx, v)},
-			}, a.modalToasts(a.viewerShown.Get)},
+			Children:       []core.Node{core.View{Style: fillAbs, Children: []core.Node{a.viewerPage(cx, v)}}, a.modalToasts(a.viewerShown.Get)},
 		}
 	})
 }
@@ -751,7 +742,28 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				label("查看原图", textSecondary, 500, "text-white"))},
 		}
 	})
-	return column(fill, "", black, content, counter, badges, loadOriginal, menu)
+	faded := []core.Node{black, content}
+	controls := core.Group{counter, badges, loadOriginal}
+	glass := isGlassUI(cx)
+	if !glass {
+		faded = append(faded, controls)
+	}
+	picture := core.View{
+		Style: fillAbs.Merge(core.Style{Transition: core.Transition{Duration: viewerMotion, Easing: emphasized, Properties: core.TransitionOpacity | core.TransitionTransform}}),
+		StyleFunc: func() core.Style {
+			if a.viewerShown.Get() {
+				return core.Style{Opacity: core.Alpha(1)}
+			}
+			return core.Style{Opacity: core.Alpha(0), Transform: core.Transform{Scale: 0.96}}
+		},
+		Children: faded,
+	}
+	if !glass {
+		return column(fill, "", picture, menu)
+	}
+	// Liquid Glass shows nothing under an ancestor that has faded, so its
+	// controls stay out of the picture's fade.
+	return column(fill, "", picture, core.Show{When: a.viewerShown.Get, Then: func(*core.Scope) core.Node { return controls }}, menu)
 }
 
 func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed func() bool, fitted func() core.Size) ([]core.Node, *viewerOriginal) {
