@@ -795,14 +795,22 @@ func (a *App) feedStats(cx *core.Scope, get func() backend.Feed) core.Node {
 	style := core.Style{Height: core.Pt(40), Margin: core.Symmetric(-4, 0), Padding: core.Symmetric(0, 8), CornerRadius: 20,
 		Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
 	if hoverable {
-		palette := cx.Palette()
-		ink, _ := palette.Color("on-surface")
-		style.Hover = &core.Style{Background: ink.Faded(hoverOpacity())}
+		style.Hover = &core.Style{}
 	}
 	button := func(glyph *symbol, class, name string, n func() int, press func()) core.Node {
-		return tap(name, press, style, class,
+		v := tap(name, press, style, class,
 			icon(glyph, 18, class),
 			core.Text{ContentFunc: func() string { return formatCount(n()) }, Style: textStyle(textCaption, 400)})
+		if hoverable {
+			// Read here, a theme change restyles the button under the pointer
+			// instead of rebuilding it, which would drop its hover.
+			v.StyleFunc = func() core.Style {
+				palette := cx.Palette()
+				ink, _ := palette.Color("on-surface")
+				return core.Style{Hover: &core.Style{Background: ink.Faded(hoverOpacity())}}
+			}
+		}
+		return v
 	}
 	like := dynamicShape(cx, func() bool { return get().Liked }, func(_ *core.Scope, liked bool) core.Node {
 		glyph, class, name := &symbols.FavoriteOutline, "text-on-surface-variant", "点赞"
