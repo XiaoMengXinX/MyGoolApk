@@ -240,7 +240,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	// zooms are the pictures built, by page, for a drag on a zoomed one.
 	zooms := map[int]*zoomPage{}
 	activeOriginal := core.NewSignal(cx, (*viewerOriginal)(nil))
-	var wheel func(core.WheelEvent)
+	var wheel func(core.WheelEvent) bool
 	if hoverable {
 		pageWheel := pagedWheel(func(to core.Point, animated bool) {
 			if animated {
@@ -249,12 +249,12 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				pager.ScrollTo(to, false)
 			}
 		}, width.GetUntracked, len(v.images), current.GetUntracked, turn)
-		wheel = func(e core.WheelEvent) {
+		wheel = func(e core.WheelEvent) bool {
 			if zp := zooms[current.GetUntracked()]; zoomed.GetUntracked() && zp != nil {
 				zp.ref.ScrollTo(zp.clamp(core.Point{X: zp.off.X - e.Delta.X, Y: zp.off.Y - e.Delta.Y}), false)
-				return
+				return true
 			}
-			pageWheel(e)
+			return pageWheel(e)
 		}
 	}
 	// pinched is when a picture's zoom last changed: a pinch, whose fingers
@@ -991,12 +991,12 @@ func (z *zoomPage) clamp(p core.Point) core.Point {
 
 // pagedWheel turns one page per wheel step and settles a touchpad swipe on
 // the page beside the one it started on.
-func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count int, at func() int, turn func(d int)) func(core.WheelEvent) {
+func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count int, at func() int, turn func(d int)) func(core.WheelEvent) bool {
 	var startPage int
 	var moved core.Points
 	var swiping bool
 	var notched time.Time
-	return func(e core.WheelEvent) {
+	return func(e core.WheelEvent) bool {
 		// AppKit's deltas move the content; offsets move the other way.
 		if !e.Touchpad {
 			// Keep a burst of wheel events from skipping pictures.
@@ -1005,7 +1005,7 @@ func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count
 				d = e.Delta.X
 			}
 			if d == 0 || time.Since(notched) < 250*time.Millisecond {
-				return
+				return true
 			}
 			notched = time.Now()
 			if d < 0 {
@@ -1013,7 +1013,7 @@ func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count
 			} else {
 				turn(-1)
 			}
-			return
+			return true
 		}
 		w := width()
 		switch e.Phase {
@@ -1026,7 +1026,7 @@ func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count
 			}
 		case core.GestureEnded, core.GestureCancelled:
 			if !swiping {
-				return // the system's glide after the fingers, which the settle replaces
+				return true // the system's glide after the fingers, which the settle replaces
 			}
 			swiping = false
 			d := 0
@@ -1042,5 +1042,6 @@ func pagedWheel(scrollTo func(core.Point, bool), width func() core.Points, count
 				scrollTo(core.Point{X: core.Points(next) * w}, true)
 			}
 		}
+		return true
 	}
 }

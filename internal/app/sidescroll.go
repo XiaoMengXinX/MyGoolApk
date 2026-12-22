@@ -24,23 +24,20 @@ func (s sideScroll) Render(cx *core.Scope) core.Node {
 	var ref core.Ref
 	var offset, view, content, from core.Points
 	var glide func()
-	overflow := core.NewSignal(cx, false)
-	measure := func() { overflow.Set(view > 0 && content > view) }
 	to := func(x core.Points) {
 		offset = min(max(x, 0), max(content-view, 0))
 		ref.ScrollTo(core.Point{X: offset}, false)
 	}
 	scroll.Ref = &ref
-	scroll.OnLayout = func(b core.Bounds) { view = b.Size.Width; measure() }
+	scroll.OnLayout = func(b core.Bounds) { view = b.Size.Width }
 	scroll.OnScroll = func(e core.ScrollEvent) {
 		if !e.Stale {
 			offset = e.Offset.X
 		}
 	}
-	trackStyle := core.Style{Direction: core.Row, FlexShrink: core.NoShrink}
 	track := core.View{
-		Style:         trackStyle,
-		OnLayout:      func(b core.Bounds) { content = b.Size.Width; measure() },
+		Style:         core.Style{Direction: core.Row, FlexShrink: core.NoShrink},
+		OnLayout:      func(b core.Bounds) { content = b.Size.Width },
 		PanActivation: core.PanActivation{ActiveOffsetX: 6, FailOffsetY: 6},
 		OnPan: func(e core.PanEvent) {
 			switch e.Phase {
@@ -61,33 +58,23 @@ func (s sideScroll) Render(cx *core.Scope) core.Node {
 		},
 		Children: s.Children,
 	}
-	if s.NativeWheel {
-		scroll.Children = []core.Node{track}
-		return scroll
+	if !s.NativeWheel {
+		track.OnWheel = func(e core.WheelEvent) bool {
+			if content <= view {
+				return false
+			}
+			delta := e.Delta.X
+			if max(e.Delta.Y, -e.Delta.Y) > max(delta, -delta) {
+				delta = e.Delta.Y
+			}
+			if glide != nil {
+				glide()
+				glide = nil
+			}
+			to(offset - delta)
+			return true
+		}
 	}
-	onWheel := func(e core.WheelEvent) {
-		delta := e.Delta.X
-		if max(e.Delta.Y, -e.Delta.Y) > max(delta, -delta) {
-			delta = e.Delta.Y
-		}
-		if delta == 0 {
-			return
-		}
-		if glide != nil {
-			glide()
-			glide = nil
-		}
-		to(offset - delta)
-	}
-	// NSGo's OnWheel takes the event before the surrounding scroll view
-	// sees it, so only install the handler while the row can scroll.
-	held := core.NewHolder(cx, func(*core.Scope) core.Node { return track })
-	scroll.Children = []core.Node{core.Show{
-		When: overflow.Get,
-		Then: func(*core.Scope) core.Node {
-			return core.View{Style: trackStyle, OnWheel: onWheel, Children: []core.Node{held.Place()}}
-		},
-		Else: func(*core.Scope) core.Node { return held.Place() },
-	}}
+	scroll.Children = []core.Node{track}
 	return scroll
 }

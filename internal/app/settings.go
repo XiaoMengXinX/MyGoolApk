@@ -400,12 +400,6 @@ func (a *App) customAISettings(cx *core.Scope, enabled, manual *core.Signal[bool
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			visible := showKey.Get()
 			palette := cx.Palette()
-			// NSGo's Android input drops its password mask when a font scale
-			// change restyles it. Reading the scale here rebuilds the masked
-			// field on that change instead.
-			if !visible && cx.Env().OS() == core.OSAndroid {
-				_ = cx.Env().FontScale()
-			}
 			key := input("API key", "可选", apiKey, core.KeyboardDefault)
 			key.Masked = !visible
 			key.NoAutoCorrect = true

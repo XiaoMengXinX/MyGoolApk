@@ -681,8 +681,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 		}
 		bodyField := core.NewHolder(cx, func(cx *core.Scope) core.Node {
 			previousMode := article.markdown.GetUntracked()
-			return core.Dynamic(func(cx *core.Scope) core.Node {
-				markdown := article.markdown.Get()
+			build := func(cx *core.Scope) core.Node {
+				markdown := article.markdown.GetUntracked()
 				modeChanged := markdown != previousMode
 				previousMode = markdown
 				body := article.field(activeEditor())
@@ -702,7 +702,10 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 					}
 					return &formScroll
 				}, viewport)
-			})
+			}
+			// Each mode's editor needs an input of its own: one kept from the
+			// other mode reports no focus to the new editor.
+			return core.Show{When: article.markdown.Get, Then: build, Else: build}
 		})
 		return core.View{StyleFunc: func() core.Style {
 			if full() {
