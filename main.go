@@ -25,7 +25,7 @@ func main() {
 	updatehttp.Use(&http.Client{})
 	opts := []nsgo.Option{
 		nsgo.WindowSize(1200, 800),
-		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
+		app.MonetComponent(), app.ExitInfoComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
 		app.SplitVideoComponent(), app.SilentVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
 		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(), app.TabLensComponent(), app.WordBreakComponent(),
 	}

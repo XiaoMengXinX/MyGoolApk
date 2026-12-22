@@ -21,7 +21,7 @@ while :; do
     sleep "$delay"
     delay=$((delay * 2))
 done
-javac --release 8 -classpath "$android_jar:build/player-jars/*" -d "$tmp" MonetView.java HDRPhotoView.java SplitVideoView.java SilentVideoView.java BrowserView.java DraftCameraView.java FrameMetricsView.java WordBreakView.java
+javac --release 8 -classpath "$android_jar:build/player-jars/*" -d "$tmp" MonetView.java HDRPhotoView.java SplitVideoView.java SilentVideoView.java BrowserView.java DraftCameraView.java FrameMetricsView.java WordBreakView.java ExitInfoView.java
 "$sdk/build-tools/35.0.0/d8" --min-api 28 --lib "$android_jar" --output "$tmp/native-views.jar" \
     "$tmp"/com/lemonfish/mygoolapk/*.class build/player-jars/*.jar
 mv "$tmp/native-views.jar" native-views.jar

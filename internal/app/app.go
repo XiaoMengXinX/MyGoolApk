@@ -296,7 +296,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 		// The stack keeps to its room: a layer shifting under a page goes off
 		// its left edge, which in a medium window is the rail's.
 		core.View{Style: fill.Merge(core.Style{Overflow: core.Hidden}), Children: []core.Node{stack}})
-	return core.Group{a.rootBack(), body, a.monetReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.cardShare.view(), a.backupSheet(), a.viewerLayer(), a.rootToasts()}
+	return core.Group{a.rootBack(), body, a.monetReader(), a.exitReader(), a.frameMetricsView(), a.videoBrowser(), a.blockSheet(), a.blockRuleEditor(), a.wordSheet(), a.favoriteSheet(), a.cardShare.view(), a.backupSheet(), a.viewerLayer(), a.rootToasts()}
 }
 
 // page builds the page of a route pushed over the tabs.

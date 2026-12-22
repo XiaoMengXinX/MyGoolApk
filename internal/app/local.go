@@ -51,7 +51,8 @@ type localState struct {
 	HistoryEnabled       bool                         `json:"historyEnabled"`
 	OpenClipboardLink    bool                         `json:"openClipboardLink"`
 	Monet                bool                         `json:"monet"`
-	MonetPalette         string                       `json:"monetPalette,omitempty"` // Android's system palette, as MonetView reports it
+	MonetPalette         string                       `json:"monetPalette,omitempty"`    // Android's system palette, as MonetView reports it
+	LastProcessExit      int64                        `json:"lastProcessExit,omitempty"` // Unix milliseconds of the last exit ExitInfoView reported
 	ThemeColor           core.Color                   `json:"themeColor,omitempty"`
 	CustomThemeColor     core.Color                   `json:"customThemeColor,omitempty"`
 	BackgroundMode       backgroundMode               `json:"backgroundMode,omitempty"`
