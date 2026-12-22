@@ -1,0 +1,42 @@
+name: Rerun unassigned jobs
+
+# GitHub cancels a macOS job that waits 15 minutes for a machine (actions/runner-images#15291).
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    name: Rerun
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Rerun jobs that never got a machine
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          jobs=$(gh api --paginate "$api/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.name)"')
+          [ -n "$jobs" ] || exit 0
+          while read -r id name; do
+            unassigned=$(gh api "$api/check-runs/$id/annotations" \
+              --jq 'any(.[]; .message | contains("not acquired by Runner"))')
+            if [ "$unassigned" != true ]; then
+              echo "$name ran or was cancelled on purpose; leaving the run alone."
+              exit 0
+            fi
+          done <<< "$jobs"
+          gh run rerun "$RUN_ID" --failed
