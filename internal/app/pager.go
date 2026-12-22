@@ -46,6 +46,7 @@ type pager[T any] struct {
 	id      func(T) string
 	list    core.Ref
 	started bool
+	reloads *reloader
 	// blank counts the pages on end that brought nothing new.
 	blank int
 	// filter projects the raw rows using the current rules.
@@ -84,7 +85,7 @@ func newQueryPager[T, Q any](cx *core.Scope, query func() Q, fetch func(context.
 }
 
 func newBatchPager[T any](cx *core.Scope, start func(int, backend.ListCursor) func(context.Context) (pageBatch[T], error), id func(T) string) *pager[T] {
-	return &pager[T]{
+	p := &pager[T]{
 		cx:         cx,
 		name:       madeAt(),
 		items:      core.NewSignalFunc(cx, []T(nil), nil),
@@ -97,6 +98,11 @@ func newBatchPager[T any](cx *core.Scope, start func(int, backend.ListCursor) fu
 		start:      start,
 		id:         id,
 	}
+	p.reloads = newReloader(cx, func() {
+		diaglog.Infof("list %s: retrying as the app is back online", p.name)
+		p.retry()
+	})
+	return p
 }
 
 // ensure loads the first page the first time a list is shown.
@@ -172,6 +178,7 @@ func (p *pager[T]) load(more bool) {
 		page = p.page + 1
 	} else {
 		p.loading = true
+		p.reloads.begin()
 	}
 	p.gen++
 	gen := p.gen
@@ -216,6 +223,7 @@ func (p *pager[T]) load(more bool) {
 			p.err.Set("刷新失败：" + err.Error())
 		case err != nil:
 			p.err.Set(err.Error())
+			p.reloads.failed(err)
 		default:
 			if batch.apply != nil {
 				batch.apply()

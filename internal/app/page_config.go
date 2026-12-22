@@ -138,20 +138,33 @@ func tabIndex(tabs []pageTab, selected pageTab) int {
 	return slices.IndexFunc(tabs, func(t pageTab) bool { return t.Kind == selected.Kind && t.URL == selected.URL })
 }
 
-func (a *App) loadMainConfig() {
-	background(a, a.backend.MainConfig, func(config backend.MainConfig, err error) {
-		if err != nil {
-			return
+func (a *App) loadMainConfig(cx *core.Scope) {
+	var reloads *reloader
+	load := func() {
+		reloads.begin()
+		background(a, a.backend.MainConfig, func(config backend.MainConfig, err error) {
+			if err != nil {
+				reloads.failed(err)
+				return
+			}
+			if len(config.SearchKeywords) > 0 {
+				a.searchKeyword.Set(config.SearchKeywords[rand.IntN(len(config.SearchKeywords))])
+			}
+			if len(config.Home.Tabs) > 0 {
+				a.channels.configure(configuredHome(config.Home))
+			}
+			a.applyRootTabs(a.digital, config.Digital)
+			a.applyRootTabs(a.discovery, config.Discovery)
+		})
+	}
+	reloads = newReloader(cx, func() {
+		// Other tabs build the home page again, under someone reading it.
+		shown := func(l *pageList) bool { return l != nil && l.p.loaded.GetUntracked() }
+		if !slices.ContainsFunc(a.home.GetUntracked().lists, shown) {
+			load()
 		}
-		if len(config.SearchKeywords) > 0 {
-			a.searchKeyword.Set(config.SearchKeywords[rand.IntN(len(config.SearchKeywords))])
-		}
-		if len(config.Home.Tabs) > 0 {
-			a.channels.configure(configuredHome(config.Home))
-		}
-		a.applyRootTabs(a.digital, config.Digital)
-		a.applyRootTabs(a.discovery, config.Discovery)
 	})
+	load()
 }
 
 func (a *App) applyRootTabs(group *core.Signal[*tabGroup], config backend.TabConfig) {

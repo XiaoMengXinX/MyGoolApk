@@ -59,6 +59,8 @@ type blockRules struct {
 	local *core.Signal[[]backend.BlockRule]
 	cloud *core.Signal[cloudBlocks]
 	gen   int
+	// reloads reads the account's rules again after a failed connection.
+	reloads *reloader
 	// offer is what the block sheet offers, nil while it is closed.
 	offer *core.Signal[*blockOffer]
 	// editor is the rule being added or edited.
@@ -188,6 +190,7 @@ func (a *App) newBlockRules(cx *core.Scope) {
 		editor: core.NewSignalFunc[*blockEdit](cx, nil, nil),
 		words:  core.NewSignalFunc[*wordPick](cx, nil, nil),
 	}
+	a.blocks.reloads = newReloader(cx, a.loadCloudBlocks)
 	if a.backend.SessionUID() != "" {
 		a.loadCloudBlocks()
 	}
@@ -234,6 +237,7 @@ func (a *App) loadCloudBlocks() {
 	}
 	state.loading, state.err = true, ""
 	b.cloud.Set(state)
+	b.reloads.begin()
 	b.gen++
 	gen := b.gen
 	// The rules are the session's: a page or menu closing does not cancel them.
@@ -246,6 +250,7 @@ func (a *App) loadCloudBlocks() {
 			state := b.cloud.GetUntracked()
 			state.loading, state.err = false, err.Error()
 			b.cloud.Set(state)
+			b.reloads.failed(err)
 			return
 		}
 		next := cloudBlocks{config: config, loaded: true}

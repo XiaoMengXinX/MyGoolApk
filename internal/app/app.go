@@ -262,7 +262,7 @@ func (a *App) view(cx *core.Scope) core.Node {
 	a.home = core.NewSignal(cx, a.newTabGroup(cx, tabs, homeHeadlineIndex(tabs)))
 	a.digital = core.NewSignal(cx, a.newTabGroup(cx, digitalTabs, 1))
 	a.discovery = core.NewSignal(cx, a.newTabGroup(cx, discoveryTabs, 0))
-	a.loadMainConfig()
+	a.loadMainConfig(cx)
 	topics := a.topics.view
 	dests := []destination{
 		{title: "首页", sfSymbol: "house", outline: &symbols.Home, filled: &symbols.HomeFill, content: a.homePage},
