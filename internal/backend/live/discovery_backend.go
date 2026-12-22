@@ -391,7 +391,8 @@ func (b *coolapkBackend) TopicList(ctx context.Context, category backend.TopicCa
 func (b *coolapkBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
 	switch q.URL {
 	case backend.HeadlineURL:
-		objects, err := listObjects(b.client.GetHomeFeedWithCtx(ctx, coolapk.HomeFeedRequest{
+		// The app opens on this list, while the account's own requests queue.
+		objects, err := listObjects(b.client.GetHomeFeedWithCtx(coolapk.WithUrgent(ctx), coolapk.HomeFeedRequest{
 			Page: q.Page, FirstItem: q.Cursor.FirstItem, LastItem: q.Cursor.LastItem,
 		}))
 		if err != nil {
