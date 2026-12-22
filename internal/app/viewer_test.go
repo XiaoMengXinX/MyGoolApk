@@ -290,9 +290,47 @@ func TestViewerLivePhotoAudioUsesPictureSetting(t *testing.T) {
 				video, _ := a.viewerLivePhoto(cx, v, func() int { return 0 }, inactive, inactive)
 				return video(0)
 			})
-			if app.WaitFor("id:live-photo-video", time.Second).Video.Muted == audio {
+			video := app.WaitFor("id:live-photo-video", time.Second).Video
+			if video.Muted == audio {
 				t.Fatalf("live photo mute state should be %v", !audio)
 			}
+			if mixes := video.AudioSession == core.AudioSessionMixWithOthers; mixes == audio {
+				t.Fatalf("live photo mixes with other apps' audio: %v, want %v", mixes, !audio)
+			}
+		})
+	}
+}
+
+func TestViewerPlaysSilentLivePhotoWithoutAudioOnAndroid(t *testing.T) {
+	store := newImageStore(t.TempDir(), "")
+	cover := "https://image.coolapk.com/feed/photo-livepic.jpg"
+	file := store.pathOf("live-video:"+cover) + ".mp4"
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const video = "id:live-photo-video"
+	for _, finish := range []struct {
+		event string
+		data  any
+	}{{"onEnd", nil}, {"onPlaybackError", []any{"ERROR_CODE_DECODING_FAILED"}}} {
+		t.Run(finish.event, func(t *testing.T) {
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				a := &App{images: store, backend: newFakeBackend(), viewerShown: core.NewSignal(cx, true)}
+				v := &viewer{images: []viewerImage{{Image: backend.Image{URL: cover}}}}
+				inactive := func() bool { return false }
+				node, _ := a.viewerLivePhoto(cx, v, func() int { return 0 }, inactive, inactive)
+				return node(0)
+			}, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
+			view := app.WaitFor(video, time.Second)
+			if view.Component != silentVideoComponent || view.NativeProps["path"] != file {
+				t.Fatalf("live photo plays %q with %v, want the silent player with %s", view.Component, view.NativeProps, file)
+			}
+			app.Emit(video, "onFirstFrame", nil)
+			if got := app.Find(video).Style.Opacity; got != 1 {
+				t.Fatalf("live photo opacity after its first frame = %v, want 1", got)
+			}
+			app.Emit(video, finish.event, finish.data)
+			app.WaitForGone(video, time.Second)
 		})
 	}
 }

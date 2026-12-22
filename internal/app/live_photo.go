@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -39,6 +40,21 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 			stop()
 		}
 	})
+	shown := func() core.Style {
+		if stage.Get() == livePhotoPlaying {
+			return core.Style{Opacity: core.Alpha(1)}
+		}
+		return core.Style{Opacity: core.Alpha(0)}
+	}
+	rendered := func() {
+		if stage.GetUntracked() == livePhotoLoading {
+			stage.Set(livePhotoPlaying)
+		}
+	}
+	failed := func(err error) {
+		diaglog.Warnf("live photo playback: %v", err)
+		stage.Set(livePhotoFailed)
+	}
 	video := func(index int) core.Node {
 		cover := v.images[index].URL
 		if !isLivePhoto(cover) {
@@ -68,26 +84,40 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 				return core.View{PointerEvents: core.PointerEventsNone, Style: fillAbs,
 					Children: []core.Node{core.Show{When: func() bool { return file.Get() != "" },
 						Then: func(*core.Scope) core.Node {
+							muted := !a.local.LivePhotoAudio
+							if muted && cx.Env().OS() == core.OSAndroid {
+								return core.Native{TestID: "live-photo-video", Component: silentVideoComponent,
+									Props: map[string]any{"path": file.Get()}, Style: fillAbs, StyleFunc: shown,
+									OnEvent: func(name string, payload any) {
+										switch name {
+										case "onFirstFrame":
+											rendered()
+										case "onEnd":
+											stop()
+										case "onPlaybackError":
+											failed(errors.New(payload.([]any)[0].(string)))
+										}
+									},
+									OnError: failed,
+								}
+							}
+							session := core.AudioSessionDefault
+							if muted {
+								// iOS's default session stops other apps' audio even for a muted video.
+								session = core.AudioSessionMixWithOthers
+							}
 							return core.Video{
 								TestID:     "live-photo-video",
-								SourceFunc: file.Get, Muted: !a.local.LivePhotoAudio, ResizeMode: core.Contain, Style: fillAbs,
-								StyleFunc: func() core.Style {
-									if stage.Get() == livePhotoPlaying {
-										return core.Style{Opacity: core.Alpha(1)}
-									}
-									return core.Style{Opacity: core.Alpha(0)}
-								},
+								SourceFunc: file.Get, Muted: muted, AudioSession: session, ResizeMode: core.Contain, Style: fillAbs,
+								StyleFunc:        shown,
 								ProgressInterval: 50 * time.Millisecond,
 								OnProgress: func(position, _ time.Duration) {
-									if position > 0 && stage.GetUntracked() == livePhotoLoading {
-										stage.Set(livePhotoPlaying)
+									if position > 0 {
+										rendered()
 									}
 								},
-								OnEnd: stop,
-								OnError: func(err error) {
-									diaglog.Warnf("live photo playback: %v", err)
-									stage.Set(livePhotoFailed)
-								},
+								OnEnd:   stop,
+								OnError: failed,
 							}
 						},
 					}},

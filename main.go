@@ -26,7 +26,7 @@ func main() {
 	opts := []nsgo.Option{
 		nsgo.WindowSize(1200, 800),
 		app.MonetComponent(), app.FrameMetricsComponent(), app.HDRPhotoComponent(),
-		app.SplitVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
+		app.SplitVideoComponent(), app.SilentVideoComponent(), app.VideoBrowserComponent(), app.DraftCameraComponent(),
 		app.IOSNativeMenuComponent(), app.TintedGlassComponent(), app.TopicSortGlassComponent(), app.IOSPostActionsComponent(), app.FollowGlassComponent(), app.TabLensComponent(), app.WordBreakComponent(),
 	}
 	if app.PerformanceMonitorEnabled() {

@@ -31,6 +31,12 @@ func SplitVideoComponent() nsgo.Option {
 	return nsgo.Component(splitVideoComponent, func(*core.NativeContext) core.NativeComponent { return androidVideoComponent("SplitVideoView") })
 }
 
+const silentVideoComponent = "silent-video"
+
+func SilentVideoComponent() nsgo.Option {
+	return nsgo.Component(silentVideoComponent, func(*core.NativeContext) core.NativeComponent { return androidVideoComponent("SilentVideoView") })
+}
+
 const browserComponent = "video-browser"
 
 func VideoBrowserComponent() nsgo.Option {
