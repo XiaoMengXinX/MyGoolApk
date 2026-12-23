@@ -1,123 +1,112 @@
-# MyGoolApk
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/banner-dark.webp">
+<img src="docs/screenshots/banner.webp" alt="MyGoolApk">
+</picture>
+</p>
 
-[![Listed on Awesome NSGo](https://awesomensgo.dev/badge.svg)](https://awesomensgo.dev/apps/mygoolapk)
+<p align="center"><b>原生界面的第三方酷安客户端</b></p>
 
-MyGoolApk是一款独立开发的第三方酷安客户端。页面结构和交互参考官方酷安Android版16.7.4，API参考iOS版16.7.4。
+<p align="center">
+<a href="https://github.com/XiaoMengXinX/MyGoolApk/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/XiaoMengXinX/MyGoolApk?style=flat-square&color=159A6C&label=Release&logo=github&logoColor=white"></a>
+<a href="https://github.com/XiaoMengXinX/MyGoolApk/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/XiaoMengXinX/MyGoolApk/total?style=flat-square&color=159A6C&label=Downloads"></a>
+<a href="https://t.me/MyGoolApk"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-MyGoolApk-159A6C?style=flat-square&logo=telegram&logoColor=white"></a>
+<a href="LICENSE"><img alt="License Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-159A6C?style=flat-square"></a>
+</p>
 
-- **技术栈** 使用Go和[NSGo](https://github.com/nsgo-dev/nsgo)开发，界面以Material Design 3为基础，通过自有API库[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)连接酷安。
-- **跨平台特性** 各端共用一套Go代码，使用原生控件。窄屏使用底部导航，宽屏使用侧边导航，窗口足够宽时可并排显示列表和详情。
-- **平台** Android和Windows（ARM64和x64）、iOS、macOS（Apple Silicon和Intel）。
+<p align="center">
+<a href="https://awesomensgo.dev/apps/mygoolapk"><img alt="Listed on Awesome NSGo" src="https://awesomensgo.dev/badge.svg"></a>
+</p>
 
-[下载最新版](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest) | [问题反馈与建议](https://github.com/XiaoMengXinX/MyGoolApk/issues/new/choose) | [更新频道](https://t.me/MyGoolApk) | [反馈群组](https://t.me/fuck_coolapk_chat)
+<p align="center">
+<a href="https://github.com/XiaoMengXinX/MyGoolApk/releases/latest">下载</a> ｜ <a href="https://github.com/XiaoMengXinX/MyGoolApk/issues/new/choose">问题反馈</a> ｜ <a href="https://t.me/MyGoolApk">更新频道</a> ｜ <a href="https://t.me/fuck_coolapk_chat">反馈群组</a>
+</p>
 
-## 外观与布局
+## 浏览与发现
 
-iOS 26和macOS 26及以上默认启用Liquid Glass，可在「设置 → 外观」切换。Apple平台默认使用薄荷绿强调色，浅色模式为白底，深色模式为黑底。「外观」中可分别设置强调色和背景色。Android可关闭「跟随系统主题色」后自选颜色。
+首页、数码和发现显示官方酷安的频道和内容，首页频道可以排序和隐藏。数码页可以查榜单、找机型，机型页提供评分、参数、点评和讨论。应用只做社区功能，不含应用市场。
 
-桌面端可拖动分隔线调整列表与详情栏的宽度，应用会记住设置。
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/browse-dark.webp">
+<img src="docs/screenshots/browse.webp" alt="iOS版的首页、数码和机型评分">
+</picture>
+</p>
 
-## 下载与安装
+<p align="center"><sub>iOS：首页、数码、机型评分</sub></p>
 
-Android、macOS和Windows支持在应用内检查更新。请按设备架构选择Android或Windows安装包。
+## 阅读、AI总结与看图
 
-| 平台 | 产物 | 说明 |
+帖子详情会显示AI总结。登录后使用酷安官方AI助手，未登录时长文由`coolapk1s`生成总结，也可以接入自己的OpenAI兼容服务。Markdown正文用原生控件排版，支持表格和代码块。
+
+评论区支持楼中楼、酷安表情和多种排序，从通知点进来会直接定位到那条评论。酷图按瀑布流排列，看图支持双指缩放、实况照片、HDR和保存原图。
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reading-dark.webp">
+<img src="docs/screenshots/reading.webp" alt="Android版带AI总结的图文、评论区和酷图">
+</picture>
+</p>
+
+<p align="center"><sub>Android：图文与AI总结、评论区、酷图</sub></p>
+
+## 平板与桌面
+
+窗口足够宽时，列表和帖子并排显示，分隔线可以拖动。打开「多列布局」后，信息流改为瀑布流，最多四列。桌面端支持键盘快捷键、右键菜单和触控板翻页。
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/wide-dark.webp">
+<img src="docs/screenshots/wide.webp" alt="宽屏下并排显示首页和帖子">
+</picture>
+</p>
+
+<p align="center"><sub>宽屏：左侧列表，右侧帖子</sub></p>
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.webp">
+<img src="docs/screenshots/desktop.webp" alt="macOS版的四列瀑布流首页">
+</picture>
+</p>
+
+<p align="center"><sub>macOS：多列瀑布流</sub></p>
+
+## 更多功能
+
+- **外观**：可设置深色模式、主题色和字号。iOS 26和macOS 26及以上支持Liquid Glass，Android支持系统动态取色、毛玻璃和悬浮底栏。
+- **互动**：发动态、图文和评论，参与投票和问答，收发私信，查看通知，草稿自动保存。
+- **账号**：支持多账号切换。未登录也能浏览，并在本机关注和收藏。
+- **屏蔽**：按关键词、用户和话题屏蔽内容，规则可存在本机或酷安账号。
+- **备份**：导出和恢复本地数据、设置和草稿，也可以导入c001apk的备份。
+
+## 下载安装
+
+前往[Releases](https://github.com/XiaoMengXinX/MyGoolApk/releases/latest)，按设备选择安装包。
+
+| 平台 | 系统要求 | 安装包 |
 | --- | --- | --- |
-| Android ARM64 | `mygoolapk-<version>-android-arm64.apk` | 适用于`arm64-v8a`设备。 |
-| Android AMD64 | `mygoolapk-<version>-android-x64.apk` | 适用于`x86_64`设备和模拟器。 |
-| iOS | `mygoolapk-<version>-ios.ipa` | 未签名IPA，请使用设备支持的侧载工具安装，例如TrollStore、AltStore、SideStore或Sideloadly。 |
-| macOS | `mygoolapk-<version>-macos-universal.dmg` | 支持Apple Silicon和Intel。使用ad-hoc签名，首次打开可能需要在系统设置中允许运行。 |
-| Windows x64 | `mygoolapk-<version>-windows-x64-setup.exe` | 适用于Intel和AMD的64位Windows。 |
-| Windows ARM64 | `mygoolapk-<version>-windows-arm64-setup.exe` | 适用于ARM64 Windows。 |
+| Android | Android 9及以上 | 手机选`android-arm64.apk`，x86_64设备和模拟器选`android-x64.apk` |
+| iOS | iOS 15及以上 | `ios.ipa`，未签名，需要侧载 |
+| macOS | macOS 13及以上 | `macos-universal.dmg` |
+| Windows | 64位系统 | 多数电脑选`windows-x64-setup.exe`，ARM设备选`windows-arm64-setup.exe` |
 
-iOS用户可在SideStore的「浏览 → Sources → +」添加下方源地址，用来安装和更新MyGoolApk正式版。
+- **更新**：Android、macOS和Windows可以在「设置 → 关于」检查更新。
+- **iOS**：可以用SideStore、AltStore、TrollStore或Sideloadly安装。使用SideStore时，在「浏览 → Sources → +」添加下面的源，之后可直接安装和更新。
 
-```text
-https://www.coolapk1s.com/sidestore.json
-```
+  ```text
+  https://www.coolapk1s.com/sidestore.json
+  ```
 
-Android版可在系统「默认打开」设置里手动关联`coolapk.com`、`www.coolapk.com`和`m.coolapk.com`的HTTPS链接。如果域名已关联到官方酷安，先关闭官方酷安的「打开支持的链接」。
+- **macOS**：首次打开如被系统拦截，在「系统设置 → 隐私与安全性」中允许运行。
+- **用Android版打开酷安链接**：先在系统设置里关闭官方酷安的「打开支持的链接」，再到MyGoolApk的「默认打开」中添加酷安域名。
 
-## 本地构建与测试
+## 问题反馈
 
-### 环境要求
+遇到问题请提交[Issue](https://github.com/XiaoMengXinX/MyGoolApk/issues/new/choose)，并附上「设置 → 诊断与反馈」生成的回执码。提交前请看[反馈说明](.github/CONTRIBUTING.md)。
 
-- Go版本见[go.mod](go.mod)。
-- 构建iOS和macOS版需要macOS与Xcode。
-- 构建Android版需要JDK 17及以上、Gradle、Android SDK Platform 35及对应Build Tools。重编NSGo的Android runtime另需SDK Platform 36及Build Tools 36或更新版本。
-- 构建Android AMD64还需要Android NDK，CI使用`27.2.12479018`。本地构建APK未指定签名密钥时使用调试签名。
+## 说明与许可
 
-### 准备依赖目录
-
-`go.mod`通过本地`replace`引用[CoolapkApi-Go](https://github.com/XiaoMengXinX/CoolapkApi-Go)的`iOS`分支和NSGo源码，框架补丁的维护方式见[补丁说明](patches/nsgo/README.md)。NSGo使用`go.mod`记录的版本，tag直接检出，伪版本按末尾12位的提交哈希检出。克隆前请确认有权读取API库。
-
-```sh
-# 从存放项目的父目录开始
-git clone --depth 1 --branch iOS https://github.com/XiaoMengXinX/CoolapkApi-Go.git CoolapkApi-Go
-
-mkdir -p coolapk-mygo && cd coolapk-mygo
-git clone https://github.com/XiaoMengXinX/MyGoolApk.git app-nsgo
-
-# 检出go.mod指定的NSGo版本
-nsgo_ver=$(awk '$1 == "github.com/nsgo-dev/nsgo" { print $2; exit }' app-nsgo/go.mod)
-nsgo_ref=$nsgo_ver
-if printf '%s\n' "$nsgo_ver" | grep -Eq '[.-][0-9]{14}-[0-9a-f]{12}$'; then
-  nsgo_ref=${nsgo_ver##*-}
-fi
-git clone --filter=blob:none --no-checkout https://github.com/nsgo-dev/nsgo.git nsgo
-git -C nsgo checkout --detach "$nsgo_ref"
-# patches/nsgo/有补丁时依次应用
-find app-nsgo/patches/nsgo -name '*.patch' | sort | while read -r patch; do
-  git -C nsgo am "$PWD/$patch" || break
-done
-```
-
-NSGo上游预编译的Android运行时落后于Java源码。构建Android版前，将`ANDROID_HOME`设为本机Android SDK目录，在`coolapk-mygo/`重编运行时。
-
-```sh
-sh nsgo/internal/platform/android/runtime/build.sh
-```
-
-运行时与源码一致后可去掉NSGo的本地`replace`和重编步骤。在NSGo目录用下面三条命令核对，三个哈希相同即为一致。
-
-```sh
-runtime=internal/platform/android/runtime
-sh "$runtime/build.sh" --print-source-hash
-cat "$runtime/source.sha256"
-unzip -p "$runtime/classes.jar" META-INF/nsgo-runtime.sha256
-```
-
-### PostHog接收备用域名
-
-备用域名通过Cloudflare Tunnel接入Caddy，Caddy再转发到`eu.i.posthog.com`。路由只接收`POST /i/v1/logs`和`POST /i/v1/analytics/events`，校验项目Bearer token，限制请求体为2 MiB，并保留Authorization和gzip请求体。服务端的运行与维护步骤见宿主机的`~/agent.md`。
-
-把该HTTPS origin设为GitHub仓库变量`POSTHOG_INGEST_PROXY`。正式构建优先直连PostHog，在连接失败或遇到常见的拦截响应时尝试备用域名。遥测、手动上传和自动崩溃上报共用这条路径及同一组隐私开关。
-
-### 运行测试与构建
-
-`scripts/build-android.sh`会先编译App的Android原生组件，再打包APK。
-
-```sh
-cd app-nsgo
-
-# 运行无头测试
-go tool nsgo test ./...
-
-# 按需选择目标平台，安装包输出到dist/releases/
-sh scripts/build-android.sh
-sh scripts/build.sh -target ios .
-sh scripts/build.sh -target macos_universal .
-sh scripts/build-release.sh windows
-```
-
-Android构建脚本接收NSGo的build选项；覆盖输出目录或签名文件时，请传绝对路径。
-
-构建脚本会写入实际编译时间，供「设置 → 关于」显示。发行流程通过`scripts/build-release.sh`标记为Release，常规构建标记为Debug。直接运行`go tool nsgo build`时，编译时间显示为「未记录」。
-
-正式版的发布说明来自对应的`release-notes/<tag>.md`，例如`release-notes/v0.2.0.md`。预发行版可使用同名文件，缺少文件时由GitHub生成说明。详见[Release note格式](release-notes/README.md)。
-
-## 免责声明与许可协议
-
-- 本项目与酷安官方无关联。
-- MyGoolApk自有源码采用Apache License 2.0。[LICENSE](LICENSE)
-- CoolapkApi-Go的使用与分发授权由其权利人单独授予。
-- 仓库中的酷安表情图片版权归原作者或酷安官方所有，仅用于社区内容展示。
+- 本项目与酷安官方无关联，酷安的名称、商标和服务内容归其权利人所有。仓库中的酷安表情图片版权归原作者或酷安官方所有，仅用于展示社区内容。
+- 界面使用[NSGo](https://github.com/nsgo-dev/nsgo)开发，自有源码采用[Apache License 2.0](LICENSE)。
+- 所依赖的API库CoolapkApi-Go为闭源仓库，其使用与分发须经权利人单独授权，因此目前无法自行从源码构建。维护者请看[构建文档](docs/BUILDING.md)。

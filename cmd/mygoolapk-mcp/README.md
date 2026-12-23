@@ -4,7 +4,7 @@
 
 ## 本地构建
 
-按[准备依赖目录](../../README.md#准备依赖目录)配置工作区，在MyGoolApk仓库根目录执行以下命令。
+按[准备依赖目录](../../docs/BUILDING.md#准备依赖目录)配置工作区，在MyGoolApk仓库根目录执行以下命令。
 
 ```sh
 go build -o mygoolapk-mcp ./cmd/mygoolapk-mcp
