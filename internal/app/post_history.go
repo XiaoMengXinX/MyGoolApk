@@ -73,7 +73,7 @@ func (a *App) postVersionPage(cx *core.Scope, historyID string) core.Node {
 	return a.glassScreen(cx, titled("历史版本"), nil, func(*core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			if err := failure.Get(); err != "" {
-				return column(fill, "", glassTopSpacer(cx), statusBlock("加载失败", err, "重试", load))
+				return pageStatus(cx, "加载失败", err, "重试", load)
 			}
 			feed := version.Get()
 			if feed == nil {

@@ -1218,3 +1218,43 @@ func TestFoldableDetailSplitsPostAndComments(t *testing.T) {
 		}
 	}
 }
+
+type unavailableFeedBackend struct{ *fakeBackend }
+
+func (unavailableFeedBackend) FeedDetail(context.Context, backend.FeedDetailQuery) (backend.Feed, error) {
+	return backend.Feed{}, backend.ErrFeedUnavailable
+}
+
+func TestUnavailablePostErrorClearsTheBar(t *testing.T) {
+	top := func(v *nsgotest.View) (y core.Points) {
+		for ; v != nil; v = v.Parent {
+			y += v.Frame.Origin.Y
+		}
+		return y
+	}
+	for _, seeded := range []bool{false, true} {
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "follow"}}); err != nil {
+				t.Fatal(err)
+			}
+			return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+				return unavailableFeedBackend{newFakeBackend()}, nil
+			})(cx)
+		}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{
+			OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 36}, Idiom: core.IdiomPhone, ReduceMotion: true,
+		}))
+		settle(app)
+		if seeded {
+			app.Press("role:button 查看帖子")
+			settle(app)
+		} else {
+			app.OpenLinks("mygoolapk://feed/42?rid=7")
+			settle(app)
+		}
+		text := app.Find("text:" + backend.ErrFeedUnavailable.Error())
+		back := app.Find("role:button 返回")
+		if bar := top(back) + back.Frame.Size.Height; top(text) < bar {
+			t.Errorf("seeded=%t: the error starts at %v, under the bar that ends at %v", seeded, top(text), bar)
+		}
+	}
+}

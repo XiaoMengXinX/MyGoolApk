@@ -315,14 +315,14 @@ func (a *App) myRatingsPage(cx *core.Scope) core.Node {
 	return a.glassScreen(cx, titled("我的点评"), nil, func(cx *core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			if err := errText.Get(); err != "" {
-				return statusBlock("加载失败", err, "重试", load)
+				return pageStatus(cx, "加载失败", err, "重试", load)
 			}
 			items := tabs.Get()
 			if items == nil {
 				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 			}
 			if len(items) == 0 {
-				return statusBlock("暂无点评", "", "", nil)
+				return pageStatus(cx, "暂无点评", "", "", nil)
 			}
 			pages := make([]pageTab, len(items))
 			for i, item := range items {

@@ -37,7 +37,8 @@ func (d *detail) splitView(cx *core.Scope) core.Node {
 	d.jumpToComments = func() { d.replies.list.ScrollTo(core.Point{}, true) }
 	// Either pane can scroll under the shared title bar.
 	postUnder := core.NewSignal(cx, d.postY > 0)
-	d.authorUnder.Set(d.authorEnd > 0 && d.postY >= d.authorEnd)
+	d.scrollY = d.postY
+	d.authorUnder.Set(d.authorEnd > 0 && d.scrollY >= d.authorEnd)
 	if under := scrolledUnder.Use(cx); under != nil {
 		commentsUnder := core.NewSignal(cx, false)
 		scrolledUnder.Provide(cx, commentsUnder)

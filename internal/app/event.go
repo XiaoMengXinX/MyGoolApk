@@ -66,7 +66,7 @@ func (a *App) eventPage(cx *core.Scope, id string) core.Node {
 			d := event.Get()
 			switch {
 			case failed.Get() != "":
-				return statusBlock("加载失败", failed.Get(), "重试", load)
+				return pageStatus(cx, "加载失败", failed.Get(), "重试", load)
 			case d == nil:
 				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 			}

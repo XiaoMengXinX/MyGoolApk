@@ -213,7 +213,7 @@ func (a *App) tradeCityPage(cx *core.Scope, title string) core.Node {
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		name := shown.Get()
 		if name == "" {
-			return column(fill, "", glassTopSpacer(cx), statusBlock("选择城市", "选择城市后查看当地的二手帖子。", "选择城市", open))
+			return pageStatus(cx, "选择城市", "选择城市后查看当地的二手帖子。", "选择城市", open)
 		}
 		return a.entryList(cx, a.newPageList(cx, backend.TradeListURL("", name), title, nil, 0, ""), listSpec{pushed: true})
 	})

@@ -263,7 +263,7 @@ func (a *App) draftListPage(cx *core.Scope) core.Node {
 	list := core.Dynamic(func(cx *core.Scope) core.Node {
 		drafts := drafts.Get()
 		if len(drafts) == 0 {
-			return column(fill, "", glassTopSpacer(cx), statusBlock("还没有草稿", "", "", nil))
+			return pageStatus(cx, "还没有草稿", "", "", nil)
 		}
 		items := make([]core.Node, 0, len(drafts))
 		for _, draft := range drafts {

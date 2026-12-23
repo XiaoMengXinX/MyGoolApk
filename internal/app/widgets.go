@@ -93,6 +93,12 @@ func statusBlock(title, detail, action string, fn func()) core.Node {
 	return column(core.Style{Padding: core.Symmetric(24, 32), Gap: 8, AlignItems: core.AlignCenter}, "", kids...)
 }
 
+// pageStatus is a statusBlock in place of a page's content, below a bar
+// floating over the page.
+func pageStatus(cx *core.Scope, title, detail, action string, fn func()) core.Node {
+	return column(fill, "", glassTopSpacer(cx), statusBlock(title, detail, action, fn))
+}
+
 // errorBanner is a dismissible error-container strip above loaded content.
 func errorBanner(text string, retry, dismiss func()) core.Node {
 	kids := []core.Node{core.Text{Content: text, Class: "text-on-error-container", MaxLines: 2, Style: func() core.Style {

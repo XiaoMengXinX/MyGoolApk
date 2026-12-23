@@ -73,7 +73,7 @@ func (a *App) userPage(cx *core.Scope, uid string) core.Node {
 				return u.pages(cx)
 			}
 			if err := u.err.Get(); err != "" {
-				return statusBlock("加载失败", err, "重试", func() { u.err.Set(""); u.load() })
+				return pageStatus(cx, "加载失败", err, "重试", func() { u.err.Set(""); u.load() })
 			}
 			return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 		})

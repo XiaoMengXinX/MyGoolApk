@@ -81,6 +81,7 @@ type detail struct {
 	// authorUnder is whether the author over the post's text has scrolled
 	// under the top bar, which ends authorEnd points down the list.
 	authorUnder *core.Signal[bool]
+	scrollY     core.Points // of the list the post is in
 	authorEnd   core.Points
 	barAnim     *core.AnimatedValue
 	followAnim  *core.AnimatedValue
@@ -101,8 +102,8 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		deleted:          core.NewSignal(cx, false),
 		visibilityOpen:   core.NewSignal(cx, false),
 		menu:             core.NewSignalFunc[*backend.Reply](cx, nil, nil),
-		summary:          core.NewSignal(cx, ""),
 		linkPicker:       core.NewSignal[*linkChoice](cx, nil),
+		summary:          core.NewSignal(cx, ""),
 		summaryModel:     core.NewSignal(cx, ""),
 		summaryError:     core.NewSignal(cx, false),
 		summaryErrText:   core.NewSignal(cx, ""),
@@ -580,24 +581,24 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			switch {
 			case d.deleted.Get():
-				return statusBlock("帖子已删除", "", "", nil)
+				return pageStatus(cx, "帖子已删除", "", "", nil)
 			case !d.has.Get() && d.err.Get() != "":
-				return statusBlock("加载失败", d.err.Get(), "重试", func() { d.err.Set(""); d.load() })
+				return pageStatus(cx, "加载失败", d.err.Get(), "重试", func() { d.err.Set(""); d.load() })
 			case !d.has.Get():
 				return column(fill.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}), "", spinner())
 			}
-			banner := core.Show{When: func() bool { return d.err.Get() != "" }, Then: func(*core.Scope) core.Node {
-				return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
-			}}
 			if isVote.Get() {
-				return column(fill, "", banner, d.votePage(cx))
+				return d.votePage(cx)
 			}
 			if split.Get() {
-				return column(fill, "", banner, d.splitView(cx))
+				return d.splitView(cx)
 			}
-			return column(fill, "", banner, d.withActionBar(cx, d.commentList(cx)))
+			return d.withActionBar(cx, d.commentList(cx))
 		})
 	}
+	banner := core.Show{When: func() bool { return d.has.Get() && !d.deleted.Get() && d.err.Get() != "" }, Then: func(*core.Scope) core.Node {
+		return errorBanner(d.err.Get(), func() { d.err.Set(""); d.load() }, func() { d.err.Set("") })
+	}}
 	// The bar can name the post's author, as the official client does.
 	byAuthor := core.NewMemo(cx, func() detailAuthor {
 		if isVote.Get() || d.feed.Get().Author.ID == "" {
@@ -712,7 +713,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet(), a.linkSheet(d.linkPicker)}
 	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", action, trailing), func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
-	})
+	}, banner)
 }
 
 func (d *detail) deletePost() {
@@ -1320,9 +1321,21 @@ func (d *detail) repliesEmpty() (string, string) {
 	return "暂无评论", "来说点什么吧。"
 }
 
+// scrolledTo is how far down a list is after e, from y before it. A stale
+// report still tells how far the list scrolls at most. It can be the last one,
+// when comments that load shorten the list and the scroll to them then moves
+// nothing.
+func scrolledTo(e core.ScrollEvent, y core.Points) core.Points {
+	if !e.Stale {
+		y = e.Offset.Y
+	}
+	return min(y, max(0, e.ContentSize.Height-e.Size.Height))
+}
+
 func (d *detail) postScrolled(e core.ScrollEvent) {
-	if !e.Stale && d.authorEnd > 0 {
-		d.authorUnder.Set(e.Offset.Y >= d.authorEnd)
+	d.scrollY = scrolledTo(e, d.scrollY)
+	if d.authorEnd > 0 {
+		d.authorUnder.Set(d.scrollY >= d.authorEnd)
 	}
 }
 
@@ -1416,10 +1429,8 @@ func (d *detail) commentList(cx *core.Scope) core.Node {
 		cx.Effect(func() { pin(headerOffset.Get()) })
 		onScroll := list.OnScroll
 		list.OnScroll = func(e core.ScrollEvent) {
-			if !e.Stale {
-				scrollY = min(e.Offset.Y, max(0, e.ContentSize.Height-e.Size.Height))
-				pin(headerOffset.GetUntracked())
-			}
+			scrollY = scrolledTo(e, scrollY)
+			pin(headerOffset.GetUntracked())
 			if onScroll != nil {
 				onScroll(e)
 			}
