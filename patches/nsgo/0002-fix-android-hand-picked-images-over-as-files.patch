@@ -1,0 +1,537 @@
+From 37d2af7ac2fed4623a5080ed532d42f93fb91bf0 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Wed, 23 Dec 2026 01:02:39 +0800
+Subject: [PATCH 2/3] fix(android): hand picked images over as files
+
+---
+ docs/architecture/services.md                 |  2 +-
+ internal/platform/android/android.go          |  2 +-
+ .../java/dev/oneo/nsgo/NsgoEngine.java        |  5 ++
+ .../android/java/dev/oneo/nsgo/NsgoView.java  |  6 +-
+ .../android/java/dev/oneo/nsgo/Protocol.java  |  7 +-
+ .../android/java/dev/oneo/nsgo/Services.java  | 78 +++++++++++++------
+ .../android/java/dev/oneo/nsgo/TestAgent.java | 10 +++
+ .../platform/android/picked_native_test.go    | 67 ++++++++++++++++
+ .../android/picked_nonandroid_test.go         |  7 ++
+ internal/platform/android/picked_test.go      | 45 ++++++++++-
+ internal/platform/android/protocol.go         | 29 +++++--
+ .../android/testdata/PickedCheck.java         |  4 +-
+ 12 files changed, 218 insertions(+), 44 deletions(-)
+ create mode 100644 internal/platform/android/picked_native_test.go
+ create mode 100644 internal/platform/android/picked_nonandroid_test.go
+
+diff --git a/docs/architecture/services.md b/docs/architecture/services.md
+index 99123550a..c74c10591 100644
+--- a/docs/architecture/services.md
++++ b/docs/architecture/services.md
+@@ -92,7 +92,7 @@ Windows checks the registry first because the shell asks the user for an app for
+ | iOS | `PHPickerViewController`, ordered, no permission | ImageIO |
+ | tvOS | None; answers with no images before loading PhotosUI | — |
+ | macOS | An `NSOpenPanel`, a sheet while its owner is visible, otherwise standalone | ImageIO |
+-| Android | The Photo Picker from API 33 (30 with its extension), else the documents UI | `ImageDecoder` in `Services.java` |
++| Android | The Photo Picker from API 33 (30 with its extension), else the documents UI | `ImageDecoder` in `Services.java`, which hands each image over as a file in the cache's `nsgo-files`, so its bytes stay out of the Java heap |
+ | Windows | `GetOpenFileNameW`, from a message of its own | `internal/platform/picked` |
+ | Linux | `GtkFileDialog` | `internal/platform/picked` |
+ | Web | `<input type=file>`, which needs the press's user activation | The browser's codecs, through `createImageBitmap` and a canvas (`web/picked.go`) |
+diff --git a/internal/platform/android/android.go b/internal/platform/android/android.go
+index e7876479e..5c5a75b50 100644
+--- a/internal/platform/android/android.go
++++ b/internal/platform/android/android.go
+@@ -760,7 +760,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
+ 			case driver.EventClipboard:
+ 				readClipboard(&ev, data)
+ 			case driver.EventPick:
+-				ev.Data, ev.Index = readPicked(data, ev.Index), 0
++				ev.Data, ev.Index = readPicked(data, s.pickCacheDir(), ev.Index), 0
+ 			case driver.EventSpeak:
+ 				if fn, ok := andSpeaks.Get(); ok {
+ 					ev.Data, ev.Text, ev.Index = fn(ev, data), "", 0
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoEngine.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoEngine.java
+index 953892fb7..46f41d7f6 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/NsgoEngine.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoEngine.java
+@@ -357,6 +357,11 @@ public final class NsgoEngine {
+         liveActions.put(liveActionToken, this);
+     }
+ 
++    /** Whether the Go process runs on the development machine, which cannot read the device's files. */
++    boolean remote() {
++        return socket != null;
++    }
++
+     /** Starts serving the host process over its adb-forwarded socket. */
+     synchronized void start(LocalSocket peer) throws IOException {
+         if (!canStart()) throw new IllegalStateException("engine already started");
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
+index 1566166fd..17dea6007 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
+@@ -2750,8 +2750,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+         java.util.List<android.net.Uri> uris = result == Activity.RESULT_OK ? Services.picked(data, p)
+                 : new java.util.ArrayList<>();
+         Context context = getContext().getApplicationContext();
++        boolean inline = engine.remote();
+         // Reading and encoding photos takes a while: off the UI thread.
+-        new Thread(() -> answerPick(p, Services.prepare(context, uris, p), "", uris.size()), "nsgo-pick").start();
++        new Thread(() -> answerPick(p, Services.prepare(context, uris, p, inline), "", uris.size()), "nsgo-pick").start();
+     }
+ 
+     private void answerPick(Services.Pick p, String files) {
+@@ -2867,12 +2868,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+             return;
+         }
+         Context context = getContext().getApplicationContext();
++        boolean inline = engine.remote();
+         new Thread(() -> {
+             String files = "";
+             try {
+                 java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
+                 uris.add(Services.photoURI(context, f));
+-                files = Services.prepare(context, uris, p);
++                files = Services.prepare(context, uris, p, inline);
+             } catch (java.io.IOException e) {
+                 // Answered with nothing, as a photo that cannot be read.
+             } finally {
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/Protocol.java b/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
+index 7f6a902b5..806d9b424 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
+@@ -1433,14 +1433,13 @@ final class Protocol {
+                 .append(sanitizeField(path)).append('\n');
+     }
+ 
+-    /** Encodes a prepared picked image as a tab-separated line in EventPick's data, as Go's readPicked reads it. */
++    /** Encodes a prepared picked image as a tab-separated line in EventPick's data, as Go's readPicked reads it; content is "file:" and the path of the file in FILES_DIR that holds its bytes, or the bytes in base64. */
+     static void appendPickedImage(StringBuilder data, String name, String mime, int width, int height,
+-            long modifiedMillis, byte[] bytes) {
++            long modifiedMillis, String content) {
+         data.append(sanitizeField(name)).append('\t')
+                 .append(sanitizeField(mime)).append('\t')
+                 .append(width).append('\t').append(height).append('\t')
+                 .append(modifiedMillis).append('\t')
+-                .append(java.util.Base64.getEncoder().encodeToString(bytes == null ? new byte[0] : bytes))
+-                .append('\n');
++                .append(sanitizeField(content)).append('\n');
+     }
+ }
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/Services.java b/internal/platform/android/java/dev/oneo/nsgo/Services.java
+index f71573009..72ce1903b 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/Services.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/Services.java
+@@ -25,7 +25,6 @@ import android.provider.DocumentsContract;
+ import android.provider.MediaStore;
+ import android.provider.OpenableColumns;
+ import android.util.Base64;
+-import java.io.ByteArrayInputStream;
+ import java.io.ByteArrayOutputStream;
+ import java.io.DataOutputStream;
+ import java.io.File;
+@@ -966,22 +965,24 @@ final class Services {
+         }
+     }
+ 
++    /** Makes a directory of its own in the cache's FILES_DIR. */
++    private static File filesDir(Context context, String prefix) throws IOException {
++        File base = new File(context.getCacheDir(), FILES_DIR);
++        if (!base.isDirectory() && !base.mkdirs()) throw new IOException("cannot make " + base);
++        return java.nio.file.Files.createTempDirectory(base.toPath(), prefix).toFile();
++    }
++
+     /** Streams documents into a private cache directory with their display names. */
+     static List<CachedFile> copyToCache(Context context, List<Uri> uris, String prefix) throws IOException {
+         ContentResolver resolver = context.getContentResolver();
+-        File base = new File(context.getCacheDir(), FILES_DIR);
+-        if (!base.isDirectory() && !base.mkdirs()) throw new IOException("cannot make " + base);
+-        File dir = java.nio.file.Files.createTempDirectory(base.toPath(), prefix).toFile();
++        File dir = filesDir(context, prefix);
+         List<CachedFile> files = new ArrayList<>();
+         try {
+             for (Uri uri : uris) {
+                 String name = displayName(resolver, uri);
+                 File to = new File(dir, name);
+                 for (int n = 2; to.exists(); n++) to = new File(dir, n + " " + name);
+-                try (InputStream in = resolver.openInputStream(uri); OutputStream o = new FileOutputStream(to)) {
+-                    if (in == null) throw new IOException("no stream for " + uri);
+-                    copy(in, o);
+-                }
++                copy(resolver, uri, to);
+                 String mime = resolver.getType(uri);
+                 files.add(new CachedFile(name,
+                         mime == null ? "" : Protocol.sanitizeField(mime.toLowerCase(java.util.Locale.ROOT)),
+@@ -1086,6 +1087,13 @@ final class Services {
+         }
+     }
+ 
++    private static void copy(ContentResolver resolver, Uri uri, File to) throws IOException {
++        try (InputStream in = resolver.openInputStream(uri); OutputStream out = new FileOutputStream(to)) {
++            if (in == null) throw new IOException("no stream for " + uri);
++            copy(in, out);
++        }
++    }
++
+     private static void copy(InputStream in, OutputStream out) throws IOException {
+         byte[] buf = new byte[1 << 16];
+         for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+@@ -1100,15 +1108,27 @@ final class Services {
+     /**
+      * Reads and prepares the images picked as the pick asks, as Go's
+      * PickRequest.Encoding decides: lines of the name, type, width,
+-     * height, modification time in milliseconds (0: unknown) and bytes in
+-     * base64.
++     * height, modification time in milliseconds (0: unknown) and the file
++     * in a new directory of the cache that holds its bytes, which the Go
++     * process reads and removes. The bytes never enter the Java heap, whose
++     * limit a few photos reach, unless inline asks for them, for a Go
++     * process on another machine.
+      */
+-    static String prepare(Context context, List<Uri> uris, Pick p) {
++    static String prepare(Context context, List<Uri> uris, Pick p, boolean inline) {
+         ContentResolver resolver = context.getContentResolver();
+         StringBuilder out = new StringBuilder();
+-        for (Uri uri : uris) {
++        File dir;
++        try {
++            dir = filesDir(context, "pick");
++        } catch (IOException e) {
++            return ""; // no room to read the images into
++        }
++        for (int i = 0; i < uris.size(); i++) {
++            Uri uri = uris.get(i);
++            File file = new File(dir, "image" + i);
++            int record = out.length();
+             try {
+-                byte[] bytes = read(resolver, uri);
++                copy(resolver, uri, file);
+                 String mime = resolver.getType(uri);
+                 if (mime == null) mime = "";
+                 mime = Protocol.sanitizeField(mime.toLowerCase(java.util.Locale.ROOT));
+@@ -1126,9 +1146,9 @@ final class Services {
+                 }
+                 BitmapFactory.Options bounds = new BitmapFactory.Options();
+                 bounds.inJustDecodeBounds = true;
+-                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
++                BitmapFactory.decodeFile(file.getPath(), bounds);
+                 int w = bounds.outWidth, h = bounds.outHeight;
+-                if (turned(bytes)) {
++                if (turned(file)) {
+                     int t = w;
+                     w = h;
+                     h = t;
+@@ -1139,7 +1159,7 @@ final class Services {
+                 boolean encode = scale || !p.current && foreign || p.quality > 0 && jpeg;
+                 if (encode) {
+                     final int max = p.maxDimension;
+-                    Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes)),
++                    Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file),
+                             (decoder, info, source) -> {
+                                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                                 int iw = info.getSize().getWidth(), ih = info.getSize().getHeight();
+@@ -1149,28 +1169,36 @@ final class Services {
+                                             Math.max(1, Math.round((float) ih * max / longer)));
+                                 }
+                             });
+-                    ByteArrayOutputStream b = new ByteArrayOutputStream();
+                     boolean asPNG = png && scale;
+                     float quality = p.quality > 0 ? Math.min(p.quality, 1f) : 0.9f;
+-                    bitmap.compress(asPNG ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
+-                            Math.round(quality * 100), b);
+-                    bytes = b.toByteArray();
++                    try (OutputStream o = new FileOutputStream(file)) {
++                        if (!bitmap.compress(asPNG ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
++                                Math.round(quality * 100), o)) throw new IOException("cannot write " + file);
++                    }
+                     mime = asPNG ? "image/png" : "image/jpeg";
+                     w = bitmap.getWidth();
+                     h = bitmap.getHeight();
+                 }
+-                Protocol.appendPickedImage(out, name, mime, w, h, modified, bytes);
+-            } catch (IOException | RuntimeException e) {
+-                // An image that cannot be read or decoded is left out.
++                String content = "file:" + file.getPath();
++                if (inline) {
++                    content = Base64.encodeToString(java.nio.file.Files.readAllBytes(file.toPath()), Base64.NO_WRAP);
++                    file.delete();
++                }
++                Protocol.appendPickedImage(out, name, mime, w, h, modified, content);
++            } catch (IOException | RuntimeException | OutOfMemoryError e) {
++                // An image that cannot be read or decoded is left out, as is one whose pixels ImageDecoder finds no memory for.
++                out.setLength(record);
++                file.delete();
+             }
+         }
++        dir.delete(); // only when no image is left in it
+         return out.toString();
+     }
+ 
+     /** Whether an image's EXIF orientation turns it a quarter. */
+-    private static boolean turned(byte[] bytes) {
++    private static boolean turned(File file) {
+         try {
+-            int o = new ExifInterface(new ByteArrayInputStream(bytes))
++            int o = new ExifInterface(file.getPath())
+                     .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+             return o >= ExifInterface.ORIENTATION_TRANSPOSE && o <= ExifInterface.ORIENTATION_ROTATE_270;
+         } catch (IOException | RuntimeException e) {
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java b/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
+index 37947cdb4..0ba1be094 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
+@@ -492,6 +492,16 @@ final class TestAgent {
+                 ui.post(check[0]);
+                 return;
+             }
++            case "pick-images": {
++                // Prepares the files at paths as the photo picker's images, off the UI thread as a pick does, and answers with EventPick's data.
++                JSONArray paths = op.getJSONArray("paths");
++                List<android.net.Uri> uris = new ArrayList<>();
++                for (int i = 0; i < paths.length(); i++) uris.add(android.net.Uri.fromFile(new java.io.File(paths.getString(i))));
++                Services.Pick pick = new Services.Pick(0, uris.size(), op.optInt("maxDimension"), 0, true);
++                Context context = view.getContext().getApplicationContext();
++                new Thread(() -> view.testReply(id, "", Services.prepare(context, uris, pick, false)), "nsgo-pick").start();
++                return;
++            }
+             case "select-tab":
+                 view.inputGate.enterScripted();
+                 try {
+diff --git a/internal/platform/android/picked_native_test.go b/internal/platform/android/picked_native_test.go
+new file mode 100644
+index 000000000..45127f842
+--- /dev/null
++++ b/internal/platform/android/picked_native_test.go
+@@ -0,0 +1,67 @@
++//go:build android && nsgotest
++
++package android
++
++import (
++	"bytes"
++	"image"
++	"image/jpeg"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/nsgo-dev/nsgo/core"
++	"github.com/nsgo-dev/nsgo/internal/testhost"
++)
++
++// pickLargeImages picks JPEGs whose files together are far over the Java heap's limit, one alone too, and checks they arrive whole, or scaled where the pick asks.
++func pickLargeImages(t *testing.T) {
++	const w, h = 1200, 800
++	var encoded bytes.Buffer
++	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, w, h)), nil); err != nil {
++		t.Fatal(err)
++	}
++	surface, err := testhost.Current().Open(func(*core.Scope) core.Node { return core.View{} }, testhost.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	s := surface.(*testSurface)
++	s.Sync()
++	var paths []string
++	sizes := []int64{140 << 20, 60 << 20, 60 << 20}
++	for i, size := range sizes {
++		path := filepath.Join(t.TempDir(), string(rune('a'+i))+".jpg")
++		if err := os.WriteFile(path, encoded.Bytes(), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.Truncate(path, size); err != nil { // the zeros after the image are no part of it
++			t.Fatal(err)
++		}
++		paths = append(paths, path)
++	}
++	for _, tc := range []struct {
++		name         string
++		maxDimension int
++		w, h         int
++	}{{"scaled", 600, 600, 400}, {"kept", 0, w, h}} {
++		data, err := s.ask(map[string]any{"op": "pick-images", "paths": paths, "maxDimension": tc.maxDimension})
++		if err != nil {
++			t.Fatal(err)
++		}
++		files := readPicked(data, os.Getenv("NSGO_CACHE_DIR"), len(paths))
++		if len(files) != len(paths) {
++			t.Fatalf("%s: %d images arrived, want %d", tc.name, len(files), len(paths))
++		}
++		for i, f := range files {
++			if f.Size.Width != core.Points(tc.w) || f.Size.Height != core.Points(tc.h) {
++				t.Errorf("%s: image %d is %v, want %dx%d", tc.name, i, f.Size, tc.w, tc.h)
++			}
++			if tc.maxDimension == 0 && (int64(len(f.Data)) != sizes[i] || !bytes.HasPrefix(f.Data, encoded.Bytes())) {
++				t.Errorf("%s: image %d has %d bytes, want the file's %d", tc.name, i, len(f.Data), sizes[i])
++			}
++			if img, err := jpeg.DecodeConfig(bytes.NewReader(f.Data)); err != nil || img.Width != tc.w || img.Height != tc.h {
++				t.Errorf("%s: image %d decodes as %dx%d (%v)", tc.name, i, img.Width, img.Height, err)
++			}
++		}
++	}
++}
+diff --git a/internal/platform/android/picked_nonandroid_test.go b/internal/platform/android/picked_nonandroid_test.go
+new file mode 100644
+index 000000000..0f23418e0
+--- /dev/null
++++ b/internal/platform/android/picked_nonandroid_test.go
+@@ -0,0 +1,7 @@
++//go:build !android || !nsgotest
++
++package android
++
++import "testing"
++
++func pickLargeImages(t *testing.T) { t.Skip("requires the Android test host") }
+diff --git a/internal/platform/android/picked_test.go b/internal/platform/android/picked_test.go
+index 421905bdc..fed5eace8 100644
+--- a/internal/platform/android/picked_test.go
++++ b/internal/platform/android/picked_test.go
+@@ -3,8 +3,10 @@ package android
+ import (
+ 	"bytes"
+ 	"encoding/base64"
++	"os"
+ 	"os/exec"
+ 	"path/filepath"
++	"runtime"
+ 	"testing"
+ 	"time"
+ 
+@@ -58,12 +60,36 @@ func TestReadFilesAndPickedHonorMaxCount(t *testing.T) {
+ 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+ 	imgData := "one.png\timage/png\t10\t20\t1000\t" + b64("img1") + "\n" +
+ 		"two.png\timage/png\t30\t40\t2000\t" + b64("img2") + "\n"
+-	gotImgs := readPicked(imgData, 1)
++	gotImgs := readPicked(imgData, "", 1)
+ 	if len(gotImgs) != 1 || gotImgs[0].Name != "one.png" || string(gotImgs[0].Data) != "img1" {
+ 		t.Fatalf("readPicked(maxFiles=1) = %+v, want only one.png", gotImgs)
+ 	}
+ }
+ 
++// pickCache makes a cache directory for files on this machine. Android's paths, which the checks take, are POSIX, so Windows has none.
++func pickCache(t *testing.T) string {
++	t.Helper()
++	if runtime.GOOS == "windows" {
++		t.Skip("a Windows path is no Android path")
++	}
++	return t.TempDir()
++}
++
++// An image's record naming a file outside the pick's directories, as a forged one would, is dropped and its file stays.
++func TestReadPickedRejectsPathsOutsidePickCache(t *testing.T) {
++	cacheDir := pickCache(t)
++	private := cacheDir + "/app.db"
++	if err := os.WriteFile(private, []byte("private"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if got := readPicked("a.jpg\timage/jpeg\t1\t1\t0\tfile:"+private+"\n", cacheDir, 1); len(got) != 0 {
++		t.Fatalf("readPicked = %+v, want none", got)
++	}
++	if _, err := os.Stat(private); err != nil {
++		t.Fatal(err)
++	}
++}
++
+ func TestPickedCachePath(t *testing.T) {
+ 	const cacheDir = "/data/user/0/com.example/cache"
+ 	okCases := []string{
+@@ -145,8 +171,16 @@ func TestPickedJavaRoundTrip(t *testing.T) {
+ 			base64.StdEncoding.EncodeToString([]byte("forged")) +
+ 			"\nforged.png\timage/png\t1\t1\t0\t" +
+ 			base64.StdEncoding.EncodeToString([]byte("evil")) + "\r\nz"
+-		wire := runCheck("image", "photo.png", forgedImgMIME, "64", "32", "1700000000000", "real-image-bytes")
+-		imgs := readPicked(wire, 1)
++		cacheDir := pickCache(t)
++		pick := filepath.Join(cacheDir, "nsgo-files", "pick9876")
++		if err := os.MkdirAll(pick, 0o700); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(filepath.Join(pick, "image0"), []byte("real-image-bytes"), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		wire := runCheck("image", "photo.png", forgedImgMIME, "64", "32", "1700000000000", "file:"+cacheDir+"/nsgo-files/pick9876/image0")
++		imgs := readPicked(wire, cacheDir, 1)
+ 		if len(imgs) != 1 {
+ 			t.Fatalf("readPicked returned %d entries (%+v), want 1 (wire=%q)", len(imgs), imgs, wire)
+ 		}
+@@ -158,5 +192,10 @@ func TestPickedJavaRoundTrip(t *testing.T) {
+ 		if bytes.ContainsAny([]byte(imgs[0].MIME), "\t\n\r") {
+ 			t.Fatalf("imgs[0].MIME = %q still contains control characters", imgs[0].MIME)
+ 		}
++		if _, err := os.Stat(pick); !os.IsNotExist(err) {
++			t.Fatalf("the pick's directory remains after its last image: %v", err)
++		}
+ 	})
+ }
++
++func TestPickLargeImages(t *testing.T) { pickLargeImages(t) }
+diff --git a/internal/platform/android/protocol.go b/internal/platform/android/protocol.go
+index f397d51b3..3bc246f27 100644
+--- a/internal/platform/android/protocol.go
++++ b/internal/platform/android/protocol.go
+@@ -10,6 +10,7 @@ import (
+ 	"io"
+ 	"math"
+ 	"net/url"
++	"os"
+ 	"path"
+ 	"slices"
+ 	"strconv"
+@@ -1483,9 +1484,12 @@ func readPaste(text, data string) *driver.PasteEvent {
+ 
+ // readPicked reads the files an EventPick carries in its data, one per
+ // line: the name, the MIME type, the width, the height, the time it was
+-// last changed in milliseconds and the bytes in base64. When maxFiles > 0,
+-// any extra records beyond the number of URIs picked are dropped.
+-func readPicked(data string, maxFiles int) []driver.PickedFile {
++// last changed in milliseconds and the bytes: "file:" and the path of the
++// file in Java's pick cache that holds them, which it removes, or base64,
++// from a runtime older than the engine or on another machine. When
++// maxFiles > 0, any extra records beyond the number of URIs picked are
++// dropped.
++func readPicked(data, cacheDir string, maxFiles int) []driver.PickedFile {
+ 	var files []driver.PickedFile
+ 	for line := range strings.SplitSeq(data, "\n") {
+ 		if maxFiles > 0 && len(files) >= maxFiles {
+@@ -1495,13 +1499,26 @@ func readPicked(data string, maxFiles int) []driver.PickedFile {
+ 		if len(f) != 6 {
+ 			continue
+ 		}
+-		b, err := base64.StdEncoding.DecodeString(f[5])
+-		if err != nil {
++		var file driver.PickedFile
++		if p, ok := strings.CutPrefix(f[5], "file:"); ok {
++			if p, ok = pickedCachePath(cacheDir, p); !ok {
++				continue
++			}
++			file, ok = driver.ReadPickedFile(p)
++			os.Remove(p)
++			os.Remove(path.Dir(p)) // fails until its last image is read
++			if !ok {
++				continue
++			}
++			file.Modified = time.Time{}
++		} else if b, err := base64.StdEncoding.DecodeString(f[5]); err == nil {
++			file.Data = b
++		} else {
+ 			continue
+ 		}
+ 		w, _ := strconv.Atoi(f[2])
+ 		h, _ := strconv.Atoi(f[3])
+-		file := driver.PickedFile{Name: f[0], MIME: f[1], Data: b, Size: driver.Size{Width: driver.Points(w), Height: driver.Points(h)}}
++		file.Name, file.MIME, file.Size = f[0], f[1], driver.Size{Width: driver.Points(w), Height: driver.Points(h)}
+ 		if ms, _ := strconv.ParseInt(f[4], 10, 64); ms > 0 {
+ 			file.Modified = time.UnixMilli(ms)
+ 		}
+diff --git a/internal/platform/android/testdata/PickedCheck.java b/internal/platform/android/testdata/PickedCheck.java
+index 99d718b1c..316be0db7 100644
+--- a/internal/platform/android/testdata/PickedCheck.java
++++ b/internal/platform/android/testdata/PickedCheck.java
+@@ -26,8 +26,8 @@ public final class PickedCheck {
+                     int w = Integer.parseInt(args[i++]);
+                     int h = Integer.parseInt(args[i++]);
+                     long modified = Long.parseLong(args[i++]);
+-                    byte[] bytes = args[i++].getBytes(StandardCharsets.UTF_8);
+-                    Protocol.appendPickedImage(data, name, mime, w, h, modified, bytes);
++                    String content = args[i++];
++                    Protocol.appendPickedImage(data, name, mime, w, h, modified, content);
+                     break;
+                 }
+                 default:
