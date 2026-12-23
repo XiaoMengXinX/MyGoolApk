@@ -1,0 +1,579 @@
+From 0afa2c554880ccaa4093da1a7594096ea1215758 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Wed, 23 Dec 2026 13:40:21 +0800
+Subject: [PATCH] fix(android): finish text recoveries in apps with more text
+ than the budget
+
+---
+ changelog.d/android-text-retry.md             |  4 +
+ core/internal/text/measure.go                 | 44 +++++++++
+ core/text_batch_test.go                       | 25 +++++
+ core/tree.go                                  | 36 +++++--
+ docs/architecture/text.md                     |  6 +-
+ internal/platform/android/android.go          |  2 +
+ .../platform/android/text_budget_host_test.go | 94 ++++++++++++++++++-
+ internal/platform/android/text_rpc.go         | 69 +++++++++-----
+ internal/platform/android/text_rpc_test.go    | 69 ++++++++++++++
+ 9 files changed, 307 insertions(+), 42 deletions(-)
+ create mode 100644 changelog.d/android-text-retry.md
+
+diff --git a/changelog.d/android-text-retry.md b/changelog.d/android-text-retry.md
+new file mode 100644
+index 000000000..bd64fd201
+--- /dev/null
++++ b/changelog.d/android-text-retry.md
+@@ -0,0 +1,4 @@
++### Fixed
++
++- Show all text on Android in apps with a lot of it, instead of leaving it blank. (#5482 by @XiaoMengXinX)
++- Open long Chinese, Japanese and Korean texts faster on Android and Linux. (#5482 by @XiaoMengXinX)
+diff --git a/core/internal/text/measure.go b/core/internal/text/measure.go
+index 930cbc445..b5a10f623 100644
+--- a/core/internal/text/measure.go
++++ b/core/internal/text/measure.go
+@@ -21,6 +21,9 @@ const MeasureCacheSize = 1024
+ // most MeasureCacheSize entries: a full one becomes the old one, and an
+ // old entry used again moves back.
+ type MeasureCache struct {
++	// Batcher, when the engine is one, measures the words of a text together.
++	Batcher driver.TextBatcher
++
+ 	seed     maphash.Seed
+ 	now, old map[measureKey]driver.Size
+ }
+@@ -101,6 +104,47 @@ func (c *MeasureCache) put(k measureKey, s driver.Size) {
+ 	c.now[k] = s
+ }
+ 
++// Words returns how wide each of words measures unwrapped, asking the Batcher
++// for those not in the cache in one batch.
++func (c *MeasureCache) Words(engine driver.TextEngine, words []driver.AttributedText) []driver.Points {
++	widths := make([]driver.Points, len(words))
++	var reqs []driver.TextMeasureRequest
++	var asked []int // the word of each request
++	hashes := make([]uint64, len(words))
++	first := map[uint64]int{}
++	for i := range words {
++		h := c.Hash(&words[i])
++		hashes[i] = h
++		if _, ok := first[h]; ok {
++			continue
++		}
++		first[h] = i
++		if c.Has(h, driver.Auto) {
++			widths[i] = c.Size(h, nil, driver.Auto).Width
++			continue
++		}
++		reqs = append(reqs, driver.TextMeasureRequest{Prepared: engine.Prepare(&words[i]), MaxWidth: driver.Auto})
++		asked = append(asked, i)
++	}
++	if len(reqs) > 0 {
++		sizes, completed := c.Batcher.MeasureBatch(reqs)
++		for k, r := range reqs {
++			i := asked[k]
++			if k < completed {
++				c.Put(hashes[i], driver.Auto, sizes[k])
++				widths[i] = sizes[k].Width
++			} else {
++				widths[i] = c.Size(hashes[i], r.Prepared, driver.Auto).Width
++			}
++			r.Prepared.Release()
++		}
++	}
++	for i, h := range hashes {
++		widths[i] = widths[first[h]]
++	}
++	return widths
++}
++
+ // Word returns how wide at measures unwrapped, preparing it only
+ // when the cache has not measured it. at is one word of a larger
+ // text, spans and attachments included, and the hash covers them.
+diff --git a/core/text_batch_test.go b/core/text_batch_test.go
+index 96f503c9e..4ac5d7138 100644
+--- a/core/text_batch_test.go
++++ b/core/text_batch_test.go
+@@ -246,3 +246,28 @@ func TestTextBatcherFastTextsAndHiddenViews(t *testing.T) {
+ 		t.Fatalf("fast text singleLayouts = %d, want 0", eng.singleLayouts)
+ 	}
+ }
++
++// A text's narrowest width takes every word, which for Chinese is every character.
++func TestMinContentMeasuresWordsTogether(t *testing.T) {
++	const text = "天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋收冬藏"
++	width := func(eng driver.TextEngine) Points {
++		root := NewRoot(RootOptions{})
++		defer root.Dispose()
++		tree := NewTree(root, eng)
++		var ref Ref
++		tree.Mount(func(cx *Scope) Node {
++			return View{Style: Style{Width: Pt(40), AlignItems: AlignStart}, Children: []Node{Text{Ref: &ref, Content: text}}}
++		})
++		tree.Resize(Size{Width: 400, Height: 400}, Geometry{})
++		tree.Commit()
++		b, _ := ref.Bounds()
++		return b.Size.Width
++	}
++	eng := &batchTrackingEngine{base: ApproxTextEngine{}}
++	if got, want := width(eng), width(ApproxTextEngine{}); got != want {
++		t.Fatalf("width = %v, want %v", got, want)
++	}
++	if eng.batchedMeasure < 24 || eng.singleMeasures > 6 {
++		t.Fatalf("%d words measured together and %d texts alone", eng.batchedMeasure, eng.singleMeasures)
++	}
++}
+diff --git a/core/tree.go b/core/tree.go
+index b91d9ad07..8e9cb4175 100644
+--- a/core/tree.go
++++ b/core/tree.go
+@@ -1000,6 +1000,19 @@ func (tn *textNode) minContent() Points {
+ 	// paragraph adds.
+ 	indent := tn.text.Style.Indent
+ 	base.Style.Indent = 0
++	widen := func(w Points, first bool) {
++		if first {
++			w += indent
++		}
++		if w > 0 {
++			tn.minWidth = max(tn.minWidth, ceil(w, tn.ratio))
++		}
++	}
++	// The words a TextBatcher measures together, and which of them are the
++	// first of their paragraphs.
++	batch := tn.measures != nil && tn.measures.Batcher != nil
++	var words []driver.AttributedText
++	var firsts []bool
+ 	var seenPlain map[string]struct{}
+ 	var seenStyled map[uint64]struct{}
+ 	var seed maphash.Seed
+@@ -1064,19 +1077,20 @@ func (tn *textNode) minContent() Points {
+ 			}
+ 			seenStyled[h] = struct{}{}
+ 		}
+-		var w Points
+-		if tn.measures != nil {
+-			w = tn.measures.Word(tn.engine, &at)
+-		} else {
++		switch {
++		case batch:
++			words, firsts = append(words, at), append(firsts, first)
++		case tn.measures != nil:
++			widen(tn.measures.Word(tn.engine, &at), first)
++		default:
+ 			p := tn.engine.Prepare(&at)
+-			w = p.Measure(Auto).Width
++			widen(p.Measure(Auto).Width, first)
+ 			p.Release()
+ 		}
+-		if first {
+-			w += indent
+-		}
+-		if w > 0 {
+-			tn.minWidth = max(tn.minWidth, ceil(w, tn.ratio))
++	}
++	if batch {
++		for i, w := range tn.measures.Words(tn.engine, words) {
++			widen(w, firsts[i])
+ 		}
+ 	}
+ 	return tn.minWidth
+@@ -1355,6 +1369,7 @@ func NewTree(root *Scope, text driver.TextEngine) *Tree {
+ // resetMeasureCache replaces the tree's text measurement cache with a fresh one.
+ func (t *Tree) resetMeasureCache() {
+ 	t.measures = coretext.NewMeasureCache()
++	t.measures.Batcher = t.textBatcher
+ }
+ 
+ // newTree returns an empty tree under root, numbered id, which becomes the graph's first unless one is.
+@@ -1362,6 +1377,7 @@ func newTree(root *Scope, text driver.TextEngine, id uint32) *Tree {
+ 	t := &Tree{root: root, rt: root.rt, id: id, text: text, nodes: []*node{nil}, measures: coretext.NewMeasureCache(), ratio: 1}
+ 	if tb, ok := unwrapPlatform(text).(driver.TextBatcher); ok {
+ 		t.textBatcher = tb
++		t.measures.Batcher = tb
+ 	}
+ 	t.anim.t = t
+ 	if root.rt.onPaletteScope == nil {
+diff --git a/docs/architecture/text.md b/docs/architecture/text.md
+index 157c68a78..479d64abc 100644
+--- a/docs/architecture/text.md
++++ b/docs/architecture/text.md
+@@ -8,7 +8,7 @@ A platform's `TextEngine` runs on the engine goroutine in three phases. `Prepare
+ 
+ `Measure` returns what the platform's layout measured, fractions kept, and the core alone rounds it up to a device pixel ([layout](core.md#commit)), so a whole point does not add up to a point to every text on a 2x screen (`TestAMeasuredTextRoundsUpToADevicePixel`). CoreText puts a frame's lines on whole points, so Apple's heights are whole points, those it works out itself for a text cut to its line limit or empty as well; its widths, DirectWrite's sizes, Pango's sizes (in Pango units from `pango_layout_get_size`) and the web's keep their fractions.
+ 
+-The `TextLayout` travels in `ItemText`; the main thread draws it and releases the one it replaces. Apple's engine keeps fonts, style attributes and frame paths in bounded process-wide caches, and a prepared text keeps its measured size per width. On Linux, Cairo's FreeType backend shares a process-global `_cairo_ft_unscaled_font_map` (`FT_Library` and 10-entry LRU `FT_Face` pool) across every `PangoCairoFontMap`, and GTK 4 drives Pango, Cairo and FreeType inside `g_main_context_iteration`; windowed surfaces (`nsgo.Run`, opened windows and embedded `nsgo.NewView`) therefore dispatch every Pango, Cairo and Fontconfig operation onto the GTK main thread via `pangoDispatcher` (`internal/platform/linux/text_wait.go`, `text_dispatch.go`) sharing GTK's default font map (and reusing main-thread `PangoFont` handles directly in `GskTextNode`), while repeated attachment and font-extent probes read from a bounded thread-safe `fontExtentCache` without a cross-thread hop until font registration or UI font changes invalidate it. To avoid per-node scheduling overhead on large fresh-text commits, Linux implements `driver.TextBatcher` (`MeasureBatch` and `LayoutBatch`), coalescing independent text measurements before layout and final layouts before emit into bounded GTK main-thread dispatch slices (at most 16 operations or 2 ms per slice) while preserving the pure-text allowlist, cancellation, wait pump and per-surface `MAIN` work attribution. Windowless offscreen paths (`PlatformTextEngine`, `RenderDrawing` and package-level `RegisterFont`) serialize Pango, Cairo and Fontconfig behind a package-level mutex.
++The `TextLayout` travels in `ItemText`; the main thread draws it and releases the one it replaces. Apple's engine keeps fonts, style attributes and frame paths in bounded process-wide caches, and a prepared text keeps its measured size per width. On Linux, Cairo's FreeType backend shares a process-global `_cairo_ft_unscaled_font_map` (`FT_Library` and 10-entry LRU `FT_Face` pool) across every `PangoCairoFontMap`, and GTK 4 drives Pango, Cairo and FreeType inside `g_main_context_iteration`; windowed surfaces (`nsgo.Run`, opened windows and embedded `nsgo.NewView`) therefore dispatch every Pango, Cairo and Fontconfig operation onto the GTK main thread via `pangoDispatcher` (`internal/platform/linux/text_wait.go`, `text_dispatch.go`) sharing GTK's default font map (and reusing main-thread `PangoFont` handles directly in `GskTextNode`), while repeated attachment and font-extent probes read from a bounded thread-safe `fontExtentCache` without a cross-thread hop until font registration or UI font changes invalidate it. To avoid per-node scheduling overhead on large fresh-text commits, Linux implements `driver.TextBatcher` (`MeasureBatch` and `LayoutBatch`), coalescing independent text measurements before layout, the words of a text's narrowest width (`MeasureCache.Words`) and final layouts before emit into bounded GTK main-thread dispatch slices (at most 16 operations or 2 ms per slice) while preserving the pure-text allowlist, cancellation, wait pump and per-surface `MAIN` work attribution. Windowless offscreen paths (`PlatformTextEngine`, `RenderDrawing` and package-level `RegisterFont`) serialize Pango, Cairo and Fontconfig behind a package-level mutex.
+ 
+ ## Cross-thread text and input wait contract
+ 
+@@ -22,7 +22,7 @@ Synchronous waits between the platform UI thread and the engine goroutine follow
+ - **Shutdown ordering and teardown exit guarantees**:
+   - On Linux, `closeEngine` waits with `engineWaitShutdown` so in-flight commits and `OnQuit` handlers calling `MeasureText` keep draining pure Pango requests until the engine exits; `stop`/`close`/`releaseSurface` then close the window's `textWaitGate` on the GTK main thread, atomically cancelling any pending off-thread `runPangoOp` and aborting any non-shutdown `waitForEngine` wait immediately.
+   - On Windows, `dispatchKeyDownBounded` and `waitResizeBounded` (`internal/platform/windows/text_wait_logic.go`) abort immediately when the window's `closed` channel closes in `onDestroy` (or when `destroying`/`destroyed` is set), and `onDestroy` cancels any active IMM32 composition (`CPS_CANCEL`) before tearing down the engine and HWND.
+-  - On Android, synchronous text requests over the runtime pipe (`Prepare`, `Measure`, `Layout`, `Lines`, `Carets`) are bounded to one second including queued writes and fall back cleanly on failure or teardown.
++  - On Android, synchronous text requests over the runtime pipe (`Prepare`, `Measure`, `Layout`, `Lines`, `Carets`) are bounded to 200 ms including queued writes and fall back cleanly on failure or teardown.
+ 
+ An ASCII text that fits on one line, without breaks, attachments, drawn decorations or a line height, is typeset once as a `CTLine` and drawn as one, where a framesetter typeset it again for every size asked and every frame: a table's cells prepare in half the time. Its size, baseline and alignment are the frame's (`TestOneLineMatchesTheFramesetter` compares pixels, lines and carets); texts beyond ASCII, whose runs may fall back to another font, and fonts with typographic leading, which a frame leaves out of its last line, stay on the framesetter. The web measures such texts on a canvas ([performance](performance.md#keeping-frames-cheap)).
+ 
+@@ -100,7 +100,7 @@ A `Canvas` records its drawing on the engine into an immutable `Drawing` the pla
+ 
+ The Java engine owns prepared text and native layouts by surface. Each uses the display density the view reported when the text was prepared. The view takes its `StaticLayout`, clipping and shadow at mount time, and the layout remains available for caret and line queries until it leaves the view. Older runtimes ignore the surface IDs appended to text messages. Requests from older Go apps use the first surface's shared cache.
+ 
+-Android sends `Prepare`, `Measure`, `Layout`, `Lines`, `Carets` and (when negotiated via `FEAT_TEXT_BATCH`) `TEXT_BATCH` requests over the runtime pipe with a request ID separate from the prepared text or layout ID. Java always replies with data or an error for a request whose header it can read, and `TEXT_BATCH` executes a sequence of sub-operations in one pipe round-trip while isolating per-operation errors. Page batches group up to 32 measurements or layouts. Up to four Java workers prepare their independent texts, then the reader publishes each handle in request order before measuring or laying out the batch. Runtimes without `FEAT_TEXT_BATCH` use individual requests. Go checks the operation and ID, ignores duplicate or late replies, caps each text request at 200 ms (`textTimeout`, including queued write time), and caps total text RPC wait time across a commit at 300 ms (`textCommitBudget`) so serial stalls cannot cascade across frames. A closed pipe short-circuits immediately with `errTextClosed`. A bounded, generation-scoped LRU cache (`textCache`) retains confirmed Java prepared handles and native measurements per surface, reuses unwrapped (`Auto`) measurements when a text fits within a finite width, and invalidates entries on font registration, density/type-scale changes, or surface detach/reattach (never caching approximate fallbacks); when `FEAT_TEXT_BATCH` is active, `Prepare` defers its wire write so the first `Measure` or `Layout` fuses into a single batched round-trip. On transient timeout or commit-budget exhaustion, Go returns approximate sizes or provisional non-native layouts for that commit, refuses to poison cached caret/line queries, and schedules automatic re-measurement recovery (`Engine.FontsChanged`) with bounded exponential backoff (accelerated as soon as a healthy reply arrives on the pipe) so blank or mismeasured text does not persist.
++Android sends `Prepare`, `Measure`, `Layout`, `Lines`, `Carets` and (when negotiated via `FEAT_TEXT_BATCH`) `TEXT_BATCH` requests over the runtime pipe with a request ID separate from the prepared text or layout ID. Java always replies with data or an error for a request whose header it can read, and `TEXT_BATCH` executes a sequence of sub-operations in one pipe round-trip while isolating per-operation errors. Page batches group up to 32 measurements or layouts. Up to four Java workers prepare their independent texts, then the reader publishes each handle in request order before measuring or laying out the batch. Runtimes without `FEAT_TEXT_BATCH` use individual requests. Go checks the operation and ID, ignores duplicate or late replies, caps each text request at 200 ms (`textTimeout`, including queued write time), and caps total text RPC wait time across a commit at 300 ms (`textCommitBudget`) so serial stalls cannot cascade across frames. A closed pipe short-circuits immediately with `errTextClosed`. A bounded, generation-scoped LRU cache (`textCache`) retains confirmed Java prepared handles and native measurements per surface, reuses unwrapped (`Auto`) measurements when a text fits within a finite width, and invalidates entries on font registration, density/type-scale changes, or surface detach/reattach (never caching approximate fallbacks); when `FEAT_TEXT_BATCH` is active, `Prepare` defers its wire write so the first `Measure` or `Layout` fuses into a single batched round-trip. On transient timeout or commit-budget exhaustion, Go returns approximate sizes or provisional non-native layouts for that commit, refuses to poison cached caret/line queries, and schedules automatic re-measurement recovery (`Engine.FontsChanged`) with bounded exponential backoff (accelerated as soon as a healthy reply arrives on the pipe) so blank or mismeasured text does not persist. That recovery lays out every text of the app, so until all surfaces have committed it (`Engine.Sync`) the budget is charged only for requests Java did not answer in time, and the engine may wait longer than 300 ms: charged for answered ones too, an app with more text than fits would show blank at every try.
+ 
+ The Go and Java processes negotiate fragmented bulk transfers as they connect. Go splits encoded images, canvas images, bitmap frames and large font or bitmap mount data into pieces of at most 32 KiB. Java splits HTTP bodies and folder replies the same way. The writer lets waiting text traffic take the pipe between fragments. The reader delivers text frames as they arrive and hands over a reassembled bulk message only when complete. A mount batch and its associated bitmap frames keep their order across surfaces.
+ 
+diff --git a/internal/platform/android/android.go b/internal/platform/android/android.go
+index 5c5a75b50..20e20e02a 100644
+--- a/internal/platform/android/android.go
++++ b/internal/platform/android/android.go
+@@ -1195,12 +1195,14 @@ func (s *surface) EndCommit() {
+ 	}
+ }
+ 
++// recoverText lays out every text again and returns once all surfaces have.
+ func (s *surface) recoverText() {
+ 	s.envMu.Lock()
+ 	eng := s.engine
+ 	s.envMu.Unlock()
+ 	if eng != nil {
+ 		eng.FontsChanged()
++		eng.Sync()
+ 	}
+ }
+ 
+diff --git a/internal/platform/android/text_budget_host_test.go b/internal/platform/android/text_budget_host_test.go
+index 8ed34d27f..0bc6b86e0 100644
+--- a/internal/platform/android/text_budget_host_test.go
++++ b/internal/platform/android/text_budget_host_test.go
+@@ -412,11 +412,12 @@ func TestAndroidTextCommitBudgetSlowAndDroppedRepliesFullRecovery(t *testing.T)
+ 				}
+ 			}
+ 
+-			// Sync with the engine so defer EndCommit() has finalized recovery stats.
+-			eng.Sync()
+-			stRecovered := s.textRPC.stats()
+-			if stRecovered.RecoveriesScheduled < 1 || stRecovered.RecoveriesCompleted < 1 {
+-				t.Fatalf("expected completed recovery in stats, got %+v", stRecovered)
++			// The recovery ends once the engine has committed it.
++			for s.textRPC.stats().RecoveriesCompleted < 1 {
++				if time.Now().After(deadline) {
++					t.Fatalf("expected completed recovery in stats, got %+v", s.textRPC.stats())
++				}
++				time.Sleep(time.Millisecond)
+ 			}
+ 
+ 			// Phase 3: Input-to-display latency + cache reuse + TEXT_BATCH round-trip reduction.
+@@ -481,6 +482,89 @@ func TestAndroidTextCommitBudgetSlowAndDroppedRepliesFullRecovery(t *testing.T)
+ 	}
+ }
+ 
++// An app with several times the text one commit has time for shows all of it, and a late text later on blanks no other.
++func TestAndroidTextRecoveryFinishesBeyondTheBudget(t *testing.T) {
++	for _, batched := range []bool{true, false} {
++		t.Run(fmt.Sprintf("batched=%v", batched), func(t *testing.T) {
++			rt := newFakeJavaTextRuntime()
++			rt.setMode(time.Millisecond, false, 0)
++			s := newTestAndroidSurface(rt, batched)
++			s.textRPC.setBudgets(50*time.Millisecond, 50*time.Millisecond, time.Millisecond, 5*time.Millisecond)
++			defer s.textRPC.close()
++
++			const count = 600
++			var mu sync.Mutex
++			native := map[string]bool{}
++			blanked := map[string]bool{}
++			var scope *core.Scope
++			var changing *core.Signal[string]
++			eng := engine.Start(s, func(cx *core.Scope) core.Node {
++				scope, changing = cx, core.NewSignal(cx, "changing")
++				children := []core.Node{core.Text{ContentFunc: changing.Get}}
++				for i := range count {
++					children = append(children, core.Text{Content: fmt.Sprintf("text %d", i)})
++				}
++				return core.View{Style: core.Style{Width: core.Pt(400), AlignItems: core.AlignStart}, Children: children}
++			}, engine.Options{
++				Size:        driver.Size{Width: 400, Height: 600},
++				Environment: driver.Environment{OS: driver.OSAndroid, PixelRatio: 2},
++				Observe: func(_ uint32, b *driver.MountBatch) {
++					mu.Lock()
++					defer mu.Unlock()
++					for _, it := range b.Items {
++						if it.Kind == driver.ItemText {
++							l, _ := it.Text.Layout.(*textLayout)
++							native[it.Text.Text] = l != nil && l.native
++							blanked[it.Text.Text] = blanked[it.Text.Text] || !native[it.Text.Text]
++						}
++					}
++				},
++			})
++			defer eng.Close()
++			s.envMu.Lock()
++			s.engine = eng
++			s.envMu.Unlock()
++			shown := func(want ...string) bool {
++				mu.Lock()
++				defer mu.Unlock()
++				for _, text := range want {
++					if !native[text] {
++						return false
++					}
++				}
++				return true
++			}
++			wait := func(what string, texts ...string) {
++				t.Helper()
++				for deadline := time.Now().Add(20 * time.Second); !shown(texts...); time.Sleep(5 * time.Millisecond) {
++					if time.Now().After(deadline) {
++						t.Fatalf("%s never showed", what)
++					}
++				}
++			}
++			all := make([]string, count)
++			for i := range all {
++				all[i] = fmt.Sprintf("text %d", i)
++			}
++			wait("the page", append(all, "changing")...)
++
++			mu.Lock()
++			clear(blanked)
++			mu.Unlock()
++			rt.setMode(0, false, 1)
++			scope.Post(func() { changing.Set("changed") })
++			wait("the late text", "changed")
++			mu.Lock()
++			defer mu.Unlock()
++			for _, text := range all {
++				if blanked[text] {
++					t.Fatalf("%q went blank for another text", text)
++				}
++			}
++		})
++	}
++}
++
+ func TestAndroidTextPageBatches(t *testing.T) {
+ 	rt := newFakeJavaTextRuntime()
+ 	s := newTestAndroidSurface(rt, true)
+diff --git a/internal/platform/android/text_rpc.go b/internal/platform/android/text_rpc.go
+index 933de2f37..8dd11df2e 100644
+--- a/internal/platform/android/text_rpc.go
++++ b/internal/platform/android/text_rpc.go
+@@ -28,7 +28,9 @@ const (
+ 	textTimeout = 200 * time.Millisecond
+ 	// textCommitBudget caps total wall-clock time spent waiting on text RPCs
+ 	// across one commit so stalled or dropped replies cannot compound into
+-	// multi-second engine freezes.
++	// multi-second engine freezes. During a recovery, which lays out every text
++	// of the app again, it is charged only for requests Java did not answer in
++	// time: an app with more text than fits would otherwise never finish.
+ 	textCommitBudget = 300 * time.Millisecond
+ 
+ 	// Recovery backoff bounds after transient text timeouts or budget exhaustion.
+@@ -212,6 +214,7 @@ type textRPC struct {
+ 	outsideFailUsed    time.Duration
+ 	needsRecovery      bool
+ 	recoveryRunning    bool
++	recoveryLate       bool // a request was late since the recovery began
+ 	recoveryScheduled  bool
+ 	recoveryAttempts   int
+ 	recoveryTimer      *time.Timer
+@@ -306,21 +309,12 @@ func (rpc *textRPC) beginCommit() {
+ func (rpc *textRPC) endCommit() {
+ 	rpc.budgetMu.Lock()
+ 	hadFallback := rpc.commitHadFallback
+-	wasRunning := rpc.recoveryRunning
+ 	rpc.inCommit = false
+ 	rpc.commitUsed = 0
+ 	rpc.commitExhausted = false
+ 	rpc.commitHadFallback = false
+ 	if hadFallback && !rpc.isClosed() {
+-		rpc.needsRecovery = true
+-		rpc.recoveryRunning = false
+-		rpc.scheduleRecoveryLocked()
+-	} else if wasRunning {
+-		rpc.recoveryRunning = false
+-		rpc.needsRecovery = false
+-		rpc.recoveryAttempts = 0
+-		rpc.stopRecoveryTimerLocked()
+-		rpc.statsRecCompleted.Add(1)
++		rpc.needRecoveryLocked()
+ 	}
+ 	rpc.budgetMu.Unlock()
+ }
+@@ -401,29 +395,58 @@ func (rpc *textRPC) fireRecovery(gen uint64) {
+ 	}
+ 	rpc.recoveryScheduled = false
+ 	rpc.recoveryTimer = nil
+-	rpc.recoveryRunning = true
++	rpc.recoveryRunning, rpc.recoveryLate = true, false
+ 	cb := rpc.onRecover
+ 	rpc.budgetMu.Unlock()
+-	if cb != nil {
+-		rpc.statsRecScheduled.Add(1)
+-		cb()
++	rpc.recover(cb)
++}
++
++// needRecoveryLocked has every text laid out again after a late request, once
++// a running recovery ends.
++func (rpc *textRPC) needRecoveryLocked() {
++	rpc.needsRecovery = true
++	if rpc.recoveryRunning {
++		rpc.recoveryLate = true
++		return
+ 	}
++	rpc.scheduleRecoveryLocked()
++}
++
++// recover runs fn, which returns once every surface has laid out its texts, and
++// ends the recovery.
++func (rpc *textRPC) recover(fn func()) {
++	rpc.statsRecScheduled.Add(1)
++	fn()
++	rpc.budgetMu.Lock()
++	defer rpc.budgetMu.Unlock()
++	rpc.recoveryRunning = false
++	if rpc.isClosed() {
++		return
++	}
++	if rpc.recoveryLate {
++		rpc.scheduleRecoveryLocked()
++		return
++	}
++	rpc.needsRecovery = false
++	rpc.recoveryAttempts = 0
++	rpc.statsRecCompleted.Add(1)
+ }
+ 
+ // onHealthyReply accelerates a pending backoff timer when Java proves alive
+ // again by delivering a non-error reply on the pipe.
+ func (rpc *textRPC) onHealthyReply() {
+ 	rpc.budgetMu.Lock()
+-	if rpc.isClosed() || !rpc.needsRecovery || !rpc.recoveryScheduled || rpc.inCommit || rpc.recoveryRunning || rpc.onRecover == nil {
++	// The late reply of a text that is late every time would leave no backoff.
++	if rpc.recoveryAttempts > 1 ||
++		rpc.isClosed() || !rpc.needsRecovery || !rpc.recoveryScheduled || rpc.inCommit || rpc.recoveryRunning || rpc.onRecover == nil {
+ 		rpc.budgetMu.Unlock()
+ 		return
+ 	}
+ 	rpc.stopRecoveryTimerLocked()
+-	rpc.recoveryRunning = true
++	rpc.recoveryRunning, rpc.recoveryLate = true, false
+ 	cb := rpc.onRecover
+ 	rpc.budgetMu.Unlock()
+-	rpc.statsRecScheduled.Add(1)
+-	go cb()
++	go rpc.recover(cb)
+ }
+ 
+ func (rpc *textRPC) reserveTimeout(requested time.Duration) (effective time.Duration, fromBudgetCap bool, err error) {
+@@ -454,8 +477,7 @@ func (rpc *textRPC) reserveTimeout(requested time.Duration) (effective time.Dura
+ 			rpc.outsideWindowStart = time.Time{}
+ 			rpc.outsideFailUsed = 0
+ 		} else if rpc.outsideFailUsed >= rpc.commitBudget {
+-			rpc.needsRecovery = true
+-			rpc.scheduleRecoveryLocked()
++			rpc.needRecoveryLocked()
+ 			return 0, true, errTextBudgetExceeded
+ 		} else if rem := rpc.commitBudget - rpc.outsideFailUsed; rem < capTimeout {
+ 			return rem, true, nil
+@@ -467,7 +489,7 @@ func (rpc *textRPC) reserveTimeout(requested time.Duration) (effective time.Dura
+ func (rpc *textRPC) finishCall(elapsed time.Duration, err error) {
+ 	rpc.statsWaitNanos.Add(int64(elapsed))
+ 	rpc.budgetMu.Lock()
+-	if rpc.inCommit {
++	if rpc.inCommit && (err != nil || !rpc.recoveryRunning) {
+ 		rpc.commitUsed += elapsed
+ 		if rpc.commitUsed >= rpc.commitBudget {
+ 			rpc.commitExhausted = true
+@@ -491,8 +513,7 @@ func (rpc *textRPC) finishCall(elapsed time.Duration, err error) {
+ 				rpc.outsideWindowStart = time.Now()
+ 			}
+ 			rpc.outsideFailUsed += elapsed
+-			rpc.needsRecovery = true
+-			rpc.scheduleRecoveryLocked()
++			rpc.needRecoveryLocked()
+ 		}
+ 	}
+ 	rpc.budgetMu.Unlock()
+diff --git a/internal/platform/android/text_rpc_test.go b/internal/platform/android/text_rpc_test.go
+index e2022281c..a37b2dae1 100644
+--- a/internal/platform/android/text_rpc_test.go
++++ b/internal/platform/android/text_rpc_test.go
+@@ -376,3 +376,72 @@ func TestTextRPCBatchRoundTripAndPartialErrors(t *testing.T) {
+ 		t.Fatalf("batch stats = %+v, want 4 requests / 12 ops", st)
+ 	}
+ }
++
++// A recovery lays out every surface's texts in commits of their own, and another commit can come before them. None is cut short while Java answers.
++func TestTextRPCRecoveryCommitsOutlastTheBudget(t *testing.T) {
++	var drop atomic.Bool
++	drop.Store(true)
++	var rpc *textRPC
++	rpc = newTextRPC(func(payload []byte, _ time.Time) error {
++		if !drop.Load() {
++			r := reader{payload}
++			id, kind := r.u64(), r.byte()
++			time.AfterFunc(2*time.Millisecond, func() { rpc.complete(id, kind, textReply{inlineLen: 8}) })
++		}
++		return nil
++	})
++	defer rpc.close()
++	rpc.setBudgets(20*time.Millisecond, 20*time.Millisecond, time.Millisecond, time.Millisecond)
++	recovered := make(chan error, 1)
++	rpc.setRecovery(func() {
++		drop.Store(false)
++		var err error
++		for range 3 {
++			rpc.beginCommit()
++			for range 20 {
++				_, reply := rpc.call(textMeasure, time.Second, func(*writer) {})
++				err = errors.Join(err, reply.err)
++			}
++			rpc.endCommit()
++		}
++		recovered <- err
++	})
++	rpc.beginCommit()
++	rpc.call(textMeasure, 0, func(*writer) {})
++	rpc.endCommit()
++	select {
++	case err := <-recovered:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("no recovery")
++	}
++}
++
++func TestTextRPCRecoversAgainAfterALateReplyDuringRecovery(t *testing.T) {
++	rpc := newTextRPC(func([]byte, time.Time) error { return nil })
++	defer rpc.close()
++	rpc.setBudgets(5*time.Millisecond, 100*time.Millisecond, time.Millisecond, 2*time.Millisecond)
++	recoveries := make(chan struct{}, 8)
++	var count atomic.Int32
++	rpc.setRecovery(func() {
++		if count.Add(1) == 1 {
++			// As a canvas measures its text: outside a commit, which then finds nothing late of its own.
++			rpc.call(textMeasure, 0, func(*writer) {})
++			rpc.beginCommit()
++			rpc.endCommit()
++		}
++		recoveries <- struct{}{}
++	})
++	rpc.beginCommit()
++	rpc.call(textMeasure, 0, func(*writer) {})
++	rpc.endCommit()
++	for i := range 2 {
++		select {
++		case <-recoveries:
++		case <-time.After(5 * time.Second):
++			t.Fatalf("recovery %d never ran", i+1)
++		}
++	}
++}
+-- 
+2.54.0 (Apple Git-157)
+
