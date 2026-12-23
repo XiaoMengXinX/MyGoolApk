@@ -73,9 +73,11 @@ type detail struct {
 	voteBusy       *core.Signal[bool]
 	replyLikeBusy  map[string]bool
 	// menu is the comment whose menu is open.
-	menu     *core.Signal[*backend.Reply]
-	composer *composer
-	share    *shareSheet
+	menu *core.Signal[*backend.Reply]
+	// linkPicker holds the links being chosen from to copy.
+	linkPicker *core.Signal[*linkChoice]
+	composer   *composer
+	share      *shareSheet
 	// authorUnder is whether the author over the post's text has scrolled
 	// under the top bar, which ends authorEnd points down the list.
 	authorUnder *core.Signal[bool]
@@ -100,6 +102,7 @@ func (a *App) newDetail(cx *core.Scope, id, replyID string, seed backend.Feed) *
 		visibilityOpen:   core.NewSignal(cx, false),
 		menu:             core.NewSignalFunc[*backend.Reply](cx, nil, nil),
 		summary:          core.NewSignal(cx, ""),
+		linkPicker:       core.NewSignal[*linkChoice](cx, nil),
 		summaryModel:     core.NewSignal(cx, ""),
 		summaryError:     core.NewSignal(cx, false),
 		summaryErrText:   core.NewSignal(cx, ""),
@@ -603,7 +606,6 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		return a.detailAuthor.Get()
 	})
 	hasMarkdown := core.NewMemo(cx, func() bool { return !isVote.Get() && d.documents.Get().hasMarkdown })
-	linkPicker := core.NewSignal[*postDocuments](cx, nil)
 	inMenu := func() bool {
 		mode := byAuthor.Get()
 		return mode == authorInBar || mode == authorScrollsToBar && d.authorUnder.Get()
@@ -652,11 +654,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		feed := d.feed.Get()
 		if docs := d.documents.Get(); len(docs.links) > 0 {
 			items = append(items, popupAction(&symbols.Copy, "复制正文链接", func() {
-				if len(docs.links) == 1 {
-					a.copyLink(docs.links[0].URL)
-					return
-				}
-				linkPicker.Set(docs)
+				a.copyLinks(d.linkPicker, linkChoice{title: "复制正文链接", links: docs.links})
 			}))
 		}
 		if feed.Video != nil {
@@ -711,7 +709,7 @@ func (a *App) detailPage(cx *core.Scope, id, replyID string, comments bool) core
 		}
 		return a.titleText(title)
 	})
-	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet(), a.postLinkSheet(linkPicker)}
+	sheets := []core.Node{d.threadSheet(cx), d.summarySheet(cx), d.composer.sheet(d), d.replyMenu(), d.share.view(), d.postPrivacySheet(), a.linkSheet(d.linkPicker)}
 	return a.glassScreenHeading(cx, heading, row(core.Style{Gap: actionGap, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, "", action, trailing), func(cx *core.Scope) core.Node {
 		return core.View{Style: fill, Children: append([]core.Node{content(cx)}, sheets...)}
 	})

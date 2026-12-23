@@ -55,15 +55,30 @@ func (a *App) copyLink(address string) {
 	a.notice("链接已复制")
 }
 
-func (a *App) postLinkSheet(picker *core.Signal[*postDocuments]) core.Node {
-	return sheetFor(picker.Get, nil, func(cx *core.Scope, docs *postDocuments, open func() bool) core.Node {
-		diaglog.Infof("post: opened link picker with %d links", len(docs.links))
+// linkChoice is the links of a post or a comment to copy one of.
+type linkChoice struct {
+	title string
+	links []backend.Link
+}
+
+// copyLinks copies the only link of choice, or has picker offer them.
+func (a *App) copyLinks(picker *core.Signal[*linkChoice], choice linkChoice) {
+	if len(choice.links) == 1 {
+		a.copyLink(choice.links[0].URL)
+		return
+	}
+	picker.Set(&choice)
+}
+
+func (a *App) linkSheet(picker *core.Signal[*linkChoice]) core.Node {
+	return sheetFor(picker.Get, nil, func(cx *core.Scope, choice *linkChoice, open func() bool) core.Node {
+		diaglog.Infof("post: opened link picker with %d links", len(choice.links))
 		close := func() {
 			diaglog.Infof("post: closed link picker")
 			picker.Set(nil)
 		}
-		rows := make([]core.Node, 0, len(docs.links))
-		for _, link := range docs.links {
+		rows := make([]core.Node, 0, len(choice.links))
+		for _, link := range choice.links {
 			var lines []core.Node
 			if link.Title != "" && link.Title != link.URL && link.Title != "查看链接" {
 				lines = append(lines, core.Text{Content: link.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textBody, 500)})
@@ -74,7 +89,7 @@ func (a *App) postLinkSheet(picker *core.Signal[*postDocuments]) core.Node {
 				a.copyLink(link.URL)
 			}, core.Style{MinHeight: core.Pt(56), Padding: core.Symmetric(12, 16), JustifyContent: core.JustifyCenter, Gap: 4}, "", lines...))
 		}
-		return a.bottomSheetWithHeader(open, close, label("复制正文链接", textTitle, 500, "text-on-surface"),
+		return a.bottomSheetWithHeader(open, close, label(choice.title, textTitle, 500, "text-on-surface"),
 			sheetScroll(core.Scroll{StyleFunc: func() core.Style {
 				return core.Style{MaxHeight: core.Pt(cx.Env().Window().Height / 2)}
 			}, Children: []core.Node{sheetRows(rows...)}}))

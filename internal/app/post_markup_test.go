@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -210,6 +211,26 @@ func TestChoosePostLink(t *testing.T) {
 	app.Press("role:button " + address)
 	if app.Clipboard != address {
 		t.Errorf("copied %q, want %q", app.Clipboard, address)
+	}
+}
+
+type linkReplyBackend struct{ *fakeBackend }
+
+func (linkReplyBackend) Replies(context.Context, backend.ReplyQuery) (backend.ReplyPage, error) {
+	r := backend.Reply{ID: "r1", Author: backend.Author{ID: "8", Name: "评论者"}}
+	r.Content, r.Rich = backend.RichTextFromAPI(`下载：<a class="feed-link-url" href="https://example.com/?a=1&amp;b=2">查看链接</a>`)
+	return backend.ReplyPage{Replies: []backend.Reply{r}}, nil
+}
+
+func TestCopyReplyLink(t *testing.T) {
+	app := start(t, linkReplyBackend{newFakeBackend()})
+	openCard(app)
+	app.FastForward(time.Second)
+	app.LongPress("text:下载：查看链接")
+	app.FastForward(time.Second)
+	app.Press("role:button 复制链接")
+	if app.Clipboard != "https://example.com/?a=1&b=2" {
+		t.Errorf("copied %q", app.Clipboard)
 	}
 }
 

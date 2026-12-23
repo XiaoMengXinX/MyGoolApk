@@ -165,15 +165,20 @@ type replyAction struct {
 	run   func(backend.Reply)
 }
 
-// replyActions are what else there is to do with comment r: copy its text,
-// see the replies under it, delete it when it is the account's, and else
-// report it on the site's page.
+// replyActions are what else there is to do with comment r: copy its text
+// or the links in it, see the replies under it, delete it when it is the
+// account's, and else report it on the site's page.
 func (d *detail) replyActions(r backend.Reply) []replyAction {
 	a := d.a
 	actions := []replyAction{{&symbols.Copy, "复制", func(r backend.Reply) {
 		a.cx.SetClipboard(replyText(r))
 		a.notice("已复制")
 	}}}
+	if links := preparePostDocuments(backend.Feed{Rich: r.Rich}).links; len(links) > 0 {
+		actions = append(actions, replyAction{&symbols.Link, "复制链接", func(backend.Reply) {
+			a.copyLinks(d.linkPicker, linkChoice{title: "复制链接", links: links})
+		}})
+	}
 	if r.ChildrenTotal > 0 && d.thread.GetUntracked() == nil {
 		actions = append(actions, replyAction{&symbols.Comment, "查看回复", d.openThread})
 	}
