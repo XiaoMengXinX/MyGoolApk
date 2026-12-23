@@ -417,6 +417,9 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 		t.Run(strconv.Itoa(width)+sample.ext, func(t *testing.T) {
 			im := backend.Image{URL: "https://image.coolapk.com/feed/long" + sample.ext, Width: width, Height: 7621}
 			store := newImageStore(t.TempDir(), "")
+			store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			})
 			path := store.pathOf(im.URL)
 			if err := os.WriteFile(path, nil, 0o600); err != nil {
 				t.Fatal(err)
@@ -466,6 +469,77 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 	}
 }
 
+func TestViewerPreviewsTheWholePictureAhead(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		width, height int
+		variant       string
+	}{
+		{"screenshot", 1644, 3840, ".s.jpg"},
+		{"long", 1428, 5806, ".m.jpg"},
+		{"narrow long", 720, 7152, ".m.jpg"},
+	} {
+		im := backend.Image{URL: "https://image.coolapk.com/feed/tall.jpg", Width: tc.width, Height: tc.height}
+		for _, online := range []bool{true, false} {
+			t.Run(tc.name+" online="+strconv.FormatBool(online), func(t *testing.T) {
+				store := newImageStore(t.TempDir(), "")
+				square := im.URL + ".xs.jpg"
+				if err := os.WriteFile(store.pathOf(square), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+					if want := im.URL + tc.variant; !online || req.URL.String() != want {
+						t.Errorf("requested %s, want only %s online", req.URL, want)
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+				})
+				app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					inactive := func() bool { return false }
+					pictures, _ := (&App{images: store}).viewerPictures(cx, viewerImage{Image: im}, inactive, inactive, nil)
+					return core.View{TestID: "adjacent", Style: fill, Children: pictures}
+				}, nsgotest.Environment(core.Environment{Network: &core.Network{Online: online}}))
+				shown := func(url string) bool {
+					return findViewerNode(app.Find("adjacent"), func(v *nsgotest.View) bool { return v.Image.Source.URI == store.pathOf(url) }) != nil
+				}
+				if shown(square) == online {
+					t.Errorf("shows the cropped square: %t", online)
+				}
+				if online {
+					app.WaitUntil(time.Second, func() bool { return shown(im.URL + tc.variant) })
+				}
+			})
+		}
+	}
+}
+
+func TestViewerPreviewStaysUntilTheOriginalShows(t *testing.T) {
+	im := backend.Image{URL: "https://image.coolapk.com/feed/large.jpg", Width: 2000, Height: 1500}
+	store := newImageStore(t.TempDir(), "")
+	preview, original := store.pathOf(thumbURL(im, thumbSmall)), store.pathOf(im.URL)
+	for _, file := range []string{preview, original} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		inactive, active := func() bool { return false }, func() bool { return true }
+		pictures, _ := (&App{images: store}).viewerPictures(cx, viewerImage{Image: im}, active, inactive, nil)
+		return core.View{TestID: "page", Style: fill, Children: pictures}
+	}, nsgotest.ManualFrames())
+	find := func(path string) *nsgotest.View {
+		return findViewerNode(app.Find("page"), func(v *nsgotest.View) bool { return v.Image.Source.URI == path })
+	}
+	app.WaitUntil(time.Second, func() bool { return find(original) != nil })
+	app.Report(nsgotest.Event{Kind: nsgotest.EventLoad, ID: find(original).ID})
+	if find(preview) == nil {
+		t.Fatal("the preview left as the original loaded, before it showed")
+	}
+	app.Advance(200 * time.Millisecond)
+	if find(preview) != nil {
+		t.Fatal("the preview stays under the original")
+	}
+}
+
 func TestViewerQuality(t *testing.T) {
 	const button = "role:button 查看原图"
 	im := backend.Image{URL: "https://image.coolapk.com/feed/large@2000x1500.jpg", Width: 2000, Height: 1500}
@@ -493,7 +567,7 @@ func TestViewerQuality(t *testing.T) {
 			if tc.cached {
 				cached = im.URL
 			} else if tc.network.Online && !tc.wantFull {
-				cached = thumbURL(im, thumbSquare)
+				cached = thumbURL(im, thumbSmall)
 			}
 			if err := os.WriteFile(store.pathOf(cached), nil, 0600); err != nil {
 				t.Fatal(err)

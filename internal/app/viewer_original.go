@@ -36,22 +36,38 @@ func (a *App) viewerURL(cx *core.Scope, url string) string {
 	return url
 }
 
-func (a *App) viewerPreview(cx *core.Scope, im backend.Image) string {
-	// The detail page, feed and grid cache different sizes. A variant
-	// that resolves to the original belongs to the original layer only.
-	for _, size := range [...]string{thumbMedium, thumbSmall, thumbSquare} {
-		url := thumbURL(im, size)
-		if url == im.URL {
-			continue
-		}
-		if _, ok := a.images.cached(url); ok {
+// viewerPreview is what a page shows until its original decodes: the best
+// whole copy on disk, else one to download, which the pages beside the current
+// one do before they are swiped to. The square the grids cache holds only the
+// middle of a picture, so it stands in offline alone. A variant that resolves
+// to the original belongs to the original layer only, and once the original is
+// on disk nothing is downloaded to stand in for it.
+func (a *App) viewerPreview(cx *core.Scope, im backend.Image, original *viewerOriginal) string {
+	medium, small, square := thumbURL(im, thumbMedium), thumbURL(im, thumbSmall), thumbURL(im, thumbSquare)
+	if isLongPhoto(im) && square != im.URL {
+		// The small variant keeps only the top of a long picture. The medium
+		// one is the whole of it, 2640px tall whatever the original's width.
+		medium = im.URL + "." + thumbMedium + ".jpg"
+		small = medium
+	}
+	if small == im.URL {
+		return ""
+	}
+	for _, url := range [...]string{medium, small} {
+		if _, ok := a.images.cached(url); ok && url != im.URL {
 			return url
 		}
 	}
-	if _, ok := a.images.cached(im.URL); ok || !cx.Env().Network().Online {
+	if original.path() != "" {
 		return ""
 	}
-	return thumbURL(im, thumbSmall)
+	if cx.Env().Network().Online {
+		return small
+	}
+	if _, ok := a.images.cached(square); ok {
+		return square
+	}
+	return ""
 }
 
 type originalDecode uint8
@@ -62,7 +78,13 @@ const (
 	originalFailed
 )
 
+// originalFrames is how many frames a decoded original takes to cover its
+// preview. Android reports a picture before it shows: even the shortest fade
+// starts transparent, and is opaque from its third frame on.
+const originalFrames = 4
+
 type viewerOriginal struct {
+	cx      *core.Scope
 	url     string
 	store   *imageStore
 	file    func() imageFileResult
@@ -71,7 +93,7 @@ type viewerOriginal struct {
 }
 
 func (a *App) loadViewerOriginal(cx *core.Scope, url string, wanted, raw func() bool) *viewerOriginal {
-	o := &viewerOriginal{url: url, store: a.images, decoded: core.NewSignal(cx, originalPending)}
+	o := &viewerOriginal{cx: cx, url: url, store: a.images, decoded: core.NewSignal(cx, originalPending)}
 	o.file = a.loadImageFile(cx, func() string {
 		if wanted() {
 			return a.viewerURL(cx, url)
@@ -90,12 +112,29 @@ func (o *viewerOriginal) path() string { return o.file().path }
 
 func (o *viewerOriginal) picture() core.Image {
 	picture := cachedPicture(o.path, core.Contain, "", fillAbs)
-	picture.OnLoad = func(core.Size) { o.decoded.Set(originalReady) }
+	picture.OnLoad = func(core.Size) {
+		loaded := o.path()
+		o.afterFrames(originalFrames, func() {
+			if o.path() == loaded {
+				o.decoded.Set(originalReady)
+			}
+		})
+	}
 	picture.OnError = func(err error) {
 		diaglog.Warnf("viewer: original %s decode failed: %v", imageLabel(o.url), err)
 		o.decoded.Set(originalFailed)
 	}
 	return picture
+}
+
+func (o *viewerOriginal) afterFrames(n int, fn func()) {
+	o.cx.RequestAnimationFrame(func(time.Time) {
+		if n > 1 {
+			o.afterFrames(n-1, fn)
+			return
+		}
+		fn()
+	})
 }
 
 func (o *viewerOriginal) indicator(visible func() bool) core.Node {

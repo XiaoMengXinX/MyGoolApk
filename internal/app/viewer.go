@@ -781,7 +781,6 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 	if isHDRPhoto(im.URL) && core.Untracked(a.cx, a.showsHDR) {
 		return a.viewerHDRPicture(cx, im, current, zoomed)
 	}
-	// A long picture cannot use the CDN's previews, which crop to the top.
 	long := isLongPhoto(im)
 	if isHDRPhoto(im.URL) || !long && viewerUsesOriginal(im.URL) {
 		return a.viewerOriginalPicture(cx, im, current)
@@ -823,10 +822,12 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		original.request = request
 	}
 	preview := core.NewMemo(cx, func() string {
-		if long || original.decoded.Get() == originalReady {
+		// A long picture decodes anew as its page becomes the current one or
+		// stops being it, so the preview stays under it.
+		if !long && original.decoded.Get() == originalReady {
 			return ""
 		}
-		return a.viewerPreview(cx, im)
+		return a.viewerPreview(cx, im, original)
 	})
 	sharp := false
 	medium := func() string {
@@ -873,7 +874,7 @@ func (a *App) viewerHDRPicture(cx *core.Scope, im backend.Image, selected, zoome
 	}, native.Get)
 	return []core.Node{
 		core.Show{When: func() bool { return original.decoded.Get() != originalReady }, Then: func(cx *core.Scope) core.Node {
-			return a.pic(cx, func() string { return a.viewerPreview(cx, im) }, core.Contain, "", fillAbs)
+			return a.pic(cx, func() string { return a.viewerPreview(cx, im, original) }, core.Contain, "", fillAbs)
 		}},
 		core.Show{When: native.Get, Then: func(*core.Scope) core.Node {
 			return core.Show{When: func() bool { return original.path() != "" }, Then: func(*core.Scope) core.Node {
@@ -900,7 +901,7 @@ func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current fu
 	original := a.loadViewerOriginal(cx, im.URL, current, nil)
 	return []core.Node{
 		core.Show{When: func() bool { return original.decoded.Get() != originalReady }, Then: func(cx *core.Scope) core.Node {
-			return a.pic(cx, func() string { return a.viewerPreview(cx, im) }, core.Contain, "", fillAbs)
+			return a.pic(cx, func() string { return a.viewerPreview(cx, im, original) }, core.Contain, "", fillAbs)
 		}},
 		original.picture(),
 	}, original
