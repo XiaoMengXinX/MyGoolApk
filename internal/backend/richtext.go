@@ -535,6 +535,22 @@ func richTextPlain(spans []RichSpan) string {
 	return text.String()
 }
 
+// WithoutPicturePlaceholder drops the "[图片]" a nested reply's text holds
+// for its pictures.
+func WithoutPicturePlaceholder(spans []RichSpan) []RichSpan {
+	out := make([]RichSpan, 0, len(spans))
+	for _, sp := range spans {
+		if sp.Kind == SpanText {
+			sp.Text = strings.ReplaceAll(sp.Text, "[图片]", "")
+			if sp.Text == "" {
+				continue
+			}
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
 // normalizeRichSpans trims the edges of a message and keeps at most one
 // line break between two lines of text, as normalizeAPILines does.
 func normalizeRichSpans(spans []RichSpan) []RichSpan {

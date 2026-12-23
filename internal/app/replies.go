@@ -96,7 +96,7 @@ func (d *detail) replyRow(cx *core.Scope, get func() backend.Reply, class string
 					r := get()
 					rich, text := r.Rich, r.Content
 					if len(r.Images) > 0 {
-						rich, text = withoutPicturePlaceholder(r.Rich), replyText(r)
+						rich, text = backend.WithoutPicturePlaceholder(r.Rich), replyText(r)
 					}
 					if len(rich) == 0 && text != "" {
 						rich = []backend.RichSpan{{Kind: backend.SpanText, Text: text}}
@@ -451,7 +451,7 @@ func (d *detail) threadBox(cx *core.Scope, get func() backend.Reply) core.Node {
 				if len(c.Images) > 0 {
 					// The server writes "[图片]" where the pictures go; they show
 					// under the text.
-					body = withoutPicturePlaceholder(body)
+					body = backend.WithoutPicturePlaceholder(body)
 				}
 				return append(spans, body...), ""
 			}
@@ -946,22 +946,6 @@ func (d *detail) openFavorite() {
 		feed.Favorited, feed.Stats.Favorites = status.Favorited, status.Count
 		d.feed.Set(feed)
 	})
-}
-
-// withoutPicturePlaceholder drops the "[图片]" a nested reply's text holds
-// for its pictures.
-func withoutPicturePlaceholder(spans []backend.RichSpan) []backend.RichSpan {
-	out := make([]backend.RichSpan, 0, len(spans))
-	for _, sp := range spans {
-		if sp.Kind == backend.SpanText {
-			sp.Text = strings.ReplaceAll(sp.Text, "[图片]", "")
-			if sp.Text == "" {
-				continue
-			}
-		}
-		out = append(out, sp)
-	}
-	return out
 }
 
 // threadPictures are the count pictures of a nested reply, small and square,

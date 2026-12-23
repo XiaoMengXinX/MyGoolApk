@@ -825,7 +825,10 @@ func (a *App) feedStats(cx *core.Scope, get func() backend.Feed) core.Node {
 		Children: []core.Node{
 			like,
 			button(&symbols.Comment, "text-on-surface-variant", "查看评论", func() int { return get().Stats.Comments }, func() { a.openFeedComments(get()) }),
-			button(&symbols.Share, "text-on-surface-variant", "分享帖子", func() int { return get().Stats.Forwards }, func() { a.shareFeed(get()) }),
+			// A comment has no page of its own to share.
+			core.Show{When: func() bool { return get().ReplyID == "" }, Then: func(*core.Scope) core.Node {
+				return button(&symbols.Share, "text-on-surface-variant", "分享帖子", func() int { return get().Stats.Forwards }, func() { a.shareFeed(get()) })
+			}},
 		}}
 }
 

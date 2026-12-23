@@ -189,7 +189,7 @@ type App struct {
 	backupFlow     *core.Signal[*backupFlow]
 	favoriting     *core.Signal[*favoriting]
 	// cardShare shares the post whose card's share button was pressed;
-	// cardLiking holds the posts whose like a card is sending.
+	// cardLiking holds the cards, by EntryID, whose like a card is sending.
 	cardShare  *shareSheet
 	cardLiking map[string]bool
 	// collectionCheck is set while the server says whether there is

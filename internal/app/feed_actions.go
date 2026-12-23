@@ -10,15 +10,21 @@ import (
 // toggleCardLike likes a post from its card, or takes the like back, and
 // updates every list that shows it.
 func (a *App) toggleCardLike(f backend.Feed) {
-	if a.cardLiking[f.ID] || !a.requireLogin() {
+	id := f.EntryID()
+	if a.cardLiking[id] || !a.requireLogin() {
 		return
 	}
-	a.cardLiking[f.ID] = true
+	a.cardLiking[id] = true
 	liked := !f.Liked
 	diaglog.Infof("feed card: like=%t", liked)
-	backgroundOn(a.cx, func(ctx context.Context) (int, error) { return a.backend.SetFeedLike(ctx, f.ID, liked) },
+	backgroundOn(a.cx, func(ctx context.Context) (int, error) {
+		if f.ReplyID != "" {
+			return a.backend.SetReplyLike(ctx, f.ReplyID, liked)
+		}
+		return a.backend.SetFeedLike(ctx, f.ID, liked)
+	},
 		func(likes int, err error) {
-			delete(a.cardLiking, f.ID)
+			delete(a.cardLiking, id)
 			if err != nil {
 				a.notice("点赞失败：" + err.Error())
 				return

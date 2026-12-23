@@ -533,3 +533,17 @@ func TestSeparateContentPaginatesWithoutRefetchingHead(t *testing.T) {
 		t.Fatalf("got %d requests, want the parent and two content pages", requests)
 	}
 }
+
+func TestReplyCardKeepsTheComment(t *testing.T) {
+	entries := entriesFromObjects([]map[string]any{{
+		"entityType": "feed_reply", "id": "103", "fid": "201", "message": "看图[图片]", "pic": "http://image.coolapk.com/feed/a.jpg",
+		"likenum": "12", "replynum": "5", "userAction": map[string]any{"like": "1"},
+	}})
+	if len(entries) != 1 || entries[0].ID != "reply:103" {
+		t.Fatalf("entries = %+v", entries)
+	}
+	f := entries[0].Feed
+	if f.ID != "201" || f.ReplyID != "103" || !f.Liked || f.Stats.Likes != 12 || f.Stats.Comments != 5 || len(f.Images) != 1 || f.Content != "看图" {
+		t.Errorf("card = %+v", f)
+	}
+}

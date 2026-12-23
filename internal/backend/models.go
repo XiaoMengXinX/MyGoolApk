@@ -452,6 +452,8 @@ type Feed struct {
 	// TargetReplies are the comment threads returned for the reply addressed by a detail link.
 	TargetReplies []Reply
 	ID            string
+	// ReplyID is the comment a PostComment card shows; ID is the post it is on.
+	ReplyID string
 	// FromAPI is the list request the server says the post came from
 	// (extra_fromApi); the detail request names it back.
 	FromAPI string
@@ -522,6 +524,14 @@ type FeedChange struct {
 	Time    time.Time
 	History bool
 	Private bool
+}
+
+// EntryID identifies the feed's row in a list, where comments on one post have rows of their own.
+func (f Feed) EntryID() string {
+	if f.ReplyID != "" {
+		return "reply:" + f.ReplyID
+	}
+	return f.ID
 }
 
 // ShareLabel is the post type used after the author's name.

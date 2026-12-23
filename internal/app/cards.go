@@ -196,7 +196,7 @@ func (a *App) feedChanged(f backend.Feed) {
 			return r
 		})
 	}
-	key := entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID})
+	key := entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.EntryID()})
 	for _, l := range a.lists {
 		l.p.update(key, func(e backend.PageEntry) backend.PageEntry {
 			if e.Feed != nil {

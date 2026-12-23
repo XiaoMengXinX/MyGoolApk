@@ -142,7 +142,7 @@ func feedPrice(f *backend.Feed) string {
 
 // writeFeedSummary writes a post as a list shows it.
 func writeFeedSummary(d *doc, f *backend.Feed) {
-	d.line("### [%s %s](%s)", f.ShareLabel(), f.ID, feedURL(f.ID, ""))
+	d.line("### [%s %s](%s)", f.ShareLabel(), f.ID, feedURL(f.ID, f.ReplyID))
 	d.line("%s", joinParts(authorLabel(f.Author), formatTime(f.PublishedAt), f.Source, targetLabel(f.Target)))
 	if f.Title != "" {
 		d.line("**%s**", f.Title)

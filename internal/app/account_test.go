@@ -3,16 +3,30 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"app/internal/backend"
 )
 
-type accountRepliesBackend struct{ *fakeBackend }
+type accountRepliesBackend struct {
+	*fakeBackend
+	opened, liked *string
+}
+
+func (b accountRepliesBackend) FeedDetail(ctx context.Context, q backend.FeedDetailQuery) (backend.Feed, error) {
+	*b.opened = q.ID + "?rid=" + q.ReplyID
+	return b.fakeBackend.FeedDetail(ctx, q)
+}
+
+func (b accountRepliesBackend) SetReplyLike(_ context.Context, id string, _ bool) (int, error) {
+	*b.liked = id
+	return 13, nil
+}
 
 func (b accountRepliesBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
 	if q.URL == backend.RepliesToMeURL {
-		f := backend.Feed{ID: "201", Kind: backend.PostComment, Content: "这是收到的回复"}
+		f := backend.Feed{ID: "201", ReplyID: "101", Kind: backend.PostComment, Content: "这是收到的回复", Stats: backend.Stats{Likes: 12, Comments: 5}}
 		return backend.PageEntriesResult{Entries: []backend.PageEntry{{Kind: backend.EntryFeed, ID: "reply:101", Feed: &f}}}, nil
 	}
 	return b.fakeBackend.PageEntries(ctx, q)
@@ -21,7 +35,8 @@ func (b accountRepliesBackend) PageEntries(ctx context.Context, q backend.PageQu
 func TestMyRepliesOpensReceivedRepliesTab(t *testing.T) {
 	b := newFakeBackend()
 	b.uid = "10"
-	app := start(t, accountRepliesBackend{b})
+	var opened, liked string
+	app := start(t, accountRepliesBackend{b, &opened, &liked})
 	app.Press("role:tab 我的")
 	settle(app)
 	app.Press("role:button 我的回复")
@@ -30,6 +45,19 @@ func TestMyRepliesOpensReceivedRepliesTab(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:这是收到的回复") {
 		t.Fatalf("received replies are missing:\n%s", app.Dump())
+	}
+	// The home page under this one holds cards too.
+	press := func(button string) {
+		app.Press(fmt.Sprintf("%s >> nth=%d", button, len(app.Query(button))-1))
+		settle(app)
+	}
+	press("role:button 点赞")
+	if liked != "101" || !shows(app, "text:13") || !shows(app, "text:5") {
+		t.Fatalf("liked %q, want comment 101 with its new count:\n%s", liked, app.Dump())
+	}
+	press("role:button 查看帖子")
+	if opened != "201?rid=101" {
+		t.Fatalf("opened %q, want post 201 at comment 101", opened)
 	}
 }
 

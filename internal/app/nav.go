@@ -38,7 +38,8 @@ const (
 
 func (a *App) push(kind, id string) { a.nav.Push(route{kind: kind, id: id}) }
 
-// openFeed shows a post, starting from what its card already shows.
+// openFeed shows a post, starting from what its card already shows. The card
+// of a comment opens the post at the comment.
 func (a *App) openFeed(f backend.Feed) { a.pushFeed(f, false) }
 
 // openFeedComments shows a post at its comments.
@@ -47,7 +48,9 @@ func (a *App) openFeedComments(f backend.Feed) { a.pushFeed(f, true) }
 // openFeedReply shows a post at one of its comments, as a notice's link does.
 func (a *App) openFeedReply(f backend.Feed, replyID string) { a.pushFeedAt(f, true, replyID) }
 
-func (a *App) pushFeed(f backend.Feed, comments bool) { a.pushFeedAt(f, comments, "") }
+func (a *App) pushFeed(f backend.Feed, comments bool) {
+	a.pushFeedAt(f, comments || f.ReplyID != "", f.ReplyID)
+}
 
 func (a *App) pushFeedAt(f backend.Feed, comments bool, replyID string) {
 	if f.ID == "" {

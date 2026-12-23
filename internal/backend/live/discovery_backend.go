@@ -760,11 +760,11 @@ func entriesFromObjects(objects []map[string]any) []backend.PageEntry {
 			}
 			return
 		case "feed_reply":
-			// A comment of the account's own lists shows as the post it is on,
-			// which it opens.
-			if f := replyAsFeed(o); f.ID != "" && !seen["reply:"+apiID(o)] {
-				seen["reply:"+apiID(o)] = true
-				entries = append(entries, backend.PageEntry{Kind: backend.EntryFeed, ID: "reply:" + apiID(o), Feed: &f})
+			// A comment of the account's own lists shows as a card that opens
+			// the post at the comment.
+			if f := replyAsFeed(o); f.ID != "" && !seen[f.EntryID()] {
+				seen[f.EntryID()] = true
+				entries = append(entries, backend.PageEntry{Kind: backend.EntryFeed, ID: f.EntryID(), Feed: &f})
 			}
 			return
 		case "card":
@@ -872,18 +872,19 @@ func (b *coolapkBackend) myList(ctx context.Context, q backend.PageQuery) (backe
 	}, nil
 }
 
-// replyAsFeed reads a comment as a card of the post it is on: its author,
-// time and text, and the post's id.
+// replyAsFeed reads a comment as a card of the post it is on: the comment's
+// author, time, content and counts, and the post's id.
 func replyAsFeed(o map[string]any) backend.Feed {
-	f := backend.Feed{ID: firstAPIString(o, "fid", "feedid"), Kind: backend.PostComment}
-	f.Author = backend.Author{
-		ID:        firstAPIString(o, "uid"),
-		Name:      firstAPIString(o, "username"),
-		AvatarURL: normalizeCoolapkImage(firstAPIString(o, "userAvatar")),
+	r := replyFromObject(o)
+	if len(r.Images) > 0 {
+		r.Content = strings.TrimSpace(strings.ReplaceAll(r.Content, "[图片]", ""))
+		r.Rich = backend.WithoutPicturePlaceholder(r.Rich)
 	}
-	f.PublishedAt = apiTime(o, "dateline")
-	f.Content, f.Rich = backend.RichTextFromAPI(firstAPIString(o, "message"))
-	return f
+	return backend.Feed{
+		ID: firstAPIString(o, "fid", "feedid"), ReplyID: r.ID, Kind: backend.PostComment,
+		Author: r.Author, PublishedAt: r.CreatedAt, Content: r.Content, Rich: r.Rich, Images: r.Images,
+		Liked: r.Liked, Stats: backend.Stats{Likes: r.Likes, Comments: r.ChildrenTotal},
+	}
 }
 
 // countText is a count the server gives, with its unit, or nothing for none.
