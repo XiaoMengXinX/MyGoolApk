@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -209,4 +210,49 @@ func TestBigCoverDesktopFitsTallPicturesInTheWindow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// iOS keeps the badges over the row of pictures, so they have to move with it.
+func TestBigCoverBadgesFollowTheirPictureOnIOS(t *testing.T) {
+	images := []backend.Image{
+		{URL: "https://image.coolapk.com/feed/a-livepic.jpg", Width: 1200, Height: 900},
+		{URL: "https://image.coolapk.com/feed/b-livepic.jpg", Width: 1200, Height: 900},
+	}
+	store := newImageStore(t.TempDir(), "")
+	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+	})
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, images: store}
+		return a.bigCoverImages(cx, func() []backend.Image { return images }, len(images))
+	}, nsgotest.Size(360, 720), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}), nsgotest.ManualFrames())
+	const gallery = "id:big-cover-gallery"
+	width := app.Find(gallery).Frame.Size.Width
+	check := func(moved core.Points) {
+		t.Helper()
+		badges := app.QueryMounted("text:实况")
+		if len(badges) != len(images) {
+			t.Fatalf("%d live badges, want %d:\n%s", len(badges), len(images), app.Dump())
+		}
+		for i, badge := range badges {
+			if x, want := translation(badge), core.Points(i)*width-moved; absPoints(x-want) > 1 {
+				t.Errorf("badge %d moved by %v, want %v", i, x, want)
+			}
+		}
+	}
+	check(0)
+	at := core.Point{X: width / 2, Y: 100}
+	finger := app.Touch(gallery, at)
+	finger.Move(core.Point{X: at.X - 12, Y: at.Y})
+	finger.Move(core.Point{X: at.X - 90, Y: at.Y})
+	check(90)
+	finger.Lift()
+}
+
+// translation is how far animated values move v sideways, with the views around it.
+func translation(v *nsgotest.View) (x core.Points) {
+	for ; v != nil; v = v.Parent {
+		x += v.Animated.TranslateX
+	}
+	return x
 }

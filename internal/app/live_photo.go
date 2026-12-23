@@ -18,7 +18,7 @@ const (
 	livePhotoFailed
 )
 
-func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoomed, menuOpen func() bool) (func(int) core.Node, core.Node) {
+func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoomed, menuOpen func() bool) (video func(int) core.Node, control func() core.Node) {
 	stage := core.NewSignal(cx, livePhotoIdle)
 	enabled := core.NewSignal(cx, true)
 	start := func() { stage.Set(livePhotoLoading) }
@@ -55,7 +55,7 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 		diaglog.Warnf("live photo playback: %v", err)
 		stage.Set(livePhotoFailed)
 	}
-	video := func(index int) core.Node {
+	video = func(index int) core.Node {
 		cover := v.images[index].URL
 		if !isLivePhoto(cover) {
 			return core.Group{}
@@ -125,32 +125,34 @@ func (a *App) viewerLivePhoto(cx *core.Scope, v *viewer, current func() int, zoo
 			},
 		}
 	}
-	control := actionPopup(core.PlaceBottom, core.AlignStart, "实况",
-		menuTrigger{face: photoBadge("实况", core.Dynamic(func(*core.Scope) core.Node {
-			glyph := &symbols.MotionPhotosOff
-			if enabled.Get() {
-				glyph = &symbols.MotionPhotosOn
-			}
-			return icon(glyph, 14, "text-white")
-		}), core.View{Style: core.Style{Width: core.Pt(14), Height: core.Pt(14),
-			Transform: core.Transform{Rotate: 90}}, Children: []core.Node{icon(&symbols.ChevronRight, 14, "text-white")}})},
-		core.Dynamic(func(*core.Scope) core.Node {
-			if !enabled.Get() {
-				return popupAction(&symbols.MotionPhotosOn, "开启实况", func() { enabled.Set(true) })
-			}
-			return core.Group{
-				popupAction(&symbols.MotionPhotosOff, "关闭实况", func() { enabled.Set(false) }),
-				core.Dynamic(func(*core.Scope) core.Node {
-					if active() {
-						return popupAction(&symbols.Close, "取消播放", stop)
-					}
-					if stage.Get() == livePhotoFailed {
-						return popupAction(&symbols.Replay, "重试播放", start)
-					}
-					return popupAction(&symbols.Replay, "重新播放", start)
-				}),
-			}
-		}),
-	)
+	control = func() core.Node {
+		return actionPopup(core.PlaceBottom, core.AlignStart, "实况",
+			menuTrigger{face: photoBadge("实况", core.Dynamic(func(*core.Scope) core.Node {
+				glyph := &symbols.MotionPhotosOff
+				if enabled.Get() {
+					glyph = &symbols.MotionPhotosOn
+				}
+				return icon(glyph, 14, "text-white")
+			}), core.View{Style: core.Style{Width: core.Pt(14), Height: core.Pt(14),
+				Transform: core.Transform{Rotate: 90}}, Children: []core.Node{icon(&symbols.ChevronRight, 14, "text-white")}})},
+			core.Dynamic(func(*core.Scope) core.Node {
+				if !enabled.Get() {
+					return popupAction(&symbols.MotionPhotosOn, "开启实况", func() { enabled.Set(true) })
+				}
+				return core.Group{
+					popupAction(&symbols.MotionPhotosOff, "关闭实况", func() { enabled.Set(false) }),
+					core.Dynamic(func(*core.Scope) core.Node {
+						if active() {
+							return popupAction(&symbols.Close, "取消播放", stop)
+						}
+						if stage.Get() == livePhotoFailed {
+							return popupAction(&symbols.Replay, "重试播放", start)
+						}
+						return popupAction(&symbols.Replay, "重新播放", start)
+					}),
+				}
+			}),
+		)
+	}
 	return video, control
 }

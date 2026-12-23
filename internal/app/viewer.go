@@ -263,14 +263,15 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		return true
 	}
 	pages := make([]core.Node, len(v.images))
+	built := func(i int) bool {
+		return width.Get() > 0 && (max(i-current.Get(), current.Get()-i) <= 1 || max(i-near.Get(), near.Get()-i) <= 1)
+	}
 	for i := range v.images {
 		i := i
 		item := v.images[i]
 		im := item.Image
 		pages[i] = core.Show{
-			When: func() bool {
-				return width.Get() > 0 && (max(i-current.Get(), current.Get()-i) <= 1 || max(i-near.Get(), near.Get()-i) <= 1)
-			},
+			When: func() bool { return built(i) },
 			Then: func(cx *core.Scope) core.Node {
 				var zoom core.Ref
 				zp := &zoomPage{ref: &zoom, scale: 1}
@@ -379,6 +380,10 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	if slide != nil {
 		row = slide.row(pages, selectPage)
 		row.PanActivation = core.PanActivation{ActiveOffsetX: core.DefaultPanSlop, FailOffsetY: swipeActivation.FailOffsetY}
+		if len(pages) == 1 {
+			// The picture stays, and its badges with it.
+			row.PanValues = core.AnimatedXY{}
+		}
 		follow, pan := row.StyleFunc, row.OnPan
 		row.StyleFunc = func() core.Style {
 			if zoomed.Get() || len(pages) == 1 {
@@ -452,6 +457,16 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		OnScrollDragStart: func(core.ScrollEvent) { noteFrameActivity() },
 		OnScrollEnd:       func(e core.ScrollEvent) { reportPage(e, true) },
 		Children:          []core.Node{row},
+	}
+	// shift is the row's translation, which the badges over the pictures follow.
+	var shift func() core.AnimatedNode
+	if slide != nil {
+		shift = slide.shift.Get
+	} else {
+		offset := core.NewAnimatedValue(cx, 0)
+		paged.OffsetValues = core.AnimatedXY{X: offset}
+		moved := core.Mul(offset, core.Constant(-1))
+		shift = func() core.AnimatedNode { return moved }
 	}
 	if cx.Env().OS() == core.OSAndroid {
 		flicks := newFlickPager()
@@ -710,21 +725,31 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			a.shareImage(cx, held)
 		}),
 	))
+	pageBadges := func(cx *core.Scope, i int) core.Node {
+		im := v.images[i].Image
+		follow := overPage(cx, width, i, shift)
+		return core.View{PointerEvents: core.PointerEventsBoxNone,
+			AccessibilityElementsHidden: func() bool { return current.Get() != i },
+			Style:                       core.Style{Position: core.Absolute, Right: core.Pt(8), Direction: core.Row, Gap: 4, AlignItems: core.AlignStart},
+			StyleFunc: func() core.Style {
+				viewport := core.Size{Width: width.Get(), Height: height.Get()}
+				size := viewerImageSize(im, viewport)
+				insets := cx.Env().SafeArea()
+				return core.Style{Left: core.Pt(max(insets.Left, (viewport.Width-size.Width)/2) + 8),
+					Top:      core.Pt(max(insets.Top, (viewport.Height-size.Height)/2) + 8),
+					Animated: &core.AnimatedStyle{TranslateX: follow()}}
+			},
+			Children: a.photoBadges(func() backend.Image { return im }, liveControl()),
+		}
+	}
 	badges := core.Show{
 		When: func() bool { return width.Get() > 0 && !zoomed.Get() && !dragging.Get() && !menuOpen.Get() },
 		Then: func(*core.Scope) core.Node {
-			get := func() backend.Image { return v.images[current.Get()].Image }
-			return core.View{PointerEvents: core.PointerEventsBoxNone,
-				Style: core.Style{Position: core.Absolute, Right: core.Pt(8), Direction: core.Row, Gap: 4, AlignItems: core.AlignStart},
-				StyleFunc: func() core.Style {
-					viewport := core.Size{Width: width.Get(), Height: height.Get()}
-					size := viewerImageSize(get(), viewport)
-					insets := cx.Env().SafeArea()
-					return core.Style{Left: core.Pt(max(insets.Left, (viewport.Width-size.Width)/2) + 8),
-						Top: core.Pt(max(insets.Top, (viewport.Height-size.Height)/2) + 8)}
-				},
-				Children: a.photoBadges(get, liveControl),
+			over := make(core.Group, len(v.images))
+			for i := range v.images {
+				over[i] = core.Show{When: func() bool { return built(i) }, Then: func(cx *core.Scope) core.Node { return pageBadges(cx, i) }}
 			}
+			return over
 		},
 	}
 	// Keep this button outside the pager's backdrop tap capture.

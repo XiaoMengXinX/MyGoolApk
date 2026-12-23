@@ -583,6 +583,19 @@ func panViewport(scroll core.Scroll, row core.View) core.View {
 	}
 }
 
+// overPage is the translation of something that lies over page i of a row and
+// moves with it, where shift is the row's. It is laid out in the viewport, not
+// at the page's place in the row, so that iOS does not cull its text.
+func overPage(cx *core.Scope, width *core.Signal[core.Points], i int, shift func() core.AnimatedNode) func() core.AnimatedNode {
+	return core.NewMemoFunc(cx, func() core.AnimatedNode {
+		n := shift()
+		if n == nil {
+			return nil
+		}
+		return core.Add(n, core.Constant(float64(i)*float64(width.Get())))
+	}, nil).Get
+}
+
 // Wide tabs leave the content fixed until the selected page changes. On
 // desktop, route horizontal input to an empty native pager behind the row.
 // Inner lists and carousels still get first choice of their own axis.

@@ -667,9 +667,15 @@ func TestViewerKeepsGlassOutOfItsFade(t *testing.T) {
 	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, OSVersion: core.OSVersion{Major: 27}}), nsgotest.Size(360, 540))
 	app.FastForward(time.Second)
 	for _, sel := range []string{"text:1 / 2", "text:实况"} {
-		for v := app.Find(sel); v != nil; v = v.Parent {
-			if v.Style.Transition.Properties&core.TransitionOpacity != 0 {
-				t.Errorf("%s is under a view that fades", sel)
+		views := app.QueryMounted(sel)
+		if len(views) == 0 {
+			t.Errorf("%s is missing", sel)
+		}
+		for _, v := range views {
+			for ; v != nil; v = v.Parent {
+				if v.Style.Transition.Properties&core.TransitionOpacity != 0 {
+					t.Errorf("%s is under a view that fades", sel)
+				}
 			}
 		}
 	}
@@ -677,5 +683,66 @@ func TestViewerKeepsGlassOutOfItsFade(t *testing.T) {
 	app.Settle()
 	if shows(app, "text:1 / 2") {
 		t.Error("the counter stays over the closing viewer")
+	}
+}
+
+// The badges lie over the pager, so they have to move with their picture.
+func TestViewerBadgesFollowTheirPicture(t *testing.T) {
+	images := []viewerImage{
+		{Image: backend.Image{URL: "https://image.coolapk.com/feed/a-livepic.jpg", Width: 900, Height: 600}},
+		{Image: backend.Image{URL: "https://image.coolapk.com/feed/b-livepic.jpg", Width: 600, Height: 900}},
+		{Image: backend.Image{URL: "https://image.coolapk.com/feed/c.jpg", Width: 600, Height: 900}},
+	}
+	for _, tc := range []struct {
+		name   string
+		os     core.OS
+		images []viewerImage
+		badges int
+	}{
+		{"android", core.OSAndroid, images, 2},
+		{"ios", core.OSIOS, images, 2},
+		{"ios one picture", core.OSIOS, images[:1], 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newImageStore(t.TempDir(), "")
+			store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			})
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				a := &App{cx: cx, viewerShown: core.NewSignal(cx, true), images: store, backend: newFakeBackend(),
+					size: core.NewMemo(cx, func() sizeClass { return compact })}
+				return a.viewerPage(cx, &viewer{images: tc.images})
+			}, nsgotest.Environment(core.Environment{OS: tc.os, Idiom: core.IdiomPhone}), nsgotest.Size(360, 720), nsgotest.ManualFrames())
+			const pager = "id:image-pager"
+			width := app.Find(pager).Frame.Size.Width
+			check := func(moved core.Points) {
+				t.Helper()
+				badges := app.QueryMounted("text:实况")
+				if len(badges) != tc.badges {
+					t.Fatalf("%d live badges, want %d:\n%s", len(badges), tc.badges, app.Dump())
+				}
+				for i, badge := range badges {
+					if x, want := translation(badge), core.Points(i)*width-moved; absPoints(x-want) > 1 {
+						t.Errorf("badge %d moved by %v, want %v", i, x, want)
+					}
+				}
+			}
+			check(0)
+			if tc.os == core.OSAndroid {
+				app.ScrollTo(pager, core.Point{X: width / 4})
+				check(width / 4)
+				return
+			}
+			at := core.Point{X: width / 2, Y: 360}
+			finger := app.Touch("id:image-viewer", at)
+			finger.Move(core.Point{X: at.X - 12, Y: at.Y})
+			finger.Move(core.Point{X: at.X - 90, Y: at.Y})
+			if len(tc.images) == 1 {
+				check(0)
+			} else {
+				check(90)
+			}
+			finger.Lift()
+		})
 	}
 }

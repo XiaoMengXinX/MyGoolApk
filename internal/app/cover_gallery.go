@@ -122,7 +122,18 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 	if !hoverable {
 		var gallery core.Node = pager
 		if sharedBadges {
-			gallery = core.View{Children: []core.Node{pager, coverBadges(func() backend.Image { return get()[at.Get()] })}}
+			over := []core.Node{pager}
+			for i := range count {
+				badges := coverBadges(func() backend.Image { return get()[i] })
+				place, follow := badges.StyleFunc, overPage(cx, width, i, slide.shift.Get)
+				badges.StyleFunc = func() core.Style {
+					style := place()
+					style.Animated = &core.AnimatedStyle{TranslateX: follow()}
+					return style
+				}
+				over = append(over, badges)
+			}
+			gallery = core.View{Style: core.Style{Overflow: core.Hidden}, Children: over}
 		}
 		return column(core.Style{Gap: 8}, "", edgeBackStrip(cx, core.Style{}, gallery), pageIndicators(at.Get, count, nil))
 	}
