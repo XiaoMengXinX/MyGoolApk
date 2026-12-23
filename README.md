@@ -37,9 +37,9 @@
 
 ## 阅读、AI总结与看图
 
-帖子详情会显示AI总结。登录后使用酷安官方AI助手，未登录时长文由`coolapk1s`生成总结，也可以接入自己的OpenAI兼容服务。Markdown正文用原生控件排版，支持表格和代码块。
+较长的帖子会显示AI总结。登录后优先使用酷安官方AI助手，其他情况由`coolapk1s`生成，也可以接入自己的OpenAI兼容服务。Markdown正文用原生控件排版，支持表格和代码块。
 
-评论区支持楼中楼、酷安表情和多种排序，从通知点进来会直接定位到那条评论。酷图按瀑布流排列，看图支持双指缩放、实况照片、HDR和保存原图。
+评论区支持楼中楼、酷安表情和多种排序，从通知点进来会直接定位到那条评论。酷图按瀑布流排列，看图支持双指缩放、实况照片和保存原图，Android 14及以上、iOS和macOS可以显示HDR。
 
 <p align="center">
 <picture>
@@ -57,11 +57,11 @@
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/wide-dark.webp">
-<img src="docs/screenshots/wide.webp" alt="宽屏下并排显示首页和帖子">
+<img src="docs/screenshots/wide.webp" alt="iPad上并排显示首页和帖子">
 </picture>
 </p>
 
-<p align="center"><sub>宽屏：左侧列表，右侧帖子</sub></p>
+<p align="center"><sub>iPad：左侧列表，右侧帖子</sub></p>
 
 <p align="center">
 <picture>
@@ -74,7 +74,7 @@
 
 ## 更多功能
 
-- **外观**：可设置深色模式、主题色和字号。iOS 26和macOS 26及以上支持Liquid Glass，Android支持系统动态取色、毛玻璃和悬浮底栏。
+- **外观**：可设置深色模式、主题色和字号。iOS 26和macOS 26及以上支持Liquid Glass，Android支持悬浮底栏，Android 12及以上还支持系统动态取色和毛玻璃。
 - **互动**：发动态、图文和评论，参与投票和问答，收发私信，查看通知，草稿自动保存。
 - **账号**：支持多账号切换。未登录也能浏览，并在本机关注和收藏。
 - **屏蔽**：按关键词、用户和话题屏蔽内容，规则可存在本机或酷安账号。
@@ -86,7 +86,7 @@
 
 | 平台 | 系统要求 | 安装包 |
 | --- | --- | --- |
-| Android | Android 9及以上 | 手机选`android-arm64.apk`，x86_64设备和模拟器选`android-x64.apk` |
+| Android | Android 9及以上 | 手机选以`android-arm64.apk`结尾的文件，x86_64设备和模拟器选`android-x64.apk` |
 | iOS | iOS 15及以上 | `ios.ipa`，未签名，需要侧载 |
 | macOS | macOS 13及以上 | `macos-universal.dmg` |
 | Windows | 64位系统 | 多数电脑选`windows-x64-setup.exe`，ARM设备选`windows-arm64-setup.exe` |
@@ -104,6 +104,8 @@
 ## 问题反馈
 
 遇到问题请提交[Issue](https://github.com/XiaoMengXinX/MyGoolApk/issues/new/choose)，并附上「设置 → 诊断与反馈」生成的回执码。提交前请看[反馈说明](.github/CONTRIBUTING.md)。
+
+正式版会发送匿名使用统计，并在崩溃后上传崩溃日志，两者都可以在「设置 → 隐私」关闭。关闭「遥测数据」后，诊断日志只能导出为文件，不能上传生成回执码。
 
 ## 说明与许可
 
