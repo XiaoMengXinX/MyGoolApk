@@ -532,12 +532,7 @@ func feedFromObject(object map[string]any) backend.Feed {
 		feed.HistoryLabel = "分享"
 	}
 	if forward := apiObject(object, "forwardSourceFeed"); forward != nil {
-		forwardContent, forwardRich := backend.RichTextFromAPI(firstAPIString(forward, "message"))
-		feed.Forward = &backend.Forward{
-			ID:     apiID(forward),
-			Author: authorFromObject(forward), Content: forwardContent, Rich: forwardRich,
-			Images: imagesFromObject(forward),
-		}
+		feed.Forward = quotedPost(forward)
 	}
 	for _, top := range apiObjects(object, "topReplyRows") {
 		reply := replyFromObject(top)
@@ -547,6 +542,12 @@ func feedFromObject(object map[string]any) backend.Feed {
 	feed.ShowAIAssistant = apiInt(object, "isShowAiAssistant") == 1
 	feed.AIAccessKey = firstAPIString(object, "aiAccessKey")
 	return feed
+}
+
+func quotedPost(object map[string]any) *backend.Forward {
+	content, rich := backend.RichTextFromAPI(firstAPIString(object, "message"))
+	return &backend.Forward{ID: apiID(object), Author: authorFromObject(object), Content: content, Rich: rich,
+		Images: imagesFromObject(object)}
 }
 
 // blocksFromObject reads an article's body: message_raw_output is a JSON

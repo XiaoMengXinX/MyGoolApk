@@ -555,7 +555,11 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s mediaShape, d
 		kids = append(kids, votePreview(cx, func() *backend.Vote { return get().Vote }, open))
 	}
 	if s.fw {
-		kids = append(kids, a.forwardCard(cx, func() *backend.Forward { return get().Forward }))
+		card := a.forwardCard
+		if core.Untracked(cx, get).Kind == backend.PostComment {
+			card = a.quotedPost
+		}
+		kids = append(kids, card(cx, func() *backend.Forward { return get().Forward }))
 	}
 	if len(kids) == 1 {
 		return kids[0]
@@ -753,6 +757,41 @@ func (a *App) linkCard(cx *core.Scope, get func() *backend.Link, detail bool, ca
 		a.openURL(link().URL)
 	}
 	return tap("链接", onPress, style, "bg-surface-container-high", lead, words, icon(&symbols.ChevronRight, 20, "text-on-surface-variant"))
+}
+
+// quotedPost is the post a comment is on, a line or two under the comment.
+func (a *App) quotedPost(cx *core.Scope, get func() *backend.Forward) core.Node {
+	type shape struct{ picture, text bool }
+	fw := func() backend.Forward {
+		if f := get(); f != nil {
+			return *f
+		}
+		return backend.Forward{}
+	}
+	return dynamicShape(cx, func() shape {
+		f := fw()
+		return shape{len(f.Images) > 0, f.Content != "" || len(f.Rich) > 0}
+	}, func(cx *core.Scope, s shape) core.Node {
+		open := func() { a.push(routeFeed, fw().ID) }
+		words := []core.Node{core.Text{ContentFunc: func() string { return "@" + displayName(fw().Author.Name) }, MaxLines: 1,
+			Class: "text-on-surface", Style: textStyle(textSecondary, 500), PointerEvents: core.PointerEventsNone}}
+		if s.text {
+			words = append(words, a.richText(cx, func() ([]backend.RichSpan, string) { f := fw(); return f.Rich, f.Content },
+				richOptions{size: textSecondary, class: "text-on-surface-variant", maxLines: 2, press: open}))
+		}
+		var kids []core.Node
+		if s.picture {
+			kids = append(kids, a.clippedPicFrom(cx, func() string {
+				if f := fw(); len(f.Images) > 0 {
+					return thumbURL(f.Images[0], thumbSquare)
+				}
+				return ""
+			}, 48, 48, 8))
+		}
+		kids = append(kids, column(fill.Merge(core.Style{Gap: 2, MinWidth: core.Pt(0)}), "", words...))
+		return pressFeedCard(cx, core.View{Class: "bg-surface-container-high",
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 12), Gap: 10, CornerRadius: 12}, Children: kids}, "查看原帖", open)
+	})
 }
 
 func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward) core.Node {

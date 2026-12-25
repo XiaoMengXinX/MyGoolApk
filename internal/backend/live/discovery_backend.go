@@ -873,15 +873,20 @@ func (b *coolapkBackend) myList(ctx context.Context, q backend.PageQuery) (backe
 }
 
 // replyAsFeed reads a comment as a card of the post it is on: the comment's
-// author, time, content and counts, and the post's id.
+// author, time, content and counts, and the post, quoted.
 func replyAsFeed(o map[string]any) backend.Feed {
 	r := replyFromObject(o)
 	if len(r.Images) > 0 {
 		r.Content = strings.TrimSpace(strings.ReplaceAll(r.Content, "[图片]", ""))
 		r.Rich = backend.WithoutPicturePlaceholder(r.Rich)
 	}
+	var post *backend.Forward
+	if feed := apiObject(o, "feed"); feed != nil {
+		post = quotedPost(feed)
+	}
 	return backend.Feed{
-		ID: firstAPIString(o, "fid", "feedid"), ReplyID: r.ID, Kind: backend.PostComment,
+		Forward: post,
+		ID:      firstAPIString(o, "fid", "feedid"), ReplyID: r.ID, Kind: backend.PostComment,
 		Author: r.Author, PublishedAt: r.CreatedAt, Content: r.Content, Rich: r.Rich, Images: r.Images,
 		Liked: r.Liked, Stats: backend.Stats{Likes: r.Likes, Comments: r.ChildrenTotal},
 	}

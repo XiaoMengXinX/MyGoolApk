@@ -547,3 +547,16 @@ func TestReplyCardKeepsTheComment(t *testing.T) {
 		t.Errorf("card = %+v", f)
 	}
 }
+
+func TestReplyQuotesItsPost(t *testing.T) {
+	f := replyAsFeed(map[string]any{"entityType": "feed_reply", "id": "618", "fid": "744", "message": "测试", "feed": map[string]any{
+		"id": "744", "uid": "19", "username": "作者", "message": "<a href=\"/t/话题\">#话题#</a> 原帖正文", "pic": "http://image.coolapk.com/feed/a.jpg", "url": "/feed/744"}})
+	post := f.Forward
+	if post == nil || post.ID != "744" || post.Author.ID != "19" || post.Author.Name != "作者" ||
+		post.Content != "#话题# 原帖正文" || len(post.Images) != 1 {
+		t.Fatalf("quoted post = %+v", post)
+	}
+	if f := replyAsFeed(map[string]any{"id": "618", "fid": "744", "message": "测试"}); f.Forward != nil {
+		t.Fatalf("a reply without its post quotes %+v", f.Forward)
+	}
+}

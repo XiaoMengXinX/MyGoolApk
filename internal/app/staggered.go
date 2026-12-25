@@ -596,7 +596,9 @@ func cardHeight(f *backend.Feed, wide core.Points) core.Points {
 				h += core.Points(len(vote.Options)) * (44 + 8)
 			}
 		}
-		if fw := f.Forward; fw != nil {
+		if fw := f.Forward; fw != nil && f.Kind == backend.PostComment {
+			h += 12 + 16 + zoomed(lineHeight(textSecondary)) + 2 + estimatedTextHeight(fw.Content, inner-24, textSecondary, lineHeight(textSecondary), 2)
+		} else if fw != nil {
 			h += 12 + 24 + zoomed(lineHeight(textSecondary)) + 8 + estimatedTextHeight(fw.Content, inner-24, textSecondary, lineHeight(textSecondary), 4)
 			if n := len(fw.Images); n > 0 {
 				h += 8 + core.Points((n+2)/3)*(inner-24)/3

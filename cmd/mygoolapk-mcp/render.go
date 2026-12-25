@@ -175,7 +175,11 @@ func writeFeedSummary(d *doc, f *backend.Feed) {
 		d.line("回答的问题：%s（ID %s）", f.Question.Title, f.Question.ID)
 	}
 	if f.Forward != nil {
-		d.line("> 转发 %s：%s", authorLabel(f.Forward.Author), oneLine(richMarkdown(f.Forward.Rich, f.Forward.Content)))
+		label := "转发"
+		if f.Kind == backend.PostComment {
+			label = "原帖"
+		}
+		d.line("> %s %s：%s", label, authorLabel(f.Forward.Author), oneLine(richMarkdown(f.Forward.Rich, f.Forward.Content)))
 	}
 	d.line("%s", statsLine(f.Stats))
 	if r := f.HotReply; r != nil {

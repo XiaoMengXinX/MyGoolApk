@@ -144,7 +144,8 @@ func (b profileTabsBackend) User(ctx context.Context, uid string) (backend.UserP
 
 func (b profileTabsBackend) UserEntries(ctx context.Context, uid string, kind backend.UserFeedKind, q backend.PageQuery) (backend.PageEntriesResult, error) {
 	if kind == backend.UserFeedReplies {
-		f := backend.Feed{ID: "4", Kind: backend.PostComment, Content: "主页里的回复"}
+		f := backend.Feed{ID: "4", Kind: backend.PostComment, ReplyID: "2", Content: "主页里的回复",
+			Forward: &backend.Forward{ID: "7", Author: backend.Author{ID: "12", Name: "原帖作者"}, Content: "被回复的原帖"}}
 		return backend.PageEntriesResult{Entries: []backend.PageEntry{{ID: "reply:2", Kind: backend.EntryFeed, Feed: &f}}}, nil
 	}
 	if kind == backend.UserFeedCollections {
@@ -181,6 +182,9 @@ func TestProfileShowsServerHomeAndReplies(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:主页里的回复") {
 		t.Fatal("the replies tab did not show the account's replies")
+	}
+	if !shows(app, "text:@原帖作者") || !shows(app, "text:被回复的原帖") {
+		t.Fatalf("the reply does not quote its post:\n%s", app.Dump())
 	}
 }
 
