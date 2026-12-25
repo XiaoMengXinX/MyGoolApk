@@ -15,6 +15,21 @@ import (
 	"testing"
 )
 
+func TestQRCodeImagesDecode(t *testing.T) {
+	for i := range 500 {
+		sum := sha256.Sum256([]byte{byte(i), byte(i >> 8)})
+		pair := draftPair{addresses: []netip.AddrPort{netip.MustParseAddrPort("192.168.1.5:12345"), netip.MustParseAddrPort("[fd12::2]:12345")},
+			token: base64.RawURLEncoding.EncodeToString(sum[:]), fingerprint: sum}
+		png, err := qrCodePNG(pair.code())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, err := qrCodeFromImage(png); err != nil || code != pair.code() {
+			t.Fatalf("code %d decodes as %q: %v", i, code, err)
+		}
+	}
+}
+
 func TestDraftTransferKeepsImages(t *testing.T) {
 	ctx := context.Background()
 	source, receiver := t.TempDir(), t.TempDir()

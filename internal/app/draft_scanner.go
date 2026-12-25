@@ -304,6 +304,10 @@ func qrCodeFromImage(data []byte) (string, error) {
 	}
 	result, err := qrcode.NewQRCodeReader().Decode(bitmap, map[gozxing.DecodeHintType]any{gozxing.DecodeHintType_TRY_HARDER: true})
 	if err != nil {
+		// The detector misplaces the grid of about one clean code in a hundred, which this mode reads by its modules.
+		result, err = qrcode.NewQRCodeReader().Decode(bitmap, map[gozxing.DecodeHintType]any{gozxing.DecodeHintType_PURE_BARCODE: true})
+	}
+	if err != nil {
 		return "", err
 	}
 	if result.GetText() == "" {
