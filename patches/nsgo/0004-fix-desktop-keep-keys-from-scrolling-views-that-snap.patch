@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Fri, 25 Dec 2026 19:03:43 +0800
+Subject: [PATCH] fix(desktop): keep keys from scrolling views that snap off
+ their points
+
+---
+ changelog.d/key-scroll-snapping.md            |  3 +
+ internal/platform/linux/scroll.go             |  3 +-
+ .../platform/macos/keyscroll_native_test.go   | 71 +++++++++++++++++++
+ internal/platform/macos/scroll.go             |  3 +-
+ internal/platform/windows/scroll.go           |  3 +-
+ 5 files changed, 80 insertions(+), 3 deletions(-)
+ create mode 100644 changelog.d/key-scroll-snapping.md
+ create mode 100644 internal/platform/macos/keyscroll_native_test.go
+
+diff --git a/changelog.d/key-scroll-snapping.md b/changelog.d/key-scroll-snapping.md
+new file mode 100644
+index 000000000..93017bfb0
+--- /dev/null
++++ b/changelog.d/key-scroll-snapping.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Leave pages and snapping scroll views where they rest when arrow or page keys scroll on desktops. (by @XiaoMengXinX)
+diff --git a/internal/platform/linux/scroll.go b/internal/platform/linux/scroll.go
+index 1c3a2ac72..cc3cb6bd4 100644
+--- a/internal/platform/linux/scroll.go
++++ b/internal/platform/linux/scroll.go
+@@ -465,7 +465,8 @@ func scrollAxisMetrics(v *view, horizontal bool, basePt driver.Point) (lo, hi, b
+ // nsgo:allow-duplicate Linux and Windows views are distinct types; canKeyScrollView checks axis limits.
+ func canKeyScrollView(v *view, horizontal bool, sign driver.Points) bool {
+ 	c := v.scrollConfig()
+-	if c.Behavior.NoScroll {
++	// A key would leave a view that snaps between its points.
++	if c.Behavior.NoScroll || c.Behavior.Snaps() {
+ 		return false
+ 	}
+ 	if !c.Zooms() && horizontal && !c.Horizontal {
+diff --git a/internal/platform/macos/keyscroll_native_test.go b/internal/platform/macos/keyscroll_native_test.go
+new file mode 100644
+index 000000000..561a9ec4f
+--- /dev/null
++++ b/internal/platform/macos/keyscroll_native_test.go
+@@ -0,0 +1,71 @@
++//go:build darwin && !ios
++
++package macos
++
++import (
++	"testing"
++
++	"github.com/ebitengine/purego/objc"
++
++	"github.com/nsgo-dev/nsgo/internal/driver"
++	"github.com/nsgo-dev/nsgo/internal/platform/apple"
++)
++
++// Keys scroll the list on a page and leave the pages alone, with nowhere to go on the list too.
++func TestKeyScrollSkipsSnappingViews(t *testing.T) {
++	onMain(func() {
++		loadAppKit()
++		const width, height = 300, 200
++		window := objc.ID(classWindow).Send(selAlloc).Send(
++			sel("initWithContentRect:styleMask:backing:defer:"),
++			apple.Rect(40, 40, width, height), uint(0), uint(2), false,
++		)
++		window.Send(sel("setReleasedWhenClosed:"), false)
++		s := newSurface(Options{Width: width, Height: height}, false)
++		s.window = window
++		window.Send(sel("setContentView:"), s.native)
++		defer func() {
++			s.close()
++			window.Send(sel("close"))
++			window.Send(selRelease)
++			delete(views, s.native)
++			s.native.Send(selRelease)
++		}()
++		style := driver.DefaultViewStyle
++		frame := driver.Bounds{Size: driver.Size{Width: width, Height: height}}
++		pages := driver.ScrollConfig{Horizontal: true, ZoomScale: 1, Behavior: driver.ScrollBehavior{Paging: true}}
++		list := driver.ScrollConfig{ZoomScale: 1}
++		s.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{
++			{Kind: driver.ItemCreate, ID: 1, View: driver.KindView},
++			{Kind: driver.ItemFrame, ID: 1, Frame: frame},
++			{Kind: driver.ItemViewStyle, ID: 1, ViewStyle: &style},
++			{Kind: driver.ItemCreate, ID: 2, View: driver.KindScroll},
++			{Kind: driver.ItemInsert, ID: 2, Parent: 1},
++			{Kind: driver.ItemFrame, ID: 2, Frame: frame},
++			{Kind: driver.ItemViewStyle, ID: 2, ViewStyle: &style},
++			{Kind: driver.ItemScrollConfig, ID: 2, Payload: &pages},
++			{Kind: driver.ItemCreate, ID: 3, View: driver.KindScroll},
++			{Kind: driver.ItemInsert, ID: 3, Parent: 2},
++			{Kind: driver.ItemFrame, ID: 3, Frame: frame},
++			{Kind: driver.ItemViewStyle, ID: 3, ViewStyle: &style},
++			{Kind: driver.ItemScrollConfig, ID: 3, Payload: &list},
++			{Kind: driver.ItemScrollContent, ID: 3, Size: driver.Size{Width: width, Height: 900}},
++			{Kind: driver.ItemScrollContent, ID: 2, Size: driver.Size{Width: 3 * width, Height: height}},
++		}})
++		row := s.views[3]
++		for _, tc := range []struct {
++			name       string
++			horizontal bool
++			dx, dy     driver.Points
++			want       *view
++		}{
++			{"down", false, 0, 1, row},
++			{"up at the top", false, 0, -1, nil},
++			{"right", true, 1, 0, nil},
++		} {
++			if got := s.keyScrollTargetFrom(row, tc.horizontal, tc.dx, tc.dy); got != tc.want {
++				t.Errorf("%s scrolls %v, want %v", tc.name, got, tc.want)
++			}
++		}
++	})
++}
+diff --git a/internal/platform/macos/scroll.go b/internal/platform/macos/scroll.go
+index bcf987b34..1a34a72d9 100644
+--- a/internal/platform/macos/scroll.go
++++ b/internal/platform/macos/scroll.go
+@@ -1220,7 +1220,8 @@ func (s *surface) keyScroll(event objc.ID) bool {
+ func (s *surface) keyScrollTargetFrom(from *view, horizontal bool, dx, dy driver.Points) *view {
+ 	var chain []*view
+ 	for v := from; v != nil; v = v.up {
+-		if s.alive(v) && v.canScroll(dx, dy) {
++		// A key would leave a view that snaps between its points.
++		if s.alive(v) && !v.sc.config.Behavior.Snaps() && v.canScroll(dx, dy) {
+ 			chain = append(chain, v)
+ 		}
+ 	}
+diff --git a/internal/platform/windows/scroll.go b/internal/platform/windows/scroll.go
+index ea55b0d70..4e69d46ff 100644
+--- a/internal/platform/windows/scroll.go
++++ b/internal/platform/windows/scroll.go
+@@ -474,7 +474,8 @@ func scrollAxisMetrics(v *view, horizontal bool, basePt driver.Point) (lo, hi, b
+ 
+ func canKeyScrollView(v *view, horizontal bool, sign driver.Points) bool {
+ 	c := v.scrollConfig()
+-	if c.Behavior.NoScroll {
++	// A key would leave a view that snaps between its points.
++	if c.Behavior.NoScroll || c.Behavior.Snaps() {
+ 		return false
+ 	}
+ 	if !c.Zooms() && horizontal && !c.Horizontal {
+-- 
+2.54.0 (Apple Git-157)
+
