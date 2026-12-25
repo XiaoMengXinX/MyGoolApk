@@ -164,15 +164,14 @@ func checkViewerBackdropTap(t *testing.T, os core.OS) {
 	t.Helper()
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		cx.SetTheme(newTheme())
-		im := viewerImage{Image: backend.Image{Width: 120, Height: 650}}
+		im := viewerImage{Image: backend.Image{Width: 900, Height: 600}}
 		a := &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }),
 			viewing: core.NewSignal(cx, &viewer{images: []viewerImage{im, im}}), viewerShown: core.NewSignal(cx, true),
 			toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
 		return core.Group{core.View{Style: fill}, a.viewerLayer()}
 	}, nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
 	app.FastForward(time.Second)
-	view := app.Find("image-viewer")
-	at := core.Point{X: 10, Y: view.Frame.Size.Height / 2}
+	at := core.Point{X: 10, Y: 20}
 	drag := app.Touch("image-viewer", at)
 	drag.Move(core.Point{X: 42, Y: at.Y})
 	drag.Move(at)
@@ -440,8 +439,9 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 				}
 				if v.Kind == nsgotest.KindScroll && v.Scroll.MaxZoomScale > 1 {
 					zoomSelector = "view:" + strconv.FormatUint(uint64(v.ID), 10)
-					if v.Content.Width >= v.Frame.Size.Width || v.Content.Height != v.Frame.Size.Height {
-						t.Errorf("long image bounds include its side margins: content=%+v viewport=%+v", v.Content, v.Frame.Size)
+					ratio := core.Points(im.Height) / core.Points(width)
+					if want := min(v.Frame.Size.Width, postPicturesWidth); v.Content.Width != want || absPoints(v.Content.Height-want*ratio) > 1 {
+						t.Errorf("long image does not fill the width: content=%+v viewport=%+v", v.Content, v.Frame.Size)
 					}
 				}
 				for _, child := range v.Children {
@@ -466,6 +466,121 @@ func TestViewerShowsLongOriginalAtDifferentWidths(t *testing.T) {
 				t.Fatal("zooming replaced the full-size image or changed its sampling")
 			}
 		})
+	}
+}
+
+func TestViewerZoomsByDraggingAHeldSecondTap(t *testing.T) {
+	for _, os := range []core.OS{core.OSAndroid, core.OSIOS} {
+		t.Run(string(os), func(t *testing.T) {
+			var a *App
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				cx.SetTheme(newTheme())
+				im := viewerImage{Image: backend.Image{Width: 600, Height: 900}}
+				a = &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }),
+					viewing: core.NewSignal(cx, &viewer{images: []viewerImage{im, im}}), viewerShown: core.NewSignal(cx, true),
+					toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
+				return core.Group{core.View{Style: fill}, a.viewerLayer()}
+			}, nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}), nsgotest.Size(360, 720))
+			app.FastForward(time.Second)
+			zoom := func() *nsgotest.View {
+				t.Helper()
+				v := app.Find("image-pager")
+				for v.Kind != nsgotest.KindScroll || v.Scroll.MaxZoomScale <= 1 {
+					if len(v.Children) == 0 {
+						t.Fatal("no picture")
+					}
+					v = v.Children[0]
+				}
+				return v
+			}
+			at := core.Point{X: 100, Y: 360}
+			tap := func() { app.Touch("image-viewer", at).Lift() }
+			tap()
+			finger := app.Touch("image-viewer", at)
+			// The hold outlasts the wait for a second tap.
+			finger.Hold(tapWindow + 50*time.Millisecond)
+			finger.Move(core.Point{X: at.X, Y: at.Y + tapSlop})
+			finger.Move(core.Point{X: at.X, Y: at.Y + tapSlop + quickZoomDouble})
+			if got := zoom().ZoomScale; math.Abs(float64(got-2)) > 0.01 {
+				t.Fatalf("dragging down zoomed to %v, want 2", got)
+			}
+			finger.Move(core.Point{X: at.X, Y: at.Y + tapSlop + quickZoomDouble/2})
+			finger.Lift()
+			app.FastForward(time.Second)
+			if got := float64(zoom().ZoomScale); math.Abs(got-math.Sqrt2) > 0.01 || !shows(app, "image-viewer") {
+				t.Fatalf("zoom after the drag = %v, want it to stay at 1.41 with the viewer open", got)
+			}
+			tap()
+			tap()
+			app.FastForward(time.Second)
+			if got := zoom().ZoomScale; got != 1 {
+				t.Fatalf("a double tap left the zoom at %v, want 1", got)
+			}
+			tap()
+			app.FastForward(time.Second)
+			if a.viewerShown.GetUntracked() {
+				t.Fatal("a tap left the viewer open")
+			}
+		})
+	}
+}
+
+func TestViewerClosesFromTheEndsOfATallPicture(t *testing.T) {
+	for _, os := range []core.OS{core.OSAndroid, core.OSIOS} {
+		for _, tc := range []struct {
+			name     string
+			from, by core.Points
+			closes   bool
+		}{
+			{"down from the top", 0, 200, true},
+			{"down to the top", 150, 400, false},
+			{"up in the middle", 150, -200, false},
+			{"up from the bottom", 1e6, -200, true},
+			{"down and back up from the top", 0, 0, false},
+		} {
+			t.Run(string(os)+"/"+tc.name, func(t *testing.T) {
+				var a *App
+				app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					cx.SetTheme(newTheme())
+					a = &App{cx: cx, size: core.NewMemo(cx, func() sizeClass { return compact }),
+						viewing: core.NewSignal(cx, &viewer{images: []viewerImage{{Image: backend.Image{Width: 360, Height: 1440}}}}), viewerShown: core.NewSignal(cx, true),
+						toasts: newNotices(cx), toastLayers: newToastLayers(cx)}
+					return core.Group{core.View{Style: fill}, a.viewerLayer()}
+				}, nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}), nsgotest.Size(360, 720))
+				app.FastForward(time.Second)
+				zoom := app.Find("image-pager")
+				for zoom.Kind != nsgotest.KindScroll || zoom.Scroll.MaxZoomScale <= 1 {
+					zoom = zoom.Children[0]
+				}
+				app.ScrollTo("view:"+strconv.FormatUint(uint64(zoom.ID), 10), core.Point{Y: min(tc.from, 720)})
+				at := core.Point{X: 180, Y: 300}
+				path := []core.Points{tc.by}
+				if tc.by == 0 {
+					path = []core.Points{60, -200}
+				}
+				finger, last := app.Touch("image-viewer", at), core.Points(0)
+				for _, to := range path {
+					for step := range 20 {
+						finger.Move(core.Point{X: at.X, Y: at.Y + last + (to-last)*core.Points(step+1)/20})
+					}
+					last = to
+				}
+				if tc.from < tc.by {
+					// The drag that scrolled the picture to its top becomes the viewer's
+					// there, as Android reports it: with all it moved since the finger landed.
+					app.ScrollTo("view:"+strconv.FormatUint(uint64(zoom.ID), 10), core.Point{})
+					viewer := app.Find("image-viewer").ID
+					for _, phase := range []core.GesturePhase{core.GestureBegan, core.GestureChanged, core.GestureEnded} {
+						app.Report(nsgotest.Event{Kind: nsgotest.EventPan, ID: viewer, Phase: phase, Point: core.Point{Y: tc.by}, PagePosition: core.Point{X: at.X, Y: at.Y + tc.by}})
+					}
+				}
+				finger.Hold(200 * time.Millisecond)
+				finger.Lift()
+				if closed := !a.viewerShown.GetUntracked(); closed != tc.closes {
+					t.Fatalf("closed = %v, want %v, picture at %v", closed, tc.closes, zoom.Offset)
+				}
+			})
+		}
 	}
 }
 

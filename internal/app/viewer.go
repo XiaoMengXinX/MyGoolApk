@@ -129,8 +129,8 @@ var easeOutCubic = core.Curve{X1: 0.33, Y1: 1, X2: 0.68, Y2: 1}
 var viewerPageSpring = core.SpringConfig{Stiffness: 520, Damping: 46}
 
 // viewerPage is the full-screen picture viewer: black, a page per picture
-// that pinches and double taps to zoom, a tap to close, a drag up or down to close
-// and a long press for picture actions.
+// that pinches, double taps and drags on a held second tap to zoom, a tap to
+// close, a drag up or down to close and a long press for picture actions.
 func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	width := core.NewSignal(cx, core.Points(0))
 	height := core.NewSignal(cx, core.Points(0))
@@ -143,6 +143,12 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	}
 	// zoomed says a picture is magnified, whose drags pan it instead.
 	zoomed := core.NewSignal(cx, false)
+	// quick is the second tap held down, if any, whose drag zooms the picture,
+	// and holding keeps the scroll views from taking it.
+	var quick *quickZoom
+	holding := core.NewSignal(cx, false)
+	// closing waits for a second tap before the first closes the viewer.
+	var closing func() bool
 	dragY := core.NewSignal(cx, core.Points(0))
 	dragging := core.NewSignal(cx, false)
 	var pager core.Ref
@@ -218,7 +224,11 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		if hoverable {
 			return nil
 		}
-		return func(core.PressEvent) { showMenu(item) }
+		return func(core.PressEvent) {
+			if quick == nil || !quick.moved {
+				showMenu(item)
+			}
+		}
 	}
 	// The keyboard's arrows go between the pictures, as a desktop's viewers do.
 	turn := func(d int) {
@@ -241,9 +251,14 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 		}, width.GetUntracked, len(v.images), current.GetUntracked, turn)
 		wheel = func(e core.WheelEvent) bool {
-			if zp := zooms[current.GetUntracked()]; zoomed.GetUntracked() && zp != nil {
-				zp.ref.ScrollTo(zp.clamp(core.Point{X: zp.off.X - e.Delta.X, Y: zp.off.Y - e.Delta.Y}), false)
-				return true
+			zp := zooms[current.GetUntracked()]
+			if zp != nil && (zoomed.GetUntracked() || zp.tall() && absPoints(e.Delta.Y) > absPoints(e.Delta.X)) {
+				to := zp.clamp(core.Point{X: zp.off.X - e.Delta.X, Y: zp.off.Y - e.Delta.Y})
+				if zoomed.GetUntracked() || e.Touchpad || absPoints(to.Y-zp.off.Y) > 0.5 {
+					zp.ref.ScrollTo(to, false)
+					return true
+				}
+				// A wheel at a tall picture's end goes on to the next one.
 			}
 			return pageWheel(e)
 		}
@@ -281,7 +296,6 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 						delete(zooms, i)
 					}
 				})
-				var closing func() bool
 				// A picture left zoomed comes back whole.
 				cx.Effect(func() {
 					if current.Get() != i && zp.scale > 1.05 {
@@ -292,12 +306,15 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				// A single tap closes the viewer once the double tap's window has
 				// passed; a second tap zooms in on its point, or out again.
 				press := func(e core.PressEvent) {
-					if stopGlide() {
+					if stopGlide() || quick != nil && quick.moved {
 						return // a tap on a gliding picture stops it, as on a fling
 					}
-					if closing != nil {
-						closing()
-						closing = nil
+					if closing != nil || quick != nil {
+						quick = nil
+						if closing != nil {
+							closing()
+							closing = nil
+						}
 						if zp.scale > 1.05 {
 							zoom.ZoomTo(1, nil, true)
 						} else {
@@ -310,6 +327,13 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				fitted := func() core.Size {
 					return viewerImageSize(im, core.Size{Width: width.Get(), Height: height.Get()})
 				}
+				// The platform tells where a picture is once it moves.
+				cx.Effect(func() {
+					size := fitted()
+					if zp.scale <= 1.05 {
+						zp.content, zp.size = size, core.Size{Width: width.Get(), Height: height.Get()}
+					}
+				})
 				zoomedHere := core.NewSignal(cx, false)
 				selected := func() bool { return current.Get() == i }
 				if isHDRPhoto(im.URL) {
@@ -329,7 +353,8 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 					}
 				})
 				scroll := core.Scroll{
-					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: 4, CenterContent: true, HideIndicator: true,
+					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: maxViewerZoom, CenterContent: true, HideIndicator: true,
+					BehaviorFunc: func() core.ScrollBehavior { return core.ScrollBehavior{NoScroll: holding.Get()} },
 					OnScroll: func(e core.ScrollEvent) {
 						zp.off, zp.content, zp.size = e.Offset, e.ContentSize, e.Size
 						if e.ZoomScale != zp.scale {
@@ -386,7 +411,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		}
 		follow, pan := row.StyleFunc, row.OnPan
 		row.StyleFunc = func() core.Style {
-			if zoomed.Get() || len(pages) == 1 {
+			if zoomed.Get() || holding.Get() || len(pages) == 1 {
 				return core.Style{Transform: core.Transform{TranslateX: -core.Points(current.Get()) * width.Get()}}
 			}
 			return follow()
@@ -399,8 +424,8 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			end := e.Phase == core.GestureEnded || e.Phase == core.GestureCancelled
 			if e.Phase == core.GestureBegan {
 				moving = nil
-				paging = len(pages) > 1 && !zoomed.GetUntracked()
-				if zoomed.GetUntracked() {
+				paging = len(pages) > 1 && !zoomed.GetUntracked() && quick == nil
+				if quick == nil && zoomed.GetUntracked() {
 					moving = zooms[current.GetUntracked()]
 					if moving != nil {
 						from = moving.off
@@ -433,7 +458,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		TestID: "image-pager", Horizontal: true, HideIndicator: true, Ref: &pager,
 		// A zoomed picture takes the drags, to move about in it.
 		BehaviorFunc: func() core.ScrollBehavior {
-			return core.ScrollBehavior{Paging: true, NoScroll: len(v.images) == 1 || zoomed.Get()}
+			return core.ScrollBehavior{Paging: true, NoScroll: len(v.images) == 1 || zoomed.Get() || holding.Get()}
 		},
 		Style: fill.Merge(core.Style{Direction: core.Row}),
 		OnLayout: func(b core.Bounds) {
@@ -503,15 +528,16 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	// behind them, which closes the viewer past dismissDistance or on a fling,
 	// and springs back before it. Horizontal drags are the pager's and
 	// magnified pictures' own.
-	// On Android the drag is an ancestor of the zoomed picture's scroll
-	// view and takes every vertical drag from it, so it moves a zoomed
-	// picture itself. iOS hands the drag to the scroll view first
-	// (PanScrollHandoff).
+	// On Android the drag begins where the picture's own scroll view cannot
+	// go on, and moves a magnified picture from there. iOS hands the drag to
+	// the scroll view first (PanScrollHandoff).
 	var panning *zoomPage
 	var panFrom core.Point
 	android := cx.Env().OS() == core.OSAndroid
 	ios := cx.Env().OS() == core.OSIOS
-	var panStartY, touchStartY core.Points
+	// Where a finger went down, and how far its picture was scrolled then.
+	var touchStartY, touchStartOff core.Points
+	var closes core.Points // the sign of the one way a tall picture's drag goes, 0 for others
 	// On Android a pan follows its first finger alone, and a pinch shows only
 	// once the picture's zoom changes: a pan begun by a pinch's first finger
 	// stops as the zoom changes. (A pinch handler of the viewer's own would
@@ -534,7 +560,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 		if !pinching && cx.Now().Sub(pinched) < 150*time.Millisecond {
 			stopForPinch()
 		}
-		if pinching {
+		if pinching || quick != nil {
 			return
 		}
 		if panning != nil {
@@ -559,22 +585,33 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 			return
 		}
+		y := e.Translation.Y
+		if ios {
+			// The native handoff clamps upward translation at zero.
+			y = e.PagePosition.Y - touchStartY
+		}
 		switch e.Phase {
 		case core.GestureBegan:
-			if zoomed.GetUntracked() {
-				if zp := zooms[current.GetUntracked()]; (android || hoverable) && zp != nil {
-					panning, panFrom = zp, zp.off
+			zp := zooms[current.GetUntracked()]
+			closes = 0
+			if zp != nil && zp.tall() && !zoomed.GetUntracked() {
+				from := touchStartOff
+				if hoverable {
+					from = zp.off.Y // a mouse's drag reports no touch
+				}
+				closes = zp.closes(from, y)
+			}
+			if zoomed.GetUntracked() || zp != nil && zp.tall() && closes == 0 {
+				if (android || hoverable) && zp != nil {
+					panning, panFrom = zp, core.Point{X: zp.off.X + e.Translation.X, Y: zp.off.Y + e.Translation.Y}
 				}
 				return
 			}
-			panStartY = touchStartY
 			dragging.Set(true)
 		case core.GestureChanged:
 			if dragging.GetUntracked() {
-				y := e.Translation.Y
-				if ios {
-					// The native handoff clamps upward translation at zero.
-					y = e.PagePosition.Y - panStartY
+				if closes != 0 {
+					y = closes * max(0, closes*y)
 				}
 				dragY.Set(y)
 			}
@@ -608,24 +645,41 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	}
 	var backdropTap, tapEnded bool
 	var tapAt core.Point
+	var tapped time.Time // when the last tap ended, zero after anything else
 	var tapSequence uint64
 	// Observe completed taps without taking a drag or pinch away from the scroll views.
 	onBackdrop := func(e core.TouchEvent) {
 		if len(e.Touches) != 1 || e.Phase == core.TouchCancel {
-			backdropTap = false
+			backdropTap, tapped = false, time.Time{}
 			tapSequence++
+			quick = nil
+			holding.Set(false)
 			return
 		}
 		p := e.Touches[0].Position
 		if e.Phase == core.TouchStart {
 			touchStartY = e.Touches[0].PagePosition.Y
-			tapAt = p
+			if zp := zooms[current.GetUntracked()]; zp != nil {
+				touchStartOff = zp.off.Y
+			}
+			dx, dy := p.X-tapAt.X, p.Y-tapAt.Y
+			second := cx.Now().Sub(tapped) < tapWindow && dx*dx+dy*dy < tapReach*tapReach
+			quick, tapped, tapAt = nil, time.Time{}, p
 			backdropTap, tapEnded = false, false
 			tapSequence++
 			sequence := tapSequence
 			viewport := core.Size{Width: width.GetUntracked(), Height: height.GetUntracked()}
 			if viewport.Width <= 0 {
 				return
+			}
+			if i := current.GetUntracked(); second && !menuOpen.GetUntracked() {
+				if quick = newQuickZoom(zooms[i], v.images[i].Image, viewport, p); quick != nil {
+					holding.Set(true)
+					if closing != nil {
+						closing()
+						closing = nil
+					}
+				}
 			}
 			// The pager can be between pictures while its animation is running.
 			checkBackdrop := func(offset core.Points) {
@@ -652,13 +706,21 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			}
 			return
 		}
+		if quick != nil && !menuOpen.GetUntracked() {
+			quick.move(p)
+		}
 		dx, dy := p.X-tapAt.X, p.Y-tapAt.Y
-		if dx*dx+dy*dy >= 10*10 {
+		strayed := dx*dx+dy*dy >= tapSlop*tapSlop
+		if strayed {
 			backdropTap = false
 			tapSequence++
 		}
 		if e.Phase == core.TouchEnd {
 			tapEnded = true
+			if quick == nil && !strayed {
+				tapped = cx.Now()
+			}
+			holding.Set(false)
 			if backdropTap {
 				backdropTap = false
 				tapSequence++
@@ -989,6 +1051,10 @@ func viewerImageSize(im backend.Image, viewport core.Size) core.Size {
 	}
 	ratio := core.Points(mediaRatio(im, float32(viewport.Width/viewport.Height), 0, 1e6))
 	width := min(viewport.Width, viewport.Height*ratio)
+	if isLongPhoto(im) {
+		// A long picture is read from its top, at a post's width in a wide window.
+		width = max(width, min(viewport.Width, postPicturesWidth))
+	}
 	return core.Size{Width: width, Height: width / ratio}
 }
 
@@ -1017,6 +1083,21 @@ type zoomPage struct {
 	scale         float32
 	off           core.Point
 	content, size core.Size
+}
+
+// tall says the picture is higher than the view, so a drag scrolls it.
+func (z *zoomPage) tall() bool { return z.content.Height > z.size.Height+0.5 }
+
+// closes is the sign of dy when a drag by it that began at offset from
+// leaves a tall picture past an end it was already at, 0 when it scrolls.
+func (z *zoomPage) closes(from, dy core.Points) core.Points {
+	if dy > 0 && from <= 0.5 {
+		return 1
+	}
+	if dy < 0 && from >= z.content.Height-z.size.Height-0.5 {
+		return -1
+	}
+	return 0
 }
 
 // clamp keeps an offset of the zoomed content within its bounds.
