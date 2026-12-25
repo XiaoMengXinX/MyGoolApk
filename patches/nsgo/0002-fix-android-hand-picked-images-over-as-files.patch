@@ -1,4 +1,4 @@
-From 37d2af7ac2fed4623a5080ed532d42f93fb91bf0 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Wed, 23 Dec 2026 01:02:39 +0800
 Subject: [PATCH 2/3] fix(android): hand picked images over as files
@@ -21,7 +21,7 @@ Subject: [PATCH 2/3] fix(android): hand picked images over as files
  create mode 100644 internal/platform/android/picked_nonandroid_test.go
 
 diff --git a/docs/architecture/services.md b/docs/architecture/services.md
-index 99123550a..c74c10591 100644
+index a5ede4e55..e90f15621 100644
 --- a/docs/architecture/services.md
 +++ b/docs/architecture/services.md
 @@ -92,7 +92,7 @@ Windows checks the registry first because the shell asks the user for an app for
@@ -34,10 +34,10 @@ index 99123550a..c74c10591 100644
  | Linux | `GtkFileDialog` | `internal/platform/picked` |
  | Web | `<input type=file>`, which needs the press's user activation | The browser's codecs, through `createImageBitmap` and a canvas (`web/picked.go`) |
 diff --git a/internal/platform/android/android.go b/internal/platform/android/android.go
-index e7876479e..5c5a75b50 100644
+index 0532e55d1..ae339617c 100644
 --- a/internal/platform/android/android.go
 +++ b/internal/platform/android/android.go
-@@ -760,7 +760,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
+@@ -762,7 +762,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
  			case driver.EventClipboard:
  				readClipboard(&ev, data)
  			case driver.EventPick:
@@ -63,7 +63,7 @@ index 953892fb7..46f41d7f6 100644
      synchronized void start(LocalSocket peer) throws IOException {
          if (!canStart()) throw new IllegalStateException("engine already started");
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index 1566166fd..17dea6007 100644
+index 3c871af67..d162637e7 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 @@ -2750,8 +2750,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
@@ -93,10 +93,10 @@ index 1566166fd..17dea6007 100644
                  // Answered with nothing, as a photo that cannot be read.
              } finally {
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Protocol.java b/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
-index 7f6a902b5..806d9b424 100644
+index d6c883f53..2a12bd116 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Protocol.java
-@@ -1433,14 +1433,13 @@ final class Protocol {
+@@ -1436,14 +1436,13 @@ final class Protocol {
                  .append(sanitizeField(path)).append('\n');
      }
  
@@ -273,10 +273,10 @@ index f71573009..72ce1903b 100644
              return o >= ExifInterface.ORIENTATION_TRANSPOSE && o <= ExifInterface.ORIENTATION_ROTATE_270;
          } catch (IOException | RuntimeException e) {
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java b/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
-index 37947cdb4..0ba1be094 100644
+index b74808a7b..d01f1b7a8 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
-@@ -492,6 +492,16 @@ final class TestAgent {
+@@ -504,6 +504,16 @@ final class TestAgent {
                  ui.post(check[0]);
                  return;
              }
@@ -463,7 +463,7 @@ index 421905bdc..fed5eace8 100644
 +
 +func TestPickLargeImages(t *testing.T) { pickLargeImages(t) }
 diff --git a/internal/platform/android/protocol.go b/internal/platform/android/protocol.go
-index f397d51b3..3bc246f27 100644
+index 4a8e06abe..05e6cbc78 100644
 --- a/internal/platform/android/protocol.go
 +++ b/internal/platform/android/protocol.go
 @@ -10,6 +10,7 @@ import (
@@ -474,7 +474,7 @@ index f397d51b3..3bc246f27 100644
  	"path"
  	"slices"
  	"strconv"
-@@ -1483,9 +1484,12 @@ func readPaste(text, data string) *driver.PasteEvent {
+@@ -1492,9 +1493,12 @@ func readPaste(text, data string) *driver.PasteEvent {
  
  // readPicked reads the files an EventPick carries in its data, one per
  // line: the name, the MIME type, the width, the height, the time it was
@@ -490,7 +490,7 @@ index f397d51b3..3bc246f27 100644
  	var files []driver.PickedFile
  	for line := range strings.SplitSeq(data, "\n") {
  		if maxFiles > 0 && len(files) >= maxFiles {
-@@ -1495,13 +1499,26 @@ func readPicked(data string, maxFiles int) []driver.PickedFile {
+@@ -1504,13 +1508,26 @@ func readPicked(data string, maxFiles int) []driver.PickedFile {
  		if len(f) != 6 {
  			continue
  		}
@@ -535,3 +535,6 @@ index 99d718b1c..316be0db7 100644
                      break;
                  }
                  default:
+-- 
+2.54.0 (Apple Git-157)
+

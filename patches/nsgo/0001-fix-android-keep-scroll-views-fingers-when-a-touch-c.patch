@@ -1,30 +1,57 @@
-From 92b165fcff80d43b73c6b924b8df3596a394d3fc Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Wed, 23 Dec 2026 08:45:39 +0800
 Subject: [PATCH 1/3] fix(android): keep scroll views' fingers when a touch
  changes hands
 
 ---
+ .github/workflows/test.yml                    |   2 +-
+ changelog.d/android-scroll-touch-owner.md     |   5 +
  docs/architecture/interaction.md              |   2 +-
  docs/architecture/scrolling.md                |   2 +-
  .../android/java/dev/oneo/nsgo/NsgoView.java  | 180 ++---
  .../android/java/dev/oneo/nsgo/Scrolling.java | 144 +++-
  .../android/java/dev/oneo/nsgo/TestAgent.java |  76 ++
  .../android/multitouch_native_test.go         | 678 ++++++++++++++++++
- .../android/scroll_nonandroid_test.go         |  32 +
- internal/platform/android/scroll_test.go      |  46 ++
+ .../android/scroll_nonandroid_test.go         |  34 +
+ internal/platform/android/scroll_test.go      |  50 ++
  .../zoomscroll/android/view/MotionEvent.java  |  17 +-
  .../dev/oneo/nsgo/PanScrollHandoffCheck.java  |   2 +
- 10 files changed, 1061 insertions(+), 118 deletions(-)
+ 12 files changed, 1073 insertions(+), 119 deletions(-)
+ create mode 100644 changelog.d/android-scroll-touch-owner.md
  create mode 100644 internal/platform/android/multitouch_native_test.go
 
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index 788050d62..076f053bb 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -651,7 +651,7 @@ jobs:
+           # -failfast ends a leg at its first failing test instead of running
+           # the rest of its tests.
+           script: |
+-            go tool nsgo test -target android -device emulator-5554 -timeout 10m -run '(^TestStandaloneRuntimeHasNoProprietaryPlaySDK$)|(^TestCanvasAtlasWire$)|(^TestHardwareKeys|^TestTabBarBadgesNative$)|(^TestNotificationPressIntentsKeepCollidingIDs$)|(^TestTextRPC)|(^TestMountFlushesDeferredShaderPixels$|^TestSendExtended)|(^Test(DetachedViewReleasesWidgetsAndResyncsItsLiveGraph|EmbeddedVideoBackground(Playback|Surface))$)|(^TestNativeAndroid(Sound|PlaybackControls|Player|MonoPlayer|PlayerTurnsMono|OutputLatency|BackgroundAudioPlayback|NowPlayingBackgroundPlayback)$)|(ListTouchStopsMomentum$)|(^TestIME|^TestHardwareEnter|^TestImmersiveAndroidSystemBars$)|(^TestDirectionMirrorsNativeControls$)|(^Test(ImageFileDecodesInJava|LocalImageSource|LoadSendsAFile|CanvasImageFlags))' ./internal/platform/android -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
++            go tool nsgo test -target android -device emulator-5554 -timeout 10m -run '(^TestStandaloneRuntimeHasNoProprietaryPlaySDK$)|(^TestCanvasAtlasWire$)|(^TestHardwareKeys|^TestTabBarBadgesNative$)|(^TestNotificationPressIntentsKeepCollidingIDs$)|(^TestTextRPC)|(^TestMountFlushesDeferredShaderPixels$|^TestSendExtended)|(^Test(DetachedViewReleasesWidgetsAndResyncsItsLiveGraph|EmbeddedVideoBackground(Playback|Surface))$)|(^TestNativeAndroid(Sound|PlaybackControls|Player|MonoPlayer|PlayerTurnsMono|OutputLatency|BackgroundAudioPlayback|NowPlayingBackgroundPlayback)$)|(ListTouchStopsMomentum$|^TestScrollTouch)|(^TestIME|^TestHardwareEnter|^TestImmersiveAndroidSystemBars$)|(^TestDirectionMirrorsNativeControls$)|(^Test(ImageFileDecodesInJava|LocalImageSource|LoadSendsAFile|CanvasImageFlags))' ./internal/platform/android -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+             go tool nsgo test -target android -device emulator-5554 -timeout 5m -run '(^TestCanvasBackend$)|(^TestCanvasAtlas(MatchesDrawImageFrom|Sampling)$)|(^TestClipKeepsOuterDecoration$)|(^TestCanvasImageTint$)|(^TestCanvasResolutionScale$)|(^TestCanvasGeometricText(MovesSmoothly|KeepsPaints)$)|(^TestNativeUnderlineClearsDescenders$)' ./internal/testhost/testdata/capture -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+             go tool nsgo test -target android -device emulator-5554 -timeout 2m ./internal/testhost/testdata/soundlimits -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+             go tool nsgo test -target android -device emulator-5554 -timeout 2m ./internal/testhost/testdata/websource -- -failfast || { adb logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F; exit 1; }
+diff --git a/changelog.d/android-scroll-touch-owner.md b/changelog.d/android-scroll-touch-owner.md
+new file mode 100644
+index 000000000..e1638a670
+--- /dev/null
++++ b/changelog.d/android-scroll-touch-owner.md
+@@ -0,0 +1,5 @@
++### Fixed
++
++- Keep Android from crashing when a finger lifts from a scroll view that took over a touch of several. (by @XiaoMengXinX)
++- Keep Android lists scrolling when a view in their rows or around them has them as its `ScrollTarget`. (by @XiaoMengXinX)
++- End an Android touch with a press up and no press when `PointerEventsNone` arrives under it. (by @XiaoMengXinX)
 diff --git a/docs/architecture/interaction.md b/docs/architecture/interaction.md
-index 6eea2c81d..8b6abd01a 100644
+index 1c0e14aee..64afe3b5c 100644
 --- a/docs/architecture/interaction.md
 +++ b/docs/architecture/interaction.md
 @@ -34,7 +34,7 @@ On the web, ordinary views and texts with `RoleHeader` use `h1` through `h6` by
  
- Presses, the mouse and secondary clicks carry where they happened, as NSH's `PressEvent`, `MouseEvent` and `ContextMenuEvent` do: `Position` in the view, `PagePosition` in its root view (the surface, or the modal around it) and the `Modifiers` held (`Platform` is Command on Apple platforms, the Windows or Super key elsewhere). A `PressEvent` also counts its `Clicks`.
+ Presses, the mouse and secondary clicks carry where they happened, as NSH's `PressEvent`, `MouseEvent` and `ContextMenuEvent` do: `Position` in the view, `PagePosition` in its root view (the surface, or the modal around it) and the `Modifiers` held (`Platform` is Command on Apple platforms, the Windows or Super key elsewhere). A `PressEvent` also counts its `Clicks`, and `ContextMenuEvent.Decline` lets an `OnContextMenu` handler leave a secondary click to the next enabled enclosing view with `OnContextMenu` up to any hoist boundary.
  
 -- `OnPress`, `OnLongPress`, `OnPressDown` and `OnPressUp` take a `PressEvent` with where the press went down and the keys held then. A press from a screen reader or the keyboard is at the view's origin with one click. Keyboard activation on desktops, the web, Android and iOS/tvOS preserves modifiers through every press phase, after the keymap has had the key, except that Windows sends Space and Return held with Alt to the window menu as system keys; screen-reader activation has no modifiers. watchOS and mini programs have no physical-keyboard activation path ([roadmap](../roadmap.md#keyboard-popups-and-screen-readers)). On macOS, Windows and Linux, a pointer release suppresses `EventPress` (while still pairing `EventPressUp`) when the pressed view or an ancestor became disabled, hidden, non-interactive (`PointerEventsNone` on self or ancestor, or `PointerEventsBoxOnly` on an ancestor; `PointerEventsBoxNone` on self remains eligible), detached from the root, or covered by a newer modal, and `core` drops `EventPress` and `EventLongPress` when any ancestor is disabled.
 +- `OnPress`, `OnLongPress`, `OnPressDown` and `OnPressUp` take a `PressEvent` with where the press went down and the keys held then. A press from a screen reader or the keyboard is at the view's origin with one click. Keyboard activation on desktops, the web, Android and iOS/tvOS preserves modifiers through every press phase, after the keymap has had the key, except that Windows sends Space and Return held with Alt to the window menu as system keys; screen-reader activation has no modifiers. watchOS and mini programs have no physical-keyboard activation path ([roadmap](../roadmap.md#keyboard-popups-and-screen-readers)). On macOS, Windows and Linux, a pointer release suppresses `EventPress` (while still pairing `EventPressUp`) when the pressed view or an ancestor became disabled, hidden, non-interactive (`PointerEventsNone` on self or ancestor, or `PointerEventsBoxOnly` on an ancestor; `PointerEventsBoxNone` on self remains eligible), detached from the root, or covered by a newer modal, and `core` drops `EventPress` and `EventLongPress` when any ancestor is disabled. On Android, `PointerEventsNone` reaching the pressed view or an ancestor cancels the touch for the views inside: `EventPressUp` comes with no `EventPress` or `EventLongPress`, and a scroll view's drag ends where it is.
@@ -32,7 +59,7 @@ index 6eea2c81d..8b6abd01a 100644
  - `OnMouseEnter`, `OnMouseMove` and `OnMouseLeave` are the DOM's events and take a `MouseEvent`, which adds the `PressedButton` a drag holds; any of the three makes the view follow the mouse, and `OnMouseLeave` says where it was last. `OnMouseMove` hears every move over the view, with or without a button down; what only follows a resting mouse checks `PressedButton`, as the editor's hovers do. Each listening view under the pointer hears a move, innermost first, and the engine merges a view's queued moves. A modifier key pressed or released under a still mouse is a move with the new modifiers: macOS hears it in its event monitor's `flagsChanged`, Windows in the modifiers' `WM_KEYDOWN` and `WM_KEYUP`, Linux in its key controller's `key-pressed` and `key-released` of a modifier, Android in `NsgoView.dispatchKeyEvent`, and the web in `keydown` and `keyup` of the modifier keys.
  - `View.OnMouseDown` and `View.OnMouseUp` report every mouse button (`MouseButtonLeft`, `MouseButtonRight`, `MouseButtonMiddle`, `MouseButtonBack`, `MouseButtonForward`) going down and coming up with a `MouseButtonEvent` (`Position`, `PagePosition`, `Modifiers`, `Button`, `Clicks`), without turning the view into a pressable Tab stop. `core.MouseButtonsDown` and `core.MouseButtonHeld` are tracked reads of the buttons currently held on the window, asking the platform for every button press and release via `MountItem.HeldMouseButtons` on `ItemKeymap` on first read (reporting with `ID: 0` when no view under the pointer listens). `EventMouseDown` shares `EventAlert`'s mask bit (distinguished by `Button != MouseButtonNone`) so views with either `OnMouseDown` or `OnMouseUp` set one mask bit, and `EventMouseUp` is appended outside the 64-bit mask like `EventKeyUp`. Each desktop and web backend records held buttons per surface, delivers `EventMouseUp` to the view that heard the down, and clears all held buttons (emitting `EventMouseUp` with `Clicks: 0` and empty modifiers) when the window loses focus: macOS on `NSWindowDidResignKeyNotification` (monitoring `left`/`right`/`other` down & up), Windows on `WM_KILLFOCUS` and `WM_ENTERMENULOOP` (`WM_L/R/M/XBUTTON*`), Linux when the window stops being active or an embedded surface's focus leaves (capture-phase GDK button press/release events so simultaneous buttons work), and the web on `blur`, hidden `visibilitychange` and `pagehide` (`mousedown` on the host, `mouseup` on `window`). Mobile targets report none.
 diff --git a/docs/architecture/scrolling.md b/docs/architecture/scrolling.md
-index f04fefa47..891e553e3 100644
+index cfb618f9c..b03077959 100644
 --- a/docs/architecture/scrolling.md
 +++ b/docs/architecture/scrolling.md
 @@ -13,7 +13,7 @@ A scroll view follows NSH's `scrolling-and-lists.md`: `ScrollBehavior` holds pag
@@ -41,14 +68,14 @@ index f04fefa47..891e553e3 100644
  - `Scroll.VirtualRange` and `Scroll.OnVirtualScroll` let a scroll view scroll 1:1 over a bounded sliding window (staying within 32-bit float and browser DOM height precision) while mapping its scroll bar across the full logical range `[0, Total]` from `Origin + Offset`. `internal/platform/scrollbar`'s `Bar` and `Drag` compute the virtual thumb position, size, edge overscroll shrink and logical drag target (`driver.EventVirtualScroll`), shared by macOS (including `AXScrollBar`), Windows, Linux and the web, while `core/scrollbars.go` scales `WatchScroll` and `ScrollTo` for `ScrollbarMaker` bars (`base.Scrollbar`). `base/datatable` uses this past `maxExtent` so million-row tables keep the same 1:1 mouse-wheel, trackpad and touch scroll feel as ordinary `Scroll` and `List` views instead of scaling input deltas.
 -- `View.ScrollTarget` hands scrolls that start over a view (such as a floating bar or overlay sibling) to a named `Scroll` or `List` without setting `PointerEvents: PointerEventsNone`, so presses on the overlay keep working ([#2610](https://github.com/nsgo-dev/nsgo/issues/2610)). `core/scrolltarget.go` evaluates the callback reactively and resolves its current `Ref` on every commit to a live, visible scroll view in the same surface, confinement scope and active modal layer. macOS (`wheel.go`'s `scrollsAt`) and Windows/Linux (`viewtree.ScrollsAt`) redirect the scroll ancestor walk while keeping inner scroll views ahead of the target. Android gates the wire field behind `Protocol.CAP_SCROLL_TARGET` and forwards drags along the target's axis into native scrolling. UIKit cannot transfer touches to a sibling `UIScrollView`. On iOS the overlay's vertical pan moves the target on the main thread, with edge bounce and a display-linked glide. The web does not yet support handoff.
 +- `View.ScrollTarget` hands scrolls that start over a view (such as a floating bar or overlay sibling) to a named `Scroll` or `List` without setting `PointerEvents: PointerEventsNone`, so presses on the overlay keep working ([#2610](https://github.com/nsgo-dev/nsgo/issues/2610)). `core/scrolltarget.go` evaluates the callback reactively and resolves its current `Ref` on every commit to a live, visible scroll view in the same surface, confinement scope and active modal layer. macOS (`wheel.go`'s `scrollsAt`) and Windows/Linux (`viewtree.ScrollsAt`) redirect the scroll ancestor walk while keeping inner scroll views ahead of the target. Android gates the wire field behind `Protocol.CAP_SCROLL_TARGET` and forwards drags along the target's axis into native scrolling, one touch at a time: fingers on the scroll view or its scroll handle keep it, or take it from the overlay's drag. UIKit cannot transfer touches to a sibling `UIScrollView`. On iOS the overlay's vertical pan moves the target on the main thread, with edge bounce and a display-linked glide. The web does not yet support handoff.
- - Every platform reports `EventScrollEnd` where a scroll view comes to rest: a drag that set nothing in motion ends, or a glide, a snap, an animated scroll or the wheel's turns do, not a glide a new drag catches. iOS hears `scrollViewDidEndDragging:willDecelerate:` without deceleration, `scrollViewDidEndDecelerating:` and `scrollViewDidEndScrollingAnimation:`; the web the DOM's `scrollend`; Android's `Scrolling.java` its drags, glides and eased scrolls; the desktops their own motion's ends (`restScroll`, macOS's `scrollEnded`); `nsgotest` its scroll steps' and drags' ends. Windows and Linux share snap initiation, scroll-end ordering and frame-coalesced offset reports in `internal/platform/scrollbar`. The snapping diff clamps settle there too, and `OnScrollEnd` of `Scroll` and `List` hears it.
+ - Every platform reports `EventScrollEnd` where a scroll view comes to rest: a drag that set nothing in motion ends, or a glide, a snap, an animated scroll, an instant `ScrollTo` that changes the offset, or the wheel's turns do, not a glide a new drag catches. iOS hears `scrollViewDidEndDragging:willDecelerate:` without deceleration, `scrollViewDidEndDecelerating:`, `scrollViewDidEndScrollingAnimation:` and instant `ItemScrollTo` moves; the web the DOM's `scrollend`; Android's `Scrolling.java` its drags, glides, eased scrolls and instant moves; the desktops their own motion's ends (`restScroll`, macOS's `scrollEnded`); `nsgotest` its scroll steps', instant moves' and drags' ends. Windows and Linux share snap initiation, scroll-end ordering and frame-coalesced offset reports in `internal/platform/scrollbar`. The snapping diff clamps settle there too, and `OnScrollEnd` of `Scroll` and `List` hears it.
  - `ScrollBehavior.SnapTarget` decides where a release snaps, as NSH's `snap_target`. iOS and macOS call it, Windows and Linux through `internal/platform/scrollbar`'s `Settle`; Android's `Scrolling.java` ports it, and the web marks `SnapPoints` for CSS scroll snapping.
- - `OnScroll` runs at most once a turn, and at most once per `ScrollEventThrottle` when set (NSH's `scrollEventThrottle`): the core holds an offset that comes sooner and reports the latest when the interval has passed, on the graph's clock. The platforms report every move, which the core's hit tests need.
+ - `OnScroll` runs at most once a turn, and at most once per `ScrollEventThrottle` when set (NSH's `scrollEventThrottle`): the core holds an offset that comes sooner and reports the latest when the interval has passed, on the graph's clock, flushing any pending throttled offset first before dispatching a subscribed drag, momentum or scroll-end phase boundary on the same view. The platforms report every move, which the core's hit tests need.
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-index 76ab62d57..1566166fd 100644
+index 197023bef..3c871af67 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/NsgoView.java
-@@ -8809,8 +8809,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -8904,8 +8904,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              return true;
          } : null);
          view.setOnTouchListener(press || longPress || downUp ? (v, e) -> {
@@ -59,7 +86,7 @@ index 76ab62d57..1566166fd 100644
              if (action == MotionEvent.ACTION_DOWN) {
                  pressedAt(n, e);
                  n.touching = true;
-@@ -8911,7 +8912,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9006,7 +9007,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              actionLabels[i] = Protocol.readString(in);
          }
          n.setActions(actionNames, actionLabels);
@@ -72,7 +99,7 @@ index 76ab62d57..1566166fd 100644
          n.slop = new float[] {in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()};
          n.delayLongPress = in.readInt();
          int ripple = in.readUnsignedByte();
-@@ -9251,8 +9256,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9353,8 +9358,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          /** Scroll-target drag handoff state (View.ScrollTarget). */
          private View scrollTargetView;
          private boolean scrollTargetForwarding;
@@ -82,7 +109,7 @@ index 76ab62d57..1566166fd 100644
          private final int[] scrollLocSelf = new int[2];
          private final int[] scrollLocTarget = new int[2];
  
-@@ -9293,7 +9298,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9395,7 +9400,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          @Override
          public boolean dispatchTouchEvent(MotionEvent e) {
              int action = e.getActionMasked();
@@ -91,7 +118,7 @@ index 76ab62d57..1566166fd 100644
              if (action == MotionEvent.ACTION_DOWN && Box.cutsOut(this, e.getX(), e.getY())) return false;
              if (action == MotionEvent.ACTION_DOWN) routed = route(e);
              if (routed != null) {
-@@ -9392,10 +9397,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9494,10 +9499,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              if (node == null || node.scrollTarget == 0) return null;
              Node target = nodes.get(node.scrollTarget);
              if (target == null || target.scroller == null || !target.scroller.isAttachedToWindow()) return null;
@@ -103,7 +130,7 @@ index 76ab62d57..1566166fd 100644
          }
  
          private MotionEvent translateToTarget(MotionEvent e, View target) {
-@@ -9406,6 +9408,43 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9508,6 +9510,43 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              return copy;
          }
  
@@ -147,7 +174,7 @@ index 76ab62d57..1566166fd 100644
          @Override
          public boolean shouldDelayChildPressedState() {
              return resolveScrollTarget() != null || super.shouldDelayChildPressedState();
-@@ -9425,29 +9464,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9527,29 +9566,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                  if (action == MotionEvent.ACTION_DOWN) {
                      scrollTargetView = target;
                      scrollTargetForwarding = false;
@@ -179,7 +206,7 @@ index 76ab62d57..1566166fd 100644
                  } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                      scrollTargetView = null;
                      scrollTargetForwarding = false;
-@@ -9462,17 +9481,22 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9564,17 +9583,22 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          @Override
          public boolean onTouchEvent(MotionEvent e) {
              if (scrollTargetForwarding && scrollTargetView != null) {
@@ -206,7 +233,7 @@ index 76ab62d57..1566166fd 100644
              if (gestures.owns(node)) {
                  // The gesture took the press: end the view's own once.
                  if (gestures.takePress(node)) {
-@@ -9489,29 +9513,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9591,29 +9615,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                  if (action == MotionEvent.ACTION_DOWN) {
                      scrollTargetView = resolveScrollTarget();
                      scrollTargetForwarding = false;
@@ -238,7 +265,7 @@ index 76ab62d57..1566166fd 100644
                      return true;
                  } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                      scrollTargetView = null;
-@@ -9725,12 +9730,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9827,12 +9832,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              if (pointerIndex < 0 || action == MotionEvent.ACTION_CANCEL || lifted) {
                  if (handoffForwarding) {
                      handoffDispatchTarget = handoffScroll;
@@ -254,7 +281,7 @@ index 76ab62d57..1566166fd 100644
                  }
                  if (panState > 0) {
                      panX = (panRawX - downX) / density;
-@@ -9778,7 +9780,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -9880,7 +9882,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
  
              if (handoffForwarding) {
                  if (curY > handoffOriginY && handoffPrevScrollY <= 0) {
@@ -263,7 +290,7 @@ index 76ab62d57..1566166fd 100644
                      handoffForwarding = false;
                      handoffConsuming = true;
                      panX = dxPt;
-@@ -9974,19 +9976,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -10076,19 +10078,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              if (handoffForwardNeedsPrime) {
                  handoffForwardNeedsPrime = false;
                  float[] origin = fromView(NsgoView.this, target, x, handoffOriginY);
@@ -286,7 +313,7 @@ index 76ab62d57..1566166fd 100644
                  boolean handled = target.onTouchEvent(move);
                  move.recycle();
                  return handled;
-@@ -10040,7 +10038,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -10142,7 +10140,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                      float handoffDy = (curY - handoffOriginY) / density;
                      if ((handoffActivated || handoffScrolled) && !handoffBlocked(dxPt, (curY - downY) / density, handoffDy, stepDy)) {
                          if (handoffForwarding) {
@@ -295,7 +322,7 @@ index 76ab62d57..1566166fd 100644
                              handoffForwarding = false;
                          }
                          handoffConsuming = true;
-@@ -10058,29 +10056,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -10160,29 +10158,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
              }
          }
  
@@ -326,7 +353,7 @@ index 76ab62d57..1566166fd 100644
              return copy;
          }
  
-@@ -10214,6 +10194,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -10316,6 +10296,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                      panEvent(Protocol.GESTURE_CANCELLED);
                  }
                  panState = -1;
@@ -335,7 +362,7 @@ index 76ab62d57..1566166fd 100644
                  endHandoff();
              }
              if (pinch == n && (!pinching || active)) {
-@@ -10409,6 +10391,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
+@@ -10523,6 +10505,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          return p != null && p[0] >= 0 && p[1] >= 0 && p[0] < v.getWidth() && p[1] < v.getHeight();
      }
  
@@ -363,10 +390,10 @@ index 76ab62d57..1566166fd 100644
      private static float[] intoChild(ViewGroup parent, View child, float x, float y) {
          float[] p = {x + parent.getScrollX() - child.getLeft(), y + parent.getScrollY() - child.getTop()};
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java b/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
-index ba3f1ac45..6e68a2aba 100644
+index 69b17748e..b9f028c67 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
-@@ -20,6 +20,7 @@ import android.widget.ScrollView;
+@@ -24,6 +24,7 @@ import android.widget.ScrollView;
  import java.io.DataInputStream;
  import java.io.IOException;
  import java.util.function.BiConsumer;
@@ -374,7 +401,7 @@ index ba3f1ac45..6e68a2aba 100644
  
  /**
   * Scroll views, as NSH's ScrollBox scrolls: Android's ScrollView and
-@@ -75,6 +76,11 @@ final class Scrolling {
+@@ -79,6 +80,11 @@ final class Scrolling {
          return false;
      }
  
@@ -386,7 +413,7 @@ index ba3f1ac45..6e68a2aba 100644
      private static boolean canScroll(View view, boolean horizontal, int direction) {
          return horizontal ? view.canScrollHorizontally(direction) : view.canScrollVertically(direction);
      }
-@@ -297,12 +303,20 @@ final class Scrolling {
+@@ -380,12 +386,20 @@ final class Scrolling {
          final float density;
          final View content;
          final ViewGroup frame;
@@ -407,7 +434,7 @@ index ba3f1ac45..6e68a2aba 100644
          // The glide or eased move running, with its momentum events.
          private Runnable motion;
          private boolean momentum;
-@@ -320,8 +334,9 @@ final class Scrolling {
+@@ -404,8 +418,9 @@ final class Scrolling {
          private boolean lastHandleDragging;
          private final View.OnLayoutChangeListener layoutListener;
  
@@ -418,7 +445,7 @@ index ba3f1ac45..6e68a2aba 100644
              this.horizontal = horizontal;
              this.host = host;
              this.density = density;
-@@ -554,6 +569,75 @@ final class Scrolling {
+@@ -687,6 +702,75 @@ final class Scrolling {
              return motion != null || momentum;
          }
  
@@ -494,7 +521,7 @@ index ba3f1ac45..6e68a2aba 100644
          /** Whether the view takes the touch: a vertical refreshable view pulled down at its top. */
          boolean intercept(MotionEvent e) {
              if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-@@ -872,6 +956,7 @@ final class Scrolling {
+@@ -1005,6 +1089,7 @@ final class Scrolling {
                  if (travel <= 0f || !grab.contains(e.getX(), e.getY())) return false;
                  int span = d.range();
                  if (span <= 0) return false;
@@ -502,7 +529,7 @@ index ba3f1ac45..6e68a2aba 100644
                  d.stop();
                  dragging = true;
                  dragFrom = d.horizontal ? e.getX() : e.getY();
-@@ -923,7 +1008,7 @@ final class Scrolling {
+@@ -1057,7 +1142,7 @@ final class Scrolling {
  
          VScroll(Context context, Host host, float density, View content, ViewGroup frame) {
              super(context);
@@ -511,7 +538,7 @@ index ba3f1ac45..6e68a2aba 100644
          }
  
          private boolean superTouch(MotionEvent e) {
-@@ -978,14 +1063,20 @@ final class Scrolling {
+@@ -1115,14 +1200,20 @@ final class Scrolling {
          @Override
          public boolean dispatchTouchEvent(MotionEvent e) {
              // A consuming child can keep DOWN out of onTouchEvent, so stop our own glide and remember the drag's origin before dispatching it. A touch that brakes a glide or an eased move is the view's, as on platform lists: the child under the finger never sees it, so lifting presses nothing and moving drags the view. ScrollView's own onTouchEvent takes that DOWN, as before() has followed it already; with no touch target, ViewGroup hands the view the rest of the touch. A view that does not scroll leaves the touch alone, as its onTouchEvent does.
@@ -537,7 +564,7 @@ index ba3f1ac45..6e68a2aba 100644
              return handled;
          }
  
-@@ -996,24 +1087,23 @@ final class Scrolling {
+@@ -1133,24 +1224,23 @@ final class Scrolling {
  
          @Override
          public boolean onInterceptTouchEvent(MotionEvent e) {
@@ -568,7 +595,7 @@ index ba3f1ac45..6e68a2aba 100644
          }
  
          @Override
-@@ -1070,7 +1160,7 @@ final class Scrolling {
+@@ -1208,7 +1298,7 @@ final class Scrolling {
  
          HScroll(Context context, Host host, float density, View content, ViewGroup frame) {
              super(context);
@@ -577,7 +604,7 @@ index ba3f1ac45..6e68a2aba 100644
          }
  
          @Override
-@@ -1103,14 +1193,20 @@ final class Scrolling {
+@@ -1244,14 +1334,20 @@ final class Scrolling {
  
          @Override
          public boolean dispatchTouchEvent(MotionEvent e) {
@@ -603,7 +630,7 @@ index ba3f1ac45..6e68a2aba 100644
              return handled;
          }
  
-@@ -1121,18 +1217,14 @@ final class Scrolling {
+@@ -1262,18 +1358,14 @@ final class Scrolling {
  
          @Override
          public boolean onInterceptTouchEvent(MotionEvent e) {
@@ -625,10 +652,10 @@ index ba3f1ac45..6e68a2aba 100644
  
          @Override
 diff --git a/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java b/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
-index 11e7012a7..37947cdb4 100644
+index 3506ef81b..b74808a7b 100644
 --- a/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
 +++ b/internal/platform/android/java/dev/oneo/nsgo/TestAgent.java
-@@ -293,6 +293,10 @@ final class TestAgent {
+@@ -305,6 +305,10 @@ final class TestAgent {
                  finger(id, points, op.getString("op").equals("drag"), stepPts, Math.max(op.optLong("hold", 100), 100));
                  return;
              }
@@ -639,7 +666,7 @@ index 11e7012a7..37947cdb4 100644
              case "scroll-ready": {
                  View scroll = scrollAt(view, window(op.getDouble("x"), op.getDouble("y")));
                  view.testReply(id, "", Boolean.toString(scroll != null &&
-@@ -823,6 +827,78 @@ final class TestAgent {
+@@ -835,6 +839,78 @@ final class TestAgent {
          }, at);
      }
  
@@ -1403,10 +1430,10 @@ index 000000000..923a92809
 +	}
 +}
 diff --git a/internal/platform/android/scroll_nonandroid_test.go b/internal/platform/android/scroll_nonandroid_test.go
-index 020c99e37..ab03ffbc4 100644
+index 020c99e37..98d695c1c 100644
 --- a/internal/platform/android/scroll_nonandroid_test.go
 +++ b/internal/platform/android/scroll_nonandroid_test.go
-@@ -7,3 +7,35 @@ import "testing"
+@@ -7,3 +7,37 @@ import "testing"
  func listTouchStopsMomentum(t *testing.T, _ bool) { t.Skip("requires the Android test host") }
  
  func zoomScrollTouchStopsMomentum(t *testing.T) { t.Skip("requires the Android test host") }
@@ -1439,14 +1466,16 @@ index 020c99e37..ab03ffbc4 100644
 +
 +func touchEndsWithPointerEvents(t *testing.T) { t.Skip("requires the Android test host") }
 +
-+func pressEndsWithPointerEvents(t *testing.T, _ string, _ bool) { t.Skip("requires the Android test host") }
++func pressEndsWithPointerEvents(t *testing.T, _ string, _ bool) {
++	t.Skip("requires the Android test host")
++}
 +
 +func handoffEndsWithPointerEvents(t *testing.T) { t.Skip("requires the Android test host") }
 diff --git a/internal/platform/android/scroll_test.go b/internal/platform/android/scroll_test.go
-index 59bf3015f..ab7ce6682 100644
+index 59bf3015f..2baf3f324 100644
 --- a/internal/platform/android/scroll_test.go
 +++ b/internal/platform/android/scroll_test.go
-@@ -8,3 +8,49 @@ func TestVerticalListTouchStopsMomentum(t *testing.T) { listTouchStopsMomentum(t
+@@ -8,3 +8,53 @@ func TestVerticalListTouchStopsMomentum(t *testing.T) { listTouchStopsMomentum(t
  func TestHorizontalListTouchStopsMomentum(t *testing.T) { listTouchStopsMomentum(t, true) }
  
  func TestZoomScrollTouchStopsMomentum(t *testing.T) { zoomScrollTouchStopsMomentum(t) }
@@ -1491,9 +1520,13 @@ index 59bf3015f..ab7ce6682 100644
 +
 +func TestScrollTouchPressesNoneClosing(t *testing.T) { pressEndsWithPointerEvents(t, "overlay", false) }
 +
-+func TestScrollTouchPressesNoneItselfAndBack(t *testing.T) { pressEndsWithPointerEvents(t, "itself", true) }
++func TestScrollTouchPressesNoneItselfAndBack(t *testing.T) {
++	pressEndsWithPointerEvents(t, "itself", true)
++}
 +
-+func TestScrollTouchPressesNoneAroundAndBack(t *testing.T) { pressEndsWithPointerEvents(t, "around", true) }
++func TestScrollTouchPressesNoneAroundAndBack(t *testing.T) {
++	pressEndsWithPointerEvents(t, "around", true)
++}
 +
 +func TestScrollTouchEndsHandoffWithPointerEvents(t *testing.T) { handoffEndsWithPointerEvents(t) }
 diff --git a/internal/platform/android/testdata/zoomscroll/android/view/MotionEvent.java b/internal/platform/android/testdata/zoomscroll/android/view/MotionEvent.java
@@ -1551,3 +1584,6 @@ index c13da1014..e96f7c28d 100644
  
          vScroll.disallowOnTouch = true;
          sawClaiming[0] = false;
+-- 
+2.54.0 (Apple Git-157)
+
