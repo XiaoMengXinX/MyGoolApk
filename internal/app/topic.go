@@ -344,8 +344,9 @@ func topicReviewTab(tabs []backend.TopicTab) int {
 
 func ratingCard(cx *core.Scope, r *backend.Rating, data, open func()) core.Node {
 	// Read in a style, the text size changes the widths without building the page again.
+	// The bars keep some room in the largest text.
 	width := func(w core.Points) func() core.Style {
-		return func() core.Style { return core.Style{Width: core.Pt(w * max(1, effectiveTextScale(cx)))} }
+		return func() core.Style { return core.Style{Width: core.Pt(w * max(1, min(effectiveTextScale(cx), 1.5)))} }
 	}
 	sides := make([]core.Node, len(r.Sides))
 	for i, s := range r.Sides {
