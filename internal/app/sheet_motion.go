@@ -71,7 +71,7 @@ func iosSheet(open func() bool, onClose func(), class string, style func() core.
 		clock := core.NewAnimatedValue(cx, 0)
 		var hold *core.AnimationRun
 		panel := core.View{
-			Class: class, Style: core.Style{Animated: &core.AnimatedStyle{TranslateY: down}}, StyleFunc: func() core.Style {
+			Class: class, Style: core.Style{Animated: &core.AnimatedStyle{TranslateY: paced(down, clock)}}, StyleFunc: func() core.Style {
 				if cx.Present() {
 					panelStyle = style()
 				}

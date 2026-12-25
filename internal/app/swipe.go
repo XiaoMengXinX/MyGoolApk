@@ -526,17 +526,17 @@ type pageSlide struct {
 	// onPanStart hears the position a drag grabbed, before its translation.
 	onPanStart func(float64)
 	onRest     func()
-	// On iOS a drag loops an animation of clock, a value no view shows,
-	// as hold. NSGo moves the row from the touches themselves and runs its
-	// frame clock only while an animation does, and without a display
-	// link asking for the full rate a ProMotion iPhone delivers touches
-	// and shows their moves at 60 Hz. The running animation keeps the
-	// clock ticking at the screen's rate (the iOS backend's wantedPace and
-	// applyFrameRate), so the drag is shown at 120 Hz. This leans on how
-	// the frame clock is paced, not on a documented contract: check a
-	// drag's frame rate after upgrading NSGo, and drop clock and hold once
-	// a PanValues pan holds the full rate itself, as a sliding screen
-	// does (fullRateLink).
+	// On iOS a drag loops an animation of clock as hold. NSGo moves the row
+	// from the touches themselves and runs its frame clock only while an
+	// animation moves something visible, for which the row's translation
+	// includes clock (paced). Without a display link asking for the full rate
+	// a ProMotion iPhone delivers touches and shows their moves at 60 Hz. The
+	// running animation keeps the clock ticking at the screen's rate (the iOS
+	// backend's WantsFrames, wantedPace and applyFrameRate), so the drag is
+	// shown at 120 Hz. This leans on how the frame clock is paced, not on a
+	// documented contract: check a drag's frame rate after upgrading NSGo, and
+	// drop clock and hold once a PanValues pan holds the full rate itself, as a
+	// sliding screen does (fullRateLink).
 	clock *core.AnimatedValue
 	hold  *core.AnimationRun
 }
@@ -585,9 +585,18 @@ func newPageSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *p
 		if !s.byPan || w <= 0 {
 			return nil
 		}
-		return core.Resist(s.value, -float64(count-1)*w, 0, w)
+		return core.Resist(paced(s.value, s.clock), -float64(count-1)*w, 0, w)
 	}, func(a, b core.AnimatedNode) bool { return false })
 	return s
+}
+
+// paced is n for a view to show, which clock, when not nil, animates without
+// moving it.
+func paced(n core.AnimatedNode, clock *core.AnimatedValue) core.AnimatedNode {
+	if clock == nil {
+		return n
+	}
+	return core.Add(n, core.Mul(clock, core.Constant(0)))
 }
 
 func newTabSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *pageSlide {
