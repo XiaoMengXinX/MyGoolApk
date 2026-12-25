@@ -46,6 +46,30 @@ func (a *App) textScaled(cx *core.Scope, view func(*core.Scope) core.Node) core.
 	})
 }
 
+// fitted is a one-line name in a tile that does not grow with the text size:
+// larger text shrinks back towards its normal size before it is cut.
+func fitted(cx *core.Scope, name core.Text) core.Text {
+	name.MaxLines = 1
+	if scale := float32(effectiveTextScale(cx)); scale > 1 {
+		name.AdjustsFontSizeToFit, name.MinimumFontScale = true, 1/scale
+	}
+	return name
+}
+
+// tileName is a name centered under a tile's picture, as wide as the tile.
+func tileName(name, class string, size core.Points, weight core.FontWeight) core.Text {
+	return core.Text{Content: name, MaxLines: 1, Class: class,
+		Style: textStyle(size, weight).Merge(core.Style{Width: core.Pct(100), TextAlign: core.TextAlignCenter})}
+}
+
+// wrapped gives a name a second line in larger text.
+func wrapped(cx *core.Scope, name core.Text) core.Text {
+	if effectiveTextScale(cx) > 1 {
+		name.MaxLines = 2
+	}
+	return name
+}
+
 // nearestTextScale is the slider's stop closest to scale.
 func nearestTextScale(scale float32) float32 {
 	n := math.Round((float64(scale) - textScaleMin) / textScaleStep)

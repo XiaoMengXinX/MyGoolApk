@@ -144,6 +144,25 @@ func (a *App) rootBarRow(children ...core.Node) core.Node {
 	return row(core.Style{Height: core.Pt(phoneRootBarHeight), Padding: core.Edges{Left: 16, Right: 4}, Gap: 8, AlignItems: core.AlignCenter}, class, children...)
 }
 
+// searchHint is the recommended search in the home bar, whose size stays:
+// larger text that does not fit shrinks back towards its normal size before it
+// is cut. Its line shrinks too, which AdjustsFontSizeToFit leaves as it is,
+// with the text above the middle of the bar.
+func (a *App) searchHint(cx *core.Scope, size core.Points) core.Node {
+	room := core.NewSignal(cx, core.Points(0))
+	return core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: fill,
+		OnLayout: func(b core.Bounds) { room.Set(b.Size.Width) },
+		StyleFunc: func() core.Style {
+			s, scale := textStyle(size, 400), effectiveTextScale(cx)
+			// textWidth is an estimate, so it keeps some room to spare.
+			if need := textWidth(a.searchPlaceholder(), size*scale) * 1.05; scale > 1 && room.Get() > 0 && need > room.Get() {
+				k := max(1/scale, room.Get()/need)
+				s.FontSize, s.LineHeight = s.FontSize*k, s.LineHeight*k
+			}
+			return s
+		}}
+}
+
 func (a *App) homeTopBar(cx *core.Scope) core.Node {
 	if isGlassUI(cx) {
 		env := a.cx.Env()
@@ -155,7 +174,7 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 		})
 		searchBtn := tap("搜索", a.openSearch, searchStyle, "",
 			icon(&symbols.Search, 20, "text-on-surface-variant"),
-			core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textSecondary, 400)})
+			a.searchHint(cx, textSecondary))
 		searchBtn.StyleFunc = func() core.Style { return glassSurfaceStyle(cx, 20, true) }
 		account := glassCircleButtonFace("账号", func() { a.tab.Set(3) }, a.accountAvatar(cx, 32))
 		if isIOSGlass(cx) {
@@ -203,7 +222,7 @@ func (a *App) homeTopBar(cx *core.Scope) core.Node {
 	search := tap("搜索", a.openSearch, fill.Merge(core.Style{Direction: core.Row, Height: core.Pt(searchHeight), CornerRadius: searchHeight / 2, Padding: core.Symmetric(0, 16),
 		Gap: 12, AlignItems: core.AlignCenter, Overflow: core.Hidden}), "",
 		icon(&symbols.Search, 24, "text-on-surface-variant"),
-		core.Text{ContentFunc: a.searchPlaceholder, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textBody, 400)})
+		a.searchHint(cx, textBody))
 	search = fieldFill(cx, search, "surface-container-high", phone && a.frostedBars())
 	compose := actionPopup(core.PlaceBottom, core.AlignEnd, "发帖", menuIcon(&symbols.Add, "text-on-surface"),
 		popupAction(&symbols.Comment, "发动态", a.openCompose),

@@ -651,10 +651,11 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 
 // avatarsCard previews people or account shortcuts in a horizontal strip.
 func (a *App) avatarsCard(cx *core.Scope, c *backend.Card, openMore func(backend.CardItem), grouped bool) core.Node {
-	const size, width, radius = 48, 68, 24
+	const size, radius = 48, 24
+	width := 68 * max(1, effectiveTextScale(cx)) // names have room for as many letters at any text size
 	cell := func(name string, open func(), pic core.Node) core.Node {
 		return tap(name, open, core.Style{Width: core.Pt(width), FlexShrink: core.NoShrink, Gap: 6, Padding: core.Symmetric(4, 2), AlignItems: core.AlignCenter, CornerRadius: 12}, "", pic,
-			core.Text{Content: name, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
+			tileName(name, "text-on-surface-variant", textCaption, 400))
 	}
 	var cells []core.Node
 	items := c.Items
@@ -691,16 +692,15 @@ var (
 )
 
 func (a *App) topicStrip(cx *core.Scope, c *backend.Card) core.Node {
-	caption := textStyle(textSecondary, 500)
-	caption.TextAlign = core.TextAlignCenter
+	least := 64 * max(1, effectiveTextScale(cx))
 	width := core.NewSignal(cx, core.Points(0))
 	cells := make([]core.Node, len(c.Items))
 	for i, it := range c.Items {
 		cell := tap(it.Title, func() { a.openCardItem(it) },
-			core.Style{MinWidth: core.Pt(64), FlexShrink: core.NoShrink, Gap: 6, Padding: core.Symmetric(4, 4),
+			core.Style{MinWidth: core.Pt(least), FlexShrink: core.NoShrink, Gap: 6, Padding: core.Symmetric(4, 4),
 				AlignItems: core.AlignCenter, CornerRadius: 12}, "",
 			a.clippedPic(cx, it.Pic, 56, 56, 12),
-			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: caption})
+			tileName(it.Title, "text-on-surface", textSecondary, 500))
 		cell.StyleFunc = func() core.Style { return core.Style{Width: core.Pt(width.Get() / 4)} }
 		cells[i] = cell
 	}
@@ -768,7 +768,7 @@ func (a *App) rankingCard(cx *core.Scope, c *backend.Card) core.Node {
 			core.Style{MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 4), CornerRadius: 12}, "",
 			picture,
 			column(core.Style{Width: core.Pct(100), AlignItems: core.AlignCenter, Gap: 3}, "",
-				core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})},
+				wrapped(cx, tileName(it.Title, "text-on-surface", textCaption, 400)),
 				heatCount(func() string { return it.Hot })))
 	}
 	columns := 4
@@ -829,13 +829,13 @@ func (a *App) logosCard(cx *core.Scope, c *backend.Card) core.Node {
 	wide := multiColumn.Use(cx)()
 	style := core.Style{Gap: 4, Padding: core.Symmetric(4, 0), AlignItems: core.AlignCenter, CornerRadius: 8}
 	if !wide {
-		style.Width = core.Pt(w + 8)
+		style.Width = core.Pt((w + 8) * max(1, effectiveTextScale(cx)))
 	}
 	cell := func(it backend.CardItem) core.Node {
 		return tap(it.Title, func() { a.openCardItem(it) }, style, "",
 			core.View{Class: "bg-white", Style: core.Style{Width: core.Pt(w), Height: core.Pt(h), CornerRadius: 8, Overflow: core.Hidden},
 				Children: []core.Node{a.picOf(cx, it.Pic, core.Cover, "", fillAbs)}},
-			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface-variant", Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
+			tileName(it.Title, "text-on-surface-variant", textCaption, 400))
 	}
 	if wide {
 		cells := make([]core.Node, len(c.Items))
@@ -875,6 +875,10 @@ func (a *App) iconsCard(cx *core.Scope, c *backend.Card, placement cardPlacement
 		size = 40
 	}
 	cells := make([]core.Node, len(c.Items))
+	fit := wrapped
+	if cols == 5 {
+		fit = fitted // shortcuts have short names
+	}
 	for i, it := range c.Items {
 		radius := size / 4
 		if it.Round {
@@ -882,13 +886,12 @@ func (a *App) iconsCard(cx *core.Scope, c *backend.Card, placement cardPlacement
 		}
 		parts := []core.Node{
 			a.clippedPic(cx, it.Pic, size, size, radius),
-			core.Text{Content: it.Title, MaxLines: 1, Class: "text-on-surface", Style: textStyle(textCaption, 500).Merge(core.Style{TextAlign: core.TextAlignCenter})},
+			fit(cx, tileName(it.Title, "text-on-surface", textCaption, 500)),
 		}
 		if it.Hot != "" && it.Hot != "0" {
 			parts = append(parts, heatCount(func() string { return it.Hot }))
 		} else if it.Subtitle != "" {
-			parts = append(parts, core.Text{Content: it.Subtitle, MaxLines: 1, Class: "text-on-surface-variant",
-				Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignCenter})})
+			parts = append(parts, tileName(it.Subtitle, "text-on-surface-variant", textCaption, 400))
 		}
 		cells[i] = tap(it.Title, func() { a.openCardItem(it) },
 			core.Style{AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(8, 2), CornerRadius: 12, MinWidth: core.Pt(0)}, "", parts...)

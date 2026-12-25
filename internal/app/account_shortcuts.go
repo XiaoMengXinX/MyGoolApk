@@ -112,10 +112,8 @@ func (a *App) myShortcuts(cx *core.Scope) core.Node {
 		AlignItems: core.AlignCenter, Gap: 4, Padding: core.Symmetric(10, 2), CornerRadius: 16,
 	}
 	for _, item := range shown {
-		text := textStyle(textCaption, 500)
-		text.Width, text.TextAlign = core.Pct(100), core.TextAlignCenter
 		cells = append(cells, tap(item.title, item.open, cell, "", icon(item.icon, 24, "text-on-surface-variant"),
-			core.Text{Content: item.title, MaxLines: 1, Class: "text-on-surface", Style: text}))
+			fitted(cx, tileName(item.title, "text-on-surface", textCaption, 500))))
 	}
 	return listGroup(header, cardGrid(cx, cells, core.Edges{Left: 4, Right: 4, Bottom: 6}, 4, 100))
 }

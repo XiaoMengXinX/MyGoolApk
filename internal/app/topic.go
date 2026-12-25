@@ -288,7 +288,7 @@ func (a *App) topicHead(cx *core.Scope, get func() backend.TopicDetail, follow, 
 		if d.Rating.Stats != nil && d.ID != "" {
 			data = func() { a.nav.Push(route{kind: routeRatingData, topic: &d}) }
 		}
-		rating = ratingCard(d.Rating, data, reviews)
+		rating = ratingCard(cx, d.Rating, data, reviews)
 	}
 	if len(d.Tags) > 0 {
 		chips := make([]core.Node, len(d.Tags))
@@ -342,16 +342,20 @@ func topicReviewTab(tabs []backend.TopicTab) int {
 	return -1
 }
 
-func ratingCard(r *backend.Rating, data, open func()) core.Node {
+func ratingCard(cx *core.Scope, r *backend.Rating, data, open func()) core.Node {
+	// Read in a style, the text size changes the widths without building the page again.
+	width := func(w core.Points) func() core.Style {
+		return func() core.Style { return core.Style{Width: core.Pt(w * max(1, effectiveTextScale(cx)))} }
+	}
 	sides := make([]core.Node, len(r.Sides))
 	for i, s := range r.Sides {
 		sides[i] = row(core.Style{Gap: 8, AlignItems: core.AlignCenter}, "",
 			core.Text{Content: s.Name, MaxLines: 1, Class: "text-on-surface-variant",
-				Style: textStyle(textCaption, 400).Merge(core.Style{Width: core.Pt(64), TextAlign: core.TextAlignRight})},
+				Style: textStyle(textCaption, 400).Merge(core.Style{TextAlign: core.TextAlignRight}), StyleFunc: width(64)},
 			core.View{Class: "bg-surface-container-highest", Style: fill.Merge(core.Style{Height: core.Pt(6), CornerRadius: 3, Overflow: core.Hidden}),
 				Children: []core.Node{core.View{Class: "bg-star", Style: core.Style{Width: core.Pct(s.Score * 10), Height: core.Pt(6), CornerRadius: 3}}}},
 			core.Text{Content: strconv.FormatFloat(float64(s.Score), 'f', 1, 32), Class: "text-on-surface-variant",
-				Style: textStyle(textCaption, 400).Merge(core.Style{Width: core.Pt(28)})})
+				Style: textStyle(textCaption, 400), StyleFunc: width(28)})
 	}
 	scorer, count := "用户评分", countLabel(r.Users, "用户点评")
 	if r.Owners > 0 {
