@@ -41,6 +41,20 @@ func TestBannerLoopsInBothDirections(t *testing.T) {
 				check(360)
 				app.TouchpadScroll(banner, core.Point{}, core.Point{X: 100})
 				check(1080)
+				// A swipe the whole way over the seam goes on to the original at once.
+				for _, swipe := range []struct{ from, by, want core.Points }{{1080, -360, 360}, {360, 360, 1080}} {
+					strip := app.Find(banner).Children[0].Children[0]
+					before := len(strip.Scrolls)
+					app.TouchpadScroll(banner, core.Point{}, core.Point{X: swipe.by / 2}, core.Point{X: swipe.by / 2})
+					check(swipe.want)
+					at := swipe.from
+					for _, scroll := range strip.Scrolls[before:] {
+						if scroll.Animated && absPoints(scroll.Point.X-at) > 361 {
+							t.Errorf("swiping %v from %v swept from %v to %v", swipe.by, swipe.from, at, scroll.Point.X)
+						}
+						at = scroll.Point.X
+					}
+				}
 			} else {
 				app.Scroll(banner, 360)
 				check(720)

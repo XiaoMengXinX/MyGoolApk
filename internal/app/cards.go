@@ -567,8 +567,15 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 		ref.ScrollTo(core.Point{X: core.Points(i) * width.GetUntracked()}, animated)
 	}
 	var wheel func(core.WheelEvent) bool
+	// swiping is the strip following a touchpad, each step of which ends a
+	// scroll: it goes over the seam once the fingers let go.
+	swiping := false
 	if count > 1 && hoverable {
-		wheel = pagedWheel(ref.ScrollTo, width.GetUntracked, len(items), func() int { return page }, func(delta int) {
+		wheel = pagedWheel(func(to core.Point, animated bool) {
+			swiping = !animated
+			ref.ScrollTo(to, animated)
+		}, width.GetUntracked, len(items), func() int { return page }, func(delta int) {
+			swiping = false
 			if next := max(0, min(page+delta, len(items)-1)); next != page {
 				scrollTo(next, true)
 			}
@@ -623,7 +630,7 @@ func (a *App) bannerCard(cx *core.Scope, c *backend.Card) core.Node {
 			}
 		},
 		OnScrollEnd: func(e core.ScrollEvent) {
-			if count == 1 || e.Stale || e.Size.Width <= 0 {
+			if count == 1 || swiping || e.Stale || e.Size.Width <= 0 {
 				return
 			}
 			switch {
