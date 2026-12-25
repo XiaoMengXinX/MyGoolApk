@@ -71,6 +71,11 @@ type headed struct {
 	ends [][2]core.Ref
 	// held are the lists whose rows changed and are not laid out yet.
 	held map[int]bool
+	// unlisted, when set, says page i has no list to scroll, so that only the
+	// whole head shows over it.
+	unlisted func(i int) bool
+	// owed are the lists still to scroll to their offset, once they are laid out.
+	owed map[int]bool
 	// onScroll, when set, hears where list i scrolled to.
 	onScroll func(i int, y core.Points)
 }
@@ -80,7 +85,7 @@ type headed struct {
 func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll bool, list func(i int) *core.Ref) *headed {
 	h := &headed{shown: shown, count: count, list: list, head: core.NewSignal(cx, core.Points(0)), top: core.NewSignal(cx, core.Points(0)),
 		viewport: core.NewSignal(cx, core.Points(0)), inset: func() core.Points { return floatingTopInset(cx) },
-		offsets: map[int]core.Points{}, held: map[int]bool{}}
+		offsets: map[int]core.Points{}, held: map[int]bool{}, owed: map[int]bool{}}
 	if hosted := navBackdropHostedKey.Use(cx); hosted != nil {
 		h.tabBackdrop = core.NewSignal(cx, core.Points(0))
 		hosted.Set(true)
@@ -120,9 +125,17 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll 
 		}
 		return lifts
 	}, func(a, b []core.AnimatedNode) bool { return false })
-	// The head goes where the list that comes in sight has scrolled it.
+	// The head stays where it is over a list that shows more of it, and goes
+	// away over one scrolled past it.
+	last := shown.GetUntracked()
 	cx.Effect(func() {
 		i := shown.Get()
+		if i != last && h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != h.shift && (h.unlisted == nil || !h.unlisted(i)) {
+			h.place(i)
+			h.owed[i] = true
+			h.follow(i)
+		}
+		last = i
 		h.shift = min(h.offsets[i], h.head.Get())
 		if h.folds != nil {
 			h.shift = h.folds[i].GetUntracked()
@@ -153,14 +166,35 @@ func (h *headed) follow(i int) {
 		})
 		return
 	}
-	shift := h.shift
-	if h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != shift {
-		h.offsets[i] = shift
-		if h.folds != nil {
-			h.foldSlack[i] = 0
-			h.folds[i].Set(shift)
-		}
-		h.scrollTo(i, ref, shift)
+	if h.owed[i] || h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != h.shift {
+		h.place(i)
+		h.scrollTo(i, ref, h.shift)
+		_, laidOut := ref.Frame()
+		h.owed[i] = !laidOut
+	}
+}
+
+// place notes list i where the head is, which moves the head at once.
+func (h *headed) place(i int) {
+	h.offsets[i] = h.shift
+	if h.folds != nil {
+		h.foldSlack[i] = 0
+		h.folds[i].Set(h.shift)
+	}
+	h.ys[i].Set(float64(h.shift))
+}
+
+// forget drops where list i was as a page without one takes its place.
+func (h *headed) forget(i int) {
+	h.offsets[i], h.owed[i] = 0, false
+	if h.folds != nil {
+		h.foldSlack[i] = 0
+		h.folds[i].Set(0)
+	}
+	h.ys[i].Set(0)
+	if i == h.shown.GetUntracked() {
+		h.shift = 0
+		h.updateTabBackdrop()
 	}
 }
 
@@ -250,7 +284,7 @@ func (h *headed) under(cx *core.Scope, i int, spec listSpec, rows func()) listSp
 		StyleFunc: func() core.Style { return core.Style{Height: core.Pt(h.rests[i].Get())} },
 		// A list made beside the shown one starts where the head is.
 		OnLayout: func(core.Bounds) {
-			if i != h.shown.GetUntracked() {
+			if i != h.shown.GetUntracked() || h.owed[i] {
 				h.follow(i)
 			} else {
 				h.fit(i, h.list(i))
@@ -289,7 +323,7 @@ func (h *headed) webPage(i int, ref *core.Ref, web core.Node) core.Node {
 			core.View{StyleFunc: func() core.Style {
 				return core.Style{Height: core.Pt(max(0, h.viewport.Get()-h.totalHeight()+h.head.Get())), FlexShrink: core.NoShrink}
 			}, OnLayout: func(core.Bounds) {
-				if i != h.shown.GetUntracked() {
+				if i != h.shown.GetUntracked() || h.owed[i] {
 					h.follow(i)
 				}
 			}, Children: []core.Node{web}},
@@ -349,7 +383,7 @@ func (h *headed) rowsChanged(i int) {
 // scrolled hears list i scroll.
 func (h *headed) scrolled(i int) func(core.ScrollEvent) {
 	return func(e core.ScrollEvent) {
-		if e.Stale {
+		if e.Stale || h.owed[i] {
 			return
 		}
 		previous := h.offsets[i]

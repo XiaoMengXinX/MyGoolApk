@@ -295,6 +295,17 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 		over.clearTabBackdrop = g.liquidSort
 		over.frosted = g.frosted
 		over.clearHead = g.clearHead
+		over.unlisted = func(i int) bool {
+			switch g.tabs[i].Kind {
+			case tabTopics, tabLocal:
+				return true
+			case tabFollow:
+				return core.Untracked(cx, g.a.usesLocalFollows)
+			case tabWeb:
+				return android
+			}
+			return false
+		}
 		if g.bindHeader != nil {
 			g.bindHeader(over)
 		}
@@ -418,6 +429,10 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 					}
 					if g.tabs[i].Kind == tabFollow {
 						return core.Show{When: g.a.usesLocalFollows, Then: func(cx *core.Scope) core.Node {
+							if over != nil {
+								listRefs[i].Set(nil)
+								over.forget(i)
+							}
 							return fixedPage(func(cx *core.Scope) core.Node { return g.a.localFollowsList(cx, listSpec{pushed: g.pushed}) })
 						}, Else: tabBody}
 					}

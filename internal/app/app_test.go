@@ -409,6 +409,72 @@ func TestPhoneHomeSearchFoldsAboveTabs(t *testing.T) {
 	}
 }
 
+func TestTopicsTabShowsTheWholeHomeHeader(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "topics"}}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+			return &columnPages{fakeBackend: newFakeBackend()}, nil
+		})(cx)
+	}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}, ReduceMotion: true}))
+	settle(app)
+	tabY := func() core.Points { return app.Find("role:tab 头条").WindowFrame().Origin.Y }
+	whole := tabY()
+	app.Scroll(fmt.Sprintf("view:%d", detailList(t, app.WaitFor("text:动态100", time.Second)).ID), 240)
+	settle(app)
+	if tabY() == whole {
+		t.Fatal("scrolling the headlines did not fold the search bar")
+	}
+	app.Press("role:tab 话题")
+	app.FastForward(time.Second)
+	settle(app)
+	if got := tabY(); got != whole {
+		t.Fatalf("tabs over the topics at %v, want %v", got, whole)
+	}
+}
+
+func TestLocalFollowsShowTheWholeHomeHeader(t *testing.T) {
+	b := &columnPages{fakeBackend: newFakeBackend()}
+	b.uid = "1"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "follow"}}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return b, nil })(cx)
+	}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}, ReduceMotion: true}))
+	settle(app)
+	tabY := func() core.Points { return app.Find("role:tab 头条").WindowFrame().Origin.Y }
+	whole := tabY()
+	press := func(selector string) {
+		app.Press(selector)
+		app.FastForward(time.Second)
+		settle(app)
+	}
+	// The account's list, scrolled, gives way to the device's.
+	press("role:tab 关注")
+	press("role:tab 头条")
+	press("role:tab 我的")
+	press("role:button 设置")
+	press("role:button 本地数据")
+	press("role:switch 登录后也使用本地关注")
+	for range 2 {
+		app.Back()
+		app.FastForward(time.Second)
+		settle(app)
+	}
+	press("role:tab 首页")
+	app.Scroll(fmt.Sprintf("view:%d", detailList(t, app.WaitFor("text:动态100", time.Second)).ID), 240)
+	settle(app)
+	if tabY() == whole {
+		t.Fatal("scrolling the headlines did not fold the search bar")
+	}
+	press("role:tab 关注")
+	if got := tabY(); got != whole {
+		t.Fatalf("tabs over the local follows at %v, want %v", got, whole)
+	}
+}
+
 func TestAndroidAutoHideNavBar(t *testing.T) {
 	for _, floating := range []bool{false, true} {
 		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {

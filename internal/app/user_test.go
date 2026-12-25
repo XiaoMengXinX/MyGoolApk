@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -185,6 +186,52 @@ func TestProfileShowsServerHomeAndReplies(t *testing.T) {
 	}
 	if !shows(app, "text:@原帖作者") || !shows(app, "text:被回复的原帖") {
 		t.Fatalf("the reply does not quote its post:\n%s", app.Dump())
+	}
+}
+
+func TestProfileHeaderStaysWhereItIsAcrossTabs(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	app := start(t, profileTabsBackend{collectionPageBackend{b}})
+	app.OpenLinks("coolmarket://u/10")
+	settle(app)
+	tabs := []string{"主页", "动态", "回复", "点评", "图文", "问答", "酷图", "二手", "收藏单"}
+	list := func(i int) *nsgotest.View {
+		for _, v := range app.QueryMounted("id:list") {
+			page := v
+			for page.Parent != nil && len(page.Parent.Children) != len(tabs) {
+				page = page.Parent
+			}
+			if page.Parent != nil && page.Parent.Children[i] == page {
+				return v
+			}
+		}
+		t.Fatalf("no list for %s", tabs[i])
+		return nil
+	}
+	press := func(i int) {
+		app.Press("role:tab " + tabs[i])
+		app.FastForward(time.Second)
+		settle(app)
+	}
+	lift := func(i int) (y core.Points) {
+		for v := app.Find("role:tab " + tabs[i]); v != nil; v = v.Parent {
+			y += v.Animated.TranslateY
+		}
+		return y
+	}
+	press(1)
+	for _, scrolled := range []core.Points{100, 1000} {
+		app.ScrollTo("view:"+strconv.FormatUint(uint64(list(1).ID), 10), core.Point{Y: scrolled})
+		settle(app)
+		up := lift(1)
+		// Tabs beside the shown one, away from it, first shown and shown before.
+		for _, i := range []int{2, 8, 1, 5, 1} {
+			press(i)
+			if got := lift(i); absPoints(got-up) > 1 || list(i).Offset.Y < -up-1 {
+				t.Errorf("scrolled %v, %s: header moved by %v over a list at %v, want %v over one that far", scrolled, tabs[i], got, list(i).Offset.Y, up)
+			}
+		}
 	}
 }
 
