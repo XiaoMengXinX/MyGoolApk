@@ -249,6 +249,25 @@ func TestBigCoverBadgesFollowTheirPictureOnIOS(t *testing.T) {
 	finger.Lift()
 }
 
+func TestBigCoverBadgesStayOnALongPicture(t *testing.T) {
+	for _, os := range []core.OS{core.OSAndroid, core.OSIOS} {
+		store := newImageStore(t.TempDir(), "")
+		store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+		})
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			a := &App{cx: cx, images: store}
+			return a.bigCoverImages(cx, func() []backend.Image {
+				return []backend.Image{{URL: "https://image.coolapk.com/feed/a-livepic.jpg", Width: 1080, Height: 4000}}
+			}, 1)
+		}, nsgotest.Size(360, 720), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
+		gallery, badge := app.Find("id:big-cover-gallery").WindowFrame(), app.QueryMounted("text:实况")[0].WindowFrame()
+		if badge.Origin.Y < gallery.Origin.Y || badge.Origin.X <= gallery.Origin.X+6 {
+			t.Errorf("%s: badge at %v, want it on the picture in the middle of %v", os, badge, gallery)
+		}
+	}
+}
+
 // translation is how far animated values move v sideways, with the views around it.
 func translation(v *nsgotest.View) (x core.Points) {
 	for ; v != nil; v = v.Parent {

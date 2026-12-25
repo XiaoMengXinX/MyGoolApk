@@ -118,9 +118,12 @@ const dismissDistance core.Points = 120
 // glideTime is how long a zoomed picture glides on after a fling.
 const glideTime = 600 * time.Millisecond
 
-// Android's recording canvas can reject bitmaps above 100 MiB. Budget
-// eight bytes per pixel for a wide-color decode.
+// Android ends the app when it draws a bitmap above 100 MiB. Budget eight
+// bytes per pixel for a wide-color decode.
 const maxLongImagePixels = 100 * (1 << 20) / 8
+
+// Direct3D 11 draws nothing for a picture with a longer side.
+const maxDirect3DSide = 16384
 
 // easeOutCubic is 1-(1-t)³.
 var easeOutCubic = core.Curve{X1: 0.33, Y1: 1, X2: 0.68, Y2: 1}
@@ -858,10 +861,8 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 	if item.data != nil {
 		picture := core.Image{Source: core.ImageSource{Data: item.data,
 			Size: core.Size{Width: core.Points(im.Width), Height: core.Points(im.Height)}}, ResizeMode: core.Contain, Style: fillAbs}
-		if isLongPhoto(im) && im.Width <= maxLongImagePixels/im.Height {
-			return []core.Node{core.Show{When: current, Then: func(cx *core.Scope) core.Node {
-				return fullSizeViewerPicture(cx, picture, im, fitted)
-			}, Else: func(*core.Scope) core.Node { return picture }}}, nil
+		if isLongPhoto(im) {
+			picture = longViewerPicture(cx, picture, im, fitted)
 		}
 		return []core.Node{picture}, nil
 	}
@@ -870,7 +871,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 	}
 	long := isLongPhoto(im)
 	if isHDRPhoto(im.URL) || !long && viewerUsesOriginal(im.URL) {
-		return a.viewerOriginalPicture(cx, im, current)
+		return a.viewerOriginalPicture(cx, im, current, fitted)
 	}
 	mediumURL := thumbURL(im, thumbMedium)
 	if !long && mediumURL == im.URL {
@@ -878,7 +879,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		return a.viewerOriginalPicture(cx, im, func() bool {
 			shown = shown || current()
 			return shown
-		})
+		}, fitted)
 	}
 	mode := a.local.ViewerMode.effective()
 	request := core.NewSignal(cx, false)
@@ -909,9 +910,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		original.request = request
 	}
 	preview := core.NewMemo(cx, func() string {
-		// A long picture decodes anew as its page becomes the current one or
-		// stops being it, so the preview stays under it.
-		if !long && original.decoded.Get() == originalReady {
+		if original.decoded.Get() == originalReady {
 			return ""
 		}
 		return a.viewerPreview(cx, im, original)
@@ -935,20 +934,13 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		return a.viewerURL(cx, mediumURL)
 	}
 	picture := original.picture()
-	var originalView core.Node = picture
-	if long && im.Width <= maxLongImagePixels/im.Height {
-		originalView = core.Show{
-			When: func() bool { return current() },
-			Then: func(cx *core.Scope) core.Node {
-				return fullSizeViewerPicture(cx, picture, im, fitted)
-			},
-			Else: func(*core.Scope) core.Node { return picture },
-		}
+	if long {
+		picture = longViewerPicture(cx, picture, im, fitted)
 	}
 	return []core.Node{
 		a.pic(cx, preview.Get, core.Contain, "", fillAbs),
 		a.pic(cx, medium, core.Contain, "", fillAbs),
-		originalView,
+		picture,
 	}, original
 }
 
@@ -979,18 +971,21 @@ func (a *App) viewerHDRPicture(cx *core.Scope, im backend.Image, selected, zoome
 }
 
 // When the CDN supplies a separate preview, show it until the selected page's original decodes.
-func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current func() bool) ([]core.Node, *viewerOriginal) {
-	thumb := thumbURL(im, thumbSmall)
-	if thumb == im.URL {
-		original := a.loadViewerOriginal(cx, im.URL, func() bool { return true }, nil)
-		return []core.Node{original.picture()}, original
+func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current func() bool, fitted func() core.Size) ([]core.Node, *viewerOriginal) {
+	separate := thumbURL(im, thumbSmall) != im.URL
+	original := a.loadViewerOriginal(cx, im.URL, func() bool { return !separate || current() }, nil)
+	picture := original.picture()
+	if isLongPhoto(im) {
+		picture = longViewerPicture(cx, picture, im, fitted)
 	}
-	original := a.loadViewerOriginal(cx, im.URL, current, nil)
+	if !separate {
+		return []core.Node{picture}, original
+	}
 	return []core.Node{
 		core.Show{When: func() bool { return original.decoded.Get() != originalReady }, Then: func(cx *core.Scope) core.Node {
 			return a.pic(cx, func() string { return a.viewerPreview(cx, im, original) }, core.Contain, "", fillAbs)
 		}},
-		original.picture(),
+		picture,
 	}, original
 }
 
@@ -1045,31 +1040,44 @@ func (a *App) saveImage(im viewerImage) {
 	})
 }
 
-func viewerImageSize(im backend.Image, viewport core.Size) core.Size {
+// containedSize is im's size, whole, within viewport.
+func containedSize(im backend.Image, viewport core.Size) core.Size {
 	if viewport.Width <= 0 || viewport.Height <= 0 {
 		return core.Size{}
 	}
 	ratio := core.Points(mediaRatio(im, float32(viewport.Width/viewport.Height), 0, 1e6))
 	width := min(viewport.Width, viewport.Height*ratio)
-	if isLongPhoto(im) {
-		// A long picture is read from its top, at a post's width in a wide window.
-		width = max(width, min(viewport.Width, postPicturesWidth))
-	}
 	return core.Size{Width: width, Height: width / ratio}
 }
 
-func fullSizeViewerPicture(cx *core.Scope, picture core.Image, im backend.Image, fitted func() core.Size) core.Image {
-	// NSGo sizes the decode from the layout box. Lay out at the source's
-	// pixel size and fit with a transform so zoom keeps smooth, full-size pixels.
+func viewerImageSize(im backend.Image, viewport core.Size) core.Size {
+	size := containedSize(im, viewport)
+	if isLongPhoto(im) {
+		// A long picture is read from its top, at a post's width in a wide window.
+		size.Width = max(size.Width, min(viewport.Width, postPicturesWidth))
+		size.Height = size.Width * core.Points(im.Height) / core.Points(im.Width)
+	}
+	return size
+}
+
+func longViewerPicture(cx *core.Scope, picture core.Image, im backend.Image, fitted func() core.Size) core.Image {
+	// NSGo sizes the decode from the layout box, by halves on Android. Lay out
+	// at the source's pixel size, or the first half of it within the budget, and
+	// fit with a transform so zoom keeps smooth pixels.
+	reduce := 1
+	for (im.Width/reduce)*(im.Height/reduce) > maxLongImagePixels ||
+		cx.Env().OS() == core.OSWindows && im.Height/reduce > maxDirect3DSide {
+		reduce *= 2
+	}
 	picture.Style = core.Style{
 		Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0),
 		TransformOrigin: core.ObjectPosition{X: core.PositionStart, Y: core.PositionStart},
 	}
 	picture.StyleFunc = func() core.Style {
 		density := core.Points(max(cx.Env().PixelRatio(), 1))
-		height := core.Points(im.Height) / density
+		height := core.Points(im.Height/reduce) / density
 		return core.Style{
-			Width:     core.Pt(core.Points(im.Width) / density),
+			Width:     core.Pt(core.Points(im.Width/reduce) / density),
 			Height:    core.Pt(height),
 			Transform: core.Transform{Scale: float32(fitted().Height / height)},
 		}

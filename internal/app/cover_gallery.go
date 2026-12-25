@@ -42,7 +42,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 		badges := a.inlinePhotoBadges(image)
 		badges.StyleFunc = func() core.Style {
 			frame := core.Size{Width: width.Get(), Height: height.Get()}
-			fitted := viewerImageSize(image(), frame)
+			fitted := containedSize(image(), frame)
 			x := core.Pt((frame.Width-fitted.Width)/2 + 6)
 			return core.Style{Left: x, Right: x, Top: core.Pt((frame.Height-fitted.Height)/2 + 6)}
 		}

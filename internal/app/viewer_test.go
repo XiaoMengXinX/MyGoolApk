@@ -584,6 +584,49 @@ func TestViewerClosesFromTheEndsOfATallPicture(t *testing.T) {
 	}
 }
 
+// Android halves a picture while it still covers its box, and ends the app over
+// 100 MiB. Windows draws none with a side over 16384 pixels.
+func TestViewerDecodesHugeLongPicturesWithinTheBudget(t *testing.T) {
+	for _, tc := range []struct {
+		width, height, reduce int
+		os                    core.OS
+	}{
+		{1080, 12000, 1, core.OSAndroid}, {1080, 24500, 2, core.OSAndroid}, {1440, 20000, 2, core.OSAndroid}, {1440, 60000, 4, core.OSAndroid},
+		{720, 17000, 1, core.OSAndroid}, {720, 17000, 2, core.OSWindows}, {1080, 40000, 4, core.OSWindows},
+	} {
+		for _, density := range []float32{2, 2.625, 3, 3.5} {
+			for _, url := range []string{"", "https://image.coolapk.com/feed/huge.jpg", "https://image.coolapk.com/feed/huge-uhdr.jpg", "https://image.coolapk.com/feed/huge-uhdr.heic"} {
+				im := backend.Image{URL: url, Width: tc.width, Height: tc.height}
+				store := newImageStore(t.TempDir(), "")
+				item := viewerImage{Image: im}
+				if url == "" {
+					item.data = []byte("chat picture")
+				} else if err := os.WriteFile(store.pathOf(url), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					active := func() bool { return true }
+					fitted := func() core.Size { return viewerImageSize(im, core.Size{Width: 411, Height: 923}) }
+					a := &App{cx: cx, images: store}
+					pictures, _ := a.viewerPictures(cx, item, active, active, fitted)
+					return core.View{TestID: "page", Style: fill, Children: pictures}
+				}, nsgotest.Environment(core.Environment{OS: tc.os, PixelRatio: density}))
+				var picture *nsgotest.View
+				app.WaitUntil(time.Second, func() bool {
+					picture = findViewerNode(app.Find("page"), func(v *nsgotest.View) bool {
+						return len(v.Image.Source.Data) > 0 || url != "" && v.Image.Source.URI == store.pathOf(url)
+					})
+					return picture != nil
+				})
+				pixels := func(p core.Points) int { return int(math.Round(float64(p) * float64(density))) }
+				if w, h := pixels(picture.Frame.Size.Width), pixels(picture.Frame.Size.Height); w != tc.width/tc.reduce || h != tc.height/tc.reduce {
+					t.Errorf("%dx%d at %v %q is laid out at %dx%d pixels, want 1/%d", tc.width, tc.height, density, url, w, h, tc.reduce)
+				}
+			}
+		}
+	}
+}
+
 func TestViewerPreviewsTheWholePictureAhead(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -610,7 +653,8 @@ func TestViewerPreviewsTheWholePictureAhead(t *testing.T) {
 				})
 				app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 					inactive := func() bool { return false }
-					pictures, _ := (&App{images: store}).viewerPictures(cx, viewerImage{Image: im}, inactive, inactive, nil)
+					fitted := func() core.Size { return viewerImageSize(im, core.Size{Width: 360, Height: 720}) }
+					pictures, _ := (&App{images: store}).viewerPictures(cx, viewerImage{Image: im}, inactive, inactive, fitted)
 					return core.View{TestID: "adjacent", Style: fill, Children: pictures}
 				}, nsgotest.Environment(core.Environment{Network: &core.Network{Online: online}}))
 				shown := func(url string) bool {
