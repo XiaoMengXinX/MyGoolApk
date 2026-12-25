@@ -528,15 +528,15 @@ type pageSlide struct {
 	onRest     func()
 	// On iOS a drag loops an animation of clock as hold. NSGo moves the row
 	// from the touches themselves and runs its frame clock only while an
-	// animation moves something visible, for which the row's translation
-	// includes clock (paced). Without a display link asking for the full rate
-	// a ProMotion iPhone delivers touches and shows their moves at 60 Hz. The
-	// running animation keeps the clock ticking at the screen's rate (the iOS
-	// backend's WantsFrames, wantedPace and applyFrameRate), so the drag is
-	// shown at 120 Hz. This leans on how the frame clock is paced, not on a
-	// documented contract: check a drag's frame rate after upgrading NSGo, and
-	// drop clock and hold once a PanValues pan holds the full rate itself, as a
-	// sliding screen does (fullRateLink).
+	// animation moves something visible, for which the row's translation and
+	// the tab indicator's offset include clock (paced). Without a display link
+	// asking for the full rate a ProMotion iPhone delivers touches and shows
+	// their moves at 60 Hz. The running animation keeps the clock ticking at
+	// the screen's rate (the iOS backend's WantsFrames, wantedPace and
+	// applyFrameRate), so the drag is shown at 120 Hz. This leans on how the
+	// frame clock is paced, not on a documented contract: check a drag's frame
+	// rate after upgrading NSGo, and drop clock and hold once a PanValues pan
+	// holds the full rate itself, as a sliding screen does (fullRateLink).
 	clock *core.AnimatedValue
 	hold  *core.AnimationRun
 }
@@ -575,10 +575,10 @@ func newPageSlide(cx *core.Scope, width *core.Signal[core.Points], count int) *p
 	s := &pageSlide{cx: cx, byPan: swipesByPan(cx), width: width, count: count, value: core.NewAnimatedValue(cx, 0), spring: pageSpring}
 	s.offset = s.value
 	if s.byPan {
-		s.offset = core.Mul(s.value, core.Constant(-1))
 		if cx.Env().OS() == core.OSIOS {
 			s.clock = core.NewAnimatedValue(cx, 0)
 		}
+		s.offset = core.Mul(paced(s.value, s.clock), core.Constant(-1))
 	}
 	s.shift = core.NewMemoFunc(cx, func() core.AnimatedNode {
 		w := float64(width.Get())
