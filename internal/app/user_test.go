@@ -189,6 +189,44 @@ func TestProfileShowsServerHomeAndReplies(t *testing.T) {
 	}
 }
 
+func TestProfileHomeCardShowsItsLike(t *testing.T) {
+	b := newFakeBackend()
+	b.uid = "10"
+	post := backend.Feed{ID: "777", Content: "主页里的动态", Stats: backend.Stats{Likes: 8}}
+	app := start(t, homePostBackend{profileTabsBackend{collectionPageBackend{b}}, post})
+	app.OpenLinks("coolmarket://u/10")
+	settle(app)
+	if !shows(app, "text:主页里的动态") || !shows(app, "text:8") {
+		t.Fatalf("the home tab misses its post:\n%s", app.Dump())
+	}
+	button := func(name string) (id string) {
+		for v := app.Find("text:主页里的动态"); v != nil && id == ""; v = v.Parent {
+			if found := findViewerNode(v, func(v *nsgotest.View) bool { return v.Props.Label == name }); found != nil {
+				id = fmt.Sprintf("view:%d", found.ID)
+			}
+		}
+		return id
+	}
+	app.Press(button("点赞"))
+	settle(app)
+	if button("取消点赞") == "" || !shows(app, "text:9") {
+		t.Fatalf("the card does not show its like:\n%s", app.Dump())
+	}
+}
+
+type homePostBackend struct {
+	profileTabsBackend
+	post backend.Feed
+}
+
+func (homePostBackend) SetFeedLike(context.Context, string, bool) (int, error) { return 9, nil }
+
+func (b homePostBackend) User(ctx context.Context, uid string) (backend.UserProfile, error) {
+	p, err := b.profileTabsBackend.User(ctx, uid)
+	p.Home = []backend.PageEntry{{ID: b.post.ID, Kind: backend.EntryFeed, Feed: &b.post}}
+	return p, err
+}
+
 func TestProfileHeaderStaysWhereItIsAcrossTabs(t *testing.T) {
 	b := newFakeBackend()
 	b.uid = "10"

@@ -151,6 +151,10 @@ func (a *App) deleteLocalFolder(id string) {
 // fileFavorite puts a post into the folders in keep and takes it out of the
 // others.
 func (a *App) fileFavorite(f backend.Feed, keep map[string]bool) {
+	if post := f.Forward; f.ReplyID != "" && post != nil {
+		// A comment's card saves the post it is on.
+		f = backend.Feed{ID: f.ID, Author: post.Author, Content: post.Content}
+	}
 	item := localFavorite{FeedID: f.ID, Author: f.Author.Name, AvatarURL: f.Author.AvatarURL,
 		PostType: f.ShareLabel(), Excerpt: f.Title, SavedAt: time.Now()}
 	if item.Excerpt == "" {

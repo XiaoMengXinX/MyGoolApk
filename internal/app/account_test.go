@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"app/internal/backend"
 )
@@ -19,9 +20,16 @@ func (b accountRepliesBackend) FeedDetail(ctx context.Context, q backend.FeedDet
 	return b.fakeBackend.FeedDetail(ctx, q)
 }
 
-func (b accountRepliesBackend) SetReplyLike(_ context.Context, id string, _ bool) (int, error) {
+func (b accountRepliesBackend) SetReplyLike(_ context.Context, id string, liked bool) (int, error) {
 	*b.liked = id
-	return 13, nil
+	if liked {
+		return 13, nil
+	}
+	return 12, nil
+}
+
+func (b accountRepliesBackend) Replies(context.Context, backend.ReplyQuery) (backend.ReplyPage, error) {
+	return backend.ReplyPage{Replies: []backend.Reply{{ID: "101", Author: backend.Author{ID: "8", Name: "评论者"}, Content: "这是收到的回复", Liked: true, Likes: 13}}}, nil
 }
 
 func (b accountRepliesBackend) PageEntries(ctx context.Context, q backend.PageQuery) (backend.PageEntriesResult, error) {
@@ -58,6 +66,13 @@ func TestMyRepliesOpensReceivedRepliesTab(t *testing.T) {
 	press("role:button 查看帖子")
 	if opened != "201?rid=101" {
 		t.Fatalf("opened %q, want post 201 at comment 101", opened)
+	}
+	press("role:button 取消赞")
+	app.Back()
+	app.FastForward(time.Second)
+	settle(app)
+	if shows(app, "text:13") || !shows(app, "text:12") {
+		t.Fatalf("the card kept the like taken back in its post:\n%s", app.Dump())
 	}
 }
 

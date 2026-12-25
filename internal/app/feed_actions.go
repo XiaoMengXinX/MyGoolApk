@@ -29,6 +29,10 @@ func (a *App) toggleCardLike(f backend.Feed) {
 				a.notice("点赞失败：" + err.Error())
 				return
 			}
+			if f.ReplyID != "" {
+				a.commentLiked(f.ReplyID, liked, likes)
+				return
+			}
 			f.Liked, f.Stats.Likes = liked, likes
 			a.feedChanged(f)
 		})

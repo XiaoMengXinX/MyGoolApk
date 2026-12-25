@@ -90,8 +90,9 @@ func (u *userPageState) pages(cx *core.Scope) core.Node {
 		u.home = newQueryPager(cx, func() []backend.PageEntry { return u.profile.GetUntracked().Home },
 			func(_ context.Context, entries []backend.PageEntry, _ int, _ backend.ListCursor) (pageBatch[backend.PageEntry], error) {
 				return pageBatch[backend.PageEntry]{items: entries}, nil
-			}, func(e backend.PageEntry) string { return e.ID })
+			}, entryKey)
 		u.a.filterProfileList(cx, u.uid, u.home)
+		u.a.trackPageList(cx, &pageList{p: u.home})
 		titles = append(titles, "主页")
 		lists = append(lists, u.home)
 		if !profile.HomeFirst {

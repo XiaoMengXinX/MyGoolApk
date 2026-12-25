@@ -49,6 +49,22 @@ func TestLocalFavoriteMakesTheDefaultFolderOnlyWhenKept(t *testing.T) {
 	}
 }
 
+func TestCommentCardSavesItsPostLocally(t *testing.T) {
+	var saved localFavorite
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, toasts: newNotices(cx)}
+		a.saves.folders = core.NewSignalFunc(cx, []localFolder{{ID: "f"}}, nil)
+		a.dir = t.TempDir()
+		a.fileFavorite(backend.Feed{ID: "7", ReplyID: "70", Kind: backend.PostComment, Author: backend.Author{Name: "评论者"}, Content: "评论",
+			Forward: &backend.Forward{ID: "7", Author: backend.Author{Name: "楼主"}, Content: "原帖"}}, map[string]bool{"f": true})
+		saved = a.saves.folders.GetUntracked()[0].Items[0]
+		return core.Group{}
+	})
+	if saved.FeedID != "7" || saved.Author != "楼主" || saved.Excerpt != "原帖" || saved.PostType != "动态" {
+		t.Fatalf("saved %+v, want the post", saved)
+	}
+}
+
 func TestFavoriteSheetKeepsOnlyTheFolderChosenAfterCreation(t *testing.T) {
 	app := start(t, newFakeBackend())
 	openCard(app)

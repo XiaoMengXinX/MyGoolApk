@@ -364,6 +364,7 @@ func (d *detail) toggleReplyLike(id string, liked bool) {
 				return
 			}
 			d.updateReply(id, func(r *backend.Reply) { r.Liked, r.Likes = liked, likes })
+			d.a.commentLiked(id, liked, likes)
 		})
 }
 

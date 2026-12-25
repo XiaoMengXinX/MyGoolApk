@@ -183,6 +183,19 @@ func belowHead(entries, head []backend.PageEntry) []backend.PageEntry {
 	return entries
 }
 
+// commentLiked updates the like of a comment on its loaded cards.
+func (a *App) commentLiked(id string, liked bool, likes int) {
+	key := entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: backend.Feed{ReplyID: id}.EntryID()})
+	for _, l := range a.lists {
+		l.p.update(key, func(e backend.PageEntry) backend.PageEntry {
+			f := *e.Feed
+			f.Liked, f.Stats.Likes = liked, likes
+			e.Feed = &f
+			return e
+		})
+	}
+}
+
 // feedChanged updates the state and counts on loaded cards for a post.
 func (a *App) feedChanged(f backend.Feed) {
 	for _, p := range a.replyLists {
@@ -196,7 +209,7 @@ func (a *App) feedChanged(f backend.Feed) {
 			return r
 		})
 	}
-	key := entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.EntryID()})
+	key := entryKey(backend.PageEntry{Kind: backend.EntryFeed, ID: f.ID})
 	for _, l := range a.lists {
 		l.p.update(key, func(e backend.PageEntry) backend.PageEntry {
 			if e.Feed != nil {
