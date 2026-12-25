@@ -1,28 +1,29 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: xiaomengxin <xibaole2333@gmail.com>
 Date: Fri, 25 Dec 2026 19:03:43 +0800
-Subject: [PATCH] fix(desktop): keep keys from scrolling views that snap off
- their points
+Subject: [PATCH] fix(desktop): keep keys from scrolling snapping views and
+ focused buttons
 
 ---
- changelog.d/key-scroll-snapping.md            |  3 +
+ changelog.d/key-scroll-snapping.md            |  4 +
  internal/platform/linux/scroll.go             |  3 +-
- .../platform/macos/keyscroll_native_test.go   | 71 +++++++++++++++++++
- internal/platform/macos/scroll.go             |  3 +-
+ .../platform/macos/keyscroll_native_test.go   | 89 +++++++++++++++++++
+ internal/platform/macos/scroll.go             |  6 +-
  internal/platform/windows/scroll.go           |  3 +-
- 5 files changed, 80 insertions(+), 3 deletions(-)
+ 5 files changed, 102 insertions(+), 3 deletions(-)
  create mode 100644 changelog.d/key-scroll-snapping.md
  create mode 100644 internal/platform/macos/keyscroll_native_test.go
 
 diff --git a/changelog.d/key-scroll-snapping.md b/changelog.d/key-scroll-snapping.md
 new file mode 100644
-index 000000000..93017bfb0
+index 000000000..7a9549aae
 --- /dev/null
 +++ b/changelog.d/key-scroll-snapping.md
-@@ -0,0 +1,3 @@
+@@ -0,0 +1,4 @@
 +### Fixed
 +
 +- Leave pages and snapping scroll views where they rest when arrow or page keys scroll on desktops. (by @XiaoMengXinX)
++- Press the focused view with Space on macOS instead of scrolling the list around it. (by @XiaoMengXinX)
 diff --git a/internal/platform/linux/scroll.go b/internal/platform/linux/scroll.go
 index 1c3a2ac72..cc3cb6bd4 100644
 --- a/internal/platform/linux/scroll.go
@@ -39,10 +40,10 @@ index 1c3a2ac72..cc3cb6bd4 100644
  	if !c.Zooms() && horizontal && !c.Horizontal {
 diff --git a/internal/platform/macos/keyscroll_native_test.go b/internal/platform/macos/keyscroll_native_test.go
 new file mode 100644
-index 000000000..561a9ec4f
+index 000000000..3a1289a83
 --- /dev/null
 +++ b/internal/platform/macos/keyscroll_native_test.go
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,89 @@
 +//go:build darwin && !ios
 +
 +package macos
@@ -56,8 +57,9 @@ index 000000000..561a9ec4f
 +	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 +)
 +
-+// Keys scroll the list on a page and leave the pages alone, with nowhere to go on the list too.
-+func TestKeyScrollSkipsSnappingViews(t *testing.T) {
++// Keys scroll the list on a page and leave the pages alone, with nowhere to go
++// on the list too, and Space is the press of a focused view in it.
++func TestKeyScrollSkipsSnappingViewsAndPresses(t *testing.T) {
 +	onMain(func() {
 +		loadAppKit()
 +		const width, height = 300, 200
@@ -94,6 +96,11 @@ index 000000000..561a9ec4f
 +			{Kind: driver.ItemFrame, ID: 3, Frame: frame},
 +			{Kind: driver.ItemViewStyle, ID: 3, ViewStyle: &style},
 +			{Kind: driver.ItemScrollConfig, ID: 3, Payload: &list},
++			{Kind: driver.ItemCreate, ID: 4, View: driver.KindView},
++			{Kind: driver.ItemInsert, ID: 4, Parent: 3},
++			{Kind: driver.ItemFrame, ID: 4, Frame: driver.Bounds{Size: driver.Size{Width: width, Height: 40}}},
++			{Kind: driver.ItemViewStyle, ID: 4, ViewStyle: &style},
++			{Kind: driver.ItemEvents, ID: 4, Events: 1 << driver.EventPress},
 +			{Kind: driver.ItemScrollContent, ID: 3, Size: driver.Size{Width: width, Height: 900}},
 +			{Kind: driver.ItemScrollContent, ID: 2, Size: driver.Size{Width: 3 * width, Height: height}},
 +		}})
@@ -112,13 +119,35 @@ index 000000000..561a9ec4f
 +				t.Errorf("%s scrolls %v, want %v", tc.name, got, tc.want)
 +			}
 +		}
++		key := func(code uint16, characters string) objc.ID {
++			return apple.KeyEvent(evKeyDown, 0, 0, objc.Send[int](window, sel("windowNumber")), characters, characters, false, code)
++		}
++		if !objc.Send[bool](window, sel("makeFirstResponder:"), s.views[4].native) {
++			t.Fatal("the button did not take the focus")
++		}
++		if s.keyScroll(key(49, " ")) {
++			t.Error("Space scrolled the list around the focused button")
++		}
++		if !s.keyScroll(key(125, "\uF701")) {
++			t.Error("Down did not scroll the list around the focused button")
++		}
 +	})
 +}
 diff --git a/internal/platform/macos/scroll.go b/internal/platform/macos/scroll.go
-index bcf987b34..1a34a72d9 100644
+index bcf987b34..68dc716bf 100644
 --- a/internal/platform/macos/scroll.go
 +++ b/internal/platform/macos/scroll.go
-@@ -1220,7 +1220,8 @@ func (s *surface) keyScroll(event objc.ID) bool {
+@@ -1116,6 +1116,9 @@ func (s *surface) keyScroll(event objc.ID) bool {
+ 			// A text input, hosted web view, or another surface owns the keys.
+ 			return false
+ 		}
++		if v.pressable() && activates(event) {
++			return false // Space presses the focused view
++		}
+ 		from = v
+ 	}
+ 	sign := driver.Points(m.Sign())
+@@ -1220,7 +1223,8 @@ func (s *surface) keyScroll(event objc.ID) bool {
  func (s *surface) keyScrollTargetFrom(from *view, horizontal bool, dx, dy driver.Points) *view {
  	var chain []*view
  	for v := from; v != nil; v = v.up {
@@ -142,6 +171,3 @@ index ea55b0d70..4e69d46ff 100644
  		return false
  	}
  	if !c.Zooms() && horizontal && !c.Horizontal {
--- 
-2.54.0 (Apple Git-157)
-
