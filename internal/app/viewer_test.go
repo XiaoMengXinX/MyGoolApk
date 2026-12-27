@@ -171,6 +171,9 @@ func checkViewerBackdropTap(t *testing.T, os core.OS) {
 		return core.Group{core.View{Style: fill}, a.viewerLayer()}
 	}, nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
 	app.FastForward(time.Second)
+	if app.StatusBar.Immersive != (os == core.OSAndroid) {
+		t.Fatalf("viewer system bars on %v: %+v", os, app.StatusBar)
+	}
 	at := core.Point{X: 10, Y: 20}
 	drag := app.Touch("image-viewer", at)
 	drag.Move(core.Point{X: 42, Y: at.Y})
@@ -184,6 +187,9 @@ func checkViewerBackdropTap(t *testing.T, os core.OS) {
 	app.FastForward(time.Second)
 	if shows(app, "image-viewer") {
 		t.Fatal("tapping the margin left the viewer open")
+	}
+	if app.StatusBar.Immersive {
+		t.Fatal("closing the viewer left immersive mode active")
 	}
 }
 

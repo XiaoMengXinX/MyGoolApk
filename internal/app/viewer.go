@@ -101,11 +101,15 @@ func (a *App) viewerLayer() core.Node {
 		if v == nil {
 			return core.Group{}
 		}
+		bars := core.StatusBarSetting{Foreground: core.StatusBarLight}
+		if cx.Env().OS() == core.OSAndroid {
+			bars.Immersive = core.ToggleOn
+		}
 		return core.Modal{
 			Animation:      core.ModalNone,
 			Android:        core.AndroidModalProps{StatusBarTranslucent: true},
 			OnRequestClose: func(string) { a.closeViewer() },
-			StatusBar:      core.StatusBarSetting{Foreground: core.StatusBarLight},
+			StatusBar:      bars,
 			Children:       []core.Node{core.View{Style: fillAbs, Children: []core.Node{a.viewerPage(cx, v)}}, a.modalToasts(a.viewerShown.Get)},
 		}
 	})
