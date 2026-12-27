@@ -41,3 +41,24 @@ func TestFeedDecorationsOpenPost(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotedPostDecorationsOpenSource(t *testing.T) {
+	for _, hit := range []struct {
+		name, selector string
+		at             core.Point
+	}{
+		{"author", "text:@原作者", core.Point{X: 8, Y: 8}},
+		{"thumbnail", "role:button 查看原帖", core.Point{X: 32, Y: 32}},
+	} {
+		t.Run(hit.name, func(t *testing.T) {
+			b := newFakeBackend()
+			b.feed.Kind = backend.PostComment
+			b.feed.Forward = &backend.Forward{ID: "42", Author: backend.Author{Name: "原作者"},
+				Content: "原帖内容", Images: []backend.Image{{}}}
+			app := start(t, b)
+			app.PressAt(hit.selector+" >> nth=0", hit.at)
+			settle(app)
+			app.Find("text:帖子 42")
+		})
+	}
+}

@@ -201,7 +201,7 @@ func (a *articleComposer) changeMode(markdown bool) error {
 				return err
 			}
 			sourceText := joinArticleParts(parts)
-			marked, markers := markArticleTags(doc)
+			marked, markers := markArticleTags(articleExportDoc(doc))
 			if len(markers.tags) == 0 {
 				a.setSource(sourceText)
 			} else {
@@ -216,14 +216,14 @@ func (a *articleComposer) changeMode(markdown bool) error {
 		}
 	} else if source := a.source.State().Doc; a.modeSource == nil || !source.Eq(a.modeSource) {
 		marked, markers := markArticleTags(source)
-		doc, err := richeditor.ParseMarkdown(a.editor.State().Schema, markdownSourceText(marked.Content))
+		doc, err := parseArticleMarkdown(a.editor.State().Schema, markdownSourceText(marked.Content))
 		if err != nil {
 			return err
 		}
 		if restored, ok := markers.restore(doc); ok {
 			doc = restored
 		} else {
-			doc, err = richeditor.ParseMarkdown(a.editor.State().Schema, a.sourceText())
+			doc, err = parseArticleMarkdown(a.editor.State().Schema, a.sourceText())
 			if err != nil {
 				return err
 			}

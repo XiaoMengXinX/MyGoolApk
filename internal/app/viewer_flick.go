@@ -19,6 +19,7 @@ type flickPager struct {
 	heading  int // the page a settle is on its way to, -1 at rest
 	from     int // the page the drag counts from
 	dragging bool
+	settling bool
 	// last and prev are the drag's two newest samples, for its speed.
 	last, prev flickSample
 }
@@ -32,6 +33,7 @@ func newFlickPager() *flickPager { return &flickPager{heading: -1} }
 
 func (f *flickPager) dragStart(pos float64, now time.Time) {
 	f.dragging = true
+	f.settling = false
 	f.from = int(math.Round(pos))
 	if f.heading >= 0 && math.Abs(pos-math.Round(pos)) > 0.005 {
 		f.from = f.heading
@@ -70,5 +72,17 @@ func (f *flickPager) dragEnd(pos float64, now time.Time, width float64, count in
 	return target, target != native
 }
 
+// A tap that brakes a snap starts another one toward the nearest page,
+// without a drag between them. The previous flick no longer sets the target.
+func (f *flickPager) momentumStart() {
+	if f.settling {
+		f.heading = -1
+	}
+	f.settling = true
+}
+
 // rest says the pictures stopped on a page.
-func (f *flickPager) rest() { f.heading = -1 }
+func (f *flickPager) rest() {
+	f.heading = -1
+	f.settling = false
+}

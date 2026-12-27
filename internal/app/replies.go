@@ -731,7 +731,11 @@ func (c *composer) sheet(d *detail) core.Node {
 		view.AutoFocus = true
 		view.Style = core.Style{FlexShrink: core.NoShrink}
 		const minimum, maximum core.Points = 82, 168
-		contentHeight := editorContentHeight(cx, &view, minimum)
+		contentHeight := core.NewSignal(cx, minimum)
+		padding := view.Styles.Content.Padding
+		view.OnContentSizeChange = func(size core.Size) {
+			contentHeight.Set(max(minimum, size.Height+padding.Top+padding.Bottom))
+		}
 		env := cx.Env()
 		limit := core.NewMemo(cx, func() core.Points {
 			available := env.Window().Height - max(env.KeyboardHeight(), env.SafeArea().Bottom)
@@ -743,7 +747,7 @@ func (c *composer) sheet(d *detail) core.Node {
 			}
 			return room
 		})
-		height := core.NewMemo(cx, func() core.Points { return min(contentHeight(), limit.Get()) })
+		height := core.NewMemo(cx, func() core.Points { return min(contentHeight.Get(), limit.Get()) })
 		// Keep the scroll viewport at the height the editor can grow to, so
 		// revealing the caret doesn't scroll content that will fit as it expands.
 		view.StyleFunc = func() core.Style { return core.Style{Height: core.Pt(limit.Get())} }

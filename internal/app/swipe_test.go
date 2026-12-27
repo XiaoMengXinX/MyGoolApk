@@ -2,8 +2,10 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestSwipeActivationForDiagonalAndVerticalDrags(t *testing.T) {
@@ -81,5 +83,34 @@ func TestPageSlideTarget(t *testing.T) {
 					tc.from, tc.current, tc.velocity, tc.cancelled, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDesktopTabPagesFollowScrollAfterTabPress(t *testing.T) {
+	var selected *core.Signal[int]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		selected = core.NewSignal(cx, 0)
+		slide := newPageSlide(cx, core.NewSignal(cx, core.Points(0)), 3)
+		return column(fill, "", simpleTabs(cx, selected, slide, "动态", "历史", "收藏"),
+			tabPages(cx, selected, slide, func(*core.Scope, int) core.Node { return core.Group{} }))
+	}, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop}))
+	app.Press("role:tab 历史")
+	app.FastForward(time.Second)
+	pages := app.Find("id:tab-pages")
+	if pages.Offset.X != pages.Frame.Size.Width {
+		t.Fatalf("second page at %g, want %g", pages.Offset.X, pages.Frame.Size.Width)
+	}
+	// A keyboard page turn sends offsets without a drag start.
+	app.ScrollTo("id:tab-pages", core.Point{X: 2 * pages.Frame.Size.Width})
+	if got := selected.GetUntracked(); got != 2 {
+		t.Fatalf("after advancing one page, selected tab = %d, want 2", got)
+	}
+	// A native offset from the wider window may arrive after the resize.
+	oldOffset := pages.Offset
+	app.Resize(pages.Frame.Size.Width/2, pages.Frame.Size.Height)
+	app.ScrollTo("id:tab-pages", oldOffset)
+	if got := selected.GetUntracked(); got != 2 {
+		t.Fatalf("after shrinking on the last page, selected tab = %d, want 2", got)
 	}
 }

@@ -7,10 +7,13 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/base/textview"
@@ -77,7 +80,7 @@ func (a *articleComposer) parts() ([]articlePart, error) {
 		if !articleTablesFitMarkdown(doc) {
 			return nil, errArticleTable
 		}
-		parts = richArticleParts(doc)
+		parts = richArticleParts(articleExportDoc(doc))
 	}
 	for _, part := range parts {
 		if part.image != "" {
@@ -91,36 +94,120 @@ func (a *articleComposer) parts() ([]articlePart, error) {
 	return parts, nil
 }
 
-// Markdown emphasis delimiters must touch non-whitespace at both ends.
-// Keep the editor's marks intact and move only their outer spaces in the export.
-func writeArticleMarkdown(doc *richeditor.Node) string {
-	t := richeditor.NewTransform(doc)
-	doc.Descendants(func(n *richeditor.Node, pos int, parent *richeditor.Node, index int) bool {
-		if !n.IsText() || len(n.Marks) == 0 {
+// Trim plain text at paragraph edges before the writer turns spaces into
+// character references. Code and interior spacing keep their original text.
+func articleExportDoc(doc *richeditor.Node) *richeditor.Node {
+	tr := richeditor.NewTransform(doc)
+	plain := func(n *richeditor.Node) bool {
+		return n.IsText() && !slices.ContainsFunc(n.Marks, func(m *richeditor.Mark) bool { return m.Type.Name == "code" })
+	}
+	doc.Descendants(func(n *richeditor.Node, pos int, _ *richeditor.Node, _ int) bool {
+		if !n.IsTextblock() {
 			return true
 		}
-		for _, mark := range n.Marks {
-			switch mark.Type.Name {
-			case "bold", "italic", "strike":
-			default:
-				continue
+		if n.Type.Spec.Code {
+			return false
+		}
+		from, to := 0, n.Content.Size
+		for _, child := range n.Content.Content {
+			if !plain(child) {
+				break
 			}
-			if prev := parent.MaybeChild(index - 1); prev == nil || !mark.IsInSet(prev.Marks) {
-				leading := len(n.Text) - len(strings.TrimLeftFunc(n.Text, unicode.IsSpace))
-				if leading != 0 {
-					t.RemoveMark(pos, pos+textUnits(n.Text[:leading]), mark, nil)
-				}
+			rest := strings.TrimLeft(child.Text, " \t")
+			from += len(child.Text) - len(rest)
+			if rest != "" {
+				break
 			}
-			if next := parent.MaybeChild(index + 1); next == nil || !mark.IsInSet(next.Marks) {
-				end := len(strings.TrimRightFunc(n.Text, unicode.IsSpace))
-				if end < len(n.Text) {
-					t.RemoveMark(pos+n.NodeSize()-textUnits(n.Text[end:]), pos+n.NodeSize(), mark, nil)
-				}
+		}
+		for _, child := range slices.Backward(n.Content.Content) {
+			if to <= from || !plain(child) {
+				break
 			}
+			rest := strings.TrimRight(child.Text, " \t")
+			to -= len(child.Text) - len(rest)
+			if rest != "" {
+				break
+			}
+		}
+		if trimmed := n.Cut(from, to); trimmed != n {
+			at := tr.Mapping.Map(pos, 1)
+			tr.ReplaceWith(at, at+n.NodeSize(), trimmed)
 		}
 		return false
 	})
-	return richeditor.WriteMarkdown(t.Doc)
+	return tr.Doc
+}
+
+var (
+	articleHanEdge    = regexp.MustCompile(`^\p{Han}|\p{Han}$`)
+	articleEntityEdge = regexp.MustCompile(`^&#[0-9]+;|&#[0-9]+;$`)
+)
+
+// RichEditor uses CommonMark, which needs an entity between Han text and
+// emphasis starting or ending with punctuation. Our reader accepts the Han
+// character itself. Convert only text next to emphasis, leaving code intact.
+func articleEmphasis(source string, toEditor bool) string {
+	edge := articleEntityEdge
+	if toEditor {
+		edge = articleHanEdge
+	} else if !strings.Contains(source, "&#") {
+		return source
+	}
+	if !strings.ContainsAny(source, "*_") {
+		return source
+	}
+	root := articleMarkdown.Parser().Parse(mdtext.NewReader([]byte(source)))
+	var out strings.Builder
+	last := 0
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		n, ok := node.(*ast.Text)
+		if !entering || !ok {
+			return ast.WalkContinue, nil
+		}
+		_, after := n.PreviousSibling().(*ast.Emphasis)
+		_, before := n.NextSibling().(*ast.Emphasis)
+		if !after && !before {
+			return ast.WalkContinue, nil
+		}
+		text := source[n.Segment.Start:n.Segment.Stop]
+		for _, span := range edge.FindAllStringIndex(text, -1) {
+			if !(after && span[0] == 0 || before && span[1] == len(text)) {
+				continue
+			}
+			start, end := n.Segment.Start+span[0], n.Segment.Start+span[1]
+			if !toEditor {
+				slashes := start - len(strings.TrimRight(source[:start], `\`))
+				if slashes%2 != 0 {
+					continue
+				}
+			}
+			r, _ := utf8.DecodeRuneInString(html.UnescapeString(source[start:end]))
+			if !unicode.Is(unicode.Han, r) {
+				continue
+			}
+			out.WriteString(source[last:start])
+			if toEditor {
+				fmt.Fprintf(&out, "&#%d;", r)
+			} else {
+				out.WriteRune(r)
+			}
+			last = end
+		}
+		return ast.WalkContinue, nil
+	})
+	if last == 0 {
+		return source
+	}
+	out.WriteString(source[last:])
+	return out.String()
+}
+
+func parseArticleMarkdown(schema *richeditor.Schema, source string) (*richeditor.Node, error) {
+	return richeditor.ParseMarkdown(schema, articleEmphasis(source, true))
+}
+
+func writeArticleMarkdown(doc *richeditor.Node) string {
+	return articleEmphasis(richeditor.WriteMarkdown(doc), false)
 }
 
 func richArticleParts(doc *richeditor.Node) []articlePart {
@@ -320,8 +407,7 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 	if editor == a.source {
 		name, placeholder = "Markdown正文", "输入 Markdown…"
 	}
-	field := emojiEditorView(editor, name, placeholder, core.All(16))
-	growPostEditor(a.cx, &field, 144)
+	field := postEditorView(editor, name, placeholder, core.All(16))
 	if editor == a.source {
 		field.Styles.Nodes = map[string]core.Style{"paragraph": {FontFamily: core.FontMonospace}}
 		return field
@@ -341,6 +427,7 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 		list := post[textview.PartList]
 		listGap := post[textview.PartListItem].Gap
 		task := post[textview.PartTaskMarker]
+		task.Margin = core.Edges{}
 		taskWidth, _ := task.Width.Points()
 		taskChecked := post[textview.PartTaskMarkerChecked]
 		taskChecked.Background = taskChecked.BorderColor
@@ -376,20 +463,13 @@ func (a *articleComposer) field(editor *richeditor.Session) richeditor.View {
 		return styles
 	}, nil)
 	field.StylesFunc = looks.Get
-	field.NodeViews["taskItem"] = func(_ *core.Scope, props richeditor.NodeProps) core.Node {
-		return core.View{Style: core.Style{Position: core.Relative}, Children: []core.Node{
-			props.Content,
-			core.Show{When: func() bool { return props.Node().Attrs["checked"] == true }, Then: func(*core.Scope) core.Node {
-				// The built-in marker handles presses and draws the box.
-				return core.View{TestID: "article-task-check", PointerEvents: core.PointerEventsNone,
-					StyleFunc: func() core.Style {
-						box := looks.Get().TaskCheckbox
-						return core.Style{Position: core.Absolute, Top: core.Pt(0), Left: box.Left,
-							Width: box.Width, Height: box.Height, Margin: box.Margin,
-							AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-					}, Children: []core.Node{icon(&symbols.Check, 14, "text-on-primary")}}
-			}},
-		}}
+	field.TaskCheckbox = func(_ *core.Scope, checked func() bool) core.Node {
+		if !checked() {
+			return core.Group{}
+		}
+		return core.View{TestID: "article-task-check", PointerEvents: core.PointerEventsNone,
+			Style:    fillAbs.Merge(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}),
+			Children: []core.Node{icon(&symbols.Check, 14, "text-on-primary")}}
 	}
 	field.Classes.ListMarker = postDocumentClasses[textview.PartListMarker]
 	field.Classes.TaskCheckbox = postDocumentClasses[textview.PartTaskMarker]
@@ -985,7 +1065,7 @@ func (a *articleComposer) preview(cx *core.Scope) core.Node {
 	var richHTML string
 	if !a.markdown.GetUntracked() && a.modeDoc != a.editor.State().Doc {
 		doc := a.editor.State().Doc
-		source = writeArticleMarkdown(doc)
+		source = writeArticleMarkdown(articleExportDoc(doc))
 		if err != nil {
 			richHTML = richeditor.WriteHTML(doc)
 		}

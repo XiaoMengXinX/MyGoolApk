@@ -251,19 +251,31 @@ func TestIPhoneComposerDragsTheCaretAcrossWords(t *testing.T) {
 		return core.Scroll{Ref: &viewport, Style: fill, Children: []core.Node{composedEditor(field, func() bool { return true }, func() *core.Ref { return &viewport }, &menu)}}
 	}, nsgotest.Size(390, 680), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}))
 	point := func(pos int) core.Point {
-		r, ok := editor.CoordsAtPos(pos)
+		r, ok := editor.CoordsAtPos(pos, 1)
 		if !ok {
 			t.Fatalf("no caret geometry at %d", pos)
 		}
 		return core.Point{X: core.Points(r.X), Y: core.Points(r.Y + r.Height/2)}
 	}
-	const target = 8
-	finger := app.Touch("id:rich-editor-content", point(editor.State().Selection.Head()))
-	finger.Hold(650 * time.Millisecond)
-	finger.Move(point(target))
-	finger.Lift()
-	if selection := editor.State().Selection; !selection.Empty() || selection.Head() != target {
-		t.Fatalf("drag left selection %d–%d, want caret at %d", selection.From(), selection.To(), target)
+	for i, target := range []int{8, 3} {
+		finger := app.Touch("id:rich-editor-content", point(editor.State().Selection.Head()))
+		finger.Hold(650 * time.Millisecond)
+		at := point(target)
+		finger.Move(at)
+		if loupe := app.TextLoupe; loupe == nil || loupe.Point != at || loupe.Caret.Origin.X != at.X {
+			t.Errorf("loupe = %+v, want it to follow the caret at %v", loupe, at)
+		}
+		if selection := editor.State().Selection; !selection.Empty() || selection.Head() != target {
+			t.Fatalf("drag left selection %d–%d, want caret at %d", selection.From(), selection.To(), target)
+		}
+		if i == 0 {
+			finger.Lift()
+		} else {
+			finger.Cancel()
+		}
+		if app.TextLoupe != nil {
+			t.Error("loupe remained after the drag ended")
+		}
 	}
 }
 
@@ -316,6 +328,12 @@ func TestMobileComposerSelectionExtendsAcrossCodeAndScrolls(t *testing.T) {
 			edge := app.Touch("id:rich-editor-selection-handle-end", grab)
 			edge.Move(core.Point{X: grab.X, Y: 245 - handle.Origin.Y})
 			edge.Hold(280 * time.Millisecond)
+			if loupe := app.TextLoupe; loupe == nil || loupe.Point.Y != 245 {
+				t.Errorf("loupe = %+v after scrolling %g, want finger at y=245", loupe, offset)
+			}
+			if caret := body.Ref.PageBounds(editor.State().Selection.To()); caret.Origin.Y >= 250 {
+				t.Errorf("selection end at %v below the viewport after scrolling %g", caret, offset)
+			}
 			edge.Lift()
 			if offset <= 0 || editor.State().Selection.To() <= s.To() {
 				t.Fatal("holding the handle at the bottom did not scroll and extend the selection")
@@ -426,17 +444,22 @@ func TestArticleVisualEditorShowsTaskCheck(t *testing.T) {
 	if checks := app.QueryMounted(check); len(checks) != 1 {
 		t.Fatalf("found %d checkmarks for one completed task", len(checks))
 	}
-	if got, want := app.FindMounted(check).WindowFrame(), app.FindMounted(first).WindowFrame(); got != want {
-		t.Fatalf("checkmark at %+v, checkbox at %+v", got, want)
+	assertCheck := func(selector string) {
+		t.Helper()
+		box := app.FindMounted(selector).WindowFrame()
+		mark := app.FindMounted(check).WindowFrame()
+		if mark.Size != (core.Size{Width: 14, Height: 14}) || mark.Origin.X*2+mark.Size.Width != box.Origin.X*2+box.Size.Width ||
+			mark.Origin.Y*2+mark.Size.Height != box.Origin.Y*2+box.Size.Height {
+			t.Fatalf("checkmark at %+v, checkbox at %+v", mark, box)
+		}
 	}
+	assertCheck(first)
 	app.Press(first)
 	if len(app.QueryMounted(check)) != 0 {
 		t.Fatal("the checkmark remained after unchecking the task")
 	}
 	app.Press(second)
-	if app.FindMounted(check).WindowFrame() != app.FindMounted(second).WindowFrame() {
-		t.Fatal("the checkmark should move to the newly completed task")
-	}
+	assertCheck(second)
 	app.Press("role:radio Markdown")
 	app.FindMounted("text:- [ ] 已完成任务")
 	app.FindMounted("text:- [x] 待完成任务")

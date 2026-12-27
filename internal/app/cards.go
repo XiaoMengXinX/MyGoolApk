@@ -1141,7 +1141,7 @@ func (a *App) clippedPic(cx *core.Scope, url string, w, h, radius core.Points) c
 }
 
 // An image's own corner radius does not clip what it draws, the view around it does.
-func (a *App) clippedPicFrom(cx *core.Scope, url func() string, w, h, radius core.Points) core.Node {
+func (a *App) clippedPicFrom(cx *core.Scope, url func() string, w, h, radius core.Points) core.View {
 	return core.View{
 		Style:    core.Style{Width: core.Pt(w), Height: core.Pt(h), CornerRadius: radius, Overflow: core.Hidden, FlexShrink: core.NoShrink},
 		Children: []core.Node{a.pic(cx, url, core.Cover, "", fillAbs)}}

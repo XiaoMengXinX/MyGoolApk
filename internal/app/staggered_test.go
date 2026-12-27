@@ -407,7 +407,8 @@ func TestWideSwipePreparesNextChannelAfterSettling(t *testing.T) {
 	if b.news.Load() != 1 {
 		t.Fatalf("news requested %d times after settling", b.news.Load())
 	}
-	app.Scroll(pages, w)
+	// A keyboard page turn with reduced motion reports the full step at once.
+	app.ScrollTo(pages, core.Point{X: 4 * w})
 	app.WaitFor("text:快讯动态200", time.Second)
 	app.Scroll(pages, -w)
 	app.WaitFor("text:热榜动态200", time.Second)

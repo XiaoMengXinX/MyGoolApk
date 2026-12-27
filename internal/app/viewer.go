@@ -223,8 +223,9 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			pager.ScrollTo(target, true)
 		}
 	}
+	isDesktop := cx.Env().Desktop()
 	holdForMenu := func(item viewerImage) func(core.PressEvent) {
-		if hoverable {
+		if isDesktop {
 			return nil
 		}
 		return func(core.PressEvent) {
@@ -245,7 +246,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	zooms := map[int]*zoomPage{}
 	activeOriginal := core.NewSignal(cx, (*viewerOriginal)(nil))
 	var wheel func(core.WheelEvent) bool
-	if hoverable {
+	if isDesktop {
 		pageWheel := pagedWheel(func(to core.Point, animated bool) {
 			if animated {
 				goTo(int(to.X/width.GetUntracked() + 0.5))
@@ -357,7 +358,9 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				})
 				scroll := core.Scroll{
 					Ref: &zoom, MinZoomScale: 1, MaxZoomScale: maxViewerZoom, CenterContent: true, HideIndicator: true,
-					BehaviorFunc: func() core.ScrollBehavior { return core.ScrollBehavior{NoScroll: holding.Get()} },
+					// Android can stop a zoom rebound outside the limits on the next touch.
+					NoBouncesZoom: cx.Env().OS() == core.OSAndroid,
+					BehaviorFunc:  func() core.ScrollBehavior { return core.ScrollBehavior{NoScroll: holding.Get()} },
 					OnScroll: func(e core.ScrollEvent) {
 						zp.off, zp.content, zp.size = e.Offset, e.ContentSize, e.Size
 						if e.ZoomScale != zp.scale {
@@ -379,7 +382,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 						OnLongPress: holdForMenu(item),
 						OnWheel:     wheel,
 						OnContextMenu: func(e core.ContextMenuEvent) {
-							if !hoverable {
+							if !isDesktop {
 								showMenu(item)
 								return
 							}
@@ -519,6 +522,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 				goTo(i)
 			}
 		}
+		paged.OnMomentumStart = func(core.ScrollEvent) { flicks.momentumStart() }
 		paged.OnScrollEnd = func(e core.ScrollEvent) {
 			reportPage(e, true)
 			if i := int(at(e) + 0.5); e.Size.Width > 0 && math.Abs(at(e)-float64(i)) < 0.005 {
@@ -599,13 +603,13 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 			closes = 0
 			if zp != nil && zp.tall() && !zoomed.GetUntracked() {
 				from := touchStartOff
-				if hoverable {
+				if isDesktop {
 					from = zp.off.Y // a mouse's drag reports no touch
 				}
 				closes = zp.closes(from, y)
 			}
 			if zoomed.GetUntracked() || zp != nil && zp.tall() && closes == 0 {
-				if (android || hoverable) && zp != nil {
+				if (android || isDesktop) && zp != nil {
 					panning, panFrom = zp, core.Point{X: zp.off.X + e.Translation.X, Y: zp.off.Y + e.Translation.Y}
 				}
 				return
@@ -643,7 +647,7 @@ func (a *App) viewerPage(cx *core.Scope, v *viewer) core.Node {
 	// A desktop's scroll views move by the wheel alone, so a mouse's drag
 	// that goes any way moves a zoomed picture.
 	panActivation := core.PanActivation{ActiveOffsetY: 10, FailOffsetX: 10}
-	if hoverable {
+	if isDesktop {
 		panActivation = core.PanActivation{}
 	}
 	var backdropTap, tapEnded bool

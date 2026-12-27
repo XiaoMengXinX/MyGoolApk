@@ -10,44 +10,42 @@ import (
 func composedEditor(body richeditor.View, focused func() bool, viewport func() *core.Ref, editMenu **core.Ref) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		view := body.Render(cx).(core.View)
-		for i, child := range view.Children {
-			scroll, ok := child.(core.Scroll)
-			if ok && scroll.TestID == "rich-editor-scroll" {
-				content := scroll.Children[0].(core.View)
-				input := view.Children[0].(core.Input)
-				*editMenu = input.Ref
-				cx.Cleanup(func() {
-					if *editMenu == input.Ref {
-						*editMenu = nil
-					}
-				})
-				if cx.Env().OS() == core.OSIOS && content.OnLongPress != nil {
-					var composing bool
-					composition := input.OnCompositionChange
-					input.OnCompositionChange = func(event core.Composition) {
-						composing = event.Composing
-						composition(event)
-					}
-					view.Children[0] = input
-					content = dragComposerCaret(content, body, func() bool { return focused() && !composing })
-				}
-				// The composer owns the scroll offset, including while a selection is active.
-				if !cx.Env().Desktop() {
-					content = scrollComposerSelection(content, viewport)
-				}
-				view.Children[i] = core.View{Style: scroll.Style, OnLayout: scroll.OnLayout, Children: []core.Node{content}}
-				// The form's viewport clips the editor: a handle's knob hangs out above its first line.
-				view.Style.Overflow = core.Visible
-				return view
+		// RichEditor places the input and its scroll viewport in the same sizing box.
+		children := view.Children[0].(core.View).Children
+		input := children[0].(core.Input)
+		scroll := children[1].(core.Scroll)
+		content := scroll.Children[0].(core.View)
+		*editMenu = input.Ref
+		cx.Cleanup(func() {
+			if *editMenu == input.Ref {
+				*editMenu = nil
 			}
+		})
+		if cx.Env().OS() == core.OSIOS && content.OnLongPress != nil {
+			var composing bool
+			composition := input.OnCompositionChange
+			input.OnCompositionChange = func(event core.Composition) {
+				composing = event.Composing
+				composition(event)
+			}
+			children[0] = input
+			content = dragComposerCaret(content, body, func() bool { return focused() && !composing })
 		}
-		panic("composer: rich editor scroll view not found")
+		// The composer owns the scroll offset, including while a selection is active.
+		if !cx.Env().Desktop() {
+			content = scrollComposerSelection(content, viewport)
+		}
+		children[1] = core.View{Style: scroll.Style, OnLayout: scroll.OnLayout, Children: []core.Node{content}}
+		// The form's viewport clips the editor: a handle's knob hangs out above its first line.
+		view.Style.Overflow = core.Visible
+		return view
 	})
 }
 
 func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.View {
-	// RichEditor renders its two touch handles in the last child region.
-	handles := content.Children[len(content.Children)-1].(core.Show)
+	// RichEditor places the selection handles just before its block drag handle.
+	index := len(content.Children) - 2
+	handles := content.Children[index].(core.Show)
 	render := handles.Then
 	handles.Then = func(cx *core.Scope) core.Node {
 		group := render(cx).(core.Group)
@@ -56,15 +54,9 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 			responder := *handle.Responder
 			grant, move := responder.OnGrant, responder.OnMove
 			release, terminate := responder.OnRelease, responder.OnTerminate
-			var origin, start core.Point
+			var start core.Point
 			var finger core.ResponderEvent
 			var stop func() bool
-			moveHandle := func(bounds core.Bounds) {
-				event := finger
-				// The framework tracks the inner offset. Account for the outer one here.
-				event.PagePosition.Y += origin.Y - bounds.Origin.Y
-				move(event)
-			}
 			var scroll func(previous *core.Points)
 			scroll = func(previous *core.Points) {
 				stop = nil
@@ -73,7 +65,7 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 				if !ok || !visible {
 					return
 				}
-				moveHandle(bounds)
+				move(finger)
 				if previous != nil && *previous == bounds.Origin.Y {
 					return
 				}
@@ -102,8 +94,7 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 				}
 			}
 			responder.OnGrant = func(e core.ResponderEvent) {
-				bounds, _ := content.Ref.Bounds()
-				origin, start = bounds.Origin, e.PagePosition
+				start = e.PagePosition
 				grant(e)
 			}
 			responder.OnMove = func(e core.ResponderEvent) {
@@ -118,7 +109,7 @@ func scrollComposerSelection(content core.View, viewport func() *core.Ref) core.
 		}
 		return group
 	}
-	content.Children[len(content.Children)-1] = handles
+	content.Children[index] = handles
 	return content
 }
 
@@ -158,8 +149,19 @@ func dragComposerCaret(content core.View, body richeditor.View, canGrab func() b
 			if selection := richeditor.TextSelectionAt(state.Doc, pos, pos); !selection.Eq(state.Selection) {
 				editor.Dispatch(state.Tr().SetSelection(selection).ScrollIntoView())
 			}
+			content.Ref.ShowTextLoupe(e.PagePosition, body.Ref.PageBounds(pos))
 		}
 	}
+	// Collapsing the word selection ends RichEditor's loupe. The caret
+	// drag owns the replacement until the touch ends or is cancelled.
+	hide := func() {
+		if grabbed {
+			content.Ref.HideTextLoupe()
+		}
+	}
+	release, terminate := responder.OnRelease, responder.OnTerminate
+	responder.OnRelease = func(e core.ResponderEvent) { hide(); release(e) }
+	responder.OnTerminate = func(e core.ResponderEvent) { hide(); terminate(e) }
 	content.Responder = &responder
 	return content
 }

@@ -781,14 +781,16 @@ func (a *App) quotedPost(cx *core.Scope, get func() *backend.Forward) core.Node 
 		}
 		var kids []core.Node
 		if s.picture {
-			kids = append(kids, a.clippedPicFrom(cx, func() string {
+			pic := a.clippedPicFrom(cx, func() string {
 				if f := fw(); len(f.Images) > 0 {
 					return thumbURL(f.Images[0], thumbSquare)
 				}
 				return ""
-			}, 48, 48, 8))
+			}, 48, 48, 8)
+			pic.PointerEvents = core.PointerEventsNone
+			kids = append(kids, pic)
 		}
-		kids = append(kids, column(fill.Merge(core.Style{Gap: 2, MinWidth: core.Pt(0)}), "", words...))
+		kids = append(kids, through(column(fill.Merge(core.Style{Gap: 2, MinWidth: core.Pt(0)}), "", words...)))
 		return pressFeedCard(cx, core.View{Class: "bg-surface-container-high",
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(8, 12), Gap: 10, CornerRadius: 12}, Children: kids}, "查看原帖", open)
 	})

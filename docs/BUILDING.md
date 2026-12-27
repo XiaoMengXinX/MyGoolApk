@@ -62,7 +62,7 @@ go tool nsgo test ./...
 # 按需选择目标平台，安装包输出到dist/releases/
 sh scripts/build-android.sh
 sh scripts/build.sh -target ios .
-sh scripts/build.sh -target macos_universal .
+sh scripts/build.sh -target macos_universal -sign - .
 sh scripts/build-release.sh windows
 ```
 

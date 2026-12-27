@@ -847,6 +847,91 @@ func TestComposerTagsDeleteOnlyMenuEntries(t *testing.T) {
 	}
 }
 
+func TestArticleMarkdownKeepsChineseTextReadable(t *testing.T) {
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := newArticleComposer(&App{cx: cx}, cx)
+		schema := a.editor.State().Schema
+		p := schema.Nodes["paragraph"].Create(nil, richeditor.FragmentFrom(
+			schema.Text(" 这是一个"),
+			schema.Text("“重点”", schema.Mark("bold", nil)),
+			schema.Text("测试，"),
+			schema.Text("你好！", schema.Mark("italic", nil)),
+			schema.Text("世界 "),
+			schema.Text("&#19990;", schema.Mark("code", nil)),
+			schema.Text("  "),
+		), nil)
+		a.editor.SetContent(schema.TopNode.Create(nil, richeditor.FragmentFrom(p), nil))
+		const want = "这是一个**“重点”**测试，*你好！*世界 `&#19990;`"
+		draft, err := a.draft()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := draft.Body[0].Text; got != want {
+			t.Errorf("published Markdown = %q, want %q", got, want)
+		}
+		if err := a.changeMode(true); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.sourceText(); got != want {
+			t.Errorf("Markdown source = %q, want %q", got, want)
+		}
+		// Editing the source forces a fresh parse instead of reusing the visual document.
+		a.setSource(want + "\n\n补充内容")
+		if err := a.changeMode(false); err != nil {
+			t.Fatal(err)
+		}
+		first := a.editor.State().Doc.FirstChild()
+		if first.ChildCount() != 6 || !first.Child(1).Eq(p.Child(1)) || !first.Child(3).Eq(p.Child(3)) || !first.Child(5).Eq(p.Child(5)) {
+			t.Errorf("formatting after editing Markdown: %s", a.editor.JSON())
+		}
+		return core.Group{}
+	})
+}
+
+func TestArticleMarkdownAcrossMarkBoundaries(t *testing.T) {
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := newArticleComposer(&App{cx: cx}, cx)
+		schema := a.editor.State().Schema
+		bold := schema.Mark("bold", nil)
+		p := schema.Nodes["paragraph"].Create(nil, richeditor.FragmentFrom(
+			schema.Text(" ", bold), schema.Text(` 前文 \个`),
+			schema.Text("“重点”", bold),
+			schema.Text(" 结尾 "), schema.Text(" ", bold),
+		), nil)
+		a.editor.SetContent(schema.TopNode.Create(nil, richeditor.FragmentFrom(p), nil))
+		if err := a.changeMode(true); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := a.sourceText(), `前文 \\个**“重点”** 结尾`; got != want {
+			t.Fatalf("Markdown source = %q, want %q", got, want)
+		}
+		return core.Group{}
+	})
+}
+
+func TestArticleBlankParagraphBeforePicture(t *testing.T) {
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := newArticleComposer(&App{cx: cx}, cx)
+		a.editor.TypeText(" ", nil)
+		src := a.addPhoto(backend.UploadImage{Name: "cover.png"})
+		a.editor.RunNamed("setImage", richeditor.Attrs{"src": src})
+		draft, err := a.draft()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(draft.Body) != 1 || draft.Body[0].Image == nil {
+			t.Fatalf("expected only the picture, got %+v", draft.Body)
+		}
+		if err := a.changeMode(true); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.sourceText(); got != articleImageMarkdown(src, "") {
+			t.Fatalf("Markdown source: %q", got)
+		}
+		return core.Group{}
+	})
+}
+
 func TestArticlePickerTagSurvivesMarkdownAndDraft(t *testing.T) {
 	nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		a := newArticleComposer(&App{cx: cx}, cx)

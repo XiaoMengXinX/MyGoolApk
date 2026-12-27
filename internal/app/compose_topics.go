@@ -159,32 +159,9 @@ func newPostTextEditor(plugins ...*richeditor.Plugin) *richeditor.Session {
 		}))...)
 }
 
-// The rich editor lays out its scroll view absolutely. Size its viewport from
-// the last laid-out block so the surrounding composer scrolls as one document.
-func growPostEditor(cx *core.Scope, field *richeditor.View, minimum core.Points) {
-	height := editorContentHeight(cx, field, minimum)
-	field.Style = core.Style{FlexShrink: core.NoShrink}
-	field.StyleFunc = func() core.Style { return core.Style{Height: core.Pt(height())} }
-}
-
-func editorContentHeight(cx *core.Scope, field *richeditor.View, minimum core.Points) func() core.Points {
-	bottom := field.Styles.Content.Padding.Bottom
-	mounted := core.NewSignal(cx, false)
-	field.OnLayout = func(core.Bounds) { mounted.Set(true) }
-	ref := new(richeditor.Ref)
-	field.Ref = ref
-	return func() core.Points {
-		if !mounted.Get() {
-			return minimum
-		}
-		doc := field.Editor.State().Doc
-		pos := richeditor.SelectionAtEnd(doc).To()
-		ref.PageBounds(pos)
-		rect, ok := field.Editor.CoordsAtPos(pos)
-		h := minimum
-		if ok {
-			h = max(h, core.Points(rect.Y+rect.Height)+bottom)
-		}
-		return h
-	}
+func postEditorView(editor *richeditor.Session, name, placeholder string, padding core.Edges) richeditor.View {
+	field := emojiEditorView(editor, name, placeholder, padding)
+	field.Ref = new(richeditor.Ref)
+	field.Style = core.Style{MinHeight: core.Pt(144), FlexShrink: core.NoShrink}
+	return field
 }

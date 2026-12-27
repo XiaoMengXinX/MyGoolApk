@@ -515,6 +515,7 @@ type pageSlide struct {
 	instant func() bool // wide tab pages switch without moving the content during a swipe
 	cx      *core.Scope
 	byPan   bool
+	gliding bool // an animated tab press skips the pages it passes
 	width   *core.Signal[core.Points]
 	count   int
 	value   *core.AnimatedValue // the row's translation by pan, its scroll offset otherwise
@@ -536,7 +537,7 @@ type pageSlide struct {
 	// applyFrameRate), so the drag is shown at 120 Hz. This leans on how the
 	// frame clock is paced, not on a documented contract: check a drag's frame
 	// rate after upgrading NSGo, and drop clock and hold once a PanValues pan
-	// holds the full rate itself, as a sliding screen does (fullRateLink).
+	// holds the full rate itself.
 	clock *core.AnimatedValue
 	hold  *core.AnimationRun
 }
@@ -642,7 +643,39 @@ func overPage(cx *core.Scope, width *core.Signal[core.Points], i int, shift func
 // Wide tabs leave the content fixed until the selected page changes. On
 // desktop, route horizontal input to an empty native pager behind the row.
 // Inner lists and carousels still get first choice of their own axis.
-func (s *pageSlide) tabs(selected *core.Signal[int], scroll core.Scroll, row core.View) core.Node {
+func (s *pageSlide) tabs(selected *core.Signal[int], scroll core.Scroll, pages []core.Node, choose func(int)) core.Node {
+	row := s.row(pages, choose)
+	if !s.byPan {
+		// Keyboard paging has no drag start and can report an entire page
+		// in one step. A key can also interrupt an animated tab press.
+		follow := func(e core.ScrollEvent) {
+			// During a resize the offset can still belong to the previous page width.
+			i := int(math.Round(float64(e.Offset.X / e.Size.Width)))
+			if i >= 0 && i < s.count && i != selected.GetUntracked() {
+				choose(i)
+			}
+		}
+		scroll.OnScrollDragStart = func(core.ScrollEvent) { s.gliding = false }
+		scroll.OnScroll = func(e core.ScrollEvent) {
+			if e.Stale || e.Size.Width <= 0 {
+				return
+			}
+			noteFrameActivity()
+			if !s.gliding {
+				follow(e)
+			}
+		}
+		scroll.OnScrollEnd = func(e core.ScrollEvent) {
+			if e.Stale || e.Size.Width <= 0 {
+				return
+			}
+			s.gliding = false
+			follow(e)
+			if s.onRest != nil {
+				s.onRest()
+			}
+		}
+	}
 	if s.instant != nil {
 		moving := row.StyleFunc
 		row.StyleFunc = func() core.Style {
@@ -753,6 +786,7 @@ func (s *pageSlide) releasePan() {
 func (s *pageSlide) show(ref *core.Ref, i int, animated bool) {
 	w := s.width.GetUntracked()
 	if !s.byPan {
+		s.gliding = animated
 		ref.ScrollTo(core.Point{X: core.Points(i) * w}, animated)
 		return
 	}
@@ -793,14 +827,12 @@ func (s *pageSlide) scroll() core.AnimatedXY {
 func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page func(cx *core.Scope, i int) core.Node) core.Node {
 	var ref core.Ref
 	width := slide.width
-	// shown is the page the scroll is at or on its way to; glide says it is
-	// on its way, passing pages it does not choose.
-	shown, glide := -1, false
+	shown := -1
 	show := func(i int, animated bool) {
 		if slide.instant != nil && core.Untracked(cx, slide.instant) {
 			animated = false
 		}
-		shown, glide = i, animated
+		shown = i
 		slide.show(&ref, i, animated)
 	}
 	cx.Effect(func() {
@@ -825,12 +857,12 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 			}},
 		}
 	}
-	row := slide.row(pages, func(i int) {
+	choose := func(i int) {
 		shown = i
 		selected.Set(i)
-	})
+	}
 	scroll := core.Scroll{
-		Horizontal: true, HideIndicator: true, Ref: &ref,
+		TestID: "tab-pages", Horizontal: true, HideIndicator: true, Ref: &ref,
 		Behavior:     core.ScrollBehavior{Paging: true, NoScroll: slide.byPan},
 		OffsetValues: slide.scroll(),
 		Style:        fill.Merge(core.Style{Direction: core.Row}),
@@ -840,21 +872,8 @@ func tabPages(cx *core.Scope, selected *core.Signal[int], slide *pageSlide, page
 				show(selected.GetUntracked(), false)
 			}
 		},
-		OnScrollDragStart: func(core.ScrollEvent) { glide = false },
-		OnScroll: func(e core.ScrollEvent) {
-			if !e.Stale {
-				noteFrameActivity()
-			}
-			if slide.byPan || glide || e.Stale || e.Size.Width == 0 {
-				return
-			}
-			if i := int(e.Offset.X/e.Size.Width + 0.5); i != shown {
-				shown = i
-				selected.Set(i)
-			}
-		},
 	}
-	return edgeBackStrip(cx, fill, slide.tabs(selected, scroll, row))
+	return edgeBackStrip(cx, fill, slide.tabs(selected, scroll, pages, choose))
 }
 
 // backEdgeWidth is the strip along a pushed page's left edge where a drag

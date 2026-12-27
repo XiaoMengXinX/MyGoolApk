@@ -441,46 +441,26 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 			}},
 		}
 	}
-	// The offset chooses the tab as the user drags the pages, except that
-	// iOS sets the offset of a page another covers back to 0: an offset more
-	// than half a page from the last one in a single report came from
-	// elsewhere, and the pages go back to the selected tab. A tap's animated
-	// jump (glide) moves the indicator without choosing on the way.
-	last, glide := core.Points(-1), -1
-	if slide.byPan {
-		slide.onRest = func() { g.rest.Set(g.selected.GetUntracked()) }
-		slide.onPanStart = func(float64) { slide.onRest() }
-	}
+	slide.onRest = func() { g.rest.Set(g.selected.GetUntracked()) }
+	slide.onPanStart = func(float64) { slide.onRest() }
 	jump := func(i int, animated bool) {
-		w := g.width.GetUntracked()
-		if core.Untracked(cx, slide.instant) {
-			animated = false
-		}
-		if slide.byPan {
-			g.rest.Set(i)
-			slide.show(&g.pages, i, animated)
-			return
-		}
 		// A distant tab has no neighboring viewport to slide in from.
-		if delta := i - g.rest.GetUntracked(); delta < -1 || delta > 1 {
+		if delta := i - g.rest.GetUntracked(); core.Untracked(cx, slide.instant) || !slide.byPan && (delta < -1 || delta > 1) {
 			animated = false
 		}
-		if animated {
-			glide = i
-		} else {
+		if slide.byPan || !animated {
 			g.rest.Set(i)
-			glide, last = -1, core.Points(i)*w
 		}
-		g.pages.ScrollTo(core.Point{X: core.Points(i) * w}, animated)
+		slide.show(&g.pages, i, animated)
 	}
 	g.jump = jump
 	placed := false
-	row := slide.row(pages, func(i int) {
+	choose := func(i int) {
 		if i != g.selected.GetUntracked() {
 			g.selected.Set(i)
 			g.tabRefs[i].Reveal(core.RevealOptions{})
 		}
-	})
+	}
 	scroller := core.Scroll{
 		TestID:     "pages",
 		Horizontal: true, HideIndicator: true, Ref: &g.pages,
@@ -508,45 +488,13 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 				}
 			}
 		},
-		OnScrollDragStart: func(core.ScrollEvent) { glide = -1 }, // a drag takes over a glide
-		OnScrollEnd: func(e core.ScrollEvent) {
-			if !slide.byPan && !e.Stale && e.Size.Width > 0 {
-				g.rest.Set(g.selected.GetUntracked())
-			}
-		},
-		OnScroll: func(e core.ScrollEvent) {
-			if e.Size.Width == 0 {
-				placed = false
-				return
-			}
-			if e.Stale {
-				return
-			}
-			off, w := e.Offset.X, e.Size.Width
-			pos := off / w
-			if glide >= 0 {
-				if d := pos - core.Points(glide); d > -0.01 && d < 0.01 {
-					glide, last = -1, off
-				}
-				return
-			}
-			if last >= 0 && (off-last > w/2 || last-off > w/2) {
-				jump(g.selected.GetUntracked(), false)
-				return
-			}
-			last = off
-			if i := int(pos + 0.5); i != g.selected.GetUntracked() {
-				g.selected.Set(i)
-				g.tabRefs[i].Reveal(core.RevealOptions{})
-			}
-		},
 	}
 	trailing := g.trailing
 	if sorts != nil {
 		trailing = g.foldedChips(cx, over, sorts)
 	}
 	strip := g.strip(cx, trailing)
-	pager := edgeBackStrip(cx, fill, slide.tabs(g.selected, scroller, row))
+	pager := edgeBackStrip(cx, fill, slide.tabs(g.selected, scroller, pages, choose))
 	if over != nil {
 		return over.view(cx, g.head, strip, pager)
 	}

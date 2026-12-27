@@ -44,6 +44,19 @@ func TestFlickPager(t *testing.T) {
 			}
 		})
 	}
+	for _, brake := range []bool{false, true} {
+		f := newFlickPager()
+		flick(f, 0, 0.2)
+		f.momentumStart()
+		want := 2
+		if brake {
+			f.momentumStart()
+			want = 1
+		}
+		if got, _ := flick(f, 0.25, 0.35); got != want {
+			t.Fatalf("next flick after braking=%t reached page %d, want %d", brake, got, want)
+		}
+	}
 	f := newFlickPager()
 	flick(f, 2, 2.2)
 	f.rest()

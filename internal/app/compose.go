@@ -654,13 +654,12 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 	hideFormIndicator := os == core.OSIOS
 	buildEditorBody := func(cx *core.Scope, full func() bool, scroll *core.Ref, viewport *core.Signal[core.Points]) core.Node {
 		if article == nil {
-			field := emojiEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
+			field := postEditorView(editor, "正文", "分享新鲜事…", core.Symmetric(8, 16))
 			if review != nil {
 				field.Placeholder = "补充使用体验…"
 			} else if question != nil {
 				field.Placeholder = "说说你的回答"
 			}
-			growPostEditor(cx, &field, 144)
 			return wrapBody(cx, field, false, func() *core.Ref { return &formScroll }, viewport)
 		}
 
@@ -688,9 +687,8 @@ func (a *App) composePage(cx *core.Scope, r route) core.Node {
 				body := article.field(activeEditor())
 				body.AutoFocus = focusNext
 				focusNext = false
-				size := body.StyleFunc
 				body.StyleFunc = func() core.Style {
-					s := size()
+					var s core.Style
 					if full() {
 						s.MinHeight = core.Pt(viewport.Get())
 					}
