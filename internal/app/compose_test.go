@@ -909,6 +909,62 @@ func TestArticleMarkdownAcrossMarkBoundaries(t *testing.T) {
 	})
 }
 
+func TestArticleMarkdownSlashesBeforeEmphasis(t *testing.T) {
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		schema := newArticleComposer(&App{cx: cx}, cx).editor.State().Schema
+		for _, n := range []int{1, 2, 3, 4} {
+			source := strings.Repeat("\\", n) + "中**“重点”**"
+			doc, err := parseArticleMarkdown(schema, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := doc.FirstChild()
+			want := strings.Repeat("\\", (n+1)/2) + "中"
+			if p.ChildCount() != 2 || p.Child(0).Text != want || !p.Child(1).Eq(schema.Text("“重点”", schema.Mark("bold", nil))) {
+				t.Errorf("parsed %q as %q", source, p.TextContent())
+			}
+			again, err := parseArticleMarkdown(schema, writeArticleMarkdown(doc))
+			if err != nil || !again.Eq(doc) {
+				t.Errorf("round trip changed %q: %v", source, err)
+			}
+		}
+		return core.Group{}
+	})
+}
+
+func TestArticleMarkdownEmphasisKeepsReferenceLinks(t *testing.T) {
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		schema := newArticleComposer(&App{cx: cx}, cx).editor.State().Schema
+		for _, label := range []string{"中**重点**", "\\中**“重点”**文", "中**“重点”**\\]"} {
+			for _, suffix := range []string{"", "[]", "[" + label + "]"} {
+				source := "[" + label + "]" + suffix + " 后文\n\n[" + label + "]: https://example.org"
+				doc, err := parseArticleMarkdown(schema, source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				first := doc.FirstChild()
+				link := schema.Marks["link"].IsInSet(first.FirstChild().Marks)
+				if link == nil || link.Attrs["href"] != "https://example.org" || schema.Marks["bold"].IsInSet(first.Child(1).Marks) == nil || first.LastChild().Text != " 后文" {
+					t.Errorf("reference lost in %q: %q", source, writeArticleMarkdown(doc))
+				}
+			}
+		}
+		const refs = "![图**一**][] [中**文**] [中**文**][] [外**链**](https://example.org/other)\n\n" +
+			"[图**一**]: https://example.org/p.png\n[中**文**]: https://example.org/post"
+		const inline = "![图**一**](https://example.org/p.png) [中**文**](https://example.org/post) " +
+			"[中**文**](https://example.org/post) [外**链**](https://example.org/other)"
+		got, err := parseArticleMarkdown(schema, refs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := parseArticleMarkdown(schema, inline)
+		if err != nil || !got.Eq(want) {
+			t.Errorf("mixed references: %q, want inline links and image, error %v", writeArticleMarkdown(got), err)
+		}
+		return core.Group{}
+	})
+}
+
 func TestArticleBlankParagraphBeforePicture(t *testing.T) {
 	nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		a := newArticleComposer(&App{cx: cx}, cx)

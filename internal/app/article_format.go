@@ -156,12 +156,19 @@ func articleEmphasis(source string, toEditor bool) string {
 	if !strings.ContainsAny(source, "*_") {
 		return source
 	}
-	root := articleMarkdown.Parser().Parse(mdtext.NewReader([]byte(source)))
+	src := []byte(source)
+	root := articleMarkdown.Parser().Parse(mdtext.NewReader(src))
 	var out strings.Builder
 	last := 0
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			if toEditor && last != 0 {
+				last = keepArticleReference(&out, src, last, node)
+			}
+			return ast.WalkContinue, nil
+		}
 		n, ok := node.(*ast.Text)
-		if !entering || !ok {
+		if !ok {
 			return ast.WalkContinue, nil
 		}
 		_, after := n.PreviousSibling().(*ast.Emphasis)
@@ -175,11 +182,9 @@ func articleEmphasis(source string, toEditor bool) string {
 				continue
 			}
 			start, end := n.Segment.Start+span[0], n.Segment.Start+span[1]
-			if !toEditor {
-				slashes := start - len(strings.TrimRight(source[:start], `\`))
-				if slashes%2 != 0 {
-					continue
-				}
+			slashes := start - len(strings.TrimRight(source[:start], `\`))
+			if !toEditor && slashes%2 != 0 {
+				continue
 			}
 			r, _ := utf8.DecodeRuneInString(html.UnescapeString(source[start:end]))
 			if !unicode.Is(unicode.Han, r) {
@@ -187,6 +192,10 @@ func articleEmphasis(source string, toEditor bool) string {
 			}
 			out.WriteString(source[last:start])
 			if toEditor {
+				// A backslash before a Han character is literal, but would escape '&'.
+				if slashes%2 != 0 {
+					out.WriteByte('\\')
+				}
 				fmt.Fprintf(&out, "&#%d;", r)
 			} else {
 				out.WriteRune(r)
@@ -200,6 +209,33 @@ func articleEmphasis(source string, toEditor bool) string {
 	}
 	out.WriteString(source[last:])
 	return out.String()
+}
+
+// A shortcut or collapsed reference uses its visible text as the key.
+// After rewriting that text, give the editor the original key explicitly.
+func keepArticleReference(out *strings.Builder, src []byte, last int, node ast.Node) int {
+	var ref *ast.ReferenceLink
+	switch n := node.(type) {
+	case *ast.Link:
+		ref = n.Reference
+	case *ast.Image:
+		ref = n.Reference
+	}
+	if ref == nil || ref.Type == ast.ReferenceLinkFull || last <= node.Pos() {
+		return last
+	}
+	r := mdtext.NewReader(src[last:])
+	if _, ok := r.FindClosure('[', ']', mdtext.FindClosureOptions{Newline: true, Advance: true}); !ok {
+		return last
+	}
+	_, pos := r.Position()
+	end := last + pos.Start
+	out.Write(src[last:end])
+	fmt.Fprintf(out, "[%s]", ref.Value)
+	if ref.Type == ast.ReferenceLinkCollapsed {
+		end += bytes.IndexByte(src[end:], ']') + 1
+	}
+	return end
 }
 
 func parseArticleMarkdown(schema *richeditor.Schema, source string) (*richeditor.Node, error) {
