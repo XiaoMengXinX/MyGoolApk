@@ -168,7 +168,11 @@ func (a *App) changeAccount(action string, work func() (backend.Backend, error),
 }
 
 func (a *App) activateAccount(next backend.Backend, checkSession bool, notice string) {
-	a.setSession(appSession{backend: next, tab: a.tab.GetUntracked(), notice: notice, checkSession: checkSession})
+	a.setSession(appSession{
+		backend: next, tab: a.tab.GetUntracked(), notice: notice, checkSession: checkSession,
+		// The settings file can still say yes if saving an opt-out failed.
+		keepCrashUploadsOff: !a.local.AutoCrashReports,
+	})
 }
 
 func (a *App) refreshSession(coldBoot bool) {

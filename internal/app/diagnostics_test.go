@@ -417,6 +417,48 @@ func TestAutomaticCrashReportSwitch(t *testing.T) {
 	}
 }
 
+func TestCrashOptOutSurvivesAccountChangeAfterSaveFailure(t *testing.T) {
+	withTelemetry(t, true)
+	var current *App
+	telemetryOn = func(a *App) bool {
+		current = a
+		return true
+	}
+	app := start(t, newFakeBackend())
+	app.Press("role:tab 我的")
+	settle(app)
+	openPrivacy := func() {
+		app.Press("role:button 设置")
+		settle(app)
+		app.Press("role:button 隐私")
+		settle(app)
+	}
+	openPrivacy()
+	const toggle = "role:switch 自动上传崩溃日志"
+	app.Post(func() { current.local.readErr = fs.ErrPermission })
+	settle(app)
+	app.Press(toggle)
+	settle(app)
+	if app.Find(toggle).Props.Checked || !loadLocalState(current.dir).AutoCrashReports {
+		t.Fatal("expected a local opt-out with the previous setting still on disk")
+	}
+	switchAccount := func() {
+		app.Post(func() { current.activateAccount(newFakeBackend(), false, "") })
+		settle(app)
+		openPrivacy()
+	}
+	switchAccount()
+	if app.Find(toggle).Props.Checked {
+		t.Fatal("switching accounts re-enabled crash uploads after a failed save")
+	}
+	app.Press(toggle)
+	settle(app)
+	switchAccount()
+	if !app.Find(toggle).Props.Checked {
+		t.Fatal("explicit opt-in did not persist")
+	}
+}
+
 func TestDiagnosticUploadWithoutTokenOffersExport(t *testing.T) {
 	token := posthogReleaseToken
 	posthogReleaseToken = ""

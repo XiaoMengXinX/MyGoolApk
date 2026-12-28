@@ -32,7 +32,11 @@ func TestSendPartialSuccess(t *testing.T) {
 	}{
 		{"", false},
 		{"OK", false},
+		{"  <!doctype html><title>private</title>", true},
+		{"<html>private</html>", true},
+		{"\ufeff<html>private</html>", true},
 		{`{"status":"Ok"}`, false},
+		{`{"status":"error","message":"private"}`, true},
 		{`{"partialSuccess":{"rejectedLogRecords":0,"errorMessage":"warning"}}`, false},
 		{`{"partialSuccess":{"rejectedLogRecords":"0"}}`, false},
 		{`{"partialSuccess":{"rejectedLogRecords":2}}`, true},

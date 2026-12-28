@@ -40,19 +40,34 @@ func startTelemetry(cx *core.Scope) *telemetryControl {
 		log.Printf("telemetry: could not open local state: %v", err)
 		return nil
 	}
-	cx.Cleanup(client.Close)
-	cx.OnQuit(func(ctx context.Context) {
-		client.Close()
-		client.Wait(ctx)
-	})
-	cx.Effect(func() {
-		client.Activity(env.Lifecycle() == core.LifecycleActive, env.Network().Online)
-	})
+	bindTelemetryLifecycle(cx, client)
 	t := &telemetryControl{client: client, master: core.NewSignal(cx, client.Enabled(telemetry.All))}
 	if os == core.OSAndroid || os == core.OSMacOS {
 		t.watchUpdater(cx)
 	}
 	return t
+}
+
+type telemetryLifecycle interface {
+	Activity(active, online bool)
+	Close()
+	Wait(context.Context)
+}
+
+func bindTelemetryLifecycle(cx *core.Scope, client telemetryLifecycle) {
+	env := cx.Env()
+	cx.Cleanup(client.Close)
+	// iOS also runs OnQuit when hiding. Activity pauses delivery there
+	// while the worker journals events until the root is disposed.
+	if env.OS() != core.OSIOS {
+		cx.OnQuit(func(ctx context.Context) {
+			client.Close()
+			client.Wait(ctx)
+		})
+	}
+	cx.Effect(func() {
+		client.Activity(env.Lifecycle() == core.LifecycleActive, env.Network().Online)
+	})
 }
 
 // telemetryOn reports whether the user allows sending anything: the

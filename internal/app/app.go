@@ -54,6 +54,9 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 			currentLocal := local
 			if !first {
 				currentLocal = loadLocalState(cx.DataDir())
+				if active.keepCrashUploadsOff {
+					currentLocal.AutoCrashReports = false
+				}
 				images.userAgent.Store(active.backend.UserAgent())
 			}
 			node := core.Untracked(cx, func() core.Node {
@@ -158,10 +161,11 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 }
 
 type appSession struct {
-	backend      backend.Backend
-	tab          int
-	notice       string
-	checkSession bool
+	backend             backend.Backend
+	tab                 int
+	notice              string
+	checkSession        bool
+	keepCrashUploadsOff bool
 }
 
 // App owns the state the pages share.

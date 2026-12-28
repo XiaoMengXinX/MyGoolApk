@@ -350,18 +350,25 @@ func uploadGzip(ctx context.Context, client *http.Client, endpoint, token string
 }
 
 func checkUploadResponse(data []byte) error {
-	// Some intakes acknowledge with an empty body or plain text.
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || data[0] != '{' {
+	// A proxy can serve an HTML error page with HTTP 200.
+	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	if len(data) == 0 || bytes.EqualFold(data, []byte("OK")) {
 		return nil
 	}
+	if data[0] != '{' {
+		return errors.New("diaglog: invalid upload response")
+	}
 	var result struct {
+		Status         string `json:"status"`
 		PartialSuccess struct {
 			Rejected json.Number `json:"rejectedLogRecords"`
 		} `json:"partialSuccess"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		return errors.New("diaglog: invalid upload response")
+	}
+	if strings.EqualFold(result.Status, "error") {
+		return errors.New("diaglog: intake reported an error")
 	}
 	if n := result.PartialSuccess.Rejected; n != "" {
 		count, err := n.Int64()
