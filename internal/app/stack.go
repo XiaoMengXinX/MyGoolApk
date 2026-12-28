@@ -77,6 +77,12 @@ type pageLayer struct {
 	view, scrim    core.Ref // the layer, which a back gesture moves, and the scrim over it
 }
 
+// Only the page directly under an entering page moves with it.
+type pageEntry struct {
+	from *core.Ref
+	to   *pageLayer
+}
+
 type pageStack struct {
 	a   *App
 	cx  *core.Scope
@@ -95,12 +101,15 @@ type pageStack struct {
 	// peeking is the covered layer a back gesture shows again. A cancelled
 	// gesture tells the app nothing, so the next touch hides it again (touched).
 	peeking       *core.Signal[*core.Ref]
+	popped        *core.Ref
+	entering      *core.Signal[pageEntry]
 	transitioning *core.Signal[bool]
 	resumeInput   func() bool
 }
 
 func (a *App) newPageStack(cx *core.Scope) *pageStack {
 	return &pageStack{a: a, cx: cx, nav: base.NewNav(cx, route{}), layers: core.NewSignalFunc(cx, []*pageLayer(nil), nil),
+		entering: core.NewSignal(cx, pageEntry{}),
 		settling: core.NewSignal(cx, false), peeking: core.NewSignal[*core.Ref](cx, nil), transitioning: core.NewSignal(cx, false)}
 }
 
@@ -174,6 +183,13 @@ func (s *pageStack) Push(r route) {
 		s.nav.Push(r)
 		return
 	}
+	from := s.popped
+	if from == nil {
+		from = &s.shell
+		if _, previous := s.top(s.layers.GetUntracked(), func(l *pageLayer) bool { return l.leaving.GetUntracked() }); previous != nil {
+			from = &previous.view
+		}
+	}
 	if replaces {
 		s.Clear()
 	}
@@ -186,7 +202,7 @@ func (s *pageStack) Push(r route) {
 		reduceMotion := s.cx.Env().ReduceMotion()
 		l := &pageLayer{id: s.nextID, route: r, shown: core.NewSignal(s.cx, reduceMotion), leaving: core.NewSignal(s.cx, false)}
 		if !reduceMotion {
-			// Before the layer, so the layers it covers move with the page.
+			s.entering.Set(pageEntry{from: from, to: l})
 			s.blockInput(pageEntryDelay + pageMotion)
 		}
 		s.layers.Set(append(slices.Clone(s.layers.GetUntracked()), l))
@@ -227,6 +243,9 @@ func (s *pageStack) Pop() bool {
 	if l == nil {
 		return false
 	}
+	// A Push in the same callback replaces this page, as when publishing a post.
+	s.popped = &l.view
+	s.cx.Post(func() { s.popped = nil })
 	s.leave(l)
 	return true
 }
@@ -286,6 +305,7 @@ func (s *pageStack) dropTop() {
 	diaglog.Infof("nav: predictive back from %s", l.route.kind)
 	noteFrameActivity()
 	s.settling.Set(true)
+	s.entering.Set(pageEntry{})
 	s.peeking.Set(nil)
 	s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
 }
@@ -330,6 +350,7 @@ func (s *pageStack) leave(l *pageLayer) {
 		s.layers.Set(slices.DeleteFunc(slices.Clone(s.layers.GetUntracked()), func(x *pageLayer) bool { return x == l }))
 	}
 	s.settling.Set(false)
+	s.entering.Set(pageEntry{})
 	s.peeking.Set(nil)
 	if s.cx.Env().ReduceMotion() {
 		remove()
@@ -350,6 +371,7 @@ func (s *pageStack) blockInput(duration time.Duration) {
 	s.cx.Run(func() {
 		s.resumeInput = s.cx.AfterFunc(duration, func() {
 			s.resumeInput = nil
+			s.entering.Set(pageEntry{})
 			s.transitioning.Set(false)
 		})
 	})
@@ -540,6 +562,21 @@ func emptyPane() core.Node {
 // where the layer is while not covered. Pages are centered in a wide pane.
 func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content core.Node, kind string, place func() core.Style) core.Node {
 	android := s.cx.Env().OS() == core.OSAndroid
+	// Block input immediately, but start both translations and the scrim
+	// together once the new page has been placed offscreen.
+	motion := func(isCovered bool) (shifted, hidden bool, transition core.Transition) {
+		if !isCovered {
+			return false, false, s.moving()
+		}
+		if entry := s.entering.Get(); entry.from == ref {
+			if !entry.to.shown.Get() {
+				// Finish any interrupted slide before starting the next one.
+				return false, false, core.Transition{}
+			}
+			return true, false, s.moving()
+		}
+		return true, s.peeking.Get() != ref, core.Transition{}
+	}
 	var surface core.Node
 	if place != nil {
 		// A covered page can still contain views that opt into pointer events.
@@ -553,16 +590,21 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 		Class: "bg-background",
 		Style: fillAbs.Merge(core.Style{Overflow: core.Hidden, AlignItems: core.AlignCenter}),
 		StyleFunc: func() core.Style {
+			isCovered := covered()
+			shifted, hidden, transition := motion(isCovered)
 			var st core.Style
-			if covered() {
-				st = core.Style{Transform: core.Transform{TranslateXPercent: shellShift}, PointerEvents: core.PointerEventsNone}
-				if !s.transitioning.Get() && s.peeking.Get() != ref {
+			if isCovered {
+				st.PointerEvents = core.PointerEventsNone
+				if shifted {
+					st.Transform.TranslateXPercent = shellShift
+				}
+				if hidden {
 					st.Visibility = core.VisibilityHidden
 				}
 			} else if place != nil {
 				st = place()
 			}
-			st.Transition = s.moving()
+			st.Transition = transition
 			return st
 		},
 		Children: []core.Node{
@@ -575,8 +617,8 @@ func (s *pageStack) under(ref, scrim *core.Ref, covered func() bool, content cor
 				Class: "bg-black/10",
 				Style: fillAbs.Merge(core.Style{PointerEvents: core.PointerEventsNone}),
 				StyleFunc: func() core.Style {
-					dimmed := covered()
-					style := core.Style{Opacity: core.Alpha(shown(dimmed)), Transition: s.moving()}
+					dimmed, _, transition := motion(covered())
+					style := core.Style{Opacity: core.Alpha(shown(dimmed)), Transition: transition}
 					// Android's text-selection hit test still sees fully transparent views.
 					if android && !dimmed && !s.transitioning.Get() {
 						style.Display = core.DisplayNone
