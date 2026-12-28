@@ -105,7 +105,12 @@ func (a *App) setLocalFollow(f localFollow, follow bool) {
 	} else {
 		a.notice("已取消本地关注")
 	}
-	diaglog.Infof("local follows: %s %s (follow=%t), %d in all", f.Kind, f.ID, follow, len(next))
+	diaglog.Infof("local follows: %s (follow=%t), %d in all", f.Kind, follow, len(next))
+	if f.Kind == followUser || f.Kind == followProduct {
+		if id, err := strconv.ParseUint(f.ID, 10, 64); err == nil {
+			diaglog.Debugf("local follow target: %s %d", f.Kind, id)
+		}
+	}
 	a.local.LocalFollows = next
 	a.saveLocalState()
 	a.saves.follows.Set(next)

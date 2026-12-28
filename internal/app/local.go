@@ -134,6 +134,7 @@ func loadLocalState(dir string) localState {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
+			state.AutoCrashReports = false
 			state.readErr = err
 			diaglog.Warnf("local state: read failed: %v", err)
 		}
@@ -149,9 +150,14 @@ func loadLocalState(dir string) localState {
 	}
 	if err != nil {
 		diaglog.Warnf("local state: invalid file: %v", err)
-		defaults.readErr = statefile.PreserveCorrupt(path)
+		defaults.AutoCrashReports = false
+		// Leave the original in place until the safe defaults replace it atomically.
+		defaults.readErr = os.WriteFile(statefile.RecoveryPath(path), data, 0o600)
 		if defaults.readErr != nil {
 			diaglog.Warnf("local state: preserve failed: %v", defaults.readErr)
+		} else if err := writeLocalState(dir, defaults); err != nil {
+			defaults.readErr = err
+			diaglog.Warnf("local state: save recovered settings failed: %T", err)
 		}
 		return defaults
 	}
@@ -164,13 +170,15 @@ func loadLocalState(dir string) localState {
 	return state
 }
 
-func (a *App) saveLocalState() {
+func (a *App) saveLocalState() error {
 	if a.local.readErr != nil {
-		return
+		return a.local.readErr
 	}
-	if err := writeLocalState(a.dir, a.local); err != nil {
+	err := writeLocalState(a.dir, a.local)
+	if err != nil {
 		diaglog.Warnf("local state: save failed: %v", err)
 	}
+	return err
 }
 
 // writeLocalState replaces the state file whole, so a failed write leaves

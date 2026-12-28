@@ -17,6 +17,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
+	"app/internal/backend"
 	"app/internal/diaglog"
 )
 
@@ -84,9 +85,7 @@ func waitFor(t *testing.T, app *nsgotest.App, sel string) {
 	t.Fatalf("%s did not show; texts: %q", sel, app.Texts())
 }
 
-// Test builds have no telemetry client, as a release whose user turned the
-// statistics off: an upload the user asks for does not depend on it.
-func TestDiagnosticUploadSendsTheLogWithTelemetryOff(t *testing.T) {
+func TestDiagnosticUploadSendsRedactedLog(t *testing.T) {
 	bodies := withUpload(t, http.StatusOK)
 	app := openDiagnostics(t)
 	// Each start attaches the log to its own logs directory.
@@ -253,7 +252,7 @@ func TestDiagnosticUploadSendsTheWholeLogInParts(t *testing.T) {
 }
 
 func TestDiagnosticUploadReportsRejection(t *testing.T) {
-	withUpload(t, http.StatusInternalServerError)
+	bodies := withUpload(t, http.StatusInternalServerError)
 	app := openDiagnostics(t)
 	app.Press("role:button 上传诊断日志")
 	settle(app)
@@ -261,6 +260,12 @@ func TestDiagnosticUploadReportsRejection(t *testing.T) {
 	waitFor(t, app, "text:HTTP 500")
 	if !shows(app, "role:button 导出日志") || !shows(app, "role:button 重试") {
 		t.Fatal("a failed upload offers no export or retry")
+	}
+	withTelemetry(t, false)
+	app.Press("role:button 重试")
+	waitFor(t, app, "text:遥测数据已关闭")
+	if len(*bodies) != 1 {
+		t.Fatal("retry sent after opt-out")
 	}
 }
 
@@ -275,6 +280,120 @@ func TestDiagnosticUploadNeedsTelemetry(t *testing.T) {
 	}
 	if len(*bodies) != 0 {
 		t.Fatal("an upload went out with telemetry off")
+	}
+}
+
+func TestCrashUploadReadsOnlyTheTraceHead(t *testing.T) {
+	var scope *core.Scope
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		scope = cx
+		return core.View{}
+	})
+	trace := strings.Repeat("goroutine 1 [running]:\n", 5000)
+	if err := writeCrashReport(scope.LogsDir(), map[string]string{"kind": "go", "platform": "android"}, time.Now(), trace); err != nil {
+		t.Fatal(err)
+	}
+	reports, err := scope.CrashReports()
+	if err != nil || len(reports) != 1 {
+		t.Fatalf("pending reports: %d, %v", len(reports), err)
+	}
+	if got, err := readCrash(reports[0], true); err != nil || got != trace[:diaglog.CrashUploadLimit+1] {
+		t.Fatalf("upload read %d bytes, %v", len(got), err)
+	}
+	if got, err := readCrash(reports[0], false); err != nil || got != trace {
+		t.Fatalf("export read %d bytes, %v", len(got), err)
+	}
+}
+
+func blockedUpload(t *testing.T) (<-chan struct{}, <-chan struct{}) {
+	t.Helper()
+	started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(canceled)
+		case <-release:
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	token, endpoint := posthogReleaseToken, diagnosticsEndpoint
+	posthogReleaseToken, diagnosticsEndpoint = "phc_test", server.URL
+	t.Cleanup(func() { posthogReleaseToken, diagnosticsEndpoint = token, endpoint })
+	withTelemetry(t, true)
+	return started, canceled
+}
+
+func TestDiagnosticUploadStopsWhenDisabled(t *testing.T) {
+	started, canceled := blockedUpload(t)
+	var master *core.Signal[bool]
+	var d *diagnostics
+	telemetryOn = func(a *App) bool {
+		if master == nil {
+			master = core.NewSignal(a.cx, true)
+		}
+		d = a.diagnostics
+		return master.Get()
+	}
+	app := openDiagnostics(t)
+	app.Press("role:button 上传诊断日志")
+	settle(app)
+	app.Press(`role:button "上传"`)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("manual upload did not start")
+	}
+	app.Post(func() {
+		d.stopUploads(false)
+		master.Set(false)
+	})
+	settle(app)
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("manual upload continued after opt-out")
+	}
+	if !shows(app, "text:遥测数据已关闭") || !shows(app, "role:button 导出日志") || shows(app, "role:button 重试") {
+		t.Fatalf("sheet after opt-out: %q", app.Texts())
+	}
+}
+
+func TestAutomaticCrashReportStopsWhenDisabled(t *testing.T) {
+	started, canceled := blockedUpload(t)
+	root := Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) { return newFakeBackend(), nil })
+	var scope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		scope = cx
+		return root(cx)
+	})
+	if err := writeCrashReport(scope.LogsDir(), map[string]string{"kind": "go", "platform": "android"}, time.Now(), "test crash"); err != nil {
+		t.Fatal(err)
+	}
+	settle(app)
+	app.Press("role:tab 我的")
+	settle(app)
+	app.Press("role:button 设置")
+	settle(app)
+	app.Press("role:button 隐私")
+	settle(app)
+	app.FastForward(crashReportDelay)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("automatic upload did not start")
+	}
+	app.Press("role:switch 自动上传崩溃日志")
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("automatic upload continued after opt-out")
+	}
+	if reports, err := scope.CrashReports(); err != nil || len(reports) != 1 {
+		t.Fatalf("pending reports after cancellation: %d, %v", len(reports), err)
 	}
 }
 
@@ -307,6 +426,39 @@ func TestDiagnosticUploadWithoutTokenOffersExport(t *testing.T) {
 	settle(app)
 	if !shows(app, "text:当前开发构建未配置上报通道") || !shows(app, "role:button 导出日志") {
 		t.Fatalf("texts: %q", app.Texts())
+	}
+}
+
+func TestLocalFollowLogTargets(t *testing.T) {
+	log := diaglog.Default()
+	if err := log.Attach(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	previous := log.DebugUntil()
+	t.Cleanup(func() { log.SetDebugUntil(previous) })
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &App{cx: cx, dir: t.TempDir(), toasts: newNotices(cx)}
+		a.newLocalSaves(cx)
+		log.SetDebugUntil(time.Time{})
+		a.setLocalFollow(localFollow{Kind: followUser, ID: "543210"}, true)
+		log.SetDebugUntil(time.Now().Add(time.Hour))
+		a.setLocalFollow(localFollow{Kind: followUser, ID: "123456"}, true)
+		a.setLocalFollow(localFollow{Kind: followProduct, ID: "654321"}, true)
+		a.setLocalFollow(localFollow{Kind: followTopic, ID: "private-topic"}, true)
+		return core.Group{}
+	})
+	data, err := log.Contents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "local follow target: user 123456") ||
+		!strings.Contains(string(data), "local follow target: product 654321") ||
+		strings.Contains(string(data), "user 543210") || strings.Contains(string(data), "private-topic") {
+		t.Errorf("unexpected local follow log: %s", data)
+	}
+	tail, err := log.DefaultLevelTail(64 << 10)
+	if err != nil || strings.Contains(string(tail), "local follow target:") {
+		t.Errorf("default log contains debug targets: %s, %v", tail, err)
 	}
 }
 

@@ -21,11 +21,14 @@ const (
 )
 
 type Client struct {
-	path   string
+	save   func(state) error
 	wake   chan struct{}
 	done   chan struct{}
 	cancel context.CancelFunc
 
+	// journalMu orders writes. mu protects the live state, including
+	// opt-outs that must take effect even while a write is blocked.
+	journalMu       sync.Mutex
 	mu              sync.Mutex
 	state           state
 	dirty           bool
@@ -79,7 +82,10 @@ func open(dataDir string, transport captureClient, metadata Metadata, resolveOS 
 		s.ExperienceEnabled = &enabled
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Client{path: path, wake: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, state: s}
+	c := &Client{
+		save: func(s state) error { return save(path, s) },
+		wake: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, state: s,
+	}
 	go func() {
 		defer close(c.done)
 		defer lock.Close()
@@ -115,46 +121,60 @@ func (s *state) setEnabled(category Category, enabled bool) {
 	case All:
 		s.MasterDisabled = !enabled
 	case Experience:
-		*s.ExperienceEnabled = enabled
+		s.ExperienceEnabled = &enabled
 	default:
 		s.Disabled = !enabled
 	}
 }
 
-// SetEnabled persists consent and queue deletion together. A failed write
-// leaves disabling effective in memory while the worker retries the save.
+// SetEnabled persists consent and queue deletion together. Disabling takes
+// effect before waiting for an older journal write. Enabling takes effect
+// only after its write succeeds.
 func (c *Client) SetEnabled(category Category, enabled bool) error {
+	defer c.notify()
+	if !enabled {
+		c.mu.Lock()
+		c.disable(category)
+		c.mu.Unlock()
+		return c.flush()
+	}
+	c.journalMu.Lock()
+	defer c.journalMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if enabled == c.state.preference(category) {
+	if c.state.preference(category) {
 		return nil
 	}
-	c.state.setEnabled(category, enabled)
-	if !enabled {
-		if category != Installation {
-			c.experienceEpoch++
-			c.operations = nil
+	next := c.state
+	next.setEnabled(category, true)
+	if err := c.save(next); err != nil {
+		return err
+	}
+	c.state = next
+	c.dirty = false
+	return nil
+}
+
+func (c *Client) disable(category Category) {
+	c.state.setEnabled(category, false)
+	if category != Installation {
+		c.experienceEpoch++
+		c.operations = nil
+	}
+	// A snapshot in the writer or transport can still reference these slices.
+	remove := func(item event) bool { return category == All || (item.Name == operation) == (category == Experience) }
+	c.state.Pending = slices.DeleteFunc(slices.Clone(c.state.Pending), remove)
+	b := &c.state.Sending
+	if slices.ContainsFunc(b.Events, remove) {
+		if c.cancelRequest != nil {
+			c.cancelRequest()
 		}
-		remove := func(item event) bool { return category == All || (item.Name == operation) == (category == Experience) }
-		c.state.Pending = slices.DeleteFunc(c.state.Pending, remove)
-		b := &c.state.Sending
-		if slices.ContainsFunc(b.Events, remove) {
-			if c.cancelRequest != nil {
-				c.cancelRequest()
-			}
-			b.Events = slices.DeleteFunc(slices.Clone(b.Events), remove)
-			if len(b.Events) == 0 {
-				*b = batch{}
-			}
+		b.Events = slices.DeleteFunc(slices.Clone(b.Events), remove)
+		if len(b.Events) == 0 {
+			*b = batch{}
 		}
 	}
 	c.dirty = true
-	err := c.persist()
-	if err != nil && enabled {
-		c.state.setEnabled(category, false)
-	}
-	c.notify()
-	return err
 }
 
 // Activity is called by the root lifecycle observer, rather than by pages.
@@ -183,15 +203,29 @@ func (c *Client) notify() {
 	}
 }
 
+func (c *Client) flush() error {
+	c.journalMu.Lock()
+	defer c.journalMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.persist()
+}
+
+// persist enters and returns with both locks. A concurrent opt-out marks
+// the new state dirty while this snapshot is written.
 func (c *Client) persist() error {
 	if !c.dirty {
 		return nil
 	}
-	if err := save(c.path, c.state); err != nil {
-		return err
-	}
+	s := c.state
 	c.dirty = false
-	return nil
+	c.mu.Unlock()
+	err := c.save(s)
+	c.mu.Lock()
+	if err != nil {
+		c.dirty = true
+	}
+	return err
 }
 
 func (c *Client) run(ctx context.Context, transport captureClient, metadata Metadata, resolveOS func() string) {
@@ -201,11 +235,11 @@ func (c *Client) run(ctx context.Context, transport captureClient, metadata Meta
 			resolveOS = nil
 		}
 		now := time.Now()
-		id, b, deadline, err := c.plan(now, metadata, resolveOS == nil)
+		id, before, deadline, err := c.plan(now, metadata, resolveOS == nil)
 		if err != nil {
 			log.Print("telemetry: could not save local state")
 		}
-		if b.ID == "" {
+		if before.ID == "" {
 			c.waitUntil(ctx, deadline)
 			continue
 		}
@@ -213,11 +247,13 @@ func (c *Client) run(ctx context.Context, transport captureClient, metadata Meta
 		request, cancel := context.WithCancel(ctx)
 		c.mu.Lock()
 		// A settings change may have removed this batch since planning.
-		if !c.isCurrentBatch(b) || !c.active || !c.online {
+		if ctx.Err() != nil || !c.isCurrentBatch(before) || !c.active || !c.online {
+			c.restoreAttempt(before)
 			cancel()
 			c.mu.Unlock()
 			continue
 		}
+		b := c.state.Sending
 		c.cancelRequest = cancel
 		c.mu.Unlock()
 
@@ -236,6 +272,20 @@ func (c *Client) run(ctx context.Context, transport captureClient, metadata Meta
 		}
 		c.mu.Unlock()
 	}
+	// Close can interrupt dispatch after the attempt was reserved on disk.
+	if err := c.flush(); err != nil {
+		log.Print("telemetry: could not save local state on close")
+	}
+}
+
+// Restore only the retry fields. An opt-out may have removed some or all
+// of the events while the journal was being written.
+func (c *Client) restoreAttempt(before batch) {
+	if before.ID != "" && c.state.Sending.ID == before.ID {
+		c.state.Sending.Attempt = before.Attempt
+		c.state.Sending.RetryAt = before.RetryAt
+		c.dirty = true
+	}
 }
 
 // An opt-out can shorten a retry batch without changing its request UUID.
@@ -250,11 +300,12 @@ func (c *Client) activeAndEnabled() bool {
 }
 
 func (c *Client) plan(now time.Time, metadata Metadata, resolved bool) (string, batch, time.Time, error) {
+	c.journalMu.Lock()
+	defer c.journalMu.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	s := &c.state
 	var next time.Time
-	var send batch
+	var before batch
 	if resolved {
 		if c.active && s.enabled(Installation) {
 			c.dirty = s.observe(now, metadata) || c.dirty
@@ -282,21 +333,25 @@ func (c *Client) plan(now time.Time, metadata Metadata, resolved bool) (string, 
 				if now.Before(s.Sending.RetryAt) {
 					next = earlier(next, s.Sending.RetryAt)
 				} else {
+					// Reserve the attempt on disk so a restart during capture
+					// respects its backoff. Undo it if dispatch is skipped.
+					before = s.Sending
 					s.Sending.Attempt++
 					s.Sending.RetryAt = now.Add(backoff(s.Sending.Attempt))
 					c.dirty = true
-					send = s.Sending
 				}
 			}
 		}
 	}
+	defer c.mu.Unlock()
 	if err := c.persist(); err != nil {
+		c.restoreAttempt(before)
 		if c.active {
 			next = earlier(next, now.Add(ioBackoff))
 		}
 		return "", batch{}, next, err
 	}
-	return s.ID, send, next, nil
+	return s.ID, before, next, nil
 }
 
 func backoff(attempt int) time.Duration {

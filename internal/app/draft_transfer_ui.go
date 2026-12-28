@@ -1,6 +1,9 @@
 package app
 
 import (
+	"errors"
+	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -21,7 +24,7 @@ func (a *App) draftExportDialog(cx *core.Scope, root, id string, closeDialog fun
 			cx.Post(func() { receipt.Set(sent) })
 		})
 		if err != nil {
-			diaglog.Warnf("draft transfer: cannot serve: %v", err)
+			diaglog.Warnf("draft transfer: cannot serve: %T", err)
 			cx.Post(func() { status.Set("无法开始传输：" + err.Error()) })
 			return
 		}
@@ -78,14 +81,23 @@ func (a *App) importPairedDraft(cx *core.Scope, root string, pair draftPair, imp
 			started := time.Now()
 			err := fetchDraftTransfer(ctx, pair, root, device)
 			if err != nil {
-				diaglog.Warnf("draft transfer: import failed after %dms: %v", time.Since(started).Milliseconds(), err)
+				diaglog.Warnf("draft transfer: import failed after %dms: %T", time.Since(started).Milliseconds(), err)
 			} else {
 				diaglog.Infof("draft transfer: imported in %dms", time.Since(started).Milliseconds())
 			}
 			cx.Post(func() {
 				importing.Set(false)
 				if err != nil {
-					a.notice("导入失败：" + err.Error())
+					var pathErr *os.PathError
+					var networkErr net.Error
+					switch {
+					case errors.As(err, &pathErr):
+						a.notice("无法保存草稿，请检查存储空间和权限")
+					case errors.As(err, &networkErr):
+						a.notice("草稿传输中断，请检查网络后重试")
+					default:
+						a.notice("导入失败：" + err.Error())
+					}
 					return
 				}
 				a.draftsChanged.Set(a.draftsChanged.GetUntracked() + 1)

@@ -132,6 +132,13 @@ func TestDebugWindowCloses(t *testing.T) {
 
 func TestRedact(t *testing.T) {
 	for _, tc := range []struct{ in, leak string }{
+		{`{"password":"p\"private"}`, "private"},
+		{"http: TLS handshake error from 192.168.1.4:54321: EOF", "192.168."},
+		{"local follows: topic private topic (follow=true), 2 in all", "private topic"},
+		{"api: GET /page/dataList {url=#/topic/tagList?keywords=private title=private page=2} HTTP 200", "private"},
+		{"notice: 导入失败：read tcp 192.168.1.4:1234->192.168.1.2:4567: timeout", "192.168."},
+		{"draft transfer: receiving from 192.168.1.4:35812", "192.168."},
+		{"draft transfer: sent a draft with 1 attachments to [fd12::2]:12345 in 10ms", "fd12"},
 		{"Cookie: uid=123; username=abc; token=secret-token", "secret-token"},
 		{"set-cookie=SESSID=abcdef", "abcdef"},
 		{"Authorization: Bearer phc_projecttoken", "projecttoken"},
@@ -159,6 +166,13 @@ func TestRedact(t *testing.T) {
 	}
 	if got := Redact("image decode failed: unexpected EOF"); got != "image decode failed: unexpected EOF" {
 		t.Errorf("plain text changed to %q", got)
+	}
+}
+
+func TestRedactKeepsListDiagnostics(t *testing.T) {
+	const lines = "pager user list / 动态: load page 1\nlocal follows: user (follow=true), 1 in all\napi: GET /page/dataList {route=/topic/tagList page=2} HTTP 200"
+	if got := Redact(lines); got != lines {
+		t.Errorf("list diagnostics changed: %s", got)
 	}
 }
 
@@ -296,7 +310,7 @@ func TestSendUploadsTheWholeBundle(t *testing.T) {
 			if records[0].SeverityText != "INFO" || records[1].SeverityText != "FATAL" || len(records) != 2+30000 {
 				t.Fatalf("%d records starting with %s %s", len(records), records[0].SeverityText, records[1].SeverityText)
 			}
-			if crash := *records[1].Body.String; len(crash) > crashLimit+200 || strings.Contains(crash, "uid=1") {
+			if crash := *records[1].Body.String; len(crash) > CrashUploadLimit+200 || strings.Contains(crash, "uid=1") {
 				t.Fatalf("crash record of %d bytes, redacted: %t", len(crash), !strings.Contains(crash, "uid=1"))
 			}
 			first, last := records[2], records[len(records)-1]
@@ -528,5 +542,23 @@ func TestFrameStats(t *testing.T) {
 	got = TakeTimings()
 	if !strings.Contains(got, fmt.Sprintf("frames[n=%d ", frameSampleCap+201)) || !strings.Contains(got, "max=150ms") {
 		t.Fatalf("bounded frame stats lost count or max: %q", got)
+	}
+}
+
+func TestRedactKeepsNextEntry(t *testing.T) {
+	const next = "\n" + tailStamp + "INFO  next entry"
+	for _, input := range []string{
+		`{"password":"private\`, `{"accessToken":"private`,
+		"api: GET /page/dataList {title=oops} HTTP 200 private\n    private} HTTP 500",
+		"list private #/topic/tagList?keywords=private: page 1 failed",
+		tailStamp + "INFO  list private\n    /page/dataList?title=private: retrying as the app is back online",
+		"perf: sample=manual list[n=1 fail=0 p50=10ms slowest=private /feed/ershouList?cityId=private:10ms]",
+		"http: panic serving 192.168.1.4:54321: private",
+		"notice: 导入失败：open /Users/private/file",
+	} {
+		got := Redact(input + next)
+		if strings.Contains(got, "private") || !strings.HasSuffix(got, next) {
+			t.Errorf("redacted = %q", got)
+		}
 	}
 }

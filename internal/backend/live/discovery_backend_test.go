@@ -559,3 +559,10 @@ func TestReplyQuotesItsPost(t *testing.T) {
 		t.Fatalf("a reply without its post quotes %+v", f.Forward)
 	}
 }
+
+func TestRequestLogOmitsPageSearchTerms(t *testing.T) {
+	q := url.Values{"url": {coolapk.TopicTagListURL("private", "lastupdate")}, "title": {"private"}, "page": {"2"}}
+	if got := queryOf(q); got != " {route=/topic/tagList page=2}" {
+		t.Errorf("logged query = %q", got)
+	}
+}

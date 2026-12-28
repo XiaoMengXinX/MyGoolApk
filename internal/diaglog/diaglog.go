@@ -61,6 +61,7 @@ const (
 // Logger writes leveled lines. Its zero value is not usable; call New.
 type Logger struct {
 	mu         sync.Mutex
+	readers    sync.WaitGroup
 	now        func() time.Time
 	stderr     io.Writer
 	dir        string
@@ -204,6 +205,7 @@ func (l *Logger) append(b []byte) {
 // rotate makes the current file the previous one. A failure to open the
 // new file leaves only stderr until the next Attach.
 func (l *Logger) rotate() {
+	l.readers.Wait()
 	l.file.Close()
 	l.file = nil
 	current := filepath.Join(l.dir, currentName)
@@ -243,6 +245,76 @@ func (l *Logger) Contents() ([]byte, error) {
 	return out, nil
 }
 
+// DefaultLevelTail reads the newest whole non-debug entries up to limit bytes.
+func (l *Logger) DefaultLevelTail(limit int) ([]byte, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	l.mu.Lock()
+	if l.dir == "" {
+		early := l.early
+		l.mu.Unlock()
+		return DefaultLevelTail(early, limit), nil
+	}
+	// Appends leave the captured prefix intact. Only rotation and Clear
+	// need to wait for the read handles to close.
+	dir, size := l.dir, l.size
+	l.readers.Add(1)
+	l.mu.Unlock()
+	defer l.readers.Done()
+
+	t := newDefaultTail(min(limit, 2*FileLimit))
+	for _, name := range []string{currentName, previousName} {
+		f, err := os.Open(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		if name == previousName {
+			info, err := f.Stat()
+			if err != nil {
+				return nil, err
+			}
+			size = info.Size()
+		}
+		done, err := t.readFile(f, size)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			break
+		}
+	}
+	return t.data[t.start:], nil
+}
+
+func (t *defaultTail) readFile(f *os.File, size int64) (bool, error) {
+	buf := make([]byte, 32<<10)
+	var partial []byte
+	for size > 0 {
+		// Carry the split entry at the end so the next read joins it.
+		if len(partial) == len(buf) {
+			buf = make([]byte, 2*len(buf))
+		}
+		end := len(buf) - len(partial)
+		copy(buf[end:], partial)
+		n := int(min(int64(end), size))
+		size -= int64(n)
+		if _, err := f.ReadAt(buf[end-n:end], size); err != nil {
+			return false, err
+		}
+		var done bool
+		partial, done = t.prepend(buf[end-n:], size == 0)
+		if done {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Size is the bytes the kept lines take.
 func (l *Logger) Size() int64 {
 	l.mu.Lock()
@@ -265,6 +337,7 @@ func (l *Logger) Clear() error {
 	if l.dir == "" {
 		return nil
 	}
+	l.readers.Wait()
 	err := os.Remove(filepath.Join(l.dir, previousName))
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil

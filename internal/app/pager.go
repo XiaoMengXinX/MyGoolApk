@@ -31,8 +31,7 @@ type pager[T any] struct {
 	err        *core.Signal[string]
 	moreErr    *core.Signal[string]
 
-	// name says which list a log line is about: a server list's title and
-	// route, else where in the source the list was made.
+	// Keep log names independent of user content and server-provided routes.
 	name    string
 	page    int
 	loading bool
@@ -99,7 +98,7 @@ func newBatchPager[T any](cx *core.Scope, start func(int, backend.ListCursor) fu
 		id:         id,
 	}
 	p.reloads = newReloader(cx, func() {
-		diaglog.Infof("list %s: retrying as the app is back online", p.name)
+		diaglog.Infof("pager %s: retrying as the app is back online", p.name)
 		p.retry()
 	})
 	return p
@@ -188,7 +187,7 @@ func (p *pager[T]) load(more bool) {
 	}
 	fetch := p.start(page, cursor)
 	name := p.name
-	diaglog.Debugf("list %s: load page %d", name, page)
+	diaglog.Debugf("pager %s: load page %d", name, page)
 	// A footer button is replaced by a spinner as soon as loading starts.
 	// Tie the request to the pager's scope so that replacement can't cancel it.
 	backgroundOn(p.cx, func(ctx context.Context) (pageBatch[T], error) {
@@ -196,17 +195,17 @@ func (p *pager[T]) load(more bool) {
 		batch, err := fetch(ctx)
 		elapsed := time.Since(started)
 		if ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
-			diaglog.Debugf("list %s: page %d canceled after %dms", name, page, elapsed.Milliseconds())
+			diaglog.Debugf("pager %s: page %d canceled after %dms", name, page, elapsed.Milliseconds())
 			return batch, err
 		}
-		diaglog.ObserveNamed("list", name, elapsed, err == nil)
+		diaglog.ObserveNamed("pager", name, elapsed, err == nil)
 		switch {
 		case err != nil:
-			diaglog.Warnf("list %s: page %d failed after %dms: %v", name, page, elapsed.Milliseconds(), err)
+			diaglog.Warnf("pager %s: page %d failed after %dms: %v", name, page, elapsed.Milliseconds(), err)
 		case batch.unchanged:
-			diaglog.Debugf("list %s: page %d unchanged in %dms", name, page, elapsed.Milliseconds())
+			diaglog.Debugf("pager %s: page %d unchanged in %dms", name, page, elapsed.Milliseconds())
 		default:
-			diaglog.Debugf("list %s: page %d brought %d items, more=%t, in %dms", name, page, len(batch.items), batch.hasMore, elapsed.Milliseconds())
+			diaglog.Debugf("pager %s: page %d brought %d items, more=%t, in %dms", name, page, len(batch.items), batch.hasMore, elapsed.Milliseconds())
 		}
 		return batch, err
 	}, func(batch pageBatch[T], err error) {

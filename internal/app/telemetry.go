@@ -18,6 +18,7 @@ var posthogIngestProxy string  // Optional HTTPS fallback set by the tagged rele
 
 type telemetryControl struct {
 	client      *telemetry.Client
+	master      *core.Signal[bool]
 	homeStarted bool
 }
 
@@ -47,7 +48,7 @@ func startTelemetry(cx *core.Scope) *telemetryControl {
 	cx.Effect(func() {
 		client.Activity(env.Lifecycle() == core.LifecycleActive, env.Network().Online)
 	})
-	t := &telemetryControl{client: client}
+	t := &telemetryControl{client: client, master: core.NewSignal(cx, client.Enabled(telemetry.All))}
 	if os == core.OSAndroid || os == core.OSMacOS {
 		t.watchUpdater(cx)
 	}
@@ -58,7 +59,7 @@ func startTelemetry(cx *core.Scope) *telemetryControl {
 // telemetry master switch, which a build without statistics leaves off.
 // Tests replace it, as their builds have no statistics.
 var telemetryOn = func(a *App) bool {
-	return a.telemetry != nil && a.telemetry.client.Enabled(telemetry.All)
+	return a.telemetry != nil && a.telemetry.master.Get()
 }
 
 func (a *App) telemetryOptions(cx *core.Scope) core.Node {
@@ -66,30 +67,39 @@ func (a *App) telemetryOptions(cx *core.Scope) core.Node {
 	enabled := func(category telemetry.Category) bool {
 		return t != nil && t.client.Enabled(category)
 	}
-	master := core.NewSignal(cx, telemetryOn(a))
+	master := func() bool { return telemetryOn(a) }
 	crashes := core.NewSignal(cx, a.local.AutoCrashReports)
 	installation := core.NewSignal(cx, enabled(telemetry.Installation))
 	experience := core.NewSignal(cx, enabled(telemetry.Experience))
 	toggle := func(title, subtitle string, category telemetry.Category, selected, available func() bool) core.Node {
 		return toggleOptionRow(title, subtitle, selected, available, func(on bool) {
+			if category == telemetry.All && !on {
+				a.diagnostics.stopUploads(false)
+			}
 			if err := t.client.SetEnabled(category, on); err != nil {
 				a.notice("无法保存统计设置")
 			}
-			master.Set(telemetryOn(a))
+			t.master.Set(enabled(telemetry.All))
 			installation.Set(enabled(telemetry.Installation))
 			experience.Set(enabled(telemetry.Experience))
 		})
 	}
 	children := core.Group{
 		listGroup(
-			toggle("遥测数据", "匿名统计和诊断日志发送至 PostHog EU", telemetry.All, master.Get, func() bool { return t != nil }),
-			toggle("安装与活跃统计", "", telemetry.Installation, installation.Get, master.Get),
-			toggle("使用体验统计", "", telemetry.Experience, experience.Get, master.Get),
+			toggle("遥测数据", "匿名统计和诊断日志发送至 PostHog EU", telemetry.All, master, func() bool { return t != nil }),
+			toggle("安装与活跃统计", "", telemetry.Installation, installation.Get, master),
+			toggle("使用体验统计", "", telemetry.Experience, experience.Get, master),
 			toggleOptionRowWithTitle(a.crashReportTitle(), "",
-				func() bool { return master.Get() && crashes.Get() }, master.Get, func(on bool) {
-					crashes.Set(on)
+				func() bool { return master() && crashes.Get() }, master, func(on bool) {
+					if !on {
+						a.diagnostics.stopUploads(true)
+					}
 					a.local.AutoCrashReports = on
-					a.saveLocalState()
+					if err := a.saveLocalState(); err != nil {
+						a.local.AutoCrashReports = false
+						a.notice("无法保存自动上传设置，本次已关闭自动上传")
+					}
+					crashes.Set(a.local.AutoCrashReports)
 				}),
 		),
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,39 +111,9 @@ func severity(level string) int {
 
 func nanos(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
 
-// logLines splits redacted log text into its entries: an entry is a
-// stamped line and the indented lines that continue it.
-func logLines(text []byte, fallback time.Time) []logRecord {
-	var records []logRecord
-	for _, line := range strings.Split(strings.TrimRight(string(text), "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "    ") && len(records) > 0 {
-			last := &records[len(records)-1]
-			*last.Body.String += "\n" + line[4:]
-			continue
-		}
-		at, level, msg := fallback, "INFO", line
-		if len(line) > len(timeLayout)+7 {
-			if t, err := time.Parse(timeLayout, line[:len(timeLayout)]); err == nil {
-				at = t
-				level = strings.TrimSpace(line[len(timeLayout)+1 : len(timeLayout)+6])
-				msg = line[len(timeLayout)+7:]
-			}
-		}
-		records = append(records, logRecord{Time: nanos(at), SeverityNumber: severity(level), SeverityText: level,
-			Body: anyValue{String: &msg}})
-	}
-	return records
-}
-
-// records lists what an upload of the bundle holds, oldest log entries
-// last but one: the summary, the crash reports, cut to crashLimit each,
-// then every log entry. Each carries the report ID.
-func (b Bundle) records(r Resource) (resource []keyValue, records []logRecord) {
+func (b Bundle) resource(r Resource) []keyValue {
 	note := Redact(b.Note)
-	resource = []keyValue{
+	resource := []keyValue{
 		str("service.name", "mygoolapk"), str("service.version", r.Version),
 		str("report_id", b.ReportID), str("app.version", r.Version), str("app.build", r.Build),
 		str("app.platform", r.Platform), str("os.version", r.OSVersion),
@@ -152,83 +123,85 @@ func (b Bundle) records(r Resource) (resource []keyValue, records []logRecord) {
 	if note != "" {
 		resource = append(resource, str("user_note", note))
 	}
+	return resource
+}
+
+// writeRecords emits the summary, crash reports and log entries in order.
+// The encoder consumes each record before the next one reuses its fields.
+func (b Bundle) writeRecords(ctx context.Context, resource []keyValue, emit func(*logRecord) error) error {
 	observed := nanos(b.Created)
-	tag := func(rec logRecord, kind string) logRecord {
-		rec.ObservedTime = observed
-		rec.Attributes = []keyValue{str("report_id", b.ReportID), str("record.kind", kind)}
-		return rec
+	attributes := func(kind string) []keyValue {
+		return []keyValue{str("report_id", b.ReportID), str("record.kind", kind)}
 	}
-	summary := Redact(b.header())
-	head := tag(logRecord{Time: observed, SeverityNumber: severity("INFO"), SeverityText: "INFO",
-		Body: anyValue{String: &summary}}, "summary")
+	text := Redact(b.header())
+	rec := logRecord{
+		Time: observed, ObservedTime: observed, SeverityNumber: severity("INFO"), SeverityText: "INFO",
+		Body:       anyValue{String: &text},
+		Attributes: attributes("summary"),
+	}
 	// PostHog's log query API shows record attributes but not the
 	// resource's, so the summary repeats them.
-	head.Attributes = append(head.Attributes, resource[2:]...)
-	records = append(records, head)
-	for _, c := range b.Crashes {
-		text := c.Text
-		if len(text) > crashLimit {
-			text = text[:crashLimit] + "\n…"
-		}
-		text = Redact(c.title() + "\n" + text)
-		records = append(records, tag(logRecord{Time: nanos(c.Time), SeverityNumber: severity("FATAL"), SeverityText: "FATAL",
-			Body: anyValue{String: &text}}, "crash"))
-	}
-	for _, rec := range logLines([]byte(Redact(string(b.Log))), b.Created) {
-		records = append(records, tag(rec, "log"))
-	}
-	return resource, records
-}
-
-// part is one request of an upload and how many records it holds.
-type part struct {
-	body    []byte
-	records int
-}
-
-// pack encodes records, in order, as OTLP/HTTP JSON requests of at most
-// limit bytes each.
-func pack(resource []keyValue, records []logRecord, limit int) ([]part, error) {
-	doc := otlpLogs{ResourceLogs: []resourceLogs{{ScopeLogs: make([]scopeLogs, 1)}}}
-	doc.ResourceLogs[0].Resource.Attributes = resource
-	scope := &doc.ResourceLogs[0].ScopeLogs[0]
-	scope.Scope.Name = "diaglog"
-	empty, err := json.Marshal(doc)
-	if err != nil {
-		return nil, err
-	}
-	var parts []part
-	var batch []logRecord
-	size := len(empty)
-	flush := func() error {
-		scope.LogRecords = batch
-		body, err := json.Marshal(doc)
-		parts = append(parts, part{body, len(batch)})
-		batch, size = nil, len(empty)
+	rec.Attributes = append(rec.Attributes, resource[2:]...)
+	if err := emit(&rec); err != nil {
 		return err
 	}
-	for _, rec := range records {
-		encoded, err := json.Marshal(rec)
-		if err != nil {
-			return nil, err
+	rec.Attributes = attributes("crash")
+	for _, c := range b.Crashes {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if len(empty)+len(encoded) > limit {
-			return nil, fmt.Errorf("diaglog: a record of %d bytes exceeds the %d byte limit", len(encoded), limit)
+		text = c.Text
+		if len(text) > CrashUploadLimit {
+			text = text[:CrashUploadLimit] + "\n…"
 		}
-		if len(batch) > 0 && size+len(encoded)+1 > limit {
-			if err := flush(); err != nil {
-				return nil, err
+		text = Redact(c.title() + "\n" + text)
+		rec.Time, rec.SeverityNumber, rec.SeverityText = nanos(c.Time), severity("FATAL"), "FATAL"
+		if err := emit(&rec); err != nil {
+			return err
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rec.Attributes = attributes("log")
+	// Redact before splitting entries, since a match may span lines.
+	log := Redact(string(b.Log))
+	for log != "" {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		text, log, _ = strings.Cut(log, "\n")
+		if text == "" {
+			continue
+		}
+		rec.Time, rec.SeverityText = observed, "INFO"
+		if len(text) > len(timeLayout)+7 {
+			if t, err := time.Parse(timeLayout, text[:len(timeLayout)]); err == nil {
+				rec.Time = nanos(t)
+				rec.SeverityText = strings.TrimSpace(text[len(timeLayout)+1 : len(timeLayout)+6])
+				text = text[len(timeLayout)+7:]
 			}
 		}
-		batch = append(batch, rec)
-		size += len(encoded) + 1
-	}
-	if len(batch) > 0 {
-		if err := flush(); err != nil {
-			return nil, err
+		rec.SeverityNumber = severity(rec.SeverityText)
+		log = strings.TrimLeft(log, "\n")
+		if strings.HasPrefix(log, "    ") {
+			var msg strings.Builder
+			msg.WriteString(text)
+			for strings.HasPrefix(log, "    ") {
+				var line string
+				line, log, _ = strings.Cut(log[4:], "\n")
+				msg.WriteByte('\n')
+				msg.WriteString(line)
+				log = strings.TrimLeft(log, "\n")
+			}
+			text = msg.String()
+		}
+		if err := emit(&rec); err != nil {
+			return err
 		}
 	}
-	return parts, nil
+	return nil
 }
 
 // Send uploads the whole bundle to endpoint in as many requests of at most
@@ -240,28 +213,79 @@ func (b Bundle) Send(ctx context.Context, client *http.Client, endpoint, token s
 	if !CanUpload(token) {
 		return 0, ErrNoToken
 	}
-	resource, records := b.records(r)
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	resource := b.resource(r)
+	scope := scopeLogs{LogRecords: []logRecord{}}
+	scope.Scope.Name = "diaglog"
+	doc := otlpLogs{ResourceLogs: []resourceLogs{{ScopeLogs: []scopeLogs{scope}}}}
+	doc.ResourceLogs[0].Resource.Attributes = resource
+	empty, err := json.Marshal(doc)
+	if err != nil {
+		return 0, err
+	}
+	// logRecords is the final array in the OTLP envelope.
+	start := bytes.LastIndexByte(empty, '[') + 1
+	prefix, suffix := empty[:start], empty[start:]
+
+	// Encoder separates records with newlines. Keep those boundaries until
+	// acceptance so a 413 only changes where the next request ends.
+	var pending bytes.Buffer
+	enc := json.NewEncoder(&pending)
+	var payload []byte
+	zw := gzip.NewWriter(nil)
 	sent, limit := 0, UploadLimit
-	for len(records) > 0 {
-		parts, err := pack(resource, records, limit)
-		if err != nil {
-			return sent, err
-		}
-		for _, p := range parts {
-			err := upload(ctx, client, endpoint, token, p.body)
-			var status *UploadError
-			if errors.As(err, &status) && status.TooLarge() && limit/2 >= MinUploadLimit {
-				limit /= 2
+	flush := func(final bool) error {
+		for pending.Len() > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			room := limit - len(empty) + 1 // omit the final newline
+			if !final && pending.Len() <= room {
 				break
 			}
+			data := pending.Bytes()
+			end := bytes.LastIndexByte(data[:max(0, min(len(data), room))], '\n')
+			if end < 0 {
+				return fmt.Errorf("diaglog: a record of %d bytes exceeds the %d byte limit", bytes.IndexByte(data, '\n'), limit)
+			}
+			payload = slices.Grow(payload[:0], len(empty)+end)
+			payload = append(payload, prefix...)
+			for line := range bytes.Lines(data[:end+1]) {
+				payload = append(payload, line...)
+				payload[len(payload)-1] = ','
+			}
+			payload = append(payload[:len(payload)-1], suffix...)
+			err := uploadGzip(ctx, client, endpoint, token, zw, payload)
+			var status *UploadError
+			if errors.As(err, &status) && status.TooLarge() {
+				// A short final batch can already fit several smaller limits.
+				for limit >= len(payload) && limit > MinUploadLimit {
+					limit /= 2
+				}
+				if limit < len(payload) {
+					continue
+				}
+			}
 			if err != nil {
-				return sent, err
+				return err
 			}
 			sent++
-			records = records[p.records:]
+			pending.Next(end + 1)
 		}
+		return nil
 	}
-	return sent, nil
+	err = b.writeRecords(ctx, resource, func(rec *logRecord) error {
+		if err := enc.Encode(rec); err != nil {
+			return err
+		}
+		return flush(false)
+	})
+	if err == nil {
+		err = flush(true)
+	}
+	return sent, err
 }
 
 // UploadError is a response other than success from the intake.
@@ -287,8 +311,15 @@ func upload(ctx context.Context, client *http.Client, endpoint, token string, pa
 	if !CanUpload(token) {
 		return ErrNoToken
 	}
+	return uploadGzip(ctx, client, endpoint, token, gzip.NewWriter(nil), payload)
+}
+
+func uploadGzip(ctx context.Context, client *http.Client, endpoint, token string, zw *gzip.Writer, payload []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var body bytes.Buffer
-	zw := gzip.NewWriter(&body)
+	zw.Reset(&body)
 	if _, err := zw.Write(payload); err != nil {
 		return err
 	}
@@ -308,9 +339,38 @@ func upload(ctx context.Context, client *http.Client, endpoint, token string, pa
 		return err
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return &UploadError{StatusCode: resp.StatusCode}
+	}
+	if err != nil {
+		return err
+	}
+	return checkUploadResponse(data)
+}
+
+func checkUploadResponse(data []byte) error {
+	// Some intakes acknowledge with an empty body or plain text.
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || data[0] != '{' {
+		return nil
+	}
+	var result struct {
+		PartialSuccess struct {
+			Rejected json.Number `json:"rejectedLogRecords"`
+		} `json:"partialSuccess"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return errors.New("diaglog: invalid upload response")
+	}
+	if n := result.PartialSuccess.Rejected; n != "" {
+		count, err := n.Int64()
+		if err != nil || count < 0 {
+			return errors.New("diaglog: invalid rejected log count")
+		}
+		if count > 0 {
+			return fmt.Errorf("diaglog: intake rejected %d log records", count)
+		}
 	}
 	return nil
 }

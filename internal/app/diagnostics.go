@@ -207,18 +207,20 @@ const (
 
 // diagnostics is the state the diagnostics page shares with the app.
 type diagnostics struct {
-	a              *App
-	debugUntil     *core.Signal[time.Time]
-	perfUntil      *core.Signal[time.Time]
-	perfActive     *core.Signal[bool]
-	feedPhase      *core.Signal[feedFramePhase]
-	logSize        *core.Signal[int64]
-	crashes        *core.Signal[int]
-	fileAction     *core.Signal[diagnosticFileAction]
-	lastUpload     time.Time
-	raf            rafFrameSampler
-	samplePlatform func()
-	perfFlushMu    sync.Mutex
+	a               *App
+	debugUntil      *core.Signal[time.Time]
+	perfUntil       *core.Signal[time.Time]
+	perfActive      *core.Signal[bool]
+	feedPhase       *core.Signal[feedFramePhase]
+	logSize         *core.Signal[int64]
+	crashes         *core.Signal[int]
+	fileAction      *core.Signal[diagnosticFileAction]
+	lastUpload      time.Time
+	manualUploads   map[context.Context]context.CancelFunc
+	cancelAutomatic context.CancelFunc
+	raf             rafFrameSampler
+	samplePlatform  func()
+	perfFlushMu     sync.Mutex
 }
 
 func (a *App) newDiagnostics(cx *core.Scope) *diagnostics {
@@ -279,30 +281,39 @@ func debugLeft(until, now time.Time) string {
 
 // collect reads what an export or an upload holds. It runs off the graph;
 // environment was read on it.
-func (d *diagnostics) collect(environment []diaglog.Field, reportID, note string) (diaglog.Bundle, []core.CrashReport, error) {
+func (d *diagnostics) collect(environment []diaglog.Field, reportID, note string, automatic bool) (diaglog.Bundle, []core.CrashReport, error) {
 	b := diaglog.Bundle{ReportID: reportID, Created: time.Now(), Note: note, Environment: environment}
 	reports, err := d.a.cx.CrashReports()
-	if err != nil {
+	if err != nil || automatic && len(reports) == 0 {
 		return b, nil, err
 	}
 	for _, r := range reports {
-		text, err := readCrash(r)
+		text, err := readCrash(r, reportID != "")
 		if err != nil {
 			return b, nil, err
 		}
 		b.Crashes = append(b.Crashes, diaglog.Crash{Time: r.Time, Kind: r.Kind, Version: r.Version, Build: r.Build, Platform: r.Platform, Text: text})
 	}
-	b.Log, err = diaglog.Default().Contents()
+	if automatic {
+		b.Log, err = diaglog.Default().DefaultLevelTail(automaticLogTail)
+	} else {
+		b.Log, err = diaglog.Default().Contents()
+	}
 	return b, reports, err
 }
 
-func readCrash(r core.CrashReport) (string, error) {
+func readCrash(r core.CrashReport, uploading bool) (string, error) {
 	f, err := r.Open()
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(f)
+	var src io.Reader = f
+	if uploading {
+		// Send uses the extra byte to mark a truncated trace.
+		src = io.LimitReader(f, diaglog.CrashUploadLimit+1)
+	}
+	b, err := io.ReadAll(src)
 	return string(b), err
 }
 
@@ -334,7 +345,7 @@ func (d *diagnostics) export() {
 	go func() {
 		flushPerf()
 		path, err := func() (string, error) {
-			b, _, err := d.collect(withPlatformFacts(environment, reported), "", "")
+			b, _, err := d.collect(withPlatformFacts(environment, reported), "", "", false)
 			if err != nil {
 				return "", err
 			}
@@ -433,8 +444,23 @@ type upload struct {
 	failure *core.Signal[string]
 }
 
+func (d *diagnostics) stopUploads(automaticOnly bool) {
+	if d.cancelAutomatic != nil {
+		d.cancelAutomatic()
+	}
+	if !automaticOnly {
+		for _, cancel := range d.manualUploads {
+			cancel()
+		}
+	}
+}
+
 func (d *diagnostics) send(cx *core.Scope, u *upload) {
 	if u.phase.GetUntracked() == uploadSending {
+		return
+	}
+	if !telemetryOn(d.a) {
+		d.a.notice("遥测数据已关闭，诊断日志只能导出")
 		return
 	}
 	if wait := uploadCooldown - time.Since(d.lastUpload); wait > 0 {
@@ -450,11 +476,16 @@ func (d *diagnostics) send(cx *core.Scope, u *upload) {
 	}
 	report := d.newReport(cx, note, false)
 	ctx, cancel := context.WithTimeout(u.ctx, uploadTimeout)
+	if d.manualUploads == nil {
+		d.manualUploads = make(map[context.Context]context.CancelFunc)
+	}
+	d.manualUploads[ctx] = cancel
 	go func() {
 		defer cancel()
 		id, err := report(ctx)
-		cx.Post(func() {
-			if u.ctx.Err() != nil {
+		d.a.cx.Post(func() {
+			delete(d.manualUploads, ctx)
+			if u.ctx.Err() != nil || cx.Disposed() {
 				return // the sheet closed and stopped the upload
 			}
 			if err != nil {
@@ -489,24 +520,27 @@ func (d *diagnostics) newReport(cx *core.Scope, note string, automatic bool) fun
 			flushPerf()
 		}
 		id := diaglog.NewReportID()
-		environment := withPlatformFacts(environment, reported)
-		for _, f := range environment {
+		b, reports, err := d.collect(environment, id, note, automatic)
+		if err != nil {
+			return id, err
+		}
+		if automatic && len(reports) == 0 {
+			return "", nil
+		}
+		if err := ctx.Err(); err != nil {
+			return id, err
+		}
+		b.Environment = withPlatformFacts(b.Environment, reported)
+		for _, f := range b.Environment {
 			if f.Key == "os_version" {
 				resource.OSVersion = f.Value
 			}
 		}
-		b, reports, err := d.collect(environment, id, note)
-		if err != nil {
-			return id, err
-		}
-		if automatic {
-			b.Log = diaglog.DefaultLevelTail(b.Log, automaticLogTail)
-		}
 		sent, err := b.Send(ctx, posthog.Client(posthogIngestProxy, 0), diagnosticsEndpoint, posthogReleaseToken, resource)
-		diaglog.Infof("diaglog: report %s sent in %d requests, automatic=%t", id, sent, automatic)
 		if err != nil {
 			return id, err
 		}
+		diaglog.Infof("diaglog: report %s sent in %d requests, automatic=%t", id, sent, automatic)
 		for _, r := range reports {
 			if err := r.Acknowledge(); err != nil {
 				diaglog.Warnf("crash reports: %v", err)
@@ -524,19 +558,17 @@ func (d *diagnostics) reportCrashes(cx *core.Scope) {
 	if !allowed() || !diaglog.CanUpload(posthogReleaseToken) {
 		return
 	}
+	session := cx.Context()
 	cx.AfterFunc(crashReportDelay, func() {
 		if !allowed() {
 			return
 		}
 		report := d.newReport(cx, "", true)
+		ctx, cancel := context.WithTimeout(session, uploadTimeout)
+		d.cancelAutomatic = cancel
 		go func() {
-			reports, err := cx.CrashReports()
-			if err != nil || len(reports) == 0 {
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), uploadTimeout)
 			defer cancel()
-			if _, err := report(ctx); err != nil {
+			if _, err := report(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				diaglog.Warnf("diaglog: crash report: %v", err)
 			}
 		}()

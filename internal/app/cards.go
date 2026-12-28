@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"app/internal/backend"
+	"app/internal/diaglog"
 )
 
 // pageList is a server list whose selector card, where it has one, chooses
@@ -61,6 +62,7 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 				q.Title = named
 			}
 		}
+		l.p.name = pageLogName(q.URL)
 		return func(ctx context.Context) (pageBatch[backend.PageEntry], error) {
 			r, err := a.backend.PageEntries(ctx, q)
 			if err != nil {
@@ -159,8 +161,38 @@ func (a *App) newPageList(cx *core.Scope, url, title string, head []backend.Page
 		cx.Untrack(l.p.refilter)
 	})
 	a.trackPageList(cx, l)
-	l.p.name = strings.TrimSpace(title + " " + url)
 	return l
+}
+
+// Use catalog names for built-in tabs. A page title can be a private collection name.
+func pageLogName(raw string) string {
+	switch raw {
+	case backend.HeadlineURL:
+		return "头条"
+	case backend.FollowURL:
+		return "关注"
+	case backend.MyLikesURL, backend.MyRepliesURL, backend.RepliesToMeURL, backend.MyBlocksURL,
+		backend.MyCollectionsURL, backend.MyRecentVisitsURL, backend.MyHistoryURL:
+		return raw
+	}
+	if strings.HasPrefix(raw, backend.CollectionURLPrefix) {
+		return "collection"
+	}
+	if strings.HasPrefix(raw, backend.ChannelURLPrefix) {
+		return "channel"
+	}
+	route := diaglog.PageRoute(raw)
+	if route == "" {
+		return "page"
+	}
+	for _, tabs := range [][]pageTab{homeTabs, digitalTabs, discoveryTabs} {
+		for _, tab := range tabs {
+			if tab.URL == raw {
+				return tab.Title + " " + route
+			}
+		}
+	}
+	return route
 }
 
 func (a *App) trackPageList(cx *core.Scope, l *pageList) {

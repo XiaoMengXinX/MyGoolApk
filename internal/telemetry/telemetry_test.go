@@ -101,6 +101,100 @@ func assertNames(t *testing.T, c captured, names ...string) {
 	}
 }
 
+func TestForegroundCallsDuringJournalWrite(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		var log requestLog
+		c := runClient(t, dir, "1.0", func(r *http.Request) (*http.Response, error) {
+			got := readCapture(t, r)
+			log.add(got)
+			return accepted(got), nil
+		})
+		synctest.Wait()
+		started, resume := make(chan struct{}), make(chan struct{})
+		save := c.save
+		c.save = func(s state) error {
+			c.save = save
+			close(started)
+			<-resume
+			return save(s)
+		}
+		c.Activity(true, true)
+		<-started
+		if !c.mu.TryLock() {
+			close(resume)
+			t.Fatal("journal write holds the foreground lock")
+		}
+		c.mu.Unlock()
+		if !c.Enabled(Experience) {
+			close(resume)
+			t.Fatal("experience preference changed during save")
+		}
+		c.Begin(Search).Finish(Success)
+		c.Record(Login, Failed)
+		c.Activity(true, false)
+		close(resume)
+		synctest.Wait()
+		if len(log.snapshot()) != 0 {
+			t.Fatal("sent a planned batch after going offline during save")
+		}
+		s := savedState(t, dir)
+		if len(s.Sending.Events) != 2 || len(s.Pending) != 2 ||
+			s.Pending[0].Properties.Operation != Search || s.Pending[1].Properties.Operation != Login {
+			t.Fatalf("journal after concurrent operations: %+v", s)
+		}
+		if s.Sending.Attempt != 0 || !s.Sending.RetryAt.IsZero() {
+			t.Fatal("going offline during the save consumed an attempt")
+		}
+		c.Activity(true, true)
+		synctest.Wait()
+		requests := log.snapshot()
+		if len(requests) != 2 || requests[0].Header.Get("PostHog-Request-Id") != s.Sending.ID {
+			t.Fatalf("requests after reconnect: %+v", requests)
+		}
+		assertNames(t, requests[0], firstSeen, opened)
+		assertNames(t, requests[1], operation, operation)
+	})
+}
+
+func TestFailedJournalWriteDefersCaptureAndPreservesOptOut(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		var log requestLog
+		c := runClient(t, dir, "1.0", func(r *http.Request) (*http.Response, error) {
+			got := readCapture(t, r)
+			if savedState(t, dir).Sending.ID != got.Header.Get("PostHog-Request-Id") {
+				t.Error("capture started before persisting its batch")
+			}
+			log.add(got)
+			return accepted(got), nil
+		})
+		c.Record(Search, Success)
+		synctest.Wait()
+		save := c.save
+		c.save = func(state) error { return io.ErrShortWrite }
+		c.Activity(true, true)
+		synctest.Wait()
+		if len(log.snapshot()) != 0 {
+			t.Fatal("sent a batch after its save failed")
+		}
+		if err := c.SetEnabled(Experience, false); err != io.ErrShortWrite || c.Enabled(Experience) {
+			t.Fatalf("opt-out after save failure: %v", err)
+		}
+		synctest.Wait()
+		c.journalMu.Lock()
+		c.save = save
+		c.journalMu.Unlock()
+		time.Sleep(ioBackoff)
+		synctest.Wait()
+		requests := log.snapshot()
+		if len(requests) != 1 || requests[0].Header.Get("PostHog-Attempt") != "1" || *savedState(t, dir).ExperienceEnabled {
+			t.Fatal("journal retry did not preserve the opt-out and remaining batch")
+		}
+		assertNames(t, requests[0], firstSeen, opened)
+	})
+}
+
 func TestOfflineRestartUpdateAndDailyActivity(t *testing.T) {
 	dir, cleared := t.TempDir(), t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
@@ -449,9 +543,8 @@ func TestLegacyOptOutAppliesToBothCategories(t *testing.T) {
 			t.Error("disabled client sent telemetry")
 			return response(400, nil), nil
 		})
-		path := c.path
 		stop(c)
-		if err := save(path, state{ID: uuid(time.Time{}), Disabled: true}); err != nil {
+		if err := c.save(state{ID: uuid(time.Time{}), Disabled: true}); err != nil {
 			t.Fatal(err)
 		}
 		c = runClient(t, dir, "1.0", func(r *http.Request) (*http.Response, error) {
@@ -531,5 +624,103 @@ func TestMasterOptOutCancelsAllTelemetryAndPreservesPreferences(t *testing.T) {
 			t.Fatal("re-enabling telemetry did not resume with the same instance")
 		}
 		assertNames(t, requests[1], operation)
+	})
+}
+
+func TestOptOutDuringJournalWrite(t *testing.T) {
+	dir := t.TempDir()
+
+	var requests requestLog
+	c := runClient(t, dir, "1.0", func(r *http.Request) (*http.Response, error) {
+		got := readCapture(t, r)
+		requests.add(got)
+		return accepted(got), nil
+	})
+	c.journalMu.Lock()
+	started, resume := make(chan struct{}), make(chan struct{})
+	save := c.save
+	c.save = func(s state) error {
+		c.save = save
+		close(started)
+		<-resume
+		return save(s)
+	}
+	c.journalMu.Unlock()
+	c.Activity(true, true)
+	<-started
+	done := make(chan error, 1)
+	go func() { done <- c.SetEnabled(All, false) }()
+	for deadline := time.Now().Add(3 * time.Second); c.Enabled(All) && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if c.Enabled(All) || c.Begin(Search) != nil {
+		t.Error("opt-out waited for a blocked write")
+	}
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	stop(c)
+	s := savedState(t, dir)
+	if len(requests.snapshot()) != 0 || !s.MasterDisabled || len(s.Sending.Events)+len(s.Pending) != 0 {
+		t.Fatal("disabled events were sent or kept")
+	}
+}
+
+func TestRestartDuringCaptureKeepsAttempt(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		var log requestLog
+		send := func(r *http.Request) (*http.Response, error) {
+			got := readCapture(t, r)
+			if log.add(got) == 1 {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return accepted(got), nil
+		}
+		c := runClient(t, dir, "1.0", send)
+		c.Activity(true, true)
+		synctest.Wait()
+		stop(c)
+		s := savedState(t, dir)
+		if s.Sending.Attempt != 1 || !s.Sending.RetryAt.After(time.Now()) {
+			t.Fatal("in-flight attempt and backoff were lost")
+		}
+		c = runClient(t, dir, "1.0", send)
+		c.Activity(true, true)
+		synctest.Wait()
+		if len(log.snapshot()) != 1 {
+			t.Fatal("restart skipped the backoff")
+		}
+		time.Sleep(time.Until(s.Sending.RetryAt))
+		synctest.Wait()
+		requests := log.snapshot()
+		if len(requests) != 2 || requests[1].Header.Get("PostHog-Attempt") != "2" || requests[1].Header.Get("PostHog-Request-Id") != s.Sending.ID {
+			t.Fatal("retry did not resume the interrupted batch")
+		}
+	})
+}
+
+func TestCloseDuringJournalWriteDoesNotChargeAttempt(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		c := runClient(t, dir, "1.0", func(*http.Request) (*http.Response, error) {
+			t.Error("dispatched a request after close")
+			return nil, context.Canceled
+		})
+		synctest.Wait()
+		save := c.save
+		c.save = func(s state) error {
+			c.save = save
+			c.Close()
+			return save(s)
+		}
+		c.Activity(true, true)
+		c.Wait(t.Context())
+		s := savedState(t, dir)
+		if len(s.Sending.Events) != 2 || s.Sending.Attempt != 0 || !s.Sending.RetryAt.IsZero() {
+			t.Fatal("close before dispatch consumed an attempt or lost queued events")
+		}
 	})
 }

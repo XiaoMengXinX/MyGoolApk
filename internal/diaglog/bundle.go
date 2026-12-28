@@ -30,9 +30,9 @@ type Bundle struct {
 	Log         []byte
 }
 
-// crashLimit bounds each crash report in an upload. Go's traces put the
+// CrashUploadLimit bounds each crash report in an upload. Go's traces put the
 // crashing goroutine first, so the head is kept.
-const crashLimit = 64 << 10
+const CrashUploadLimit = 64 << 10
 
 func (b Bundle) header() string {
 	var s strings.Builder
@@ -82,24 +82,50 @@ func (b Bundle) WriteZip(w io.Writer, name string) error {
 // DefaultLevelTail is the newest of log, at most limit bytes, without its
 // debug entries: what an automatic crash report sends of the log.
 func DefaultLevelTail(log []byte, limit int) []byte {
-	var kept []byte
-	keep := false
-	for line := range bytes.Lines(log) {
-		if !bytes.HasPrefix(line, []byte("    ")) {
-			keep = !(len(line) > len(timeLayout)+6 && string(line[len(timeLayout)+1:len(timeLayout)+6]) == "DEBUG")
+	if limit <= 0 {
+		return nil
+	}
+	t := newDefaultTail(min(limit, len(log)))
+	t.prepend(log, true)
+	return t.data[t.start:]
+}
+
+type defaultTail struct {
+	data  []byte
+	start int
+}
+
+func newDefaultTail(size int) defaultTail {
+	return defaultTail{data: make([]byte, size), start: size}
+}
+
+// prepend walks backwards to each entry's header before deciding whether
+// to keep its continuation lines. A partial entry needs the preceding block.
+func (t *defaultTail) prepend(block []byte, atStart bool) (partial []byte, done bool) {
+	end := len(block)
+	for i := end; i > 0; {
+		start := bytes.LastIndexByte(block[:i-1], '\n') + 1
+		if start == 0 && !atStart {
+			return block[:end], false
 		}
-		if keep {
-			kept = append(kept, line...)
+		line := block[start:i]
+		i = start
+		if bytes.HasPrefix(line, []byte("    ")) {
+			continue
+		}
+		entry := block[start:end]
+		end = start
+		if len(line) > len(timeLayout)+6 && string(line[len(timeLayout)+1:len(timeLayout)+6]) == "DEBUG" {
+			continue
+		}
+		if len(entry) > t.start {
+			return nil, true
+		}
+		t.start -= len(entry)
+		copy(t.data[t.start:], entry)
+		if t.start == 0 {
+			return nil, true
 		}
 	}
-	tail := trimFront(kept, limit)
-	// Start at an entry, not at the lines that continue one.
-	for bytes.HasPrefix(tail, []byte("    ")) {
-		i := bytes.IndexByte(tail, '\n')
-		if i < 0 {
-			return nil
-		}
-		tail = tail[i+1:]
-	}
-	return tail
+	return nil, false
 }

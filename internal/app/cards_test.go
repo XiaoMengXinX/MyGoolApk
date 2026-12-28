@@ -223,3 +223,23 @@ func TestChannelShortcutsAndNotesFollowLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestPageLogName(t *testing.T) {
+	for raw, want := range map[string]string{
+		"V11_VERTICAL_TOPIC": "V11_VERTICAL_TOPIC",
+		"/page?url=%2Fproduct%2FcategoryDetailList%3Ftype%3Dcategory%26id%3D1000": "/product/categoryDetailList",
+		backend.HeadlineURL:         "头条",
+		homeHotURL:                  "热榜 V9_HOME_TAB_RANKING",
+		backend.DigitalHomeURL:      "数码 V10_DIGITAL_HOME",
+		"/page?url=IOS_FIND_ERSHOU": "二手 IOS_FIND_ERSHOU",
+		"/page?url=V11_FIND_COOLPIC&keywords=private": "V11_FIND_COOLPIC",
+		backend.TradeListURL("123", "private"):        "/feed/ershouList",
+		backend.CollectionURLPrefix + "private":       "collection",
+		"/page?url=%23%2Fsearch%3Fkeywords%3Dprivate": "page",
+		"https://example.org/private?token=secret":    "page",
+	} {
+		if got := pageLogName(raw); got != want {
+			t.Errorf("pageLogName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

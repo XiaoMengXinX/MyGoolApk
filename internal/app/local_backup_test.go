@@ -551,3 +551,28 @@ func TestBackupRejectsDraftsThatUnpackPastTheLimit(t *testing.T) {
 		t.Errorf("err = %v, want the size limit", err)
 	}
 }
+
+func TestCrashUploadConsentOnSettingsRecovery(t *testing.T) {
+	dir := t.TempDir()
+	if !loadLocalState(dir).AutoCrashReports {
+		t.Fatal("first install lost its default")
+	}
+	path := filepath.Join(dir, "local-state.json")
+	if err := os.WriteFile(path, []byte(`{"autoCrashReports":false,"textScale":"invalid"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if loadLocalState(dir).AutoCrashReports {
+			t.Fatal("corrupt settings enabled crash uploads")
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if loadLocalState(dir).AutoCrashReports {
+		t.Fatal("unreadable settings enabled crash uploads")
+	}
+}
