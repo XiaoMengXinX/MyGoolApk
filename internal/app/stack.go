@@ -440,7 +440,17 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 	})
 	var under, pages core.Node
 	if s.native() {
-		under, pages = s.nativeShell(shell), s.nativePages(page)
+		held := core.NewHolder(cx, func(cx *core.Scope) core.Node {
+			pageVisible.Provide(cx, func() bool { return !s.covers(-1) })
+			return shell(cx)
+		})
+		// The root screen takes the shell from the list pane in a single column.
+		under = held.Place()
+		pages = s.nativePages(core.Show{
+			When: func() bool { return size.Get() == expanded },
+			Then: func(*core.Scope) core.Node { return emptyPane() },
+			Else: func(*core.Scope) core.Node { return held.Place() },
+		}, page)
 	} else {
 		under = paneContent(func(cx *core.Scope) core.Node {
 			covered := func() bool { return s.covers(-1) }
@@ -458,7 +468,10 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 				return core.Style{}
 			})
 		})
-		pages = paneContent(func(*core.Scope) core.Node { return layers })
+		pages = core.Group{
+			core.Show{When: func() bool { return size.Get() == expanded && s.Depth() == 0 }, Then: func(*core.Scope) core.Node { return emptyPane() }},
+			paneContent(func(*core.Scope) core.Node { return layers }),
+		}
 	}
 	listPane := core.View{
 		StyleFunc: func() core.Style {
@@ -482,11 +495,7 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		Class:          "border-outline-variant",
 		OnMouseDown:    func(core.MouseButtonEvent) { s.fromList = false },
 		OnTouchCapture: func(e core.TouchEvent) { s.fromList = false; s.touched(e) },
-		Children: []core.Node{
-			core.Show{When: func() bool { return size.Get() == expanded && s.Depth() == 0 }, Then: func(*core.Scope) core.Node { return emptyPane() }},
-			pages,
-			s.inputShield(),
-		},
+		Children:       []core.Node{pages, s.inputShield()},
 	}
 	if !desktop {
 		return row(fill, "", listPane, pagePane)
@@ -502,34 +511,12 @@ func (s *pageStack) view(cx *core.Scope, shell func(cx *core.Scope) core.Node, p
 		}})
 }
 
-// nativeShell is the shell under an iPhone's stack, which slides its pages
-// over it.
-func (s *pageStack) nativeShell(shell func(cx *core.Scope) core.Node) core.Node {
-	covered := func() bool { return s.covers(-1) }
-	return core.View{
-		Class: "bg-background", Style: fillAbs,
-		AccessibilityElementsHidden: covered,
-		StyleFunc: func() core.Style {
-			if covered() || s.transitioning.Get() {
-				return core.Style{PointerEvents: core.PointerEventsNone}
-			}
-			return core.Style{}
-		},
-		Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
-			pageVisible.Provide(cx, func() bool { return !covered() })
-			return shell(cx)
-		})},
-	}
-}
-
-// nativePages is an iPhone's stack. Its first screen is empty, so the shell,
-// or the empty pane of an expanded window, shows through it: a screen another
-// covers is hidden and laid out empty, which would scroll the shell's lists
-// back to the top and show it blank as a page slides in over it.
-func (s *pageStack) nativePages(page func(cx *core.Scope, r route) core.Node) core.Node {
+// UIKit casts a shadow behind each sliding screen. Keep the root opaque so
+// that shadow never falls across the visible content during a transition.
+func (s *pageStack) nativePages(root core.Node, page func(cx *core.Scope, r route) core.Node) core.Node {
 	return s.nav.Stack(fill.Merge(core.Style{PointerEvents: core.PointerEventsBoxNone}), func(cx *core.Scope, r route, depth func() int) base.NavPage {
 		if r.kind == "" {
-			return base.NavPage{HeaderHidden: true, Style: core.Style{PointerEvents: core.PointerEventsBoxNone}}
+			return base.NavPage{HeaderHidden: true, Class: "bg-background", Children: []core.Node{root}}
 		}
 		// The image viewer covers the page: iOS's edge swipe, which goes to the
 		// stack before any handler, must not pop the page under it.
