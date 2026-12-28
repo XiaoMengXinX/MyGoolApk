@@ -1,0 +1,97 @@
+From 6d251bfe67b8a70b8023cb4949eaa610860c69f6 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Mon, 28 Dec 2026 11:21:30 +0800
+Subject: [PATCH] fix(desktop): let repeated scroll keys finish paging at an
+ edge
+
+---
+ changelog.d/repeated-scroll-keys.md           |  3 +++
+ .../platform/macos/keyscroll_native_test.go   |  6 +++++
+ internal/platform/scrollbar/keyscroll.go      |  4 ++-
+ internal/platform/scrollbar/keyscroll_test.go | 27 +++++++++++++++++++
+ 4 files changed, 39 insertions(+), 1 deletion(-)
+ create mode 100644 changelog.d/repeated-scroll-keys.md
+
+diff --git a/changelog.d/repeated-scroll-keys.md b/changelog.d/repeated-scroll-keys.md
+new file mode 100644
+index 000000000..8b9903d36
+--- /dev/null
++++ b/changelog.d/repeated-scroll-keys.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Let desktop scroll animations reach the first or last page when a key repeats. (#6854 by @XiaoMengXinX)
+diff --git a/internal/platform/macos/keyscroll_native_test.go b/internal/platform/macos/keyscroll_native_test.go
+index 9ff02898b..4ffcc8748 100644
+--- a/internal/platform/macos/keyscroll_native_test.go
++++ b/internal/platform/macos/keyscroll_native_test.go
+@@ -95,6 +95,12 @@ func TestKeyScrollTurnsPagesAlongTheirAxis(t *testing.T) {
+ 			if to := pager.sc.phase.to; to != page {
+ 				t.Errorf("Right %d goes to %v, want page %v", i+1, to, page)
+ 			}
++			if i == 1 {
++				pager.moveTo(page - width/2)
++				if !s.keyScroll(key(124, "\uF703")) || pager.sc.phase.kind != easing || pager.sc.phase.to != page {
++					t.Error("repeating Right interrupted the turn to the last page")
++				}
++			}
+ 			pager.moveTo(page)
+ 		}
+ 		row.moveTo(700)
+diff --git a/internal/platform/scrollbar/keyscroll.go b/internal/platform/scrollbar/keyscroll.go
+index 79fd3405a..639b9ce0a 100644
+--- a/internal/platform/scrollbar/keyscroll.go
++++ b/internal/platform/scrollbar/keyscroll.go
+@@ -84,8 +84,10 @@ func DesktopKeyScroll(h DesktopKeyScrollHost, m driver.KeyMove, flip bool) {
+ 			to = min(max(at, h.Lo), h.Hi)
+ 		}
+ 	}
+-	h.Interrupt()
++	// Base can be the destination of a running animation. A repeated key
++	// at the edge must let that animation finish.
+ 	if to != h.Base {
++		h.Interrupt()
+ 		if KeyJumpFar(moved, h.Base, to, h.Viewport) || h.ReduceMotion {
+ 			if h.MoveTo(to) {
+ 				h.Rest()
+diff --git a/internal/platform/scrollbar/keyscroll_test.go b/internal/platform/scrollbar/keyscroll_test.go
+index 3564f3b1a..88c26f1ff 100644
+--- a/internal/platform/scrollbar/keyscroll_test.go
++++ b/internal/platform/scrollbar/keyscroll_test.go
+@@ -131,6 +131,33 @@ func TestDesktopKeyScrollStopsAtSnapPoints(t *testing.T) {
+ 	}
+ }
+ 
++func TestDesktopKeyScrollRepeatsAtPageEdges(t *testing.T) {
++	for _, delta := range []float32{-float32(driver.KeyScrollLine), float32(driver.KeyScrollLine)} {
++		var interrupts, animations, reports int
++		h := DesktopKeyScrollHost{
++			Horizontal: true, Base: 300, Viewport: 300, Hi: 600,
++			Behavior:    driver.ScrollBehavior{Paging: true},
++			Interrupt:   func() { interrupts++ },
++			KeyScrolled: func(driver.KeyMove, bool) { reports++ },
++		}
++		h.AnimateTo = func(to driver.Points, _ time.Duration) {
++			animations++
++			h.Base = to // The next key starts from the animation's destination.
++		}
++		move := driver.KeyMove{Kind: driver.KeyMovePoints, Delta: delta}
++		DesktopKeyScroll(h, move, false)
++		DesktopKeyScroll(h, move, false)
++		if interrupts != 1 || animations != 1 || reports != 2 {
++			t.Errorf("repeating %v: %d interrupts, %d animations, %d reports", delta, interrupts, animations, reports)
++		}
++		move.Delta = -delta
++		DesktopKeyScroll(h, move, false)
++		if h.Base != 300 || interrupts != 2 || animations != 2 {
++			t.Errorf("reversing %v: destination %v, %d interrupts, %d animations", delta, h.Base, interrupts, animations)
++		}
++	}
++}
++
+ func TestPlatformKeyMoveMappings(t *testing.T) {
+ 	// Windows: Home, Ctrl+End, Shift+Space, Left; Alt+Left rejected.
+ 	if h, m, ok := WindowsKeyMove(0x24, false, false, false, false); !ok || h || m.Kind != driver.KeyMoveStart {
+-- 
+2.54.0 (Apple Git-157)
+
