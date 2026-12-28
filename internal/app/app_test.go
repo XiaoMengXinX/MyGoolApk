@@ -172,7 +172,7 @@ func (b *fakeBackend) ImportSession(context.Context, string, string, string) (ba
 }
 func (b *fakeBackend) SwitchAccount(string) (backend.Backend, error) { return b, nil }
 func (b *fakeBackend) RemoveAccount(string) (backend.Backend, error) { return b, nil }
-func (b *fakeBackend) RefreshSession(context.Context) error          { return nil }
+func (b *fakeBackend) RefreshSession(context.Context, bool) error    { return nil }
 func (b *fakeBackend) OwnProfileDetails(context.Context) (backend.ProfileDetails, error) {
 	return backend.ProfileDetails{}, nil
 }

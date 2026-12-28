@@ -118,11 +118,11 @@ func (b *coolapkBackend) activate(client *coolapk.Coolapk, accounts []coolapk.Se
 	return newCoolapkBackend(client, b.dir, b.summaryCache, identity), nil
 }
 
-func (b *coolapkBackend) RefreshSession(ctx context.Context) error {
+func (b *coolapkBackend) RefreshSession(ctx context.Context, coldBoot bool) error {
 	if b.SessionUID() == "" {
 		return nil
 	}
-	response, err := b.client.GetLoginInfoWithCtx(ctx)
+	response, err := b.client.GetSessionInfoWithCtx(ctx, coldBoot)
 	b.identityMu.Lock()
 	defer b.identityMu.Unlock()
 	if b.retired {

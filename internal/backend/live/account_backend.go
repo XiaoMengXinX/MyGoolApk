@@ -25,7 +25,7 @@ func (b *coolapkBackend) SessionCookie() string {
 	return cookie
 }
 
-func (b *coolapkBackend) UserAgent() string { return b.client.Device.UserAgent() }
+func (b *coolapkBackend) UserAgent() string { return b.client.UserAgent() }
 
 func (b *coolapkBackend) Device() backend.DeviceInfo {
 	d := b.client.DeviceInfo()

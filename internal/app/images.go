@@ -35,7 +35,7 @@ const (
 // send, so the store downloads them and the views show the files.
 type imageStore struct {
 	dir          string
-	userAgent    string
+	userAgent    atomic.Value // string
 	client       *http.Client
 	slots        chan struct{}
 	cacheLimitMB atomic.Int64
@@ -66,12 +66,12 @@ func (d *download) Write(p []byte) (int, error) {
 func newImageStore(dir, userAgent string) *imageStore {
 	s := &imageStore{
 		dir:        dir,
-		userAgent:  userAgent,
 		client:     &http.Client{},
 		slots:      make(chan struct{}, 6),
 		inflight:   make(map[string]*download),
 		cacheBytes: -1,
 	}
+	s.userAgent.Store(userAgent)
 	s.cacheLimitMB.Store(defaultImageCacheLimitMB)
 	return s
 }
@@ -253,7 +253,7 @@ func (s *imageStore) download(ctx context.Context, url, path, media string, d *d
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", s.userAgent)
+	req.Header.Set("User-Agent", s.userAgent.Load().(string))
 	// Weibo's image CDN validates the source site of the preview request.
 	if strings.HasSuffix(req.URL.Hostname(), ".sinaimg.cn") {
 		req.Header.Set("Referer", "https://weibo.com/")

@@ -19,7 +19,13 @@ import (
 
 type switchingBackend struct {
 	*fakeBackend
-	other *switchingBackend
+	other    *switchingBackend
+	coldBoot atomic.Pointer[bool]
+}
+
+func (b *switchingBackend) RefreshSession(_ context.Context, coldBoot bool) error {
+	b.coldBoot.Store(&coldBoot)
+	return nil
 }
 
 func (b *switchingBackend) SavedAccounts() []backend.Author {
@@ -45,6 +51,9 @@ func TestSwitchAccountRebuildsThePersonalPages(t *testing.T) {
 	settle(app)
 	app.Press("role:button 切换到用户 20")
 	settle(app)
+	if launch, switched := first.coldBoot.Load(), second.coldBoot.Load(); launch == nil || !*launch || switched == nil || *switched {
+		t.Fatal("only the initial account should request cold launch data")
+	}
 	if !shows(app, "text:用户 20") || shows(app, "text:用户 10") || shows(app, "text:账号管理") {
 		t.Fatalf("switch should go to the new account's My page\n%s", app.Dump())
 	}

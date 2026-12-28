@@ -329,23 +329,30 @@ func TestRefreshSessionTakesTheRotatedToken(t *testing.T) {
 		`{"status":-1,"message":"登录信息有误"}`,
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v6/account/checkLoginInfo" {
+		want := "checkInit=0"
+		if len(cookies) == 0 {
+			want = "checkInit=1"
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/v6/account/checkLoginInfo" || r.URL.RawQuery != want {
 			t.Errorf("unexpected request: %s", r.URL)
 		}
 		cookies = append(cookies, r.Header.Get("Cookie"))
 		fmt.Fprint(w, answers[len(cookies)-1])
 	}))
 	defer server.Close()
-	c := coolapk.New()
-	c.APIEndpoint = server.URL + "/v6"
-	c.SetSession(coolapk.Session{UID: "10", Username: "酷友", Token: "old"})
-	b := &coolapkBackend{client: c, dir: t.TempDir()}
-	for range 2 {
-		if err := b.RefreshSession(t.Context()); err != nil {
+	opened, err := New(t.TempDir(), t.TempDir(), backend.DeviceProfile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := opened.(*coolapkBackend)
+	b.client.APIEndpoint = server.URL + "/v6"
+	b.client.SetSession(coolapk.Session{UID: "10", Username: "酷友", Token: "old"})
+	for _, coldBoot := range []bool{true, false} {
+		if err := b.RefreshSession(t.Context(), coldBoot); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := b.RefreshSession(t.Context()); err != backend.ErrSignedOut {
+	if err := b.RefreshSession(t.Context(), false); err != backend.ErrSignedOut {
 		t.Fatalf("a refused session returned %v", err)
 	}
 	guest, err := b.RemoveAccount(b.SessionUID())
@@ -358,7 +365,7 @@ func TestRefreshSessionTakesTheRotatedToken(t *testing.T) {
 			t.Errorf("launch %d sent %q, want %s", i+1, cookies[i], want)
 		}
 	}
-	if saved, err := loadCoolapkIdentity(b.dir, backend.DeviceProfile{}); err != nil || saved.Session.UID != "" {
+	if saved, err := loadCoolapkIdentity(b.dir, backend.DeviceProfile{}); err != nil || saved.Session.UID != "" || saved.Device.ID != b.Device().ID {
 		t.Fatalf("saved session = %+v, %v", saved.Session, err)
 	}
 }

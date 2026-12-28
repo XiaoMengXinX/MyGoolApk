@@ -171,12 +171,14 @@ func (a *App) activateAccount(next backend.Backend, checkSession bool, notice st
 	a.setSession(appSession{backend: next, tab: a.tab.GetUntracked(), notice: notice, checkSession: checkSession})
 }
 
-func (a *App) refreshSession() {
+func (a *App) refreshSession(coldBoot bool) {
 	uid := a.backend.SessionUID()
 	if uid == "" {
 		return
 	}
-	backgroundErr(a, a.backend.RefreshSession, func(err error) {
+	backgroundErr(a, func(ctx context.Context) error {
+		return a.backend.RefreshSession(ctx, coldBoot)
+	}, func(err error) {
 		if errors.Is(err, backend.ErrSignedOut) {
 			a.changeAccount("expire", func() (backend.Backend, error) {
 				return a.backend.RemoveAccount(uid)

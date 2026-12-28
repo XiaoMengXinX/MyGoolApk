@@ -23,6 +23,42 @@ type imageTestTransport func(*http.Request) (*http.Response, error)
 
 func (fn imageTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
+type imageProfileBackend struct {
+	*fakeBackend
+	agent string
+}
+
+func (b *imageProfileBackend) UserAgent() string { return b.agent }
+func (b *imageProfileBackend) RegenerateDeviceProfile() error {
+	b.agent = "changed"
+	return io.ErrShortWrite
+}
+
+func TestImageDownloadsUseCurrentProfile(t *testing.T) {
+	b := &imageProfileBackend{fakeBackend: newFakeBackend(), agent: "initial"}
+	store := newImageStore(t.TempDir(), b.UserAgent())
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		a := &App{cx: cx, images: store, backend: b, toasts: newNotices(cx), liquidGlass: core.NewSignal(cx, false)}
+		return a.devicePage(cx)
+	})
+	want := "initial"
+	store.client.Transport = imageTestTransport(func(req *http.Request) (*http.Response, error) {
+		if got := req.UserAgent(); got != want {
+			t.Errorf("image User-Agent = %q, want %q", got, want)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader([]byte("image")))}, nil
+	})
+	if _, err := store.fetch(t.Context(), "https://example.org/one"); err != nil {
+		t.Fatal(err)
+	}
+	want = "changed"
+	app.Press("role:button 重新生成机型")
+	if _, err := store.fetch(t.Context(), "https://example.org/two"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestImageDownloadProgressExtendsTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newImageStore(t.TempDir(), "")

@@ -54,6 +54,7 @@ func Root(newBackend func(dataDir, cacheDir string, profile backend.DeviceProfil
 			currentLocal := local
 			if !first {
 				currentLocal = loadLocalState(cx.DataDir())
+				images.userAgent.Store(active.backend.UserAgent())
 			}
 			node := core.Untracked(cx, func() core.Node {
 				return sessionView(cx, active, currentLocal, images, telemetry, insecureTLS, profile.HardwareID != "", first, session.Set)
@@ -145,7 +146,7 @@ func sessionView(cx *core.Scope, active appSession, local localState, images *im
 	a.cardLiking = map[string]bool{}
 	a.messages = a.newMessageCenter(cx)
 	if active.checkSession {
-		a.refreshSession()
+		a.refreshSession(first)
 	}
 	if active.notice != "" {
 		a.notice(active.notice)

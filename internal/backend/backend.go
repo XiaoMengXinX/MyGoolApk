@@ -97,7 +97,7 @@ type Backend interface {
 	// In-flight requests on the previous backend retain their original identity.
 	// RefreshSession keeps rotated credentials and returns ErrSignedOut if the
 	// server no longer accepts the active account.
-	RefreshSession(ctx context.Context) error
+	RefreshSession(ctx context.Context, coldBoot bool) error
 	// Device returns the identity requests carry now.
 	Device() DeviceInfo
 	// SetDeviceProfile changes the model fields; a blank one is kept.

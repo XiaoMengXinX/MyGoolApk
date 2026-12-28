@@ -107,9 +107,8 @@ func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v6/search", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if q.Get("type") != "ershou" || q.Get("feedType") != "all" || q.Get("searchValue") != "相机" ||
-			q.Get("city_code") != "440300" || q.Get("sort") != "none" || q.Get("isStrict") != "1" ||
-			q.Get("showAnonymous") != "-1" {
+		if q.Get("type") != "ershou" || q.Get("status") != "1" || q.Get("deal_type") != "0" ||
+			q.Get("searchValue") != "相机" || q.Get("city_code") != "440300" || q.Get("sort") != "priceDown" {
 			t.Errorf("wrong search query: %s", q.Encode())
 		}
 		switch q.Get("page") {
@@ -133,7 +132,7 @@ func TestSearchKeepsFiltersAcrossPages(t *testing.T) {
 	c := coolapk.New()
 	c.APIEndpoint = server.URL + "/v6"
 	b := &coolapkBackend{client: c}
-	query := backend.SearchQuery{Kind: backend.SearchTrades, Keyword: " 相机 ", City: "440300", Sort: "none"}
+	query := backend.SearchQuery{Kind: backend.SearchTrades, Keyword: " 相机 ", City: "440300", Sort: "priceDown"}
 	for _, page := range []int{1, 2} {
 		query.Page = page
 		r, err := b.Search(t.Context(), query)

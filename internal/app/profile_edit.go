@@ -67,7 +67,7 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 		if visible() && openedUsername {
 			openedUsername = false
 			load()
-			cx.Run(a.refreshSession)
+			cx.Run(func() { a.refreshSession(false) })
 		}
 	})
 	changeUsername := func() {

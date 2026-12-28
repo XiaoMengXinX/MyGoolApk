@@ -24,6 +24,9 @@ func TestSavedAccountsRetainCredentialsAndKeepRequestsIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/account/checkLoginInfo?checkInit=0" {
+			t.Errorf("unexpected login check on import: %s", r.URL)
+		}
 		switch r.Header.Get("Cookie") {
 		case "uid=20;username=Second;token=second":
 			fmt.Fprint(w, `{"data":{"uid":"20","username":"Second","token":"second","refreshToken":"rotated"}}`)

@@ -34,29 +34,27 @@ func (a *App) devicePage(cx *core.Scope) core.Node {
 	sales, system := core.NewSignal(cx, info.GetUntracked().SalesModel), core.NewSignal(cx, info.GetUntracked().SystemVersion)
 	confirm := core.NewSignal(cx, false)
 	resetting := core.NewSignal(cx, false)
-	reload := func() {
+	profileChanged := func(err error, message string) {
+		// The backend applies the new profile before saving it to disk.
+		a.images.userAgent.Store(a.backend.UserAgent())
+		if err != nil {
+			a.notice("保存失败：" + err.Error())
+			return
+		}
 		d := a.backend.Device()
 		info.Set(d)
 		model.Set(d.Model)
 		hardware.Set(d.HardwareID)
 		sales.Set(d.SalesModel)
 		system.Set(d.SystemVersion)
+		a.notice(message)
 	}
 	save := func() {
-		if err := a.backend.SetDeviceProfile(model.GetUntracked(), hardware.GetUntracked(), sales.GetUntracked(), system.GetUntracked()); err != nil {
-			a.notice("保存失败：" + err.Error())
-			return
-		}
-		reload()
-		a.notice("机型已保存")
+		err := a.backend.SetDeviceProfile(model.GetUntracked(), hardware.GetUntracked(), sales.GetUntracked(), system.GetUntracked())
+		profileChanged(err, "机型已保存")
 	}
 	regenerate := func() {
-		if err := a.backend.RegenerateDeviceProfile(); err != nil {
-			a.notice("保存失败：" + err.Error())
-			return
-		}
-		reload()
-		a.notice("已换一个机型，设备 ID 不变")
+		profileChanged(a.backend.RegenerateDeviceProfile(), "已换一个机型，设备 ID 不变")
 	}
 	resetID := func() {
 		if !confirm.GetUntracked() {
