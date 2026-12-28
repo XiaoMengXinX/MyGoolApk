@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -509,6 +511,12 @@ func TestComposerInsertsSelectedUsersAndTopicInReply(t *testing.T) {
 
 func TestPostSharePrefillsChatDraft(t *testing.T) {
 	app, b := newEditorTestApp(t)
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	picture := server.URL + "/sample.png"
+	b.feed.Kind, b.feed.Rating = backend.PostRating, &backend.FeedRating{Stars: 5}
+	b.feed.Images = []backend.Image{{URL: picture, Width: 100, Height: 100}}
+	b.feed.Blocks = []backend.Block{{Kind: backend.BlockImage, Image: b.feed.Images[0]}}
 	app.OpenLinks("coolmarket://feed/1")
 	app.WaitFor("role:button 转发", time.Second)
 	app.Press("role:button 转发")
@@ -527,8 +535,8 @@ func TestPostSharePrefillsChatDraft(t *testing.T) {
 	app.Press("role:button 发送动态")
 	select {
 	case draft := <-b.sent:
-		if draft.SharedFeed == nil || draft.SharedFeed.ID != "1" {
-			t.Fatalf("sent draft has the wrong post: %+v", draft)
+		if draft.SharedFeed == nil || draft.SharedFeed.ID != "1" || draft.SharedFeed.Picture != picture {
+			t.Fatalf("shared post = %+v, want post 1 with its inline picture", draft.SharedFeed)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("post draft was not sent")

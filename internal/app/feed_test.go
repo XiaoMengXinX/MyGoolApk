@@ -231,3 +231,44 @@ func TestHDRBadgeOnlyWhereHDRShows(t *testing.T) {
 		t.Fatalf("an HDR live photo where HDR cannot show: want only 实况\n%s", app.Dump())
 	}
 }
+
+func TestPlainPostPreviewOpensPost(t *testing.T) {
+	app := start(t, newFakeBackend())
+	app.PressAt("text:第一条 >> nth=0", core.Point{X: 10, Y: 12})
+	app.WaitFor("text:热评内容", time.Second)
+}
+
+func TestPostPreviewTextAndMentionOpenTheirTargets(t *testing.T) {
+	for _, mention := range []bool{false, true} {
+		b := newFakeBackend()
+		b.feed.Rich = []backend.RichSpan{{Text: "点开正文"}, {Kind: backend.SpanUser, Text: "@示例", URL: "/u/23"}}
+		app := start(t, b)
+		if mention {
+			app.Press("text:@示例 >> nth=0")
+			app.WaitFor("text:用户 23 >> nth=0", time.Second)
+		} else {
+			app.PressAt("text:点开正文 >> nth=0", core.Point{X: 10, Y: 12})
+			app.WaitFor("text:热评内容", time.Second)
+		}
+		b.mu.Lock()
+		n := b.details["1"]
+		b.mu.Unlock()
+		if mention && n != 0 || !mention && n != 1 {
+			t.Fatalf("mention=%t: opened post %d times", mention, n)
+		}
+	}
+}
+
+func TestFeedCountsFitNarrowCards(t *testing.T) {
+	feed := backend.Feed{Stats: backend.Stats{Likes: 12345678, Comments: 12345678, Forwards: 12345678}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		cx.SetTheme(newTheme())
+		return (&App{}).feedFooter(cx, func() backend.Feed { return feed })
+	}, nsgotest.Size(320, 640), nsgotest.Environment(core.Environment{FontScale: 1.45}))
+	for _, label := range []string{"点赞", "查看评论", "分享帖子"} {
+		b := app.Find("role:button " + label).WindowFrame()
+		if b.Origin.X < 0 || b.Origin.X+b.Size.Width > 320 {
+			t.Errorf("%s exceeds card: %v", label, b)
+		}
+	}
+}

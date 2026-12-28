@@ -1,6 +1,9 @@
 package backend
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // FeedKind names the source of a feed page.
 type FeedKind int
@@ -524,6 +527,18 @@ type FeedChange struct {
 	Time    time.Time
 	History bool
 	Private bool
+}
+
+// ImagesOutsideBody omits inline pictures from a rating's full gallery.
+func (f Feed) ImagesOutsideBody() []Image {
+	if f.Kind != PostRating || len(f.Blocks) == 0 {
+		return f.Images
+	}
+	return slices.DeleteFunc(slices.Clone(f.Images), func(image Image) bool {
+		return slices.ContainsFunc(f.Blocks, func(b Block) bool {
+			return b.Kind == BlockImage && b.Image.URL == image.URL
+		})
+	})
 }
 
 // EntryID identifies the feed's row in a list, where comments on one post have rows of their own.

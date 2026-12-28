@@ -797,15 +797,19 @@ func (d *detail) postBody(cx *core.Scope) core.Node {
 	}, func(cx *core.Scope, ts textShape) core.Node {
 		f := core.Untracked(cx, get)
 		var body core.Node
-		switch {
-		case ts.rating:
-			body = d.ratingDetail(cx, f, ts.documents.parts)
-		case ts.blocks > 0:
-			body = a.articleBlocks(cx, f, ts.documents.parts, d.markdown.Get)
-		case ts.rich > 0 || ts.text:
-			body = a.postDocument(cx, ts.documents.body, d.markdown.Get,
-				func() ([]backend.RichSpan, string) { f := get(); return f.Rich, f.Content })
-		default:
+		if !ts.rating || len(f.Rating.Sections) == 0 {
+			switch {
+			case ts.blocks > 0:
+				body = a.articleBlocks(cx, f, ts.documents.parts, d.markdown.Get)
+			case ts.rich > 0 || ts.text:
+				body = a.postDocument(cx, ts.documents.body, d.markdown.Get,
+					func() ([]backend.RichSpan, string) { f := get(); return f.Rich, f.Content })
+			}
+		}
+		if ts.rating {
+			body = d.ratingDetail(cx, f, ts.documents.parts, body)
+		}
+		if body == nil {
 			return core.Group{}
 		}
 		// iOS highlights a selection in the system blue unless the text names its color.
@@ -1182,10 +1186,14 @@ func (a *App) articleBlocks(cx *core.Scope, f backend.Feed, docs map[int]postDoc
 			images = append(images, viewerImage{Image: b.Image})
 		}
 	}
-	return a.renderArticleBlocks(cx, f.Blocks, docs, markdown, images)
+	open := func(i int) { a.openViewer(images, i) }
+	if f.Kind == backend.PostRating {
+		open = func(i int) { a.openGalleryImage(f.Images, images[i].URL) }
+	}
+	return a.renderArticleBlocks(cx, f.Blocks, docs, markdown, images, open)
 }
 
-func (a *App) renderArticleBlocks(cx *core.Scope, blocks []backend.Block, docs map[int]postDocument, markdown func() bool, images []viewerImage) core.Node {
+func (a *App) renderArticleBlocks(cx *core.Scope, blocks []backend.Block, docs map[int]postDocument, markdown func() bool, images []viewerImage, open func(int)) core.Node {
 	shown := 0
 	var kids []core.Node
 	for i, b := range blocks {
@@ -1196,7 +1204,7 @@ func (a *App) renderArticleBlocks(cx *core.Scope, blocks []backend.Block, docs m
 		case backend.BlockImage:
 			index := shown
 			shown++
-			part := []core.Node{a.articleImage(cx, images[index], func() { a.openViewer(images, index) })}
+			part := []core.Node{a.articleImage(cx, images[index], func() { open(index) })}
 			if b.Caption != "" {
 				part = append(part, core.Text{Content: b.Caption, Class: "text-on-surface-variant", Style: func() core.Style {
 					s := textStyle(textCaption, 400)

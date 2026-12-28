@@ -29,7 +29,7 @@ func (d *detail) votePage(cx *core.Scope) core.Node {
 			if n == 0 {
 				return core.Group{}
 			}
-			return a.imageSet(cx, func() []backend.Image { return get().Images }, n, true)
+			return a.imageSet(cx, a.pictures(func() []backend.Image { return get().Images }), n, true)
 		}),
 		d.voteForm(cx, func() *backend.Vote { return get().Vote }),
 	)

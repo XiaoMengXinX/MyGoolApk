@@ -8,7 +8,8 @@ import (
 	"app/internal/backend"
 )
 
-func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count int) core.Node {
+func (a *App) bigCoverImages(cx *core.Scope, pictures pictureList, count int) core.Node {
+	get := pictures.get
 	env := cx.Env()
 	desktop := env.Desktop()
 	width := core.NewSignal(cx, core.Points(0))
@@ -62,7 +63,7 @@ func (a *App) bigCoverImages(cx *core.Scope, get func() []backend.Image, count i
 			},
 			Children: []core.Node{core.View{
 				Role: core.RoleButton, Label: fmt.Sprintf("查看第 %d 张图片", i+1),
-				OnPress: func(core.PressEvent) { a.openImages(get(), i) },
+				OnPress: func(core.PressEvent) { pictures.open(i) },
 				Style:   fillAbs.Merge(core.Style{Overflow: core.Hidden}), Class: "bg-background",
 				Children: []core.Node{
 					a.pic(cx, func() string {

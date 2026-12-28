@@ -113,6 +113,8 @@ func (a *App) ratingSummary(cx *core.Scope, get func() backend.Feed) core.Node {
 			kids = append(kids, ratingTag(s.Title, "bg-primary text-on-primary"),
 				a.richText(cx, func() ([]backend.RichSpan, string) { return s.Rich, s.Text },
 					richOptions{size: textBody, lineHeight: feedLineHeight, class: "text-on-surface", maxLines: 4, press: func() { a.openFeed(get()) }}))
+		} else {
+			kids = append(kids, a.feedContent(cx, get, cardShape(get()), 4))
 		}
 		return through(column(core.Style{Gap: 8}, "", kids...))
 	})
@@ -121,7 +123,7 @@ func (a *App) ratingSummary(cx *core.Scope, get func() backend.Feed) core.Node {
 // ratingDetail is a rating on its post's page: a box of the product, the
 // stars of the rating and of each side with their words, then each part of
 // its text under its heading.
-func (d *detail) ratingDetail(cx *core.Scope, f backend.Feed, docs map[int]postDocument) core.Node {
+func (d *detail) ratingDetail(cx *core.Scope, f backend.Feed, docs map[int]postDocument, fallback core.Node) core.Node {
 	a := d.a
 	r := f.Rating
 	box := []core.Node{}
@@ -150,6 +152,9 @@ func (d *detail) ratingDetail(cx *core.Scope, f backend.Feed, docs map[int]postD
 			GridTemplateColumns: "max-content max-content 1fr", ColumnGap: 12, RowGap: 10, AlignItems: core.AlignCenter}})
 	}
 	kids := []core.Node{column(core.Style{Padding: core.All(16), Gap: 10, CornerRadius: 12}, "bg-surface-container-low", box...)}
+	if fallback != nil {
+		kids = append(kids, fallback)
+	}
 	for i, s := range r.Sections {
 		kids = append(kids, ratingTag(s.Title, "bg-primary text-on-primary"),
 			a.postDocument(cx, docs[i], d.markdown.Get,

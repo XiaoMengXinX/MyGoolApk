@@ -1161,7 +1161,7 @@ func (a *articleComposer) previewBody(cx *core.Scope, parts []articlePart, withH
 		images = append(images, item)
 		feed.Blocks = append(feed.Blocks, backend.Block{Kind: backend.BlockImage, Image: item.Image, Caption: part.caption})
 	}
-	nodes = append(nodes, app.renderArticleBlocks(cx, feed.Blocks, preparePostDocuments(feed).parts, func() bool { return true }, images))
+	nodes = append(nodes, app.renderArticleBlocks(cx, feed.Blocks, preparePostDocuments(feed).parts, func() bool { return true }, images, func(i int) { app.openViewer(images, i) }))
 	return column(core.Style{Gap: 16}, "", nodes...)
 }
 

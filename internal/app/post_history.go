@@ -95,8 +95,9 @@ func (a *App) postVersionPage(cx *core.Scope, historyID string) core.Node {
 				nodes = append(nodes, a.postDocument(cx, documents.body, markdown,
 					func() ([]backend.RichSpan, string) { return feed.Rich, feed.Content }))
 			}
-			if len(feed.Images) != 0 {
-				nodes = append(nodes, a.imageGrid(cx, func() []backend.Image { return feed.Images }, len(feed.Images), 3))
+			pictures := a.detailPictures(cx, func() backend.Feed { return *feed })
+			if len(pictures.get()) != 0 {
+				nodes = append(nodes, a.pictureGrid(cx, pictures, 0, postGridColumns))
 			}
 			return core.Scroll{Style: fill, Children: []core.Node{glassTopSpacer(cx), column(core.Style{Padding: core.All(16), Gap: 12}, "", nodes...)}}
 		})

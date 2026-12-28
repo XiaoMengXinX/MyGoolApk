@@ -102,7 +102,7 @@ func TestBigCoverDesktopPagination(t *testing.T) {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
 		return core.View{TestID: "gallery", Children: []core.Node{a.bigCoverImages(cx,
-			func() []backend.Image { return make([]backend.Image, 3) }, 3)}}
+			a.pictures(func() []backend.Image { return make([]backend.Image, 3) }), 3)}}
 	}, nsgotest.Size(360, 600))
 	var findPager func(*nsgotest.View) *nsgotest.View
 	findPager = func(v *nsgotest.View) *nsgotest.View {
@@ -174,7 +174,7 @@ func TestGalleryHoverPreservesBackground(t *testing.T) {
 		cx.SetTheme(newTheme())
 		a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
 		return core.View{TestID: "gallery", Class: "bg-background", Children: []core.Node{
-			a.bigCoverImages(cx, func() []backend.Image { return []backend.Image{{Width: 100, Height: 100}} }, 1)}}
+			a.bigCoverImages(cx, a.pictures(func() []backend.Image { return []backend.Image{{Width: 100, Height: 100}} }), 1)}}
 	}, nsgotest.Size(360, 600))
 	app.Hover("role:button 查看第 1 张图片")
 	app.Settle()
@@ -199,7 +199,7 @@ func TestBigCoverDesktopFitsTallPicturesInTheWindow(t *testing.T) {
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 				cx.SetTheme(newTheme())
 				a := &App{cx: cx, images: newImageStore(t.TempDir(), "")}
-				return a.bigCoverImages(cx, func() []backend.Image { return []backend.Image{{Width: 700, Height: 1400}} }, 1)
+				return a.bigCoverImages(cx, a.pictures(func() []backend.Image { return []backend.Image{{Width: 700, Height: 1400}} }), 1)
 			}, nsgotest.Size(900, 800), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomDesktop}))
 			if h := app.Find("big-cover-gallery").Frame.Size.Height; h != 440 {
 				t.Errorf("gallery height = %g, want 440", h)
@@ -224,7 +224,7 @@ func TestBigCoverBadgesFollowTheirPictureOnIOS(t *testing.T) {
 	})
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		a := &App{cx: cx, images: store}
-		return a.bigCoverImages(cx, func() []backend.Image { return images }, len(images))
+		return a.bigCoverImages(cx, a.pictures(func() []backend.Image { return images }), len(images))
 	}, nsgotest.Size(360, 720), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}), nsgotest.ManualFrames())
 	const gallery = "id:big-cover-gallery"
 	width := app.Find(gallery).Frame.Size.Width
@@ -257,9 +257,9 @@ func TestBigCoverBadgesStayOnALongPicture(t *testing.T) {
 		})
 		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 			a := &App{cx: cx, images: store}
-			return a.bigCoverImages(cx, func() []backend.Image {
+			return a.bigCoverImages(cx, a.pictures(func() []backend.Image {
 				return []backend.Image{{URL: "https://image.coolapk.com/feed/a-livepic.jpg", Width: 1080, Height: 4000}}
-			}, 1)
+			}), 1)
 		}, nsgotest.Size(360, 720), nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone}))
 		gallery, badge := app.Find("id:big-cover-gallery").WindowFrame(), app.QueryMounted("text:实况")[0].WindowFrame()
 		if badge.Origin.Y < gallery.Origin.Y || badge.Origin.X <= gallery.Origin.X+6 {

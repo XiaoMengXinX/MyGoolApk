@@ -150,6 +150,25 @@ func TestCommentKeywords(t *testing.T) {
 	}
 }
 
+func TestRatingBodyPictures(t *testing.T) {
+	a, b := backend.Image{URL: "https://image.coolapk.com/a.jpg"}, backend.Image{URL: "https://image.coolapk.com/b.jpg"}
+	f := backend.Feed{
+		Kind: backend.PostRating, Rating: &backend.FeedRating{Stars: 5},
+		Blocks: []backend.Block{{Kind: backend.BlockImage, Image: a, Caption: "样张"}},
+		Images: []backend.Image{a, b},
+	}
+	got := renderFeed(f, "")
+	if strings.Count(got, a.URL) != 1 || strings.Count(got, b.URL) != 1 ||
+		!strings.Contains(got, "![样张]("+a.URL+")") || !strings.Contains(got, "![]("+b.URL+")") {
+		t.Fatal(got)
+	}
+	f.Blocks = []backend.Block{{Kind: backend.BlockText, Text: "点评正文"}}
+	got = renderFeed(f, "")
+	if strings.Count(got, a.URL) != 1 || strings.Count(got, b.URL) != 1 || !strings.Contains(got, "点评正文") {
+		t.Fatal(got)
+	}
+}
+
 func TestProductPrices(t *testing.T) {
 	f := backend.Feed{ID: "20", PurchasePrice: &backend.PurchasePrice{Amount: "¥3188", Configuration: "12+256GB"}}
 	rows := []backend.PageEntry{{Kind: backend.EntryFeed, Feed: &f}}

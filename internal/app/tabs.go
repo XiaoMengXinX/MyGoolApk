@@ -295,16 +295,22 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 		over.clearTabBackdrop = g.liquidSort
 		over.frosted = g.frosted
 		over.clearHead = g.clearHead
-		over.unlisted = func(i int) bool {
+		over.mode = func(i int) headerMode {
 			switch g.tabs[i].Kind {
-			case tabTopics, tabLocal:
-				return true
+			case tabTopics:
+				return inheritHeader
+			case tabLocal:
+				return independentHeader
 			case tabFollow:
-				return core.Untracked(cx, g.a.usesLocalFollows)
+				if core.Untracked(cx, g.a.usesLocalFollows) {
+					return independentHeader
+				}
 			case tabWeb:
-				return android
+				if android {
+					return independentHeader
+				}
 			}
-			return false
+			return scrollHeader
 		}
 		if g.bindHeader != nil {
 			g.bindHeader(over)
@@ -357,7 +363,11 @@ func (g *tabGroup) view(cx *core.Scope, topics func(cx *core.Scope) core.Node) c
 							return content(cx)
 						}
 						return column(fill, "", core.View{StyleFunc: func() core.Style {
-							return core.Style{Height: core.Pt(over.totalHeight()), FlexShrink: core.NoShrink}
+							height := over.totalHeight()
+							if over.folds != nil && g.tabs[i].Kind == tabTopics {
+								height -= over.folds[i].Get()
+							}
+							return core.Style{Height: core.Pt(height), FlexShrink: core.NoShrink}
 						}}, core.Func(func(cx *core.Scope) core.Node {
 							// The room above already keeps the page under the bars.
 							floatingTopInsetKey.Provide(cx, nil)

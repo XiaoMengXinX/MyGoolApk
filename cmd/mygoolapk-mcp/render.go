@@ -276,8 +276,8 @@ func renderFeed(f backend.Feed, replyID string) string {
 		}
 		d.blank()
 	}
-	if len(f.Blocks) == 0 && len(f.Images) > 0 {
-		writeImages(&d, f.Images)
+	if images := f.ImagesOutsideBody(); len(images) > 0 && (len(f.Blocks) == 0 || f.Kind == backend.PostRating) {
+		writeImages(&d, images)
 		d.blank()
 	}
 	if v := f.Video; v != nil {

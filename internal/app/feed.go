@@ -31,7 +31,7 @@ type mediaShape struct {
 func detailMedia(f backend.Feed) mediaShape {
 	s := mediaShape{video: f.Video != nil, link: f.Link != nil, fw: f.Forward != nil, bigCover: f.BigCover}
 	if f.Kind != backend.PostArticle {
-		s.images = len(f.Images) // articleBlocks renders inline article images.
+		s.images = len(f.ImagesOutsideBody())
 	}
 	return s
 }
@@ -538,14 +538,18 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s mediaShape, d
 			return a.inlineVideo(cx, id, func() *backend.Video { return get().Video })
 		}))
 	case s.images > 0:
+		pictures := a.pictures(func() []backend.Image { return get().Images })
+		if detail {
+			pictures = a.detailPictures(cx, get)
+		}
 		if detail && s.bigCover {
 			kids = append(kids, dynamicShape(cx, func() string { return get().ID }, func(cx *core.Scope, _ string) core.Node {
 				// Detail text is inset 16dp; picture pages reach the pane edges.
 				return core.View{Style: core.Style{Margin: core.Edges{Left: -16, Right: -16}}, Children: []core.Node{
-					a.bigCoverImages(cx, func() []backend.Image { return get().Images }, s.images)}}
+					a.bigCoverImages(cx, pictures, s.images)}}
 			}))
 		} else {
-			kids = append(kids, a.imageSet(cx, func() []backend.Image { return get().Images }, s.images, detail))
+			kids = append(kids, a.imageSet(cx, pictures, s.images, detail))
 		}
 	}
 	if s.link {
@@ -567,13 +571,39 @@ func (a *App) feedMedia(cx *core.Scope, get func() backend.Feed, s mediaShape, d
 	return through(column(core.Style{Gap: 12}, "", kids...))
 }
 
+type pictureList struct {
+	get  func() []backend.Image
+	open func(int)
+}
+
+func (a *App) pictures(get func() []backend.Image) pictureList {
+	return pictureList{get, func(i int) { a.openImages(get(), i) }}
+}
+
+func (a *App) detailPictures(cx *core.Scope, get func() backend.Feed) pictureList {
+	images := core.NewMemoFunc(cx, func() []backend.Image { return get().ImagesOutsideBody() }, nil)
+	return pictureList{images.Get, func(i int) {
+		f := get()
+		if f.Kind == backend.PostRating {
+			a.openGalleryImage(f.Images, images.Get()[i].URL)
+		} else {
+			a.openImages(f.Images, i)
+		}
+	}}
+}
+
+func (a *App) openGalleryImage(gallery []backend.Image, url string) {
+	index := slices.IndexFunc(gallery, func(im backend.Image) bool { return im.URL == url })
+	a.openImages(gallery, index)
+}
+
 // imageSet lays out one image at its ratio, and several as squares three to
 // a row.
-func (a *App) imageSet(cx *core.Scope, get func() []backend.Image, n int, detail bool) core.Node {
+func (a *App) imageSet(cx *core.Scope, pictures pictureList, n int, detail bool) core.Node {
 	if n == 1 {
-		return a.singleImage(cx, func() backend.Image { return get()[0] }, detail, func() { a.openImages(get(), 0) })
+		return a.singleImage(cx, func() backend.Image { return pictures.get()[0] }, detail, func() { pictures.open(0) })
 	}
-	grid := a.imageGrid(cx, get, 0, postGridColumns)
+	grid := a.pictureGrid(cx, pictures, 0, postGridColumns)
 	if !detail {
 		return grid
 	}
@@ -590,12 +620,16 @@ const postPicturesWidth core.Points = 540
 
 // imageGrid shows square crops, which Coolapk serves at 480px.
 func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, limit, cols int) core.Node {
+	return a.pictureGrid(cx, a.pictures(get), limit, cols)
+}
+
+func (a *App) pictureGrid(cx *core.Scope, pictures pictureList, limit, cols int) core.Node {
 	type slot struct {
 		index int
 		image backend.Image
 	}
 	cells := core.Each(func() []slot {
-		images := get()
+		images := pictures.get()
 		if limit > 0 && len(images) > limit {
 			images = images[:limit]
 		}
@@ -607,7 +641,7 @@ func (a *App) imageGrid(cx *core.Scope, get func() []backend.Image, limit, cols 
 	}, func(s slot) int { return s.index }, func(cx *core.Scope, current func() slot, _ func() int) core.Node {
 		i := current().index
 		image := func() backend.Image { return current().image }
-		return thumbnailButton(fmt.Sprintf("查看第 %d 张图片", i+1), func() { a.openImages(get(), i) },
+		return thumbnailButton(fmt.Sprintf("查看第 %d 张图片", i+1), func() { pictures.open(i) },
 			core.Style{AspectRatio: 1, CornerRadius: 8}, "",
 			a.pic(cx, func() string { return inlineImageURL(image(), thumbSquare) }, core.Cover, "bg-surface-container-highest", fillAbs),
 			a.thumbnailBadges(image))
@@ -833,15 +867,15 @@ func (a *App) forwardCard(cx *core.Scope, get func() *backend.Forward) core.Node
 
 // feedStats shows a card's counts as its like, comment and share buttons.
 func (a *App) feedStats(cx *core.Scope, get func() backend.Feed) core.Node {
-	style := core.Style{Height: core.Pt(40), Margin: core.Symmetric(-4, 0), Padding: core.Symmetric(0, 8), CornerRadius: 20,
+	style := core.Style{MinHeight: core.Pt(40), Margin: core.Symmetric(-4, 0), Padding: core.Symmetric(0, 8), CornerRadius: 20,
 		Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink}
 	if hoverable {
 		style.Hover = &core.Style{}
 	}
 	button := func(glyph *symbol, class, name string, n func() int, press func()) core.Node {
 		v := tap(name, press, style, class,
-			icon(glyph, 18, class),
-			core.Text{ContentFunc: func() string { return formatCount(n()) }, Style: textStyle(textCaption, 400)})
+			icon(glyph, 20, class),
+			core.Text{ContentFunc: func() string { return formatCount(n()) }, Style: textStyle(textSecondary, 400)})
 		if hoverable {
 			// Read here, a theme change restyles the button under the pointer
 			// instead of rebuilding it, which would drop its hover.
@@ -862,7 +896,7 @@ func (a *App) feedStats(cx *core.Scope, get func() backend.Feed) core.Node {
 	})
 	return core.View{TestID: "feed-counts",
 		Style: core.Style{Direction: core.Row, AutoMargin: core.SideLeft, Margin: core.Edges{Right: -8},
-			AlignItems: core.AlignCenter, FlexShrink: core.NoShrink},
+			MaxWidth: core.Pct(100), Wrap: core.Wrap, JustifyContent: core.JustifyEnd, RowGap: 8, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink},
 		Children: []core.Node{
 			like,
 			button(&symbols.Comment, "text-on-surface-variant", "查看评论", func() int { return get().Stats.Comments }, func() { a.openFeedComments(get()) }),

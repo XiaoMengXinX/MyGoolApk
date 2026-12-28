@@ -113,7 +113,7 @@ func preparePostDocuments(f backend.Feed) postDocuments {
 		return doc
 	}
 	switch {
-	case f.Rating != nil:
+	case f.Rating != nil && len(f.Rating.Sections) > 0:
 		docs.parts = make(map[int]postDocument, len(f.Rating.Sections))
 		for i, section := range f.Rating.Sections {
 			docs.parts[i] = read(section.Markup, section.Rich)

@@ -409,7 +409,59 @@ func TestPhoneHomeSearchFoldsAboveTabs(t *testing.T) {
 	}
 }
 
-func TestTopicsTabShowsTheWholeHomeHeader(t *testing.T) {
+func TestHomeHeaderFollowsNeighborAfterReversing(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", homeHotURL}}); err != nil {
+			t.Fatal(err)
+		}
+		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
+			return &columnPages{fakeBackend: newFakeBackend()}, nil
+		})(cx)
+	}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}}))
+	settle(app)
+	list := fmt.Sprintf("view:%d", detailList(t, app.WaitFor("text:动态100", time.Second)).ID)
+	press := func(title string) {
+		app.Press("role:tab " + title)
+		app.FastForward(time.Second)
+		settle(app)
+	}
+	check := func(selector string, y, fold core.Points) {
+		t.Helper()
+		tabs := app.Find("role:tab 头条").WindowFrame().Origin.Y
+		bar := app.QueryMounted("id:channel-scrollbar")[0].WindowFrame().Origin.Y
+		if offset := app.Find(selector).Offset.Y; offset != y || tabs != 92-fold || bar != tabs+49 {
+			t.Errorf("list at %v, tabs at %v, scrollbar at %v, want %v, %v, %v", offset, tabs, bar, y, 92-fold, 92-fold+49)
+		}
+	}
+	app.ScrollTo(list, core.Point{Y: 240})
+	settle(app)
+	check(list, 240, 48)
+	app.ScrollTo(list, core.Point{Y: 48})
+	settle(app)
+	check(list, 48, 0)
+	press("热榜")
+	hot := fmt.Sprintf("view:%d", detailList(t, app.Find("role:button 今日热门")).ID)
+	check(hot, 0, 0)
+	app.Scroll(hot, 24)
+	settle(app)
+	check(hot, 24, 24)
+	press("头条")
+	check(list, 24, 24)
+	app.Scroll(list, 1)
+	check(list, 25, 25)
+
+	app.ScrollTo(list, core.Point{Y: 240})
+	app.ScrollTo(list, core.Point{Y: 240 - core.DefaultPanSlop - 24})
+	settle(app)
+	press("热榜")
+	check(hot, 24, 24)
+	app.Scroll(hot, -24)
+	settle(app)
+	press("头条")
+	check(list, 240-core.DefaultPanSlop-24, 24)
+}
+
+func TestTopicsTabKeepsTheHomeHeaderFold(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		if err := writeLocalState(cx.DataDir(), localState{HomeChannelOrder: []string{"headline", "topics"}}); err != nil {
 			t.Fatal(err)
@@ -417,20 +469,40 @@ func TestTopicsTabShowsTheWholeHomeHeader(t *testing.T) {
 		return Root(func(string, string, backend.DeviceProfile) (backend.Backend, error) {
 			return &columnPages{fakeBackend: newFakeBackend()}, nil
 		})(cx)
-	}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}, ReduceMotion: true}))
+	}, nsgotest.Size(390, 800), nsgotest.Environment(core.Environment{OS: core.OSAndroid, OSVersion: core.OSVersion{Major: 35}, Idiom: core.IdiomPhone, SafeArea: core.Edges{Top: 44}}))
 	settle(app)
 	tabY := func() core.Points { return app.Find("role:tab 头条").WindowFrame().Origin.Y }
 	whole := tabY()
-	app.Scroll(fmt.Sprintf("view:%d", detailList(t, app.WaitFor("text:动态100", time.Second)).ID), 240)
-	settle(app)
-	if tabY() == whole {
-		t.Fatal("scrolling the headlines did not fold the search bar")
+	list := fmt.Sprintf("view:%d", detailList(t, app.WaitFor("text:动态100", time.Second)).ID)
+	press := func(title string) {
+		app.Press("role:tab " + title)
+		app.FastForward(time.Second)
+		settle(app)
 	}
-	app.Press("role:tab 话题")
-	app.FastForward(time.Second)
-	settle(app)
-	if got := tabY(); got != whole {
-		t.Fatalf("tabs over the topics at %v, want %v", got, whole)
+	for _, tc := range []struct{ y, fold core.Points }{
+		{240, 48}, {240 - core.DefaultPanSlop - 24, 24}, {48, 0}, {0, 0}, {24, 24},
+	} {
+		y, before := tc.y, whole-tc.fold
+		app.ScrollTo(list, core.Point{Y: y})
+		settle(app)
+		if got := tabY(); got != before {
+			t.Fatalf("headlines at %v: tabs at %v, want %v", y, got, before)
+		}
+		press("话题")
+		if got := tabY(); got != before {
+			t.Errorf("headlines at %v: tabs over topics at %v, want %v", y, got, before)
+		}
+		grid := detailList(t, app.FindMounted("text:推荐话题")).WindowFrame()
+		if grid.Origin.X >= 390 || grid.Origin.X < 0 {
+			t.Errorf("topic grid outside viewport: %v", grid)
+		}
+		if got, want := grid.Origin.Y, before+49; got != want {
+			t.Errorf("headlines at %v: topic grid at %v, want %v", y, got, want)
+		}
+		press("头条")
+		if got, offset := tabY(), app.Find(list).Offset.Y; got != before || offset != y {
+			t.Errorf("returning to headlines: tabs at %v, list at %v, want %v and %v", got, offset, before, y)
+		}
 	}
 }
 

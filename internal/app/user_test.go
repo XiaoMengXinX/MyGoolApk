@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -227,10 +226,20 @@ func (b homePostBackend) User(ctx context.Context, uid string) (backend.UserProf
 	return p, err
 }
 
+type longProfileBackend struct{ profileTabsBackend }
+
+func (b longProfileBackend) UserEntries(ctx context.Context, uid string, kind backend.UserFeedKind, q backend.PageQuery) (backend.PageEntriesResult, error) {
+	if kind == backend.UserFeedAll {
+		q.URL = backend.HeadlineURL
+		return (&columnPages{fakeBackend: b.fakeBackend}).PageEntries(ctx, q)
+	}
+	return b.profileTabsBackend.UserEntries(ctx, uid, kind, q)
+}
+
 func TestProfileHeaderStaysWhereItIsAcrossTabs(t *testing.T) {
 	b := newFakeBackend()
 	b.uid = "10"
-	app := start(t, profileTabsBackend{collectionPageBackend{b}})
+	app := start(t, longProfileBackend{profileTabsBackend{collectionPageBackend{b}}})
 	app.OpenLinks("coolmarket://u/10")
 	settle(app)
 	tabs := []string{"主页", "动态", "回复", "点评", "图文", "问答", "酷图", "二手", "收藏单"}
@@ -259,15 +268,31 @@ func TestProfileHeaderStaysWhereItIsAcrossTabs(t *testing.T) {
 		return y
 	}
 	press(1)
-	for _, scrolled := range []core.Points{100, 1000} {
-		app.ScrollTo("view:"+strconv.FormatUint(uint64(list(1).ID), 10), core.Point{Y: scrolled})
+	for _, scrolled := range []core.Points{100, 1000, 100, 1000, 0} {
+		app.ScrollTo(fmt.Sprintf("view:%d", list(1).ID), core.Point{Y: scrolled})
 		settle(app)
 		up := lift(1)
+		if scrolled == 1000 {
+			press(2)
+			app.ScrollTo(fmt.Sprintf("view:%d", list(2).ID), core.Point{})
+			settle(app)
+			if got := list(1).Offset.Y; got != scrolled {
+				t.Errorf("expanding the header over replies moved the feed to %v, want %v", got, scrolled)
+			}
+			press(1)
+		}
+		if got := list(2).Offset.Y; absPoints(got+up) > 1 {
+			t.Errorf("before switching, adjacent list at %v, want %v", got, -up)
+		}
 		// Tabs beside the shown one, away from it, first shown and shown before.
 		for _, i := range []int{2, 8, 1, 5, 1} {
 			press(i)
-			if got := lift(i); absPoints(got-up) > 1 || list(i).Offset.Y < -up-1 {
-				t.Errorf("scrolled %v, %s: header moved by %v over a list at %v, want %v over one that far", scrolled, tabs[i], got, list(i).Offset.Y, up)
+			want := -up
+			if i == 1 {
+				want = scrolled
+			}
+			if got := lift(i); absPoints(got-up) > 1 || absPoints(list(i).Offset.Y-want) > 1 {
+				t.Errorf("scrolled %v, %s: header moved by %v over a list at %v, want %v over a list at %v", scrolled, tabs[i], got, list(i).Offset.Y, up, want)
 			}
 		}
 	}

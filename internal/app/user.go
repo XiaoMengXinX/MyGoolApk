@@ -280,7 +280,7 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 			coverText(func() string { return formatCount(n()) }, textBody, 600, onCover, 1),
 			coverText(func() string { return name }, textSecondary, 400, onCoverDim, 1),
 		}
-		s := core.Style{Direction: core.Row, Gap: 4, AlignItems: core.AlignBaseline, Padding: core.Symmetric(6, 0)}
+		s := core.Style{Direction: core.Row, Gap: 4, AlignItems: core.AlignCenter, Padding: core.Symmetric(6, 0)}
 		if open == nil {
 			return core.View{Style: s, Children: kids}
 		}
@@ -323,8 +323,17 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 		}
 		actionGap = 8
 	}
-	avatar := column(core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
-		JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Background: core.RGBA(0xFFFFFF, 0.9)}, "", a.avatar(cx, author, 72))
+	avatar := dynamicShape(cx, func() bool { return author().AvatarURL != "" }, func(cx *core.Scope, available bool) core.Node {
+		style := core.Style{Width: core.Pt(76), Height: core.Pt(76), CornerRadius: 38, AlignItems: core.AlignCenter,
+			JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink, Background: core.RGBA(0xFFFFFF, 0.9)}
+		picture := a.avatar(cx, author, 72)
+		if !available {
+			return column(style, "", picture)
+		}
+		return thumbnailButton("查看头像", func() {
+			a.openImages([]backend.Image{{URL: author().AvatarURL}}, 0)
+		}, style, "", picture)
+	})
 	actions := core.Group{core.Show{
 		When: func() bool { return u.uid == a.account.uid.Get() },
 		Then: func(*core.Scope) core.Node {
@@ -381,7 +390,7 @@ func (u *userPageState) header(cx *core.Scope) core.Node {
 			return core.Group{}
 		}
 		return column(core.Style{Gap: 6}, "",
-			row(core.Style{Gap: 20}, "",
+			row(core.Style{ColumnGap: 20, Wrap: core.Wrap}, "",
 				stat(func() int { return p().LikeCount }, "获赞", nil),
 				stat(func() int { return p().FollowCount }, "关注", func() {
 					a.nav.Push(route{kind: routeFollows, id: u.uid, title: p().Author.Name + "关注的人"})

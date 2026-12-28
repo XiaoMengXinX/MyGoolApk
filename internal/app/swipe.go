@@ -28,6 +28,14 @@ func swipeActivationFor(os core.OS) core.PanActivation {
 	return swipeActivation
 }
 
+type headerMode int
+
+const (
+	scrollHeader      headerMode = iota
+	independentHeader            // The page manages its own header position.
+	inheritHeader                // The page leaves space for the current visible header.
+)
+
 // headed keeps a head and a bar over lists that swipe sideways: the head
 // scrolls away with the shown list while the bar stays at the top. Each list
 // leaves room for both above its rows and tells its scrolling (under).
@@ -43,6 +51,7 @@ type headed struct {
 	shift            core.Points
 	folds            []*core.Signal[core.Points]
 	foldSlack        []core.Points
+	foldReset        []*core.Signal[int]
 	filterHeights    []*core.Signal[core.Points]
 	editing          func() bool
 	tabBackdrop      *core.Signal[core.Points]
@@ -56,7 +65,7 @@ type headed struct {
 	// the shown list in the frame it scrolls; lifts turn them into the head's
 	// translation.
 	ys    []*core.AnimatedValue
-	lifts *core.Memo[[]core.AnimatedNode]
+	lifts []*core.Memo[core.AnimatedNode]
 	// pulls follow how far the lists are pulled past their tops to refresh.
 	pulls []*core.AnimatedValue
 	// offsets are where the lists are: where each said it scrolled to, or
@@ -71,9 +80,8 @@ type headed struct {
 	ends [][2]core.Ref
 	// held are the lists whose rows changed and are not laid out yet.
 	held map[int]bool
-	// unlisted, when set, says page i has no list to scroll, so that only the
-	// whole head shows over it.
-	unlisted func(i int) bool
+	// mode distinguishes pages without a list from lists still being built.
+	mode func(i int) headerMode
 	// owed are the lists still to scroll to their offset, once they are laid out.
 	owed map[int]bool
 	// onScroll, when set, hears where list i scrolled to.
@@ -93,46 +101,41 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll 
 	}
 	h.rests, h.ends = make([]*core.Signal[core.Points], count), make([][2]core.Ref, count)
 	h.ys, h.pulls = make([]*core.AnimatedValue, count), make([]*core.AnimatedValue, count)
+	h.lifts = make([]*core.Memo[core.AnimatedNode], count)
 	if foldOnScroll {
+		h.foldReset = make([]*core.Signal[int], count)
 		h.folds = make([]*core.Signal[core.Points], count)
 		h.foldSlack = make([]core.Points, count)
 	}
 	for i := range h.rests {
 		if foldOnScroll {
 			h.folds[i] = core.NewSignal(cx, core.Points(0))
+			h.foldReset[i] = core.NewSignal(cx, 0)
 		}
 		h.rests[i] = core.NewSignal(cx, core.Points(0))
 		h.ys[i] = core.NewAnimatedValue(cx, 0)
 		h.pulls[i] = core.NewAnimatedValue(cx, 0)
-	}
-	// The nodes live as long as the head's height they are for.
-	h.lifts = core.NewMemoFunc(cx, func() []core.AnimatedNode {
-		head := float64(h.head.Get())
-		if head <= 0 {
-			return nil
-		}
-		lifts := make([]core.AnimatedNode, count)
-		for i, y := range h.ys {
-			if h.folds != nil {
-				positive := core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, head}, ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend})
-				// Beyond the header, absorb small reversals before moving the bar.
-				past := core.Interpolate(y, core.Interpolation{Input: []float64{head, head + 1}, Output: []float64{0, 1}, ExtrapolateRight: core.ExtrapolateExtend})
-				slack := core.DiffClamp(past, 0, float64(core.DefaultPanSlop))
-				lifts[i] = core.Mul(core.Constant(-1), core.DiffClamp(core.Sub(positive, slack), 0, head))
-				continue
+		h.lifts[i] = core.NewMemo(cx, func() core.AnimatedNode {
+			head := float64(h.head.Get())
+			if head <= 0 {
+				return nil
 			}
-			lifts[i] = core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, -head}, Extrapolate: core.ExtrapolateClamp})
-		}
-		return lifts
-	}, func(a, b []core.AnimatedNode) bool { return false })
-	// The head stays where it is over a list that shows more of it, and goes
-	// away over one scrolled past it.
+			y := h.ys[i]
+			if !foldOnScroll {
+				return core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, -head}, Extrapolate: core.ExtrapolateClamp})
+			}
+			h.foldReset[i].Get()
+			positive := core.Interpolate(y, core.Interpolation{Input: []float64{0, head}, Output: []float64{0, head}, ExtrapolateLeft: core.ExtrapolateClamp, ExtrapolateRight: core.ExtrapolateExtend})
+			// Beyond the header, absorb small reversals before moving the bar.
+			past := core.Interpolate(y, core.Interpolation{Input: []float64{head, head + 1}, Output: []float64{0, 1}, ExtrapolateRight: core.ExtrapolateExtend})
+			slack := core.DiffClamp(past, 0, float64(core.DefaultPanSlop))
+			return core.Mul(core.Constant(-1), core.DiffClamp(core.Sub(positive, slack), 0, head))
+		})
+	}
 	last := shown.GetUntracked()
 	cx.Effect(func() {
 		i := shown.Get()
-		if i != last && h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != h.shift && (h.unlisted == nil || !h.unlisted(i)) {
-			h.place(i)
-			h.owed[i] = true
+		if i != last {
 			h.follow(i)
 		}
 		last = i
@@ -147,13 +150,41 @@ func newHeaded(cx *core.Scope, shown *core.Signal[int], count int, foldOnScroll 
 	return h
 }
 
-// follow scrolls list i, when it shows more of the head than is in sight, to
-// where the head is: its rows then start under the bar as the shown list's do.
+// The collapsed boundary still belongs to the header. Native scroll offsets
+// can round to the nearest pixel when a neighboring list is placed there.
+func (h *headed) needsSync(i int) bool {
+	if h.offsets[i] > h.head.GetUntracked()+0.5 {
+		return false
+	}
+	// Reversing direction can expose the bar before the list reaches its top.
+	if h.folds != nil {
+		return h.folds[i].GetUntracked() != h.shift
+	}
+	return h.offsets[i] != h.shift
+}
+
+// follow aligns the incoming page and its neighbors with the visible header.
 func (h *headed) follow(i int) {
 	if i < 0 || i >= h.count {
 		return
 	}
 	ref := h.list(i)
+	if ref == nil && h.mode != nil {
+		switch h.mode(i) {
+		case independentHeader:
+			return
+		case inheritHeader:
+			if h.offsets[i] != h.shift {
+				h.place(i, h.shift)
+			}
+			return
+		}
+	}
+	// Switch the visible header immediately, even if the list is still mounting.
+	if (ref != nil || i == h.shown.GetUntracked()) && h.needsSync(i) {
+		h.place(i, h.shift)
+		h.owed[i] = true
+	}
 	if ref == nil {
 		return
 	}
@@ -166,32 +197,32 @@ func (h *headed) follow(i int) {
 		})
 		return
 	}
-	if h.owed[i] || h.offsets[i] < h.head.GetUntracked() && h.offsets[i] != h.shift {
-		h.place(i)
-		h.scrollTo(i, ref, h.shift)
+	if h.owed[i] {
+		h.scrollTo(i, ref, h.offsets[i])
 		_, laidOut := ref.Frame()
 		h.owed[i] = !laidOut
 	}
 }
 
-// place notes list i where the head is, which moves the head at once.
-func (h *headed) place(i int) {
-	h.offsets[i] = h.shift
+// place aligns the list offset and the header before the next scroll event.
+func (h *headed) place(i int, y core.Points) {
 	if h.folds != nil {
+		// After a reversal DiffClamp remembers a fold smaller than the
+		// offset. Start this list's graph at y instead of applying the delta.
+		if h.folds[i].GetUntracked() != h.offsets[i] {
+			h.foldReset[i].Update(func(n int) int { return n + 1 })
+		}
 		h.foldSlack[i] = 0
-		h.folds[i].Set(h.shift)
+		h.folds[i].Set(y)
 	}
-	h.ys[i].Set(float64(h.shift))
+	h.offsets[i] = y
+	h.ys[i].Set(float64(y))
 }
 
 // forget drops where list i was as a page without one takes its place.
 func (h *headed) forget(i int) {
-	h.offsets[i], h.owed[i] = 0, false
-	if h.folds != nil {
-		h.foldSlack[i] = 0
-		h.folds[i].Set(0)
-	}
-	h.ys[i].Set(0)
+	h.owed[i] = false
+	h.place(i, 0)
 	if i == h.shown.GetUntracked() {
 		h.shift = 0
 		h.updateTabBackdrop()
@@ -432,11 +463,15 @@ func (h *headed) lift() *core.AnimatedStyle {
 	if h.editing != nil && h.editing() {
 		return nil
 	}
-	lifts, i := h.lifts.Get(), h.shown.Get()
-	if i < 0 || i >= len(lifts) {
+	i := h.shown.Get()
+	if i < 0 || i >= len(h.lifts) {
 		return nil
 	}
-	return &core.AnimatedStyle{TranslateY: lifts[i]}
+	lift := h.lifts[i].Get()
+	if lift == nil {
+		return nil
+	}
+	return &core.AnimatedStyle{TranslateY: lift}
 }
 
 // view lays head and bar over pages.

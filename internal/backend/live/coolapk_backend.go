@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -469,6 +470,10 @@ func feedFromObject(object map[string]any) backend.Feed {
 				feed.Cover = &covers[0]
 			}
 		}
+	case backend.PostRating:
+		// The generated title only repeats the author's name.
+		feed.Title, feed.Rating = "", ratingFromObject(object)
+		readRatingBody(object, &feed)
 	case backend.PostVideo:
 		// Its picture is the video's cover, read from media_info below.
 	default:
@@ -480,11 +485,6 @@ func feedFromObject(object map[string]any) backend.Feed {
 		feed.FollowingQuestion = apiInt(apiObject(object, "userAction"), "follow") != 0
 	case backend.PostAnswer:
 		feed.Question = questionOfAnswer(object)
-	}
-	if feed.Kind == backend.PostRating {
-		// A rating's title is made of its author's name ("某某的点评"),
-		// which the official client leaves out.
-		feed.Title, feed.Rating = "", ratingFromObject(object)
 	}
 	if apiInt(object, "tsubid") == 6 {
 		data, _ := decodeAPIObject([]byte(firstAPIString(object, "tsubdata")))
@@ -946,6 +946,42 @@ func voteFromObject(vote map[string]any) *backend.Vote {
 	return v
 }
 
+// Cards use the full gallery. Details also have inline pictures and captions.
+func readRatingBody(object map[string]any, feed *backend.Feed) {
+	urls := apiStrings(object, "picArr")
+	if len(urls) == 0 {
+		for _, key := range []string{"comment_good_pic", "comment_bad_pic", "comment_general_pic", "comment_addition_pic"} {
+			if pics := firstAPIString(object, key); pics != "" {
+				urls = append(urls, strings.Split(pics, ",")...)
+			}
+		}
+		if len(urls) == 0 {
+			urls = append(urls, firstAPIString(object, "pic", "message_cover", "cover"))
+		}
+	}
+	blocks := blocksFromObject(object)
+	hasText := false
+	for _, b := range blocks {
+		switch b.Kind {
+		case backend.BlockImage:
+			urls = append(urls, b.Image.URL)
+		case backend.BlockText:
+			hasText = true
+			if feed.Content == "" && len(feed.Rich) == 0 {
+				feed.Content, feed.Rich = b.Text, b.Rich
+			}
+		}
+	}
+	feed.Images = imagesFromURLs(urls...)
+	if len(feed.Rating.Sections) > 0 || len(blocks) == 0 {
+		return
+	}
+	if !hasText && feed.Content != "" {
+		blocks = slices.Insert(blocks, 0, backend.Block{Kind: backend.BlockText, Text: feed.Content, Rich: feed.Rich, Markup: firstAPIString(object, "message")})
+	}
+	feed.Blocks = blocks
+}
+
 // ratingWords name a rating's stars, one to five, as the official client
 // words them.
 var ratingWords = []string{"很差", "较差", "一般", "不错", "非常好"}
@@ -972,17 +1008,52 @@ func ratingFromObject(object map[string]any) *backend.FeedRating {
 			r.Sides = append(r.Sides, side)
 		}
 	}
-	var texts map[string]string
-	var order []string
-	_ = json.Unmarshal([]byte(firstAPIString(object, "v4_rating_message")), &texts)
-	_ = json.Unmarshal([]byte(firstAPIString(object, "v4_rating_message_key")), &order)
-	for _, title := range order {
-		if text := texts[title]; strings.TrimSpace(text) != "" {
-			plain, rich := backend.RichTextFromAPI(text)
-			r.Sections = append(r.Sections, backend.RatingSection{Title: title, Text: plain, Rich: rich, Markup: text})
+	r.Sections = ratingSections(object)
+	return r
+}
+
+// Explicitly ordered sections come first. Append the rest in JSON order
+// for raw strings, or by sorted key for already decoded maps.
+func ratingSections(object map[string]any) []backend.RatingSection {
+	order := apiStrings(object, "v4_rating_message_key")
+	if raw := firstAPIString(object, "v4_rating_message_key"); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &order)
+	}
+	texts := apiObject(object, "v4_rating_message")
+	if texts != nil {
+		order = append(order, slices.Sorted(maps.Keys(texts))...)
+	} else {
+		decoder := json.NewDecoder(strings.NewReader(firstAPIString(object, "v4_rating_message")))
+		if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+			return nil
+		}
+		texts = make(map[string]any)
+		for decoder.More() {
+			key, err := decoder.Token()
+			var value any
+			if err != nil || decoder.Decode(&value) != nil {
+				return nil
+			}
+			title := key.(string)
+			order = append(order, title)
+			texts[title] = value
+		}
+		if _, err := decoder.Token(); err != nil {
+			return nil
 		}
 	}
-	return r
+	var sections []backend.RatingSection
+	seen := make(map[string]bool)
+	for _, title := range order {
+		text, _ := texts[title].(string)
+		if seen[title] || strings.TrimSpace(text) == "" {
+			continue
+		}
+		seen[title] = true
+		plain, rich := backend.RichTextFromAPI(text)
+		sections = append(sections, backend.RatingSection{Title: title, Text: plain, Rich: rich, Markup: text})
+	}
+	return sections
 }
 
 // questionOfAnswer reads the question an answer post names in its
