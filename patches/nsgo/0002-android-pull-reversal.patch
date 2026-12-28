@@ -1,0 +1,355 @@
+From 07f90124e7f5bf9b0c02e610c795c67291483039 Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Mon, 28 Dec 2026 15:18:56 +0800
+Subject: [PATCH] fix(android): preserve the drag position across pull
+ reversals and pointer changes
+
+---
+ changelog.d/android-pull-reversal.md          |   3 +
+ .../android/java/dev/oneo/nsgo/Scrolling.java |  88 +++++++++++----
+ .../zoomscroll/android/view/MotionEvent.java  |  28 ++++-
+ .../dev/oneo/nsgo/PullReversalCheck.java      | 105 ++++++++++++++++++
+ internal/platform/android/zoomscroll_test.go  |   4 +
+ 5 files changed, 205 insertions(+), 23 deletions(-)
+ create mode 100644 changelog.d/android-pull-reversal.md
+ create mode 100644 internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/PullReversalCheck.java
+
+diff --git a/changelog.d/android-pull-reversal.md b/changelog.d/android-pull-reversal.md
+new file mode 100644
+index 000000000..0a8c105f9
+--- /dev/null
++++ b/changelog.d/android-pull-reversal.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Keep Android lists under the finger when reversing a pull to refresh or switching fingers mid-drag. (by @XiaoMengXinX)
+diff --git a/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java b/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
+index ee37127f5..d1ab6f427 100644
+--- a/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
++++ b/internal/platform/android/java/dev/oneo/nsgo/Scrolling.java
+@@ -396,7 +396,8 @@ final class Scrolling {
+         private final OverScroller flinger;
+         // The touch: where it went down, and whether it dragged.
+         private float downX, downY, lastY;
+-        private boolean touching, dragging, flung;
++        private int pointer;
++        private boolean touching, dragging, flung, fromChild;
+         /** Whether the touch stopped a glide, a snap or an eased move, and did not drag since. */
+         private boolean braked;
+         /** Whether this scroll view itself (not a child inside) took ACTION_DOWN for press forwarding. */
+@@ -723,7 +724,8 @@ final class Scrolling {
+                 if (e.getActionMasked() != MotionEvent.ACTION_MOVE) send(e, MotionEvent.ACTION_CANCEL, platform);
+                 return true;
+             }
+-            boolean handled = platform.test(e);
++            // ScrollView resets its last Y on either pointer change, even during a pull.
++            boolean handled = pulling ? platformAtTop(e) : platform.test(e);
+             after(e);
+             return handled;
+         }
+@@ -745,16 +747,43 @@ final class Scrolling {
+             as.recycle();
+         }
+ 
++        private boolean platformAtTop(MotionEvent e) {
++            MotionEvent top = MotionEvent.obtainNoHistory(e);
++            top.offsetLocation(0, pullY - lastY);
++            boolean handled = platform.test(top);
++            top.recycle();
++            return handled;
++        }
++
++        private void trackPointer(MotionEvent e, int i) {
++            pointer = e.getPointerId(i);
++            float y = e.getY(i);
++            if (pulling) pullY += y - lastY;
++            else {
++                downX = e.getX(i);
++                downY = y;
++                pullY = y + (dragging ? 0 : slop);
++            }
++            lastY = y;
++        }
++
++        private void pointerUp(MotionEvent e, boolean intercepting) {
++            int up = e.getActionIndex();
++            // While a child owns the touch, ScrollView only follows a lift of the active finger.
++            if (e.getPointerId(up) == pointer) trackPointer(e, up == 0 ? 1 : 0);
++            else if (!intercepting) trackPointer(e, e.findPointerIndex(pointer));
++        }
++
+         /** Whether the view takes the touch: a vertical refreshable view pulled down at its top. */
+         boolean intercept(MotionEvent e) {
+-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+-                downX = e.getX();
+-                downY = lastY = e.getY();
+-                return false;
+-            }
+-            if (e.getActionMasked() == MotionEvent.ACTION_MOVE) lastY = e.getY();
+-            return e.getActionMasked() == MotionEvent.ACTION_MOVE && pullable() && e.getY() - downY > slop
+-                    && Math.abs(e.getY() - downY) > Math.abs(e.getX() - downX);
++            if (e.getActionMasked() == MotionEvent.ACTION_POINTER_UP) pointerUp(e, true);
++            if (e.getActionMasked() != MotionEvent.ACTION_MOVE) return false;
++            int i = e.findPointerIndex(pointer);
++            if (i < 0) return false;
++            fromChild = true;
++            lastY = e.getY(i);
++            return pullable() && view.getScrollY() <= 0 && lastY - downY > slop
++                    && Math.abs(lastY - downY) > Math.abs(e.getX(i) - downX);
+         }
+ 
+         void setSuppressOverScroll(boolean on) {
+@@ -769,7 +798,7 @@ final class Scrolling {
+         }
+ 
+         private boolean pullable() {
+-            return !horizontal && config.refreshable && !refreshing && !config.noScroll && !suppressPull && view.getScrollY() <= 0;
++            return !horizontal && config.refreshable && !refreshing && !config.noScroll && !suppressPull;
+         }
+ 
+         /**
+@@ -783,23 +812,35 @@ final class Scrolling {
+                     absorbing = false; // the platform ends its fling too
+                     stop();
+                     touching = true;
+-                    dragging = flung = false;
+-                    downX = e.getX();
+-                    downY = lastY = e.getY();
+-                    pullY = downY + slop;
++                    dragging = flung = fromChild = false;
++                    trackPointer(e, 0);
++                    return false;
++                case MotionEvent.ACTION_POINTER_DOWN:
++                    trackPointer(e, e.getActionIndex());
++                    return false;
++                case MotionEvent.ACTION_POINTER_UP:
++                    pointerUp(e, false);
+                     return false;
+                 case MotionEvent.ACTION_MOVE: {
+-                    float dy = e.getY() - lastY;
+-                    // What is left to scroll comes first; ScrollView keeps the slop of a drag it starts.
+-                    if (view.getScrollY() > 0) pullY = (dragging ? lastY : Math.max(lastY, downY + slop)) + view.getScrollY();
+-                    lastY = e.getY();
+-                    if (pulling || pullable() && dy > 0 && e.getY() > pullY) {
++                    int i = e.findPointerIndex(pointer);
++                    if (i < 0) return false;
++                    float y = e.getY(i), dy = y - lastY;
++                    // ScrollView takes slop only on a drag it starts. An intercepted drag starts at the intercepting move.
++                    if (view.getScrollY() > 0) pullY = (dragging || fromChild ? lastY : downY + slop) + view.getScrollY();
++                    lastY = y;
++                    if (pulling || pullable() && dy > 0 && y > pullY) {
+                         if (!pulling) {
++                            // Give ScrollView only the part of this move up to the top. It measures the
++                            // first move back from the last Y it saw, and stretches for any excess.
++                            if (view.getScrollY() > 0) {
++                                platformAtTop(e);
++                                if (view.getScrollY() > 0) return false; // a nested parent took some of the move
++                            }
+                             pulling = true;
+                             content.animate().cancel();
+                             if (!dragging) dragStart();
+                         }
+-                        pull = Math.max(rubber(Math.max(e.getY() - pullY, 0) / density, view.getHeight() / density) * density, 0);
++                        pull = Math.max(rubber(Math.max(y - pullY, 0) / density, view.getHeight() / density) * density, 0);
+                         content.setTranslationY(pull);
+                         showSpinner(pull > 0);
+                         host.scrolled(offsetX(), offsetY(), 1);
+@@ -832,7 +873,10 @@ final class Scrolling {
+         void after(MotionEvent e) {
+             switch (e.getActionMasked()) {
+                 case MotionEvent.ACTION_MOVE:
+-                    if (!dragging && touching && Math.hypot(e.getX() - downX, e.getY() - downY) > slop) dragStart();
++                    if (!dragging && touching) {
++                        int i = e.findPointerIndex(pointer);
++                        if (i >= 0 && Math.hypot(e.getX(i) - downX, e.getY(i) - downY) > slop) dragStart();
++                    }
+                     break;
+                 case MotionEvent.ACTION_UP:
+                 case MotionEvent.ACTION_CANCEL:
+diff --git a/internal/platform/android/testdata/zoomscroll/android/view/MotionEvent.java b/internal/platform/android/testdata/zoomscroll/android/view/MotionEvent.java
+index 75edfc0e9..1e95ca1f2 100644
+--- a/internal/platform/android/testdata/zoomscroll/android/view/MotionEvent.java
++++ b/internal/platform/android/testdata/zoomscroll/android/view/MotionEvent.java
+@@ -10,6 +10,7 @@ public final class MotionEvent {
+ 
+     private int action;
+     private final int actionIndex;
++    private final int[] ids;
+     private final float[] xs, ys;
+     private final long eventTime;
+ 
+@@ -19,15 +20,31 @@ public final class MotionEvent {
+ 
+     /** An event of several fingers; actionIndex is the one a pointer action names. */
+     public MotionEvent(int action, int actionIndex, float[] xs, float[] ys, long eventTime) {
++        this(action, actionIndex, null, xs, ys, eventTime);
++    }
++
++    public MotionEvent(int action, int actionIndex, int[] ids, float[] xs, float[] ys, long eventTime) {
+         this.action = action;
+         this.actionIndex = actionIndex;
++        this.ids = ids;
+         this.xs = xs;
+         this.ys = ys;
+         this.eventTime = eventTime;
+     }
+ 
+     public static MotionEvent obtain(MotionEvent e) {
+-        return new MotionEvent(e.action, e.actionIndex, e.xs, e.ys, e.eventTime);
++        return new MotionEvent(e.action, e.actionIndex, e.ids, e.xs, e.ys, e.eventTime);
++    }
++
++    public static MotionEvent obtainNoHistory(MotionEvent e) {
++        return new MotionEvent(e.action, e.actionIndex, e.ids, e.xs.clone(), e.ys.clone(), e.eventTime);
++    }
++
++    public void offsetLocation(float dx, float dy) {
++        for (int i = 0; i < xs.length; i++) {
++            xs[i] += dx;
++            ys[i] += dy;
++        }
+     }
+ 
+     public void setAction(int action) {
+@@ -68,6 +85,15 @@ public final class MotionEvent {
+         return ys[0];
+     }
+ 
++    public int getPointerId(int i) {
++        return ids == null ? i : ids[i];
++    }
++
++    public int findPointerIndex(int id) {
++        for (int i = 0; i < xs.length; i++) if (getPointerId(i) == id) return i;
++        return -1;
++    }
++
+     public int getPointerCount() {
+         return xs.length;
+     }
+diff --git a/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/PullReversalCheck.java b/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/PullReversalCheck.java
+new file mode 100644
+index 000000000..9c41bc594
+--- /dev/null
++++ b/internal/platform/android/testdata/zoomscroll/dev/oneo/nsgo/PullReversalCheck.java
+@@ -0,0 +1,105 @@
++package dev.oneo.nsgo;
++
++import android.content.Context;
++import android.view.MotionEvent;
++import android.view.View;
++import android.widget.FrameLayout;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++/** One drag scrolls to the top, pulls past it, then scrolls back up. */
++public final class PullReversalCheck implements Scrolling.Host {
++    private final List<Integer> events = new ArrayList<>();
++    private final Context context = new Context();
++    private final FrameLayout view = new FrameLayout(context);
++    private final Scrolling.Driver d;
++    private int lastY;
++
++    @Override public void scrollEvent(int kind, float x, float y, float zoom) { events.add(kind); }
++    @Override public void scrolled(float x, float y, float zoom) {}
++    @Override public boolean dismissKeyboard() { return false; }
++    @Override public boolean onInput(float x, float y) { return false; }
++    @Override public boolean handlesTap(float x, float y) { return false; }
++
++    // ScrollView measures a drag from the last finger position it received, even at an edge.
++    private boolean touch(MotionEvent e) {
++        // The second finger, when present in these moves, is the one ScrollView follows.
++        int y = (int) e.getY(e.getPointerCount() - 1);
++        if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
++            view.scrollTo(0, Math.max(0, view.getScrollY() + lastY - y));
++        }
++        lastY = y;
++        return true;
++    }
++
++    private PullReversalCheck(int offset) {
++        View content = new View(context);
++        content.setSize(300, 2000);
++        view.setSize(300, 400);
++        view.scrollTo(0, offset);
++        d = new Scrolling.Driver(view, false, this, 1, content, new FrameLayout(context), this::touch, v -> {});
++        Scrolling.Config config = new Scrolling.Config();
++        config.refreshable = true;
++        d.configure(config);
++    }
++
++    private void reverse(boolean immediately) {
++        // ScrollView intercepts at 60 in either direction. The top is at 160.
++        d.before(new MotionEvent(MotionEvent.ACTION_DOWN, 100, immediately ? 120 : 40, 0));
++        d.intercept(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 60, 16));
++        lastY = 60;
++        if (!immediately) d.follow(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 120, 32));
++        d.follow(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 200, 48));
++        if (d.pulled() <= 0) throw new AssertionError("the move past the top did not pull");
++        d.follow(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 250, 64));
++        d.follow(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 145, 80));
++        if (d.offsetY() != 15) throw new AssertionError("the drag reversed to " + d.offsetY() + ", want 15");
++        d.follow(new MotionEvent(MotionEvent.ACTION_UP, 100, 145, 96));
++        if (!events.equals(Arrays.asList(Protocol.EVENT_SCROLL_DRAG_START, Protocol.EVENT_SCROLL_DRAG_END, Protocol.EVENT_SCROLL_END))) {
++            throw new AssertionError("expected one drag without refresh, got " + events);
++        }
++    }
++
++    private MotionEvent both(int action, int index, int y, int secondY, long time) {
++        return new MotionEvent(action, index, new int[]{0, 7}, new float[]{100, 150}, new float[]{y, secondY}, time);
++    }
++
++    private MotionEvent second(int action, int y, long time) {
++        return new MotionEvent(action, 0, new int[]{7}, new float[]{150}, new float[]{y}, time);
++    }
++
++    private void switchAtTop() {
++        d.follow(new MotionEvent(MotionEvent.ACTION_DOWN, 100, 40, 0));
++        d.follow(both(MotionEvent.ACTION_POINTER_DOWN, 1, 40, 290, 16));
++        d.follow(both(MotionEvent.ACTION_POINTER_UP, 0, 40, 290, 32));
++        d.follow(second(MotionEvent.ACTION_MOVE, 292, 48));
++        d.follow(second(MotionEvent.ACTION_UP, 292, 64));
++        if (!events.isEmpty()) throw new AssertionError("switching fingers started a drag or refresh: " + events);
++    }
++
++    private void switchDuringPull() {
++        d.before(new MotionEvent(MotionEvent.ACTION_DOWN, 100, 40, 0));
++        d.intercept(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 60, 16));
++        lastY = 60;
++        d.follow(new MotionEvent(MotionEvent.ACTION_MOVE, 100, 190, 32));
++        float pull = d.pulled();
++        // The new finger inherits the first finger's 30 pixels beyond the top.
++        d.follow(both(MotionEvent.ACTION_POINTER_DOWN, 1, 190, 340, 48));
++        d.follow(both(MotionEvent.ACTION_MOVE, 0, 190, 350, 64));
++        if (d.pulled() <= pull) throw new AssertionError("the pull did not follow the second finger");
++        d.follow(both(MotionEvent.ACTION_POINTER_UP, 0, 190, 350, 80));
++        d.follow(second(MotionEvent.ACTION_MOVE, 340, 96));
++        if (d.pulled() != pull) throw new AssertionError("the pull jumped as the first finger lifted");
++        d.follow(second(MotionEvent.ACTION_MOVE, 295, 112));
++        if (d.offsetY() != 15) throw new AssertionError("the second finger reversed to " + d.offsetY() + ", want 15");
++    }
++
++    public static void main(String[] args) {
++        new PullReversalCheck(100).reverse(false);
++        new PullReversalCheck(100).reverse(true);
++        new PullReversalCheck(0).switchAtTop();
++        new PullReversalCheck(100).switchDuringPull();
++    }
++}
+diff --git a/internal/platform/android/zoomscroll_test.go b/internal/platform/android/zoomscroll_test.go
+index 1e5f8865b..1f419b0b0 100644
+--- a/internal/platform/android/zoomscroll_test.go
++++ b/internal/platform/android/zoomscroll_test.go
+@@ -31,6 +31,10 @@ func TestFlingPacingAndScrollBars(t *testing.T) {
+ 	runScrollCheck(t, "FlingPacingCheck")
+ }
+ 
++func TestScrollReversesPullPastTop(t *testing.T) {
++	runScrollCheck(t, "PullReversalCheck")
++}
++
+ func TestRefreshSpinnerFollowsTopInset(t *testing.T) {
+ 	runScrollCheck(t, "RefreshSpinnerCheck")
+ }

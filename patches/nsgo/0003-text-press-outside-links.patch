@@ -1,0 +1,329 @@
+From cd54c279c794a694d3e37eee1a52d887f977b7bc Mon Sep 17 00:00:00 2001
+From: xiaomengxin <xibaole2333@gmail.com>
+Date: Mon, 28 Dec 2026 15:18:58 +0800
+Subject: [PATCH] fix(text): honor text presses outside links and preserve span
+ hit ranges
+
+---
+ changelog.d/text-press-outside-links.md       |  3 ++
+ core/commit.go                                |  9 ++++-
+ core/core_test.go                             | 31 +++++++++++++++++
+ core/tree.go                                  | 34 +++++++++++++------
+ docs/architecture/text.md                     |  4 +--
+ internal/driver/text.go                       | 14 +++++---
+ internal/platform/android/protocol.go         |  4 +--
+ internal/platform/android/protocol_test.go    | 15 ++++++++
+ internal/platform/textselect/textselect.go    |  2 +-
+ internal/platform/windows/text_grown_logic.go |  2 +-
+ 10 files changed, 95 insertions(+), 23 deletions(-)
+ create mode 100644 changelog.d/text-press-outside-links.md
+
+diff --git a/changelog.d/text-press-outside-links.md b/changelog.d/text-press-outside-links.md
+new file mode 100644
+index 000000000..4a8ab03ab
+--- /dev/null
++++ b/changelog.d/text-press-outside-links.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Honor `Text.OnPress` on plain text alongside links on Android, macOS, Linux and Windows. (by @XiaoMengXinX)
+diff --git a/core/commit.go b/core/commit.go
+index a98b3f5cd..99763dd99 100644
+--- a/core/commit.go
++++ b/core/commit.go
+@@ -1204,6 +1204,8 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
+ 					start := b.Len()
+ 					if w := sp.attach; w != nil {
+ 						b.WriteRune(driver.AttachmentRune)
++						tn.spans[k].end = b.Len()
++						tn.spans[k].hidden = sp.style.Visibility == VisibilityHidden
+ 						at.Attachments = append(at.Attachments, driver.TextAttachment{Offset: start,
+ 							Size: w.attach.size, Align: w.attach.align, Descent: w.attach.descent})
+ 						var copyItem *driver.ClipboardItem
+@@ -1245,7 +1247,11 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
+ 					spanStyle.BaselineShift = spanBaselineShift(sp.style, ts.Font.Size, spanStyle)
+ 					spanStyle.RTL = ts.RTL
+ 					spanStyle.Align = sidedAlign(spanStyle.Align, ts.RTL)
+-					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Cursor: sp.style.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
++					tn.spans[k].end = b.Len()
++					span := driver.TextSpan{
++						Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text),
++						Cursor: sp.style.Cursor, Link: sp.press != nil, TextPress: tn.ownPress,
++						ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
+ 						Background: driver.TextBackground{
+ 							Color: sp.style.resolveBackground(spanStyle.Color, pal), Radius: sp.style.CornerRadius,
+ 							Top: sp.style.BackgroundInsetTop, Bottom: sp.style.BackgroundInsetBottom,
+@@ -1257,6 +1263,7 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
+ 						// In place: laid out, skipped as the engine draws, no link.
+ 						span.Hidden, span.Link, span.ContextMenu, span.Background = true, false, false, driver.TextBackground{}
+ 					}
++					tn.spans[k].hidden = span.Hidden
+ 					at.Spans = append(at.Spans, span)
+ 				}
+ 				at.Text = b.String()
+diff --git a/core/core_test.go b/core/core_test.go
+index b6867862c..0847b362e 100644
+--- a/core/core_test.go
++++ b/core/core_test.go
+@@ -2093,6 +2093,12 @@ func TestTextPressOutsideItsLinks(t *testing.T) {
+ 	})
+ 	h.commit()
+ 	n := h.find("text")
++	if !n.text.text.Spans[1].Link {
++		t.Fatal("text press lost the span link")
++	}
++	if !driver.PressesAt(n.text.text.Spans, 1) {
++		t.Fatal("plain text beside a link did not accept its own press")
++	}
+ 	h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: n.id, Index: 1})
+ 	h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: n.id, Index: 6})
+ 	if link != 1 || text != 1 {
+@@ -2100,6 +2106,31 @@ func TestTextPressOutsideItsLinks(t *testing.T) {
+ 	}
+ }
+ 
++func TestTextPressAfterEmojiSplit(t *testing.T) {
++	var got string
++	h := newHost(t, Size{Width: 300, Height: 100}, func(cx *Scope) Node {
++		return Text{TestID: "text", OnPress: func(PressEvent) { got = "text" }, SpansFunc: func() []Span {
++			return []Span{
++				{Content: "A😀B", Style: Style{FontStyle: FontStyleItalic}},
++				{Content: "docs", OnPress: func(PressEvent) { got = "link" }},
++				{Content: "hidden", Style: Style{Visibility: VisibilityHidden}, OnPress: func(PressEvent) { got = "hidden" }},
++			}
++		}}
++	})
++	h.commit()
++	n := h.find("text")
++	for _, tc := range []struct {
++		index int
++		want  string
++	}{{1, "text"}, {len("A😀B"), "link"}, {len("A😀Bdocs"), "text"}} {
++		got = ""
++		h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: n.id, Index: tc.index})
++		if got != tc.want {
++			t.Errorf("press at byte %d reached %q, want %q", tc.index, got, tc.want)
++		}
++	}
++}
++
+ func TestTextSpanLongPress(t *testing.T) {
+ 	var link, text int
+ 	h := newHost(t, Size{Width: 300, Height: 100}, func(cx *Scope) Node {
+diff --git a/core/tree.go b/core/tree.go
+index d1166da41..b570f1416 100644
+--- a/core/tree.go
++++ b/core/tree.go
+@@ -993,6 +993,8 @@ type textNode struct {
+ 	// selectable is the text's own Selectable, over the UserSelect it
+ 	// inherits.
+ 	selectable Selectable
++	// listenForSpan can install a press listener just to receive span events.
++	ownPress bool
+ 	// noScale and maxScale limit the user's text size setting.
+ 	noScale bool
+ 	// fit shrinks the text into its box, down to minScale.
+@@ -1416,6 +1418,8 @@ func fontMultiplier(scale float32, noScale bool, maxScale float32) float32 {
+ }
+ 
+ type spanNode struct {
++	end         int  // end byte in the prepared text, before emoji split the run
++	hidden      bool // resolved visibility, including hover styles
+ 	content     string
+ 	copyItem    *driver.ClipboardItem
+ 	testID      string
+@@ -3459,7 +3463,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
+ 	n.text = &textNode{content: v.Content, maxLines: int32(v.MaxLines), ellipsize: v.EllipsizeMode,
+ 		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
+ 		fit: v.AdjustsFontSizeToFit, minScale: max(v.MinimumFontScale, 0.1), lines: v.OnTextLayout, stale: true,
+-		selectable: v.Selectable, minWidth: -1}
++		selectable: v.Selectable, ownPress: v.OnPress != nil, minWidth: -1}
+ 	for i, sp := range v.Spans {
+ 		if sp.Attachment != nil {
+ 			w := t.newNode(driver.KindView, n, cx)
+@@ -4803,14 +4807,15 @@ func (tn *textNode) spanUnder(p Point) (int, Bounds) {
+ 	text := tn.text.Text
+ 	// The caret nearest p stands at either edge of the character under it.
+ 	at := driver.UTF16Offset(text, driver.HitTest(tn.layout, p).Offset)
+-	for k, sp := range tn.text.Spans {
+-		if k >= len(tn.spans) {
+-			break
+-		}
+-		if sp.Hidden || at < sp.Start || at > sp.End || !tn.spans[k].followsMouse() {
++	end := 0
++	for k := range tn.spans {
++		sp := &tn.spans[k]
++		start := end
++		end = sp.end
++		if sp.hidden || at < start || at > end || !sp.followsMouse() {
+ 			continue
+ 		}
+-		for _, b := range driver.RangeRects(tn.layout, driver.UTF16Units(text, sp.Start), driver.UTF16Units(text, sp.End), nil) {
++		for _, b := range driver.RangeRects(tn.layout, driver.UTF16Units(text, start), driver.UTF16Units(text, end), nil) {
+ 			if b.Contains(p) {
+ 				b.Origin.X += tn.shownBox.Origin.X
+ 				b.Origin.Y += tn.shownBox.Origin.Y
+@@ -4823,9 +4828,16 @@ func (tn *textNode) spanUnder(p Point) (int, Bounds) {
+ 
+ // spanAt returns the span holding byte offset i of the text.
+ func (tn *textNode) spanAt(i int) *spanNode {
+-	for k, sp := range tn.text.Spans {
+-		if i >= sp.Start && i < sp.End && k < len(tn.spans) {
+-			return &tn.spans[k]
++	if i < 0 {
++		return nil
++	}
++	for k := range tn.spans {
++		sp := &tn.spans[k]
++		if i < sp.end {
++			if sp.hidden {
++				return nil
++			}
++			return sp
+ 		}
+ 	}
+ 	return nil
+@@ -4886,7 +4898,7 @@ func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
+ 	}
+ 	declined := false
+ 	if tn := n.text; tn != nil && len(tn.spans) > 0 {
+-		if sp := tn.spanAt(ev.Index); sp != nil && sp.contextMenu != nil && sp.style.Visibility != VisibilityHidden {
++		if sp := tn.spanAt(ev.Index); sp != nil && sp.contextMenu != nil {
+ 			e := ContextMenuEvent{Position: ev.Point, PagePosition: ev.Page, Modifiers: ev.Modifiers, declined: &declined}
+ 			t.within(n.owner, func() { sp.contextMenu(e) })
+ 			if !declined {
+diff --git a/docs/architecture/text.md b/docs/architecture/text.md
+index f4bcb9f7a..2540d6a41 100644
+--- a/docs/architecture/text.md
++++ b/docs/architecture/text.md
+@@ -179,10 +179,10 @@ Selection follows NSH's: one selection runs across the texts of a selection area
+ - Words come from the platform's word breaker where it has one (`WordBreaker`: Apple's `CFStringTokenizer`, system ICU via `icu.dll` on Windows and `libicuuc` on Linux, `Intl.Segmenter` on the web, and Android's `BreakIterator` over `TEXT_WORD_BREAK` when negotiated via `FEAT_WORD_BREAK`, which segment Chinese and Japanese by dictionary), else Unicode word boundaries (UAX #29, `WordRange`). All of them split at `.` between letters and at `:`, so host names, file names and URLs select part by part as in code editors, though AppKit selects them whole, keep `3.14`, `don't` and `snake_case` whole, take a run of spaces as one word and stop at line breaks and attachments; word moves stop at words, numbers and each emoji, as AppKit's do. A double click or a long press takes the word of the character under the point where the texts say where their characters are (`SelectionCharacters`): the caret nearest a point on a character's trailing half stands after it.
+ - Offsets are UTF-16. `Text` joins texts on one row with a tab and others with a line break, attachments as their spans' `Copy` or left out.
+ - macOS takes mouse presses in an area before its views see them and shows the I-beam over its texts; fields, gestures and views that claim touches as the touch responder, such as a custom scroll bar, keep theirs, so selection stays out of their drags. A press on a button or a link presses it unless it drags 10 points first, then selects, as NSH's does. The surface becomes first responder for Copy, Select All and Escape, and implements `NSServicesMenuRequestor` (`validRequestorForSendType:returnType:`, `writeSelectionToPasteboard:types:`) so macOS Services see the selection as plain text. A secondary click or Control-click over a selection without an app `OnContextMenu` opens AppKit's read-only selection menu—Look Up, Translate, Copy, Share, Speech and Services, then the area's `SelectionActions` after a separator, aimed at the surface (`nsgoSelectionAction:`, the action's name in `representedObject`)—built through a hidden non-editable `NSTextView` helper sized to the selection's highlight, and a three-finger tap opens `showDefinitionForAttributedString:atPoint:`.
+-- Windows and Linux select as macOS does, with drags (a pressable view or link passing the press on until a drag crosses `textselect.PressSlop`, while presses outside link spans pass through text views to enclosing views), double clicks for words, triple clicks for a text and Shift to extend, and answer Ctrl+C, Ctrl+A and Escape (Windows blurring a focused input once a selection drag selects text so Ctrl+C copies the selection); each draws the highlight under the glyphs. On Linux touchscreens, a long press in an area without an `EventLongPress` target selects the word under the finger and draws theme-matched teardrop handles that drag the start and end across texts, keeping the selection alive when tapping an overlay action button while consuming a tap outside that clears it; held on a text, that touch selects the word there.
++- Windows and Linux select as macOS does, with drags (a pressable view or link passing the press on until a drag crosses `textselect.PressSlop`, while presses outside link spans pass through text views to enclosing views unless the text has its own `OnPress`), double clicks for words, triple clicks for a text and Shift to extend, and answer Ctrl+C, Ctrl+A and Escape (Windows blurring a focused input once a selection drag selects text so Ctrl+C copies the selection); each draws the highlight under the glyphs. On Linux touchscreens, a long press in an area without an `EventLongPress` target selects the word under the finger and draws theme-matched teardrop handles that drag the start and end across texts, keeping the selection alive when tapping an overlay action button while consuming a tap outside that clears it; held on a text, that touch selects the word there.
+ - Windows and Linux keep scrolling and re-hit the stationary pointer while a selection drag is within 16 points of a visible viewport edge or beyond it, sharing the viewport-clipping and edge-speed math in `internal/platform/textselect`. They follow the pressed text's innermost scrollable ancestor, clipped by its ancestors and the window, then an outer viewport at its own edge when the inner one is exhausted. Each backend's native frame clock uses the editor's edge-speed ramp, capped by elapsed time and content limits, and the normal scroll path reports user offsets without advancing app command counts. Returning inside, releasing the button, losing capture or focus, or clearing the selection stops it; hidden, deleted and detached views cannot keep it running.
+ - iOS selects in an area with a long press anywhere in it, buttons and links too, but on fields, gestures, views that claim touches as the touch responder, and views with a long press of their own, then by words as the finger drags, and shows the edit menu over the selection; the view controller answers Copy and Select All, and the area's `SelectionActions` follow them as an inline menu of `UICommand`s (`editMenuInteraction:menuForConfiguration:suggestedActions:`) whose `propertyList` holds the action's name. Both platforms send `EventSelectionAction` to the area only while the selection is not empty and the area still offers that name. An app focusing an input (`Ref.Focus`) clears the area's selection, as an input taking the focus does on macOS, and a pointer's secondary click hides the edit menu before the app's context menu opens. Handles drawn as UIKit's, a 16-point knob in the selection's handle color where NSH's is 11 points in the tint, move the ends and take touches 22 points around their bars, which the area's long press and tap leave to them and the scroll views around wait for. Long-pressing to select or sweep and dragging a handle on iOS 17+ presents UIKit's native `UITextLoupeSession` over the active caret and invalidates it on release, cancel, selection clear or app resignation. Custom text controls drive the same surface loupe through `Ref.ShowTextLoupe` and `Ref.HideTextLoupe` (`ItemTextLoupe`), which dismiss automatically when their owning view hides or unmounts. A tap on the selection shows or hides the menu, and one off it clears the selection.
+ - A selectable text outside an area adopts `UITextInput` and a non-editable `UITextInteraction`, as NSH's does: UIKit selects, draws the highlight and handles in its tint (the `SelectionColor`'s handle color) and shows its menu, Look Up, Translate and Share included. The text takes touches near its selection's ends, where the knobs stand out of it, and a touch going down outside it ends the selection, as one outside an area does. A text surrounded by a view that claims touches as the touch responder gets no selection of its own.
+ - Android selects a word with a long press, as its text views do, with the system's handles, in the start text's handle color, and a floating toolbar for Copy, Select all and installed apps answering `ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`), Translate among them; the runtime and AAR manifests declare the `<queries>` entry API 30 and later require for package visibility. `Selection.java` takes the word of the character under the press and uses Java's `BreakIterator` (`WordBreak.java`) with `SelectionModel`'s rules for `.` and `:` splitting, horizontal spaces, attachments and mandatory breaks. A JVM fixture compares selection ranges, copied text and selection change reports with Go on the same text boxes and UTF-16 caret positions and checks `ACTION_PROCESS_TEXT` filtering, toolbar items and intent launches.
+-- On Android, a long press selects a word in selectable text containing links, including on a link itself (`touchHit` resolves the frontmost reachable target so `pointer-events: none` overlays do not block selection, `ItemClearTextSelection` clears the selection when `FEAT_CLEAR_TEXT_SELECTION` is negotiated, and tapping off an active selection consumes the tap to clear it, while holding it on a text selects the word there). Taps on link spans activate links while presses outside link spans pass through `TextNode` to enclosing views. Text with its own long-press, press-down or pan handler, or that claims touches as the touch responder, keeps that gesture.
++- On Android, a long press selects a word in selectable text containing links, including on a link itself (`touchHit` resolves the frontmost reachable target so `pointer-events: none` overlays do not block selection, `ItemClearTextSelection` clears the selection when `FEAT_CLEAR_TEXT_SELECTION` is negotiated, and tapping off an active selection consumes the tap to clear it, while holding it on a text selects the word there). Taps on link spans activate links while presses outside link spans pass through `TextNode` to enclosing views unless the text has its own `OnPress`. Text with its own long-press, press-down or pan handler, or that claims touches as the touch responder, keeps that gesture.
+ - The web uses the browser's own selection through `user-select`, and a `copy` handler joins texts as the model does and puts each attachment's copy text (`data-copy`) in its place. A view that claims touches as the touch responder sets `user-select: none` and keeps `selectstart` from starting a selection inside it. Android's optional mount footer carries copy and hidden-span ranges in UTF-16 independently of its cached layout; `TextCopy` applies the same replacement and omission rules to the toolbar, selection reports and `ACTION_PROCESS_TEXT`. Earlier runtimes ignore the footer until rebuilt. Unlike NSH v0.6.1, which omits attachments, this matches NSGo's shared selection model's copy text.
+diff --git a/internal/driver/text.go b/internal/driver/text.go
+index c18f3323a..cd2456140 100644
+--- a/internal/driver/text.go
++++ b/internal/driver/text.go
+@@ -41,6 +41,8 @@ type TextSpan struct {
+ 	// Link marks a span with a press handler: a press on it reports
+ 	// EventPress with Index set to a byte offset inside it.
+ 	Link bool
++	// TextPress means the containing text handles presses outside links.
++	TextPress bool
+ 	// ContextMenu marks a span with a context-menu handler when its text view
+ 	// has no view-level OnContextMenu: a secondary click on it reports
+ 	// EventContextMenu with Index set to a byte offset inside it.
+@@ -79,13 +81,15 @@ func HasSpanCursor(spans []TextSpan) bool {
+ 	return false
+ }
+ 
++// LinkOnly marks link hit regions when the text has no press of its own.
++func LinkOnly(s TextSpan) bool { return s.Link && !s.TextPress }
++
+ // PressesAt reports whether a pressable text takes a press on byte
+-// offset i (-1 off its glyphs): a text with links takes only those on a
+-// link, as the core gives it no press of its own then.
++// offset i (-1 off its glyphs).
+ func PressesAt(spans []TextSpan, i int) bool {
+ 	linked := false
+ 	for _, sp := range spans {
+-		if sp.Link {
++		if LinkOnly(sp) {
+ 			if i >= sp.Start && i < sp.End {
+ 				return true
+ 			}
+@@ -401,7 +405,7 @@ func (a *AttributedText) Equal(b *AttributedText) bool {
+ // Equal reports whether a and b describe the same styled text span.
+ func (a TextSpan) Equal(b TextSpan) bool {
+ 	return a.Start == b.Start && a.End == b.End && a.Style.Equal(b.Style) &&
+-		a.Cursor == b.Cursor && a.Link == b.Link && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
++		a.Cursor == b.Cursor && a.Link == b.Link && a.TextPress == b.TextPress && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
+ 		a.Background == b.Background && a.Copy == b.Copy &&
+ 		ClipboardItemEqual(a.CopyItem, b.CopyItem)
+ }
+@@ -432,7 +436,7 @@ func (a *AttributedText) SameButColors(b *AttributedText) bool {
+ // SameButColors reports whether a and b describe the same span ignoring colors.
+ func (a TextSpan) SameButColors(b TextSpan) bool {
+ 	return a.Start == b.Start && a.End == b.End && a.Style.SameButColors(b.Style) &&
+-		a.Cursor == b.Cursor && a.Link == b.Link && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
++		a.Cursor == b.Cursor && a.Link == b.Link && a.TextPress == b.TextPress && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
+ 		a.Background.Radius == b.Background.Radius && a.Background.Top == b.Background.Top && a.Background.Bottom == b.Background.Bottom &&
+ 		a.Copy == b.Copy && ClipboardItemEqual(a.CopyItem, b.CopyItem)
+ }
+diff --git a/internal/platform/android/protocol.go b/internal/platform/android/protocol.go
+index cca35f2db..ad3ac53b7 100644
+--- a/internal/platform/android/protocol.go
++++ b/internal/platform/android/protocol.go
+@@ -1708,9 +1708,9 @@ func writeTextPrepare(w *writer, t *driver.AttributedText, surface uint32) {
+ 	for _, sp := range t.Spans {
+ 		writeDecoration(w, &sp.Style)
+ 	}
+-	// Last, one byte per span saying whether it is hidden or a link: the payload is length-framed, so a runtime that predates them stops before these and draws every span.
++	// Last, one byte per span saying whether it is hidden or a link-only press target: the payload is length-framed, so a runtime that predates them stops before these and draws every span.
+ 	for _, sp := range t.Spans {
+-		w.flags(sp.Hidden, sp.Link)
++		w.flags(sp.Hidden, driver.LinkOnly(sp))
+ 	}
+ 	// A first-line indent follows them only when there is one, so a runtime that predates it reads every other text unchanged.
+ 	if t.Style.Indent > 0 {
+diff --git a/internal/platform/android/protocol_test.go b/internal/platform/android/protocol_test.go
+index 8c87e87ac..c54d51335 100644
+--- a/internal/platform/android/protocol_test.go
++++ b/internal/platform/android/protocol_test.go
+@@ -1520,6 +1520,21 @@ func TestReadEventPopulatesPressPointerBackwardsCompatibly(t *testing.T) {
+ 	}
+ }
+ 
++func TestTextPressIncludesPlainTextBesideLinks(t *testing.T) {
++	var w writer
++	writeTextPrepare(&w, &driver.AttributedText{
++		Text: "read docs",
++		Spans: []driver.TextSpan{
++			{Start: 0, End: 5, TextPress: true},
++			{Start: 5, End: 9, Link: true, TextPress: true},
++		},
++	}, 0)
++	// The two span flags immediately precede the surface ID.
++	if flags := w.buf[len(w.buf)-6 : len(w.buf)-4]; flags[0] != 0 || flags[1] != 0 {
++		t.Fatalf("text with OnPress restricted touches to links: %v", flags)
++	}
++}
++
+ func TestWriteTextPrepareEncodesSpanHiddenAndLinkFlags(t *testing.T) {
+ 	var w writer
+ 	writeTextPrepare(&w, &driver.AttributedText{
+diff --git a/internal/platform/textselect/textselect.go b/internal/platform/textselect/textselect.go
+index 1de073329..72890dceb 100644
+--- a/internal/platform/textselect/textselect.go
++++ b/internal/platform/textselect/textselect.go
+@@ -87,7 +87,7 @@ func (s *Selection) Release() bool {
+ // links, which still let a press select.
+ func LinkText(spans []driver.TextSpan) bool {
+ 	for _, sp := range spans {
+-		if sp.Link && !sp.Hidden {
++		if driver.LinkOnly(sp) && !sp.Hidden {
+ 			return true
+ 		}
+ 	}
+diff --git a/internal/platform/windows/text_grown_logic.go b/internal/platform/windows/text_grown_logic.go
+index 79b5b27e4..0e941866a 100644
+--- a/internal/platform/windows/text_grown_logic.go
++++ b/internal/platform/windows/text_grown_logic.go
+@@ -363,7 +363,7 @@ func grownAgreementBytes(old, cur *driver.AttributedText) int {
+ 		a, b := old.Spans[i], cur.Spans[i]
+ 		if !a.Equal(b) {
+ 			if a.Start == b.Start && a.Style.Equal(b.Style) &&
+-				a.Cursor == b.Cursor && a.Link == b.Link && a.ContextMenu == b.ContextMenu &&
++				a.Cursor == b.Cursor && a.Link == b.Link && a.TextPress == b.TextPress && a.ContextMenu == b.ContextMenu &&
+ 				a.Hidden == b.Hidden && a.Padded == b.Padded && a.Background == b.Background &&
+ 				a.Copy == b.Copy && driver.ClipboardItemEqual(a.CopyItem, b.CopyItem) {
+ 				at = min(at, min(a.End, b.End))
