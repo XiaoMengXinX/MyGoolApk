@@ -525,13 +525,15 @@ func TestChatSendOutlivesTheConversationPage(t *testing.T) {
 	b.uid = "10"
 	app := start(t, b)
 	openTestChat(app)
+	app.FastForward(pageEntryDelay + pageMotion)
 	app.Press("id:rich-editor-content")
 	app.Type("role:textbox", "你好")
 	app.Press("role:button 发送")
 	<-b.started
-	app.Press("role:button 返回 >> nth=2")
+	app.Press("role:button 返回")
 	app.FastForward(time.Second)
 	app.WaitForGone("role:textbox 私信", time.Second)
+	app.Find("text:酷友")
 	close(b.finish)
 	if err := <-b.result; err != nil {
 		t.Fatalf("leaving the conversation ended the send: %v", err)
