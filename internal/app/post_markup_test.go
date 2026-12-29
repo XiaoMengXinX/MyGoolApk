@@ -56,6 +56,31 @@ func TestPostMarkdownDetection(t *testing.T) {
 	}
 }
 
+func TestPostDividerAfterMultilineParagraph(t *testing.T) {
+	const body = "这次更新的内容：\n1.优化布局\n2.修复显示问题"
+	doc := parsePostDocument(body + "\n---\n下一段<br>第二行<br>----\n结束").markdown
+	var kinds []string
+	for _, block := range doc.Blocks {
+		kinds = append(kinds, block.Kind())
+	}
+	if got := strings.Join(kinds, ","); got != "paragraph,rule,paragraph,rule,paragraph" {
+		t.Fatalf("blocks = %s", got)
+	}
+	if got := textview.PlainText(doc.Blocks[0].(textview.Paragraph).Content); got != body {
+		t.Errorf("first paragraph = %q, want %q", got, body)
+	}
+}
+
+func TestPostSetextHeading(t *testing.T) {
+	doc := parsePostDocument("更新说明\n---\n正文").markdown
+	if len(doc.Blocks) != 2 {
+		t.Fatalf("blocks = %#v", doc.Blocks)
+	}
+	if h, ok := doc.Blocks[0].(textview.Heading); !ok || h.Level != 2 {
+		t.Errorf("first block = %#v, want a level 2 heading", doc.Blocks[0])
+	}
+}
+
 func TestPostMixedFormattingPreservesNativeStyles(t *testing.T) {
 	doc := parsePostDocument(`<p><u>原生格式</u> **Markdown**</p>`)
 	for _, rendered := range []textview.Document{doc.native, doc.markdown} {

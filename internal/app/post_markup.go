@@ -32,11 +32,11 @@ var (
 		extension.WithLinkifyURLRegexp(regexp.MustCompile(`^(?:https?|ftp)://`+postWebAddress)),
 		extension.WithLinkifyWWWRegexp(regexp.MustCompile(`^www\.`+postWebAddress)),
 	)
-	// Goldmark passes Coolapk HTML through to TextView's native parser.
-	postMarkdown = goldmark.New(
-		goldmark.WithExtensions(cjkfriendly.CJKFriendlyEmphasis, extension.Table, postStrikethrough{}, extension.TaskList, postLinkify, extension.Typographer),
-		goldmark.WithRendererOptions(gmhtml.WithUnsafe(), gmhtml.WithHardWraps(), gmhtml.WithWriter(postMarkdownWriter{gmhtml.NewWriter()})),
-	)
+	plainMarkdown = newPostMarkdown()
+	// Give dividers after multiline prose precedence over Setext headings (100).
+	postMarkdown = newPostMarkdown(parser.WithBlockParsers(
+		util.Prioritized(postDivider{parser.NewThematicBreakParser()}, 90),
+	))
 	postCodeLink    = regexp.MustCompile(`<a class="feed-link-(?:tag|uname)" href="[^"]*">([^<]*)</a>`)
 	postTypography  = strings.NewReplacer("(c)", "©", "(C)", "©", "(r)", "®", "(R)", "®", "(tm)", "™", "(TM)", "™", "+-", "±")
 	escapedQuote    = regexp.MustCompile(`(?m)^ {0,3}(?:&gt;[ \t]*)+`)
@@ -45,6 +45,25 @@ var (
 )
 
 const postWebAddress = `[-a-zA-Z0-9@:%._+~#=]+\.[a-zA-Z]+(?::[0-9]+)?(?:[/#?][-a-zA-Z0-9@:%_+.~#$!*?&/=();,'">\^{}\[\]` + "`" + `]*)?`
+
+// Goldmark passes Coolapk HTML through to TextView's native parser.
+func newPostMarkdown(opts ...parser.Option) goldmark.Markdown {
+	return goldmark.New(
+		goldmark.WithParserOptions(opts...),
+		goldmark.WithExtensions(cjkfriendly.CJKFriendlyEmphasis, extension.Table, postStrikethrough{}, extension.TaskList, postLinkify, extension.Typographer),
+		goldmark.WithRendererOptions(gmhtml.WithUnsafe(), gmhtml.WithHardWraps(), gmhtml.WithWriter(postMarkdownWriter{gmhtml.NewWriter()})),
+	)
+}
+
+type postDivider struct{ parser.BlockParser }
+
+func (p postDivider) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	para, ok := pc.LastOpenedBlock().Node.(*ast.Paragraph)
+	if !ok || para.Parent() != parent || para.Lines().Len() < 2 {
+		return nil, parser.NoChildren
+	}
+	return p.BlockParser.Open(parent, reader, pc)
+}
 
 type postStrikethrough struct{}
 
@@ -171,7 +190,7 @@ func parseMarkdownDocument(raw string) textview.Document {
 		return textview.Document{}
 	}
 	var rendered bytes.Buffer
-	if err := postMarkdown.Convert([]byte(raw), &rendered); err != nil {
+	if err := plainMarkdown.Convert([]byte(raw), &rendered); err != nil {
 		return textview.ParseHTML(html.EscapeString(raw))
 	}
 	return textview.ParseHTML(rendered.String())
