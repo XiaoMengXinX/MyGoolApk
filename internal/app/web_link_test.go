@@ -64,13 +64,15 @@ func TestDrawingWriterKeepsTheTopicAndWebPage(t *testing.T) {
 
 func TestSystemCoolapkWebLinkOpensInApp(t *testing.T) {
 	app := start(t, newFakeBackend())
-	app.OpenLinks("https://www.coolapk.com/feed/123")
-	settle(app)
-	if !shows(app, "text:帖子 123") {
-		t.Fatal("a system link did not open its native post")
+	for _, link := range []string{"https://www.coolapk.com/feed/123", "https://www.coolapk1s.com/feed/123"} {
+		app.OpenLinks(link)
+		settle(app)
+		if !shows(app, "text:帖子 123") {
+			t.Fatalf("system link %q did not open its native post", link)
+		}
+		app.Back()
+		settle(app)
 	}
-	app.Back()
-	settle(app)
 
 	const url = "https://m.coolapk.com/mp/productSelector/configSearch"
 	app.OpenLinks(url)

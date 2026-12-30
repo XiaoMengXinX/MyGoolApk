@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"image"
-	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -142,18 +141,7 @@ func TestImageDownloadRejectsOversizedContentLength(t *testing.T) {
 }
 
 func TestHDRDownloadPreservesOriginalBytes(t *testing.T) {
-	// An EXIF orientation of 6 would trigger JPEG re-encoding in the SDR path.
-	var pic bytes.Buffer
-	if err := jpeg.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 3, 4)), nil); err != nil {
-		t.Fatal(err)
-	}
-	exif := []byte("Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00")
-	source := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0, byte(len(exif) + 2)}, exif...)
-	source = append(source, pic.Bytes()[2:]...)
-	source = append(source, []byte("gain map payload")...)
-	if jpegOrientation(bytes.NewReader(source)) != 6 {
-		t.Fatal("fixture must carry a non-default orientation")
-	}
+	source := append(exifJPEG(t, image.NewRGBA(image.Rect(0, 0, 3, 4)), 6), []byte("gain map payload")...)
 
 	store := newImageStore(t.TempDir(), "")
 	store.client.Transport = imageTestTransport(func(*http.Request) (*http.Response, error) {
@@ -163,19 +151,6 @@ func TestHDRDownloadPreservesOriginalBytes(t *testing.T) {
 	path, err := store.fetch(t.Context(), url)
 	if err != nil {
 		t.Fatal(err)
-	}
-	preview, err := store.fetchPicture(t.Context(), url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(preview)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := jpeg.DecodeConfig(f)
-	f.Close()
-	if err != nil || cfg.Width != 4 || cfg.Height != 3 {
-		t.Fatalf("SDR preview must be upright: %+v, %v", cfg, err)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, source) {
@@ -298,11 +273,8 @@ func TestPictureKeepsItsFileWhileItsAddressStays(t *testing.T) {
 	store := newImageStore(t.TempDir(), "")
 	url := "https://image.coolapk.com/feed/photo-uhdr@900x600.jpg.m.jpg"
 	want := store.pathOf(url)
-	var picture bytes.Buffer
-	if err := jpeg.Encode(&picture, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(want, picture.Bytes(), 0o600); err != nil {
+	picture := exifJPEG(t, image.NewGray(image.Rect(0, 0, 3, 2)), 6)
+	if err := os.WriteFile(want, picture, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var page *core.Signal[int]
@@ -313,7 +285,7 @@ func TestPictureKeepsItsFileWhileItsAddressStays(t *testing.T) {
 		file := a.imageFile(cx, func() string { page.Get(); return url })
 		cx.Effect(func() { seen = append(seen, file()) })
 		return core.View{}
-	})
+	}, nsgotest.Environment(core.Environment{OS: core.OSAndroid}))
 	app.WaitUntil(time.Second, func() bool { return len(seen) > 0 && seen[len(seen)-1] == want })
 	seen = nil
 	for next := 1; next <= 3; next++ {

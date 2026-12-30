@@ -755,7 +755,7 @@ func (c *composer) sheet(d *detail) core.Node {
 		cx.Effect(func() {
 			next := height.Get()
 			if next != previous && !env.ReduceMotion() {
-				cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+				c.editorArea.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
 			}
 			previous = next
 		})

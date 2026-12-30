@@ -147,8 +147,8 @@ func (a *App) profileEditPage(cx *core.Scope) core.Node {
 				saving.Set(false)
 				return
 			}
-			backgroundOn(cx, func(context.Context) (backend.UploadImage, error) {
-				return prepareCropImage(uploadImage(files[0]))
+			backgroundOn(cx, func(ctx context.Context) (backend.UploadImage, error) {
+				return prepareCropImage(ctx, uploadImage(files[0]))
 			}, func(file backend.UploadImage, err error) {
 				saving.Set(false)
 				if err != nil {

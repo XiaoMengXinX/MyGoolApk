@@ -121,10 +121,11 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 	panel := core.NewSignal(cx, chatPanelClosed)
 	panelContent := core.NewSignal(cx, chatPanelClosed)
 	var focus composerFocus
+	var barRef core.Ref
 	// The messages move with the bar as a panel opens or closes.
 	setPanel := func(p chatPanel) {
 		if panel.GetUntracked() != p {
-			cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+			barRef.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
 			panel.Set(p)
 		}
 	}
@@ -288,7 +289,7 @@ func (a *App) chatPage(cx *core.Scope, param string, initialShare *backend.Messa
 	if isGlassUI(cx) {
 		barClass = "bg-background"
 	}
-	bar := core.View{Class: barClass,
+	bar := core.View{Ref: &barRef, Class: barClass,
 		Style: core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion,
 			PaddingEnv: core.EnvEdges{Bottom: core.EnvKeyboard}},
 		StyleFunc: func() core.Style {

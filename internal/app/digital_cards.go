@@ -3,6 +3,7 @@ package app
 import (
 	"image"
 	"image/color"
+	_ "image/gif"
 	_ "image/png"
 	"os"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	_ "golang.org/x/image/webp"
 
 	"app/internal/backend"
 )

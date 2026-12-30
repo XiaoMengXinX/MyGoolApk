@@ -3,9 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
-	_ "image/gif"
 	"image/jpeg"
 	"math"
 	"os"
@@ -14,7 +14,6 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
 
 	"app/internal/backend"
 )
@@ -56,11 +55,12 @@ func imageCropWindow(stage core.Size, ratio core.Points) core.Bounds {
 	return core.Bounds{Origin: core.Point{X: (stage.Width - w) / 2, Y: (stage.Height - h) / 2}, Size: core.Size{Width: w, Height: h}}
 }
 
-func cropImage(file backend.UploadImage, region core.Bounds, maxDimension int) (backend.UploadImage, error) {
-	source, _, err := image.Decode(bytes.NewReader(file.Data))
+func cropImage(ctx context.Context, file backend.UploadImage, region core.Bounds, maxDimension int) (backend.UploadImage, error) {
+	decoded, err := core.DecodeImage(ctx, file.Data, core.DecodeImageOptions{})
 	if err != nil {
 		return backend.UploadImage{}, err
 	}
+	source := decoded.Image
 	w, h := max(1, int(region.Size.Width+.5)), max(1, int(region.Size.Height+.5))
 	x := min(int(region.Origin.X+.5), source.Bounds().Dx()-w)
 	y := min(int(region.Origin.Y+.5), source.Bounds().Dy()-h)
@@ -109,11 +109,13 @@ func (a *articleComposer) prepareCrop(showError func(string)) {
 			}
 		}
 		if err == nil {
-			file, err = prepareCropImage(file)
+			file, err = prepareCropImage(ctx, file)
 		}
 		a.cx.Post(func() {
 			a.cropLoading.Set(false)
-			if err != nil {
+			if errors.Is(err, core.ErrImageTooLarge) {
+				showError("封面分辨率过高，请缩小图片后再裁剪")
+			} else if err != nil {
 				showError("无法裁剪封面：" + err.Error())
 			} else {
 				a.cropSource.Set(&file)
@@ -122,21 +124,18 @@ func (a *articleComposer) prepareCrop(showError func(string)) {
 	}()
 }
 
-func prepareCropImage(file backend.UploadImage) (backend.UploadImage, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(file.Data))
+func prepareCropImage(ctx context.Context, file backend.UploadImage) (backend.UploadImage, error) {
+	w, h, err := core.ProbeImage(ctx, file.Data)
 	if err != nil {
 		return backend.UploadImage{}, err
 	}
-	file.Width, file.Height = cfg.Width, cfg.Height
-	orientation := jpegOrientation(bytes.NewReader(file.Data))
-	if orientation == 1 {
-		return file, nil
+	// DecodeImage enforces this source pixel limit only when exporting the crop.
+	const maxPixels = 12032 * 9024
+	if w > maxPixels/h {
+		return backend.UploadImage{}, core.ErrImageTooLarge
 	}
-	source, err := jpeg.Decode(bytes.NewReader(file.Data))
-	if err != nil {
-		return backend.UploadImage{}, err
-	}
-	return encodeCropJPEG(file.Name, orient(source, orientation))
+	file.Width, file.Height = w, h
+	return file, nil
 }
 
 func imageCropGrid(d *core.Drawing, window core.Bounds, stage core.Size) {
@@ -281,8 +280,9 @@ func (a *App) imageCropView(cx *core.Scope, file backend.UploadImage, ratio core
 	apply := iconActionWithDisabled(&symbols.Check, "应用裁剪", func() {
 		area := crop.GetUntracked().region(photo)
 		busy.Set(true)
+		ctx := cx.Context()
 		go func() {
-			out, err := cropImage(file, area, maxDimension)
+			out, err := cropImage(ctx, file, area, maxDimension)
 			cx.Post(func() {
 				busy.Set(false)
 				applyResult(out, err)

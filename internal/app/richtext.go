@@ -2,7 +2,6 @@ package app
 
 import (
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -155,16 +154,11 @@ func (a *App) richTextNode(cx *core.Scope, get func() ([]backend.RichSpan, strin
 				case backend.SpanEmoji:
 					if sp.Name != "" {
 						size := zoomed(o.size) * 1.25
-						// The picture is the same view each time the spans are made
-						// again, as it is the same pointer: new ones are laid out in
-						// the corner of the text until its next layout.
 						n := used[sp.Name]
 						used[sp.Name]++
 						if n >= len(emoji[sp.Name]) {
 							e := &inlineEmoji{image: core.Image{
 								Source: core.ImageSource{URI: "asset:emoji/" + sp.Name + ".png"},
-								// Bundled and small, it shows at once rather than fading in.
-								FadeDuration: time.Millisecond,
 								Style: core.Style{Width: core.Pt(size), Height: core.Pt(size),
 									Transform: core.Transform{TranslateY: -emojiLift(o.size), Scale: 1}},
 							}}

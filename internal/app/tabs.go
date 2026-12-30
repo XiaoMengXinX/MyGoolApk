@@ -116,11 +116,12 @@ type tabGroup struct {
 	liquidSort bool
 	selected   *core.Signal[int]
 	// Preload the next neighbors only after the current swipe settles.
-	rest    *core.Signal[int]
-	width   *core.Signal[core.Points]
-	slide   *pageSlide
-	pages   core.Ref
-	tabRefs []*core.Ref
+	rest     *core.Signal[int]
+	width    *core.Signal[core.Points]
+	slide    *pageSlide
+	pages    core.Ref
+	stripRef core.Ref
+	tabRefs  []*core.Ref
 	// jump shows page i, as the strip's taps and the back key do.
 	jump func(i int, animated bool)
 	// first is the tab the group opens on.
@@ -567,7 +568,8 @@ func (g *tabGroup) strip(cx *core.Scope, trailing core.Node) core.Node {
 		if g.liquidSort && isIOSGlass(cx) {
 			barStyle.MinHeight = core.Pt(max(optionMenuTouchHeight, capsuleH) + glassTabTop + glassTabBottom)
 		}
-		barRow := through(row(barStyle, "", barChildren...))
+		barStyle.Direction = core.Row
+		barRow := core.View{Ref: &g.stripRef, PointerEvents: core.PointerEventsBoxNone, Style: barStyle, Children: barChildren}
 		if g.head != nil && !g.liquidSort && floatingTopInsetKey.Use(cx) == nil {
 			return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{FlexShrink: core.NoShrink},
 				Children: []core.Node{glassTopBackdrop(cx), barRow}}
@@ -1031,7 +1033,7 @@ func (g *tabGroup) foldedChips(cx *core.Scope, over *headed, sorts []tabSort) co
 				}
 			}
 			if liquid && next != folded.GetUntracked() {
-				cx.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
+				g.stripRef.AnimateLayout(core.LayoutAnimation{Update: &core.LayoutTransition{
 					Curve: core.LayoutSpring, Response: 360 * time.Millisecond, DampingRatio: 0.88,
 				}})
 				if !next && sorts[i].docked != nil {

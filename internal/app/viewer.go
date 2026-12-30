@@ -913,7 +913,7 @@ func (a *App) viewerPictures(cx *core.Scope, item viewerImage, current, zoomed f
 		net := cx.Env().Network()
 		return current() && net.Online && (mode == viewerFull || mode == viewerAdaptive && !net.Expensive)
 	})
-	original := a.loadViewerOriginal(cx, im.URL, full.Get, nil)
+	original := a.loadViewerOriginal(cx, im.URL, full.Get)
 	if !long {
 		original.request = request
 	}
@@ -958,7 +958,7 @@ func (a *App) viewerHDRPicture(cx *core.Scope, im backend.Image, selected, zoome
 	original := a.loadViewerOriginal(cx, im.URL, func() bool {
 		started = started || selected()
 		return started
-	}, native.Get)
+	})
 	return []core.Node{
 		core.Show{When: func() bool { return original.decoded.Get() != originalReady }, Then: func(cx *core.Scope) core.Node {
 			return a.pic(cx, func() string { return a.viewerPreview(cx, im, original) }, core.Contain, "", fillAbs)
@@ -981,7 +981,7 @@ func (a *App) viewerHDRPicture(cx *core.Scope, im backend.Image, selected, zoome
 // When the CDN supplies a separate preview, show it until the selected page's original decodes.
 func (a *App) viewerOriginalPicture(cx *core.Scope, im backend.Image, current func() bool, fitted func() core.Size) ([]core.Node, *viewerOriginal) {
 	separate := thumbURL(im, thumbSmall) != im.URL
-	original := a.loadViewerOriginal(cx, im.URL, func() bool { return !separate || current() }, nil)
+	original := a.loadViewerOriginal(cx, im.URL, func() bool { return !separate || current() })
 	picture := original.picture()
 	if isLongPhoto(im) {
 		picture = longViewerPicture(cx, picture, im, fitted)

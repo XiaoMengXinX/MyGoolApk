@@ -4,10 +4,30 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+func TestBannerStencilUsesUprightPixels(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 32, 240))
+	draw.Draw(src, src.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(src, image.Rect(8, 16, 24, 48), image.Black, image.Point{}, draw.Src)
+	path := filepath.Join(t.TempDir(), "banner.jpg")
+	if err := os.WriteFile(path, exifJPEG(t, src, 6), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stencil := readBannerStencil(t.Context(), path)
+	if stencil == nil || stencil.size != image.Pt(240, 32) {
+		t.Fatal("rotated banner was not recognized as a horizontal strip")
+	}
+	got := stencil.render([bannerColorCount]core.Color{core.RGB(0xffffff), core.RGB(0)})
+	if got.RGBAAt(208, 16).R != 0 || got.RGBAAt(32, 16).R != 255 {
+		t.Error("expected the ink on the right after a clockwise turn")
+	}
+}
 
 func TestBannerStencilUsesCurrentPalette(t *testing.T) {
 	src := image.NewRGBA(image.Rect(0, 0, 240, 32))

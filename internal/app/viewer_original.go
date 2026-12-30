@@ -78,11 +78,6 @@ const (
 	originalFailed
 )
 
-// originalFrames is how many frames a decoded original takes to cover its
-// preview. Android reports a picture before it shows: even the shortest fade
-// starts transparent, and is opaque from its third frame on.
-const originalFrames = 4
-
 type viewerOriginal struct {
 	cx      *core.Scope
 	url     string
@@ -92,14 +87,14 @@ type viewerOriginal struct {
 	request *core.Signal[bool]
 }
 
-func (a *App) loadViewerOriginal(cx *core.Scope, url string, wanted, raw func() bool) *viewerOriginal {
+func (a *App) loadViewerOriginal(cx *core.Scope, url string, wanted func() bool) *viewerOriginal {
 	o := &viewerOriginal{cx: cx, url: url, store: a.images, decoded: core.NewSignal(cx, originalPending)}
 	o.file = a.loadImageFile(cx, func() string {
 		if wanted() {
 			return a.viewerURL(cx, url)
 		}
 		return ""
-	}, raw)
+	})
 	cx.Effect(func() {
 		if o.path() == "" {
 			o.decoded.Set(originalPending)
@@ -114,7 +109,8 @@ func (o *viewerOriginal) picture() core.Image {
 	picture := cachedPicture(o.path, core.Contain, "", fillAbs)
 	picture.OnLoad = func(core.Size) {
 		loaded := o.path()
-		o.afterFrames(originalFrames, func() {
+		// Keep the preview through the first paint of the decoded image.
+		o.cx.RequestAnimationFrame(func(time.Time) {
 			if o.path() == loaded {
 				o.decoded.Set(originalReady)
 			}
@@ -125,16 +121,6 @@ func (o *viewerOriginal) picture() core.Image {
 		o.decoded.Set(originalFailed)
 	}
 	return picture
-}
-
-func (o *viewerOriginal) afterFrames(n int, fn func()) {
-	o.cx.RequestAnimationFrame(func(time.Time) {
-		if n > 1 {
-			o.afterFrames(n-1, fn)
-			return
-		}
-		fn()
-	})
 }
 
 func (o *viewerOriginal) indicator(visible func() bool) core.Node {

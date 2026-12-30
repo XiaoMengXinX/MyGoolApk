@@ -44,20 +44,21 @@ func (f *composerFocus) restore() {
 func (f *composerFocus) discard() { f.previous = nil }
 
 type composerEmojiPanel struct {
+	ref           core.Ref
 	cx            *core.Scope
 	open, mounted *core.Signal[bool]
 }
 
-func newComposerEmojiPanel(cx *core.Scope) composerEmojiPanel {
-	return composerEmojiPanel{cx: cx, open: core.NewSignal(cx, false), mounted: core.NewSignal(cx, false)}
+func newComposerEmojiPanel(cx *core.Scope) *composerEmojiPanel {
+	return &composerEmojiPanel{cx: cx, open: core.NewSignal(cx, false), mounted: core.NewSignal(cx, false)}
 }
 
-func (p composerEmojiPanel) setOpen(open bool) {
+func (p *composerEmojiPanel) setOpen(open bool) {
 	if p.open.GetUntracked() == open {
 		return
 	}
 	if !p.cx.Env().ReduceMotion() {
-		p.cx.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
+		p.ref.AnimateLayout(core.LayoutAnimation{Update: composerPanelMotion.Layout()})
 	} else if !open {
 		p.mounted.Set(false)
 	}
@@ -67,12 +68,13 @@ func (p composerEmojiPanel) setOpen(open bool) {
 	p.open.Set(open)
 }
 
-func (p composerEmojiPanel) view(style core.Style, gap func() core.Points, content func() core.Node) core.Node {
+func (p *composerEmojiPanel) view(style core.Style, gap func() core.Points, content func() core.Node) core.Node {
 	height := func() core.Points {
 		env := p.cx.Env()
 		return min(192, (env.Window().Height-env.KeyboardHeight())/3)
 	}
 	return core.View{
+		Ref:    &p.ref,
 		TestID: "composer-emoji-panel",
 		Style:  style.Merge(core.Style{FlexShrink: core.NoShrink, Overflow: core.Hidden, Transition: composerPanelMotion}),
 		StyleFunc: func() core.Style {

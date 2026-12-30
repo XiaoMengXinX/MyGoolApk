@@ -108,8 +108,8 @@ func (a *App) collectionFormPage(cx *core.Scope, r route) core.Node {
 			if cx.Disposed() || len(files) == 0 {
 				return
 			}
-			backgroundOn(cx, func(context.Context) (backend.UploadImage, error) {
-				return prepareCropImage(uploadImage(files[0]))
+			backgroundOn(cx, func(ctx context.Context) (backend.UploadImage, error) {
+				return prepareCropImage(ctx, uploadImage(files[0]))
 			}, func(file backend.UploadImage, err error) {
 				if err != nil {
 					diaglog.Warnf("collections: prepare cover: %v", err)

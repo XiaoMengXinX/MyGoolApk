@@ -1,10 +1,10 @@
 package app
 
 import (
+	"context"
 	"encoding/binary"
 	"image"
 	"image/draw"
-	"os"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -48,7 +48,7 @@ func (a *App) bannerPicture(cx *core.Scope, url string) core.Node {
 		}
 		ctx := cx.Context()
 		go func() {
-			stencil := readBannerStencil(file)
+			stencil := readBannerStencil(ctx, file)
 			cx.Post(func() {
 				if ctx.Err() == nil && path() == file {
 					analyzed.Set(result{file, stencil})
@@ -75,25 +75,17 @@ func (a *App) bannerPicture(cx *core.Scope, url string) core.Node {
 	return picture
 }
 
-func readBannerStencil(path string) *bannerStencil {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	cfg, _, err := image.DecodeConfig(f)
+func readBannerStencil(ctx context.Context, path string) *bannerStencil {
+	w, h, err := core.ProbeImageFile(ctx, path)
 	// Short UI strips are wide and small enough to decode at their original resolution.
-	if err != nil || cfg.Height <= 0 || cfg.Width/bannerStrip < cfg.Height || cfg.Width > (1<<20)/cfg.Height {
+	if err != nil || w/bannerStrip < h {
 		return nil
 	}
-	if _, err = f.Seek(0, 0); err != nil {
-		return nil
-	}
-	src, _, err := image.Decode(f)
+	src, err := core.DecodeImageFile(ctx, path, core.DecodeImageOptions{MaxPixels: 1 << 20})
 	if err != nil {
 		return nil
 	}
-	return newBannerStencil(src)
+	return newBannerStencil(src.Image)
 }
 
 type bannerRGB struct{ r, g, b float64 }

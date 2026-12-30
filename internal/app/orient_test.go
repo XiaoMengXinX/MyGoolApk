@@ -3,14 +3,16 @@ package app
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"sync/atomic"
+	"image/png"
 	"testing"
+
+	"github.com/nsgo-dev/nsgo/core"
+
+	"app/internal/backend"
 )
 
 // exifJPEG is a JPEG of img with an EXIF orientation tag of o.
@@ -37,9 +39,23 @@ func exifJPEG(t *testing.T, img image.Image, o uint16) []byte {
 	return out.Bytes()
 }
 
-// A photo stored on its side comes out of the store upright.
-func TestImageStoreKeepsOriginalAndDisplaysSidewaysJPEGUpright(t *testing.T) {
-	// 4 wide and 2 tall, red on the left half: orientation 6 is a quarter
+func TestCropRejectsOversizedPhotoBeforeEditing(t *testing.T) {
+	// Reuse one scanline for the whole image to keep this fixture small.
+	img := &image.Paletted{
+		Pix: make([]byte, 12288), Rect: image.Rect(0, 0, 12288, 9216),
+		Palette: color.Palette{color.White, color.Black},
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareCropImage(t.Context(), backend.UploadImage{Data: data.Bytes()}); !errors.Is(err, core.ErrImageTooLarge) {
+		t.Fatalf("preparing an oversized photo returned %v", err)
+	}
+}
+
+func TestCropUsesUprightJPEGCoordinates(t *testing.T) {
+	// 40 wide and 20 tall, red on the left half: orientation 6 is a quarter
 	// turn clockwise, which puts the red on top.
 	img := image.NewRGBA(image.Rect(0, 0, 40, 20))
 	for y := range 20 {
@@ -52,61 +68,30 @@ func TestImageStoreKeepsOriginalAndDisplaysSidewaysJPEGUpright(t *testing.T) {
 		}
 	}
 	original := exifJPEG(t, img, 6)
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.Write(original)
-	}))
-	defer server.Close()
-	store := newImageStore(t.TempDir(), "")
-	url := server.URL + "/photo.jpg"
-	path, err := store.fetchPicture(t.Context(), url)
+	file, err := prepareCropImage(t.Context(), backend.UploadImage{Name: "photo.jpg", Data: original})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := store.fetch(t.Context(), url)
+	if file.Width != 20 || file.Height != 40 {
+		t.Fatalf("crop dimensions = %dx%d, want 20x40", file.Width, file.Height)
+	}
+	if !bytes.Equal(file.Data, original) {
+		t.Fatal("preparing the preview re-encoded the original")
+	}
+	top, err := cropImage(t.Context(), file, core.Bounds{Size: core.Size{Width: 20, Height: 20}}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(raw)
-	if err != nil || !bytes.Equal(got, original) || requests.Load() != 1 {
-		t.Fatalf("original contents changed or downloaded twice: requests=%d, err=%v", requests.Load(), err)
-	}
-	f, err := os.Open(path)
+	out, err := jpeg.Decode(bytes.NewReader(top.Data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	out, err := jpeg.Decode(f)
-	if err != nil {
-		t.Fatal(err)
+	if b := out.Bounds(); b.Dx() != 20 || b.Dy() != 20 {
+		t.Fatalf("size %v, want 20x20", b)
 	}
-	if b := out.Bounds(); b.Dx() != 20 || b.Dy() != 40 {
-		t.Fatalf("size %v, want 20x40", b)
-	}
-	if r, _, bl, _ := out.At(10, 5).RGBA(); r < bl {
-		t.Errorf("the top is not red")
-	}
-	f.Seek(0, 0)
-	if o := jpegOrientation(f); o != 1 {
-		t.Errorf("orientation %d after turning, want 1", o)
-	}
-	if cached, ok := newImageStore(store.dir, "").cachedPictureFile(url); !ok || cached != path {
-		t.Fatalf("cached display copy = %q, %t, want %q", cached, ok, path)
-	}
-}
-
-func TestImageStoreReusesAlreadyUprightOriginal(t *testing.T) {
-	store := newImageStore(t.TempDir(), "")
-	const url = "https://example.org/thumbnail.jpg"
-	path := store.pathOf(url)
-	if err := os.WriteFile(path, exifJPEG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)), 1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := store.fetchPicture(t.Context(), url); err != nil || got != path {
-		t.Fatalf("display file = %q, %v, want original %q", got, err, path)
-	}
-	if cached, ok := store.cachedPictureFile(url); !ok || cached != path {
-		t.Fatalf("cached display file = %q, %t, want original %q", cached, ok, path)
+	for _, y := range []int{2, 17} {
+		if r, _, bl, _ := out.At(17, y).RGBA(); r <= bl {
+			t.Errorf("pixel at (17, %d) is outside the red half", y)
+		}
 	}
 }
